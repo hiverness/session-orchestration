@@ -42,8 +42,9 @@ run() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tm
 kind() { ( set -o pipefail; run --kind "$@" | sed 's/ --disallowedTools=[^ ]*//' ); }
 # Helpers more than one section uses (each section's own setup calls the ones it needs).
 mkdir -p "$root/.claude"
-# The terminal it runs in: none, unless T_PROG (TERM_PROGRAM) or T_MUX (TMUX) says.
-init() { (cd "$1" && shift && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH TERM_PROGRAM=${T_PROG:-} TMUX=${T_MUX:-} "$here/session-status" --init "$@"); }
+# The terminal it runs in: none, unless T_PROG (TERM_PROGRAM) or T_MUX (TMUX) says; the app: the CLI, unless T_EP
+# (CLAUDE_CODE_ENTRYPOINT) says.
+init() { (cd "$1" && shift && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH TERM_PROGRAM=${T_PROG:-} TMUX=${T_MUX:-} CLAUDE_CODE_ENTRYPOINT=${T_EP:-cli} "$here/session-status" --init "$@"); }
 # pof ROOT: ROOT's state folder (lib.sh proj_dir), where setup puts the replies, memory, handoff and briefs
 pof() { echo "$tmp/state/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$1")"; }
 gc() { git -C "$1" -c user.name=t -c user.email=t@t commit -q "${@:2}"; }
@@ -2033,7 +2034,7 @@ gh_offline; acme_repo
 out=$(init "$a") && grep -q '^1\. Task keys: ACME-123 (in 66% ' <<<"$out" && grep -q "^2\. Code host: git@github.com:acme/app.git (github, one repo), gh installed → GitHub adapter: " <<<"$out" &&
   grep -q '^3\. Files: CLAUDE.local.md, .claude/session-status-adapter, ' <<<"$out" || { echo "init (a) failed: $out"; exit 1; }
 init "$a" --check >/dev/null && { echo "init (a) --check exited 0 before --write"; exit 1; }
-out=$(init "$a" --write) && [ "$(init "$a" --check)" = "$(printf 'configured: %s (acme-coordinator)\nactive: tracker=jira host=github delegate=off pr_create=off start=read_only terminal=plain messages=none features=none' "$a")" ] && [ -z "$(git -C "$a" status --short)" ] &&
+out=$(init "$a" --write) && [ "$(init "$a" --check | grep -v '^  interface ')" = "$(printf 'configured: %s (acme-coordinator)\nactive: tracker=jira host=github delegate=off pr_create=off start=read_only terminal=plain messages=none features=none' "$a")" ] && [ -z "$(git -C "$a" status --short)" ] &&
   grep -q '^- Replies folder (status reports, plans, review reports): `/[^`]*/session-orchestration/projects/[^`]*-init-acme/replies/`\.$' "$a/CLAUDE.local.md" &&
   grep -qF '`approvals.delegate` in' "$a/CLAUDE.local.md" && [ "$(jq -c . "$a/.claude/coordination.local.json")" = '{"features":{"accounts":false},"approvals":{"delegate":false}}' ] &&
   [ "$(jq -c . "$a/.claude/coordination/coordination.json")" = '{"tracker":"jira","host":"github","features":{"review_inbox":false}}' ] && [ "$(cd "$a" && .claude/session-status-adapter urls)" = 'pr https://github.com/acme/{repo}/pull/{id}' ] &&
@@ -2162,10 +2163,17 @@ b=$(mkdir -p "$tmp/init/bb" && cd "$tmp/init/bb" && pwd -P); git -C "$b" init -q
 echo 'Review inbox: https://claude.ai/artifact/abc' > "$b/CLAUDE.md"
 init "$b" --write >/dev/null && [ "$(jq -c .features "$b/.claude/coordination/coordination.json"):$(jq -c .features "$b/.claude/coordination.local.json")" = '{"review_inbox":true}:{"accounts":true}' ] &&
   c=$(init "$b" --check) && grep -x 'active: .* features=accounts,review_inbox' <<<"$c" >/dev/null &&
-  [ "$(grep '^  ' <<<"$c" | cut -d: -f1)" = "$(printf '  accounts\n  review_inbox\n  accounts weekly use\n  review_inbox url')" ] &&
+  [ "$(grep '^  ' <<<"$c" | cut -d: -f1)" = "$(printf '  interface claude-cli\n  accounts\n  review_inbox\n  accounts weekly use\n  review_inbox url')" ] &&
   grep -x '  review_inbox: .* Read .*/features/review-inbox.md when .*' <<<"$c" >/dev/null &&
   grep -x '  review_inbox url: https://claude.ai/artifact/abc' <<<"$c" >/dev/null ||
   { echo "init features: $(init "$b" --check)"; exit 1; }
+# The host's doc: the CLI's in every session, the Desktop app's after it there, each from its doc's header.
+ifd=$(cd "$here/../.." && pwd)/interfaces
+grep -x "  interface claude-cli: .*\. Read $ifd/claude-cli.md when .*" <<<"$c" >/dev/null && ! grep -q 'interface claude-desktop' <<<"$c" &&
+  c=$(T_EP=claude-desktop-3p init "$b" --check) &&
+  [ "$(grep '^  interface' <<<"$c" | cut -d: -f1)" = "$(printf '  interface claude-cli\n  interface claude-desktop')" ] &&
+  grep -x "  interface claude-desktop: .*\. Read $ifd/claude-desktop.md when .*" <<<"$c" >/dev/null ||
+  { echo "init interface: $c"; exit 1; }
 # No allow rule for the inbox's post in the account's settings: --check names the rule to add.
 s0=$(cat "$tmp/cfg/settings.json" 2>/dev/null) || s0=
 grep -qx 'review_inbox: no allow rule for post-approved.sh, .*"Bash(bash /.*/\*/skills/orchestrating-sessions/review-inbox/post-approved.sh:\*)" to permissions.allow in ~/cfg/settings.json' <<<"$c" &&
@@ -2322,7 +2330,7 @@ T_PROG=ghostty init "$a" | grep -F 'terminal=ghostty' >/dev/null &&
   ! init "$a" --check | grep -q 'detected' || { echo "init terminal detected: $(T_PROG=ghostty init "$a" --check)"; exit 1; }
 T_PROG=ghostty init "$a" --write >/dev/null && [ "$(jq -r .terminal "$a/.claude/coordination.local.json")" = ghostty ] &&
   c=$(T_PROG=ghostty init "$a" --check) && grep -x 'active: .* terminal=ghostty messages=none features=accounts' <<<"$c" >/dev/null &&
-  [ "$(grep '^  ' <<<"$c" | cut -d: -f1)" = "$(printf '  terminal ghostty\n  accounts\n  accounts weekly use')" ] &&
+  [ "$(grep '^  ' <<<"$c" | cut -d: -f1)" = "$(printf '  interface claude-cli\n  terminal ghostty\n  accounts\n  accounts weekly use')" ] &&
   grep -x "  terminal ghostty: nothing to do\. Read $(cd "$here/../.." && pwd)/terminals/ghostty.md when .*" <<<"$c" >/dev/null &&
   ! T_PROG=ghostty init "$a" --check | grep -q detected || { echo "init terminal recorded: $(T_PROG=ghostty init "$a" --check)"; exit 1; }
 else ! T_PROG=ghostty init "$a" --check | grep ghostty >/dev/null || { echo "init ghostty proposed off macOS"; exit 1; }; fi

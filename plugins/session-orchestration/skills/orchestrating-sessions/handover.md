@@ -17,13 +17,12 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
    tab when the terminal can't, or your tab isn't found) running an interactive
    `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You succeed …'`, on the model and effort you run on
    (else config `plan.models.coordinator` for the account it starts under: `fable/medium` where `fable.accounts` lists it; `--remote-control` with features.remote on, ../../features/remote.md). It refuses while your handover note is missing or older than your start: write it (again, if your Write failed), then run it again. Nothing opened: hand the user the command it prints
-   (`hand_command`, key `coordinator`). In Claude Code Desktop it prints a `start_session` call instead, so the
-   successor is an app session in the sidebar: make it, and leave your pin and your archiving to it (archiving
-   yourself takes it with you). Then arm `--await ready` (Bash, background) and end your turn. From here act
+   (`hand_command`, key `coordinator`). Where it prints a host call to make instead of opening a terminal (a host with
+   app sessions, [interfaces/](../../interfaces/README.md)): make it, and follow your host's doc, Handover, to the
+   end. Then arm `--await ready` (Bash, background) and end your turn. From here act
    on no message: forward each, text on stdin, with `session-status --inbox-add --from '<name> (<id8>)'`, run by its
    full path with a quoted heredoc (`<<'EOF'`), so the approval hook reads the text as text even when it quotes a merge.
-2. When `--await ready` wakes you: stop your watcher (TaskStop), forward what came meanwhile, in Desktop detach the
-   sessions you started as it says (the app archives a session's idle side sessions with it, and only you can detach
-   yours), and run `session-status --successor --done`. Last, call `name_session` with what
-   `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too, and in Desktop its result names
-   the sidebar title's call) and end your turn: the rename lands then, and your terminal closes once you are idle.
+2. When `--await ready` wakes you: stop your watcher (TaskStop), forward what came meanwhile, do what it says for the
+   sessions you started, and run `session-status --successor --done`. Last, call `name_session` with what
+   `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn: the rename
+   lands then, and your terminal closes once you are idle (an app session's end: your host's doc, Handover).

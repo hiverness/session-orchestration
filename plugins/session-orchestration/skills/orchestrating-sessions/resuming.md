@@ -115,7 +115,7 @@ action to the user. On a new `— blocked:` line under **Waiting on you**, at on
    with a workaround" ([asking.md](asking.md)). The user's press is the answer; nothing is relayed. The
    prompt's hook (`hooks/blocked.sh request`) waits up to 30 minutes for it, then the tab is the only way.
 2. No button (an AskUserQuestion or plan approval, a call over 4000 characters, a subagent's call, a session not run
-   from the CLI (`claude -p`, the SDK, Desktop), or the wait over): open its attach tab, `session-status --open view [--account DIR] "<name> attach" <root> -- claude attach
+   from the CLI (`claude -p`, the SDK, an app session), or the wait over): open its attach tab, `session-status --open view [--account DIR] "<name> attach" <root> -- claude attach
    <id8>` (`--account DIR` when its attach command starts `CLAUDE_CONFIG_DIR=DIR`, as the pane's Attach in tab
    builds it). Exit 2: nothing opened; give the user the `claude attach` command instead. Queue one `ask_approval`
    naming the session and the exact action, options "Approve it in the tab" and "Stop it and resume with a

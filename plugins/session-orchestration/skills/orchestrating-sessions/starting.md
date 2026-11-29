@@ -13,12 +13,11 @@ own call. It runs `--kind` (below), builds the brief, adds "Read <memory file> f
 starts the session and prints `started "NAME" (ID8) · KIND M/E`. Exit 3 or 2: nothing started, read on. A review of
 another task (named `<KEY>-<more>`) takes its own first prompt (sessions.md, Owners) by `--brief-file`, below; a successor
 coordinator's start isn't a launch ([handover.md](handover.md)), a sub-coordinator's is (sessions.md, Sub-coordinators); a review
-that owns its own task (a docs audit) launches with a name that has no task key or is one whole. In Desktop with
-`start.sidebar` on (a person key the user sets, never you) it starts nothing and prints the `start_session` call to
-make instead, for a task the user asks to run as a sidebar session. `start_session` can't run above your own model,
-so a kind on a higher model silently starts at yours: start that task with `claude --bg`, which has no cap. The status
-doesn't list a sidebar session: follow it through the user and its replies, and name each one (title and what it
-works on) in your handoff file for your successor. A started session
+that owns its own task (a docs audit) launches with a name that has no task key or is one whole. On a host with app
+sessions ([interfaces/](../../interfaces/README.md)) and `start.sidebar` on (a person key the user sets, never you) it
+starts nothing and prints the host's call to make instead, for a task the user asks to run as an app session; your
+host's doc says what such a session lacks. The status doesn't list an app session: follow it through the user and its
+replies, and name each one (title and what it works on) in your handoff file for your successor. A started session
 needs no "started" line in your handoff file: the status lists it and `--owner` gives its first prompt.
 
 **Later, not now**: add `--at 'HH:MM'` (today, tomorrow when that is past), `--at 'YYYY-MM-DD HH:MM'` or

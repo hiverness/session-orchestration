@@ -1,0 +1,107 @@
+# Interface: claude-desktop
+
+> **Start**: Desktop runs the CLI's engine, so the claude-cli line holds, with the `claude` CLI installed beside the
+> app. A task starts with `claude --bg` (`--launch`), never as an app session (`start_session`), unless config
+> `start.sidebar` is on; your successor is the one app session you start.
+> **Read when**: you hand over or succeed a coordinator, start a task with `start.sidebar` on, are given a `local_…`
+> id, or the pane or the `claude` CLI is missing.
+
+A coordinator in Claude Code Desktop's Code tab (`CLAUDE_CODE_ENTRYPOINT` `claude-desktop` or `claude-desktop-3p`).
+Desktop runs the Claude Code engine, so [claude-cli.md](claude-cli.md) holds, except as below. Desktop has app
+sessions ([README.md](README.md#capabilities)): the sidebar's, started, titled, pinned and archived with the app's
+`mcp__ccd_*` tools (ToolSearch them), with `local_…` ids.
+
+## Install
+
+Install the CLI too: the plugin's commands run `claude` in the session's shell (task sessions start with
+`claude --bg`, the status lists them with `claude agents`), and Desktop's own binary usually isn't on its PATH
+(`curl -fsSL https://claude.ai/install.sh | bash`; setup and `session-status --init --check` say when it's missing).
+Install the plugin with the CLI commands (the plugin README, Install); Desktop reads the same settings.
+
+## As in a terminal, and what differs
+
+- The pane opens beside the chat as in a terminal (Desktop 2.1.286 or later, not over WSL). Where it doesn't, the
+  coordinator asks in plain text, as for a terminal without the hooks module.
+- Messages, `reply`, the hooks and the approval gate work as in a terminal; a Desktop coordinator shows in
+  `claude agents` as an interactive session.
+- Desktop opens no tabs: with the terminal setting `plain` (the default; it's per person, so a terminal recorded by an
+  earlier setup still opens its tabs) Attach and Logs copy their command. To watch a task, run the
+  `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`).
+- The coordinator hands over to a successor at 145K tokens of context (config `handoff.at.coordinator`), on a 1M
+  window too. Ask it to raise that to hand over less often; each wake then re-reads a larger context.
+  `/retro project` shows what the coordinator costs, by what woke it.
+
+## Tasks
+
+Task sessions are background sessions, so they show in the pane and in `claude agents`, not in Desktop's sidebar.
+Start tasks that way, not as sidebar sessions: a sidebar session gets no status row, idle notice or resume after a
+restart, and the watcher doesn't stop it when its task is done.
+
+The coordinator guard (`hooks/coordinator-guard.sh`) refuses `start_session` from the coordinator or any of its
+subagents for anything but the successor, so a task starts with `claude --bg` like every task. In a task session it
+refuses every `start_session` that would start one (a card the user starts goes through) and every
+`hand_off_to_session`.
+
+**`start.sidebar`.** To watch and answer tasks in the app instead, the user sets `"start": {"sidebar": true}` in
+`.claude/coordination.local.json` (a person key, never yours to set): the guard then lets tasks start as sidebar
+sessions, which get no status row, idle notice, resume after a restart or stop, and the user answers their
+questions in the app rather than through the coordinator. There:
+
+- `--launch` starts nothing and prints `Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch
+  it) with title "NAME", model "M", effort "E", prompt: BRIEF` (exit 0): make that call, for a task the user asks to
+  run as a sidebar session. `--kind` prints the same model and effort as `start_session` arguments on stderr; the
+  app runs an effort the model doesn't offer at one it does, so `get_session` may show another.
+- `start_session` takes only the model and effort, so the session keeps every tool `--kind`'s `--disallowedTools`
+  would drop.
+- It can't run above your own model: it takes the same family or a cheaper one, so a higher `plan.models` kind (opus
+  under a sonnet coordinator) silently starts at yours. `claude --bg` (`--launch`) has no such cap: start a task
+  that needs the bigger model that way.
+- The status doesn't list a sidebar session: follow it through the user and its replies, and name each in your
+  handoff file.
+
+## `local_…` ids
+
+`session-status --peek`, `--dir` and `--diff` take a sidebar session's `local_…` id (from the app's session tools)
+too: the app's record of it names the session (macOS).
+
+## Handover
+
+The old coordinator's side ([handover.md](../skills/orchestrating-sessions/handover.md) holds, except as here):
+
+- `session-status --successor` without `--account` opens nothing and prints (exit 2) a
+  `mcp__ccd_session__start_session` call: title `NAME-next`, a fresh context in this checkout, no worktree, the same
+  model and effort, `initiation` `user_asked` when the user asked for this handover in this turn, else
+  `own_initiative` (a New task card the user starts), and a prompt whose first step is
+  `session-status --successor --started NAME`. Make it: the successor is an app session in the sidebar. Leave your
+  pin and your archiving to it: archiving yourself takes it with you.
+- With `--account DIR` (another account) it opens a terminal successor as the CLI does; where nothing opens, the
+  user runs the command you hand them in the session's Terminal (its title bar, or Ctrl+`) or any terminal app.
+- When `--await ready` wakes you, detach each session you started other than your successor, as it says
+  (`mcp__ccd_session_mgmt__list_sessions {"linked": true}`, then `mcp__ccd_session_mgmt__detach_session`): the app
+  archives a session's idle side sessions with it, and only you can detach yours. One that refuses: name it in an
+  inbox entry for the user.
+- `name_session`'s result names the call that sets your sidebar title too
+  (`mcp__ccd_session_mgmt__set_session_title`): make it, since the sidebar keeps its own title through a rename.
+- No terminal closes when you are idle: your successor archives you, or tells the user to.
+- An approval you relay in the handover note may not verify for the successor (its prompt isn't typed by the user):
+  it asks the user again when its check rejects one.
+
+## Succeeding
+
+The successor's side ([successor.md](../skills/orchestrating-sessions/successor.md) holds, except as here):
+
+- Your first prompt says to run `session-status --successor --started NAME` first: it records your id, so you count
+  as `NAME-next` even when the app named you otherwise.
+- `--await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
+  the steps to finish it with the app's tools; do them in its order: see what it holds and detach from it
+  (archiving it takes its side sessions with it, you too until detached), take its pin, archive it
+  (`archive_session`; `stop_session` only interrupts a turn). Another side session it still holds keeps it
+  unarchived, for the user; a refused detach (you share its worktree) means never archive it. Tell the user once when
+  it stays.
+- The app asks the user before an archive, except in auto and bypass permissions modes.
+
+## Remote Control
+
+An app session can't be started with Remote Control ([features/remote.md](../features/remote.md)): with
+features.remote on, `--successor` says to have the user turn it on in the successor with `/remote-control` once it
+holds the name.

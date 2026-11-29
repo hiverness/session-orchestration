@@ -1,0 +1,108 @@
+# Interfaces: the hosts a session runs in
+
+The core docs (the skills, `features/`, `messages/`, `terminals/` and the plugin README) say what to do in verbs:
+start a worker, message a session, hand over. A host's doc here says how each is done where the session runs, which
+events its hooks fire on, and what it lacks. `hooks/` is the wiring of the Claude Code hosts' events, so its text (the
+reply card among it) names their calls, as the docs here do.
+
+## Which doc is yours
+
+`session-status --start` (and `session-status --init --check`) prints an `interface <host>:` line for each host doc
+that applies, built from the doc's header the way the terminal line is: its Start step always on, its Read when
+naming the events that send you into it.
+
+| Host | Doc | Line printed when |
+|------|-----|-------------------|
+| Claude Code CLI | [claude-cli.md](claude-cli.md) | always |
+| Claude Code Desktop | [claude-desktop.md](claude-desktop.md): extends claude-cli.md, which holds except where it says | `CLAUDE_CODE_ENTRYPOINT` starts `claude-desktop` (`claude-desktop`, `claude-desktop-3p`) |
+
+## Verbs
+
+What the core docs ask for, the plugin call that does it, what the host must give for it, and what happens without.
+The plugin's own tools (`reply`, `hand_command`, `ask_approval`, `open_pane`, `name_session`, `reload_plugins`) are
+verbs of this contract: the core docs name them, and each host doc says whether its host loads them.
+
+| Verb | Plugin call | What the host must give | Without it, or when it fails |
+|------|-------------|-------------------------|-------------------------------|
+| Start a worker | `session-status --launch NAME --kind KIND …` (`--kind` alone prints the flags) | a background session started with a name, model, effort and first prompt, in the status's listing until it ends | `didn't start: …` (exit 1), or exit 2 or 3 with nothing started ([starting.md](../skills/orchestrating-sessions/starting.md)) |
+| Message a session | a worker: `reply`; the coordinator: the host's message call, by name or `uds:` address (`session-status --address`) | delivery into the session's next turn, marked as from another session | the call errs: look the session up in the status; asleep or closed: wake it |
+| Wake a session | message it; a closed one: `session-status --send-when-idle ID TEXT` (resumes it) | a resume of a closed session by its id | a resume refused over 200K tokens: `--handover` |
+| Stop a session | `session-status --stop ID` | a stop by id that ends its process | it says why (not listed, mid-turn, the stop failed) |
+| List sessions | `session-status` | a listing of each session's id, name, state and folder, per account | a failed listing is said so, never read as "not listed" |
+| Watch a session | `session-status --open view\|split`, `--peek ID`, the pane's Attach and Logs | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
+| Rename yourself | `name_session` | a title the listing shows, set from inside the session | no plugin tools: the host doc says how |
+| Ask the user | `ask_approval` (the pane) | the plugin's pane | ask in plain text; a background session never opens a blocking question box |
+| Hand the user a command | `hand_command`, plus a `! <command>` line in chat | a way for the user to run a command in the session | the `! <command>` line alone |
+| Reload | `reload_plugins` | a plugin reload between turns | only a new session has the new version: hand over |
+| Run in the background | the host's background run of a Bash command (a watcher, an `--await`); stop it before you end | a command that runs on and wakes the session when it exits | no wait: check by hand on each turn |
+| Load a tool | the host's tool search | deferred tools loaded by name | the tool is missing: its fallback in the doc that names it |
+| Hand over | `session-status --handover`, `--successor` | an interactive successor started in a terminal, or as an app session | nothing opened: hand the user the command it prints |
+| Isolate work | `git worktree add`, as the project's CLAUDE.md says | nothing: git does it | — |
+
+## Events
+
+What the hooks run on each event the host fires, and what is lost on a host that doesn't fire it.
+
+| Event | What runs | Without it |
+|-------|-----------|------------|
+| A session's first prompt | `start-inject.sh`: a coordinator's Start context (`--start`'s output and the project memory) | the coordinator runs `session-status --start` and reads the memory itself |
+| Each prompt, and each tool call | `context-watch.sh`: the reply card in a coordinated session, and the context mark (the handover ask) | no card and no mark: the session reads worker.md itself and watches its own context |
+| Before a Bash command | `approved-action.sh`: the approval gate | nothing enforces the reserved actions ([Approvals](#approvals)) |
+| Before a session start, an edit or a message | `coordinator-guard.sh`: a coordinator edits no project file and starts tasks only by `--launch`; a task starts no session | its refusals are rules the session keeps itself |
+| A permission prompt, a notice, a denial | `blocked.sh`: what a session waits on, for the status and the pane's Allow this call | a waiting session shows only as idle |
+| After an edit or a Bash command | `pending hook`: the handoff file's per-entry history and archive, when it changed | the handoff file keeps no history of its entries |
+| Turn end | `history-git commit`: the local history of the state and replies folders | no local history |
+| A resumed or compacted session's start | `context-watch.sh`: the marks reset (a resume may bring another window), the card again after a compaction, and a chunk compacted mid-chunk writes its handoff and stops | the marks keep the old window's thresholds |
+
+## Capabilities
+
+What a host has, and what is lost without each. A host doc lists its own.
+
+- **Module**: the plugin's tools and the pane beside the chat (`hooks/register.tsx`). Without it: no pane and no
+  plugin tools; the coordinator asks in plain text, and workers reply with the host's message call.
+- **Hooks**: the events above.
+- **Background sessions**: workers that run without a terminal and show in the host's listing. Without them the
+  coordinator can't start a task: the user starts each one.
+- **Messages**: one session's text delivered into another's turn. Without them a worker's report waits in the
+  coordinator inbox, where `reply` queues it when no coordinator is live.
+- **Tabs**: a terminal the plugin can open a view or a successor in (a module in `terminals/`). Without them each
+  command is copied for the user to run.
+- **App sessions**: sessions the host app itself starts, titles, pins and archives with its own tools, with ids of its
+  own; the status lists a worker only as a background session. Where the host has them, `--successor` prints the
+  host's call to start the successor as one, its first prompt starts with `session-status --successor --started NAME`,
+  and config `start.sidebar` lets a task start as one, outside the status's view.
+
+## Approvals
+
+The reserved actions (a merge, a post under the user's name, a release) run only once the approval hook passes them,
+before each Bash command. A host without that event enforces nothing: there `approvals.delegate` counts as off
+whatever the config says, so a coordinator's message never stands in for the user's approval, and the host's doc
+says so in its Start line.
+
+## Terms
+
+The core docs use these words as any host means them:
+
+- **CLAUDE.md**: the project's instructions file every session reads at its start (`CLAUDE.local.md`: the person's
+  own, kept out of git).
+- **`.claude/`**: the project's config folder (the coordination config, the adapter, settings).
+- **Bash**: the tool a session runs shell commands with.
+- **account**: a config dir with its own sign-in and transcripts ([features/accounts.md](../features/accounts.md)).
+- **transcript**: a session's record of its turns, one JSON line each, which the status reads.
+- **question box**: the host's blocking multiple-choice question to the user.
+- **plan mode**: the host's mode in which a session proposes a plan and edits nothing until the user says yes.
+- **permission prompt**: the host's ask before a tool call it doesn't allow on its own.
+
+## What the core docs don't name
+
+A host's own words stay in its doc: its commands (`claude …`), its tool and hook event names, its slash commands,
+its app's name and tools, its environment variables and config dirs. A core doc that needs one branches on a
+capability above ("where the host has app sessions") and points here, never to a host's doc: the `interface` line
+names that.
+
+## Adding a host
+
+Write `interfaces/<host>.md` with a `> **Start**:` and a `> **Read when**:` line under its title (the terminal docs'
+form), then its capabilities, each verb's call, each event's wiring or what replaces it, and whether it has the
+approval event. Then print its line: in `session-init`'s `--check`, add `docs+=("interface <host>" …)` under the test
+that detects the host, beside the others.

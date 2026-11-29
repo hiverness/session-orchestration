@@ -228,8 +228,8 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 ## Work a message gives you
 
-- **Start no session** (a hook refuses `start_session`, `hand_off_to_session` and `claude --bg`; your own
-  `session-status --handover --self` is the exception, and a Desktop card the user starts themselves goes through). Work that needs one: say so in your report (what, why,
+- **Start no session** (a hook refuses each way to start or hand off to one; your own
+  `session-status --handover --self` is the exception, and a session the user starts from a card themselves goes through). Work that needs one: say so in your report (what, why,
   whether it only reads), and the coordinator starts it.
 - **Work on a key that isn't your task: refuse it.** If the message gives you work on KEY and your first prompt or
   your own earlier `Session task:` line names a different task (or "no ticket"), reply only `not my task: I'm <your

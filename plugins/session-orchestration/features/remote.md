@@ -20,8 +20,8 @@ covered by Remote Control, which reaches only your own account's sessions: a **l
   addresses that name.
 - A coordinator you start by hand: `claude --remote-control -n NAME 'Act as a coordinator'`, or `/remote-control`
   in a running one.
-- A Claude Code Desktop app session can't be started with Remote Control: turn it on there with `/remote-control`.
-  A Desktop successor's `--successor` says so.
+- An app session ([interfaces/](../interfaces/README.md)) can't be started with Remote Control: there `--successor`
+  says how to turn it on once the successor holds the name.
 - `session-init --check` warns about a setting below that keeps your other computers out.
 
 **Listing them.** Once ListAgents shows a coordinator on another computer and it has said what it is for, add it:

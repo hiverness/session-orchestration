@@ -106,8 +106,8 @@ and `--changes`. A leftover it leaves stays the user's call: ask before removing
   relay it. A task with no live session: revive its session or start one, never cover for it.
 - **A command refused in your own session goes on the pane at once**: `hand_command` (key: the task's, or
   `coordinator`) with one line on what it does, plus the `! <command>` line in chat ([pane.md](pane.md)).
-- **In Claude Code Desktop too, a task starts with `claude --bg`, never `start_session`** (only for your successor:
-  [handover.md](handover.md)); config `start.sidebar` is the user's exception ([starting.md](starting.md)).
+- **A task starts in the background (`--launch`), never as an app session**: only your successor is one
+  ([handover.md](handover.md)); config `start.sidebar` is the user's exception ([starting.md](starting.md)).
 - **Read for coordination, never to do or pre-empt the task**: a task's content only as far as answering a worker,
   checking before a relay or approval, or a dependency between sessions needs. "TASK-1 has a new comment" means
   message the owner without reading the comment. Don't peek to summarize a task its

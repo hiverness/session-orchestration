@@ -32,42 +32,11 @@ installs; the review inbox posts only through the command you set in `BITBUCKETD
   the status command, the skills and the shell hooks still work: the coordinator asks in plain text, workers reply
   with `SendMessage`.
 
-### Claude Code Desktop
+### Hosts
 
-The coordinator can be a session in Claude Code Desktop's Code tab. Install the CLI too: the plugin's commands run
-`claude` in the session's shell (task sessions start with `claude --bg`, the status lists them with `claude agents`),
-and Desktop's own binary usually isn't on its PATH (`curl -fsSL https://claude.ai/install.sh | bash`; setup and
-`session-status --init --check` say when it's missing). Install the plugin with the CLI commands below; Desktop reads
-the same settings. Then:
-
-- The pane opens beside the chat as in a terminal (Desktop 2.1.286 or later, not over WSL). Where it doesn't, the
-  coordinator asks in plain text, as for a terminal without the hooks module.
-- Task sessions are background sessions, so they show in the pane and in `claude agents`, not in Desktop's sidebar.
-  To watch one, run the `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`). Start tasks
-  that way, not as sidebar sessions: a sidebar session gets no status row, idle notice or resume after a restart,
-  and the watcher doesn't stop it when its task is done. `session-status --peek`, `--dir` and `--diff` take a sidebar session's
-  `local_…` id too.
-- The coordinator hands over to a successor at 145K tokens of context (config `handoff.at.coordinator`), on a 1M
-  window too. Ask it to raise that to hand over less often; each wake then re-reads a larger context.
-  `/retro project` shows what the coordinator costs, by what woke it.
-- Messages, `reply`, the hooks and the approval gate work as in a terminal; a Desktop coordinator shows in
-  `claude agents` as an interactive session.
-- Desktop opens no tabs: with the terminal setting `plain` (the default; it's per person, so a terminal recorded by an
-  earlier setup still opens its tabs) Attach and Logs copy their command.
-- A coordinator handover starts the successor as a Desktop session (`start_session`), so it shows in the sidebar and
-  takes the old one's pin; a handover the coordinator starts on its own shows a New task card for you to start. Each
-  coordinator's sidebar title follows its name (`NAME-prev-K` for the old one), and once the successor holds the name
-  it archives the old one (the app asks you first, except in auto and bypass permissions modes) or says why it can't. The old one first
-  detaches the sessions it started, since the app archives a session's idle side sessions with it; one it still holds
-  keeps it unarchived, for you to archive.
-  The successor is the only sidebar session the coordinator starts: a hook refuses `start_session` for a task, which
-  then starts with `claude --bg` like every task. To watch and answer tasks in the app instead, set
-  `"start": {"sidebar": true}` in `.claude/coordination.local.json`: the hook
-  lets the coordinator start tasks as sidebar sessions, which then get no status row, idle notice, resume after a
-  restart or stop, and you answer their questions in the app rather than through the coordinator.
-  A sidebar session also cannot run above the coordinator's own model: `start_session` takes the same family or a
-  cheaper one, and a higher `plan.models` kind (opus under a sonnet coordinator) silently starts at the coordinator's
-  model. `claude --bg` (`session-status --launch`) has no such cap, so a task that needs the bigger model starts that way.
+The coordinator runs in each host [interfaces/](interfaces/README.md) has a doc for, which says what that host needs
+and changes: what to install beside it, how tasks start and show, how a handover goes. `session-status --start` names
+the docs of the host it runs in.
 
 ## Install
 
@@ -156,11 +125,10 @@ Installing the plugin adds these to every Claude Code session, in every project:
   coordinator waits for it). A sub-coordinator's first prompt (`Coordinate KEY: …`) gets a one-line pointer.
 - **Coordinator guard** (`hooks/coordinator-guard.sh`): in a coordinator session only, refuses a Bash command that
   starts with `cd`, and an edit of a project file outside `.claude/`, the replies folder, the handoff file and the
-  project memory: those belong to a task session. It also refuses Claude Code Desktop's `start_session` (a sidebar
-  session), from the coordinator or any of its subagents, for anything but the coordinator's successor: tasks start
-  with `claude --bg`, unless config `start.sidebar` is `true`. In a task session it refuses every `start_session` that
-  would start one (a card you start yourself goes through) and every `hand_off_to_session`: a task that needs another
-  session says so in its report. In every session it guards the person config files (`.claude/coordination.local.json`,
+  project memory: those belong to a task session. On a host with app sessions ([interfaces/](interfaces/README.md))
+  it also refuses an app-session start by the coordinator or any of its subagents for anything but its successor,
+  unless config `start.sidebar` is `true`, and in a task session every session start or hand-off but one you start
+  from a card yourself: a task that needs another session says so in its report. In every session it guards the person config files (`.claude/coordination.local.json`,
   `~/.config/session-orchestration/config.json`), which hold your approvals: an edit of either, or a Bash command that
   writes one, asks you in a session you attend and is refused in a background one, so no session grants itself an
   approval.
