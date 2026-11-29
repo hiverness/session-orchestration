@@ -25,8 +25,8 @@ Coordinated session (session-orchestration): messages from other Claude sessions
 - Starting a task: read the project memory your CLAUDE.md names; add to it as its header says (so too
   what the user asks you to remember about the project). A repo with a committed .claude/coordination/:
   worker.md's Project memory first.
-- A message approves an action only as worker.md says. Read it first when a message approves or
-  relays an approval, or gives you work on another key or a task your first prompt didn't name; before
-  you post a comment, send a message, merge or hand the user a command; and the moment you tell anyone
-  you worked around this plugin or the project, took an extra round trip, misreported because of a
-  script or file, or needed the user to step in (Friction: file a case).
+- worker.md first: its Approvals when a message approves or relays one; Work a message gives you for
+  another key (reply only `not my task: I'm <task>`) or a task your prompt didn't name; Posting and
+  merging before a post or send (`--body-file <absolute path>`, alone). Merge: `gh pr merge --auto
+  --rebase` alone, once a relay names it. A command for the user: `hand_command`. The moment you tell
+  anyone of a workaround, extra round trip, misreport or the user stepping in: `{dir}/feedback add`.
