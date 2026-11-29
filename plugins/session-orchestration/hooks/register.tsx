@@ -2189,9 +2189,11 @@ export const register: Register = on => {
     const stray = typeof action === 'string' ? [...action.matchAll(/\b[0-9a-f]{64}\b/g)].map(m => m[0]).filter(h => !question.includes(h)) : []
     if (stray.length) return { deny: `ask_approval: the action names sha256 ${stray.join(', ')}, which the question doesn't.` }
     // `post comment review` reads like a typo for `post comment`, but the hook grants a review only on its own name.
-    const review = /\bpost\s+(?:approve|request-changes|comment)\s+review\b/i.exec(question)?.[0]
-    if (review && typeof action === 'string' && !action.toLowerCase().replace(/\s+/g, ' ').includes(review.toLowerCase().replace(/\s+/g, ' '))) {
-      return { deny: `ask_approval: the question asks for "${review}", which the action drops: copy the action the worker's needs-your-approval line names word for word (the approval hook refuses a review on a comment's grant).` }
+    // The hook's grammar only (`post <mode> review /abs/file`), so prose like "post comment review finding" isn't one.
+    const reviewOf = (s: string) => /(?:^|\s)post\s+(approve|request-changes|comment)\s+review\s+\//i.exec(s)?.[1]?.toLowerCase()
+    const review = reviewOf(question)
+    if (review && typeof action === 'string' && reviewOf(action) !== review) {
+      return { deny: `ask_approval: the question asks for "post ${review} review", which the action drops: copy the action the worker's needs-your-approval line names word for word (the approval hook refuses a review on a comment's grant).` }
     }
     const text = opt(details) && clean(String(details))
     const at = await $.clock.now()
