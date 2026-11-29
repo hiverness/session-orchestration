@@ -94,6 +94,9 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   `advisor_usd` (its subagents' calls too, which `usd` leaves out: it isn't a share of `usd`).
   Every command's cost uses each request's model's list rates (an older run used Opus rates for all): to compare with
   one, rerun its window with `--until`.
+- `reads [days]` gives, per Markdown doc sessions read, its first-send and carried tokens (re-sent on every later
+  request until a compaction), split by edited vs reference and coordinator vs task session, and its repeat reads:
+  it shows what a doc split or a path-scoped rule saved, and which doc grew.
 - Replies folder: the one the project's `CLAUDE.md` names (its "Replies folder" line). None named: stop and
   say so. Below, `<R>` is that folder.
 - Reports, one series per scope, each with its own number, baselines and "Next run" section:

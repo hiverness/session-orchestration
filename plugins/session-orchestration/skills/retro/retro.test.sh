@@ -531,6 +531,41 @@ out=$(retro loads 7)
 grep -q $'^review\t1\t1\t2\t1\t0\t0\t1\t1\t0\t1\t0\t1\t-\t25\t300\t325\tok 32%$' <<<"$out" &&
   grep -q $'^coordinator\t1\t0\t0\t0\t1\t0\t0\t0\t1\t0\t0\t0\t6000\t-\t-\t-\t-$' <<<"$out" || fail "loads: per kind" "$out"
 
+# reads, in its own project: a coordinator read approvals.md (10 tokens: 26 chars / 2.6) from the plugin cache before
+# the window, so it rides on the window's 3 requests before the compaction but isn't a read; sessions.md (20) read
+# whole twice (a re-read) and edited, then once with offset after the compaction (10); a request after the window
+# carries nothing. A task session read approvals.md in a worktree (the same doc), carried by one request.
+rd=$home/.claude/projects/-x-reads; mkdir -p "$rd"; q=/home/u/proj/.worktrees/br/plugins/session-orchestration/skills/orchestrating-sessions
+A=AAAAAAAAAAAAAAAAAAAAAAAAAA
+cat > "$rd/rd000001-1111.jsonl" <<EOF
+{"type":"user","timestamp":"2026-10-01T09:00:00.000Z","message":{"content":"Act as a coordinator"}}
+{"type":"assistant","timestamp":"2026-10-01T09:00:01.000Z","requestId":"e0","message":{"usage":{"cache_read_input_tokens":9999},"content":[{"type":"tool_use","id":"a0","name":"Read","input":{"file_path":"$p/approvals.md"}}]}}
+{"type":"user","timestamp":"2026-10-01T09:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"a0","content":"$A"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:00:01.000Z","requestId":"e1","message":{"usage":{"cache_read_input_tokens":1100},"content":[{"type":"tool_use","id":"b1","name":"Read","input":{"file_path":"$q/sessions.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":[{"type":"text","text":"$A$A"}]}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:00:03.000Z","requestId":"e2","message":{"content":[{"type":"tool_use","id":"b2","name":"Read","input":{"file_path":"$q/sessions.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:00:04.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b2","content":"$A$A"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:00:05.000Z","requestId":"e3","message":{"content":[{"type":"tool_use","id":"b3","name":"Edit","input":{"file_path":"/home/u/proj/plugins/session-orchestration/skills/orchestrating-sessions/sessions.md"}}]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-10-12T09:10:00.000Z"}
+{"type":"assistant","timestamp":"2026-10-12T09:10:01.000Z","requestId":"e4","message":{"content":[{"type":"tool_use","id":"b4","name":"Read","input":{"file_path":"$q/sessions.md","offset":5}}]}}
+{"type":"user","timestamp":"2026-10-12T09:10:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"b4","content":"$A"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:10:03.000Z","requestId":"e5","message":{}}
+{"type":"assistant","timestamp":"2026-10-13T12:00:01.000Z","requestId":"e6","message":{}}
+EOF
+cat > "$rd/rd000002-2222.jsonl" <<EOF
+{"type":"user","timestamp":"2026-10-12T10:00:00.000Z","message":{"content":"Work on PROJ-1"}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:01.000Z","requestId":"t1","message":{"content":[{"type":"tool_use","id":"c1","name":"Read","input":{"file_path":"$q/approvals.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T10:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"$A"}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:03.000Z","requestId":"t2","message":{}}
+EOF
+out=$(retro reads 7 --project -x-reads 2>"$tmp/reads.err")
+s=session-orchestration/skills/orchestrating-sessions
+[ "$out" = "$(printf 'doc\treads\trereads\tfirst_tok\tcarried\tedited\tref\tcoord\ttask\n%s\n%s\n%s' \
+  "$s/sessions.md	3	1	50	70	70	0	70	0" "$s/approvals.md	1	0	10	40	0	40	30	10" "total	4	1	60	110	70	40	100	10")" ] ||
+  fail "reads: per doc first-send, carried, edited/ref, coordinator/task, re-reads" "$out"
+grep -qx 'sessions 2 requests 7 cache_read 1100 carried_share 0.1 whole 3 partial 1' "$tmp/reads.err" || fail "reads: totals" "$(cat "$tmp/reads.err")"
+rm -r "$rd"
+
 # search: prompts, cross-session messages and own text, masked and capped; not tool calls, subagents, old lines or the
 # caller; 3 hits a session, then a count of the rest.
 cat > "$a/eeeeeeee-5555.jsonl" <<EOF

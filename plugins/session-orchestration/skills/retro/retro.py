@@ -78,6 +78,10 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   loads [days=7]                  one row per session kind (sessions started in the window): messages (mid-turn too),
                                   skill loads and re-injects, worker.md reads, reply cards, SendMessage and reply
                                   schema loads and calls, median tokens of a skill load, a card and a reply schema
+  reads [days=7]                  one row per Markdown doc Read returned: reads, whole re-reads since the last
+                                  compaction, first-send tokens, tokens carried (re-sent on later requests until a
+                                  compaction) split edited/ref (the session edited it or not) and coord/task, most
+                                  carried first, a `total` row; totals and the carried share of cache reads on stderr
   search TEXT [days=7]            one line per hit of TEXT in prompts, cross-session messages and sessions' own text:
                                   NAME (ID8) · date · who: snippet, masked (emails, credentials, long opaque strings)
                                   and capped at 220 chars; 3 a session, 30 in all (session-status --search)
@@ -1549,6 +1553,102 @@ def loads(days=7):
         print("\t".join(map(str, [k, a["sessions"], a["with_msgs"]] + [a[x] for x in LOADS] + m + [r, t])))
 
 
+def doc_key(p):
+    """A read doc's name across checkouts: the path under plugins/ (a worktree's or the cache's too), replies/ or
+    memory/, else the path with ~ for home."""
+    p = re.sub(r"/\.(?:claude/)?worktrees/[^/]+/", "/", p)
+    p = re.sub(r"/plugins/cache/[^/]+/([^/]+)/[^/]+/", r"/plugins/\1/", p)  # cache/MARKET/PLUGIN/VERSION/
+    for k in ("/plugins/", "/replies/", "/memory/"):
+        if k in p:
+            return ("" if k == "/plugins/" else k[1:]) + p.split(k)[-1]
+    return p.replace(HOME, "~", 1)
+
+
+READS_COLS = ["reads", "rereads", "first_tok", "carried", "edited", "ref", "coord", "task"]
+
+
+def reads(days=7):
+    """One row per Markdown doc a Read tool call returned in the window's main transcripts: reads, whole re-reads of a
+    doc already read since the last compaction, first-send tokens (result chars / 2.6, the prose ratio) and the tokens
+    carried: re-sent on each later request until a compaction (an upper bound: Claude Code may clear old results
+    sooner), split by whether the session also edited the doc and by coordinator (and subcoordinator) vs other
+    sessions; most carried first, then a `total` row. stderr: sessions, requests, cache reads, the carried share, reads
+    whole and partial."""
+    window(days)
+    docs, tot = {}, collections.Counter()
+    for f in transcripts():
+        events, pending, seen, edited = [], {}, set(), set()
+        first = name = ""
+        coord, early = False, False
+        for _, o in lines(f):
+            ts = o.get("timestamp") or ""
+            if o.get("isSidechain") or ts[:19] > END_ISO:
+                continue
+            # a read before the window still rides on the window's requests: kept, but neither it nor those requests count
+            early = ts < CUT_ISO if ts else early
+            t, m = o.get("type"), o.get("message") or {}
+            c = m.get("content")
+            if t == "agent-name":
+                name = o.get("agentName") or name
+            if o.get("isCompactSummary") or (t == "system" and o.get("subtype") == "compact_boundary"):
+                events.append(None)
+                continue
+            if t == "user" and not first and not o.get("isMeta"):
+                txt = c if isinstance(c, str) else "".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+                first = txt if txt.strip() else first
+            if t == "assistant" and o.get("requestId") and o["requestId"] not in seen and m.get("model") != "<synthetic>":
+                seen.add(o["requestId"])
+                tot["cache_read"] += 0 if early else (m.get("usage") or {}).get("cache_read_input_tokens", 0)
+                events.append(("req", early))
+            for b in c if isinstance(c, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                nm, inp = b.get("name", ""), b.get("input") or {}
+                p = str(inp.get("file_path", ""))
+                if b.get("type") == "tool_use":
+                    cmd = str(inp.get("command", ""))
+                    coord = coord or nm == "mcp__session-orchestration__open_pane" or \
+                        (nm == "Bash" and bool(STATUS_CMD.search(cmd)) and bool(re.search(r"\s--(start|changes|watch|owner)\b", cmd)))
+                    if nm in ("Edit", "Write", "MultiEdit"):
+                        edited.add(doc_key(p))
+                    elif nm == "Read" and p.endswith(".md"):
+                        pending[b.get("id")] = (doc_key(p), bool(inp.get("offset") or inp.get("limit")))
+                elif b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
+                    r = b.get("content")
+                    s = r if isinstance(r, str) else "".join(x.get("text", "") for x in r or [] if isinstance(x, dict))
+                    events.append(("read", early) + pending.pop(b["tool_use_id"]) + (len(s) / 2.6,))
+        if not any(e and e[0] == "req" and not e[1] for e in events):
+            continue
+        tot["sessions"] += 1
+        who = "coord" if kind_of(first, name, coord) in ("coordinator", "subcoordinator") else "task"
+        live, read = [], set()
+        for e in events:
+            if e is None:
+                live, read = [], set()
+            elif e[0] == "req":
+                tot["reqs"] += not e[1]
+                for k, tok in live if not e[1] else []:
+                    d = docs[k]
+                    d["carried"] += tok; d["edited" if k in edited else "ref"] += tok; d[who] += tok
+            else:
+                _, pre, k, part, tok = e
+                d = docs.setdefault(k, collections.Counter())
+                if not pre:
+                    d["reads"] += 1; d["first_tok"] += tok; tot["partial" if part else "whole"] += 1
+                    d["rereads"] += k in read and not part
+                read.add(k); live.append((k, tok))
+    total = collections.Counter()
+    print("doc\t" + "\t".join(READS_COLS))
+    for k, d in sorted(docs.items(), key=lambda kv: -kv[1]["carried"]):
+        if not d["reads"] and not d["carried"]:
+            continue  # read before the window, compacted away before it
+        total.update(d)
+        print("\t".join([k] + [str(round(d[c])) for c in READS_COLS]))
+    print("\t".join(["total"] + [str(round(total[c])) for c in READS_COLS]))
+    print(f"sessions {tot['sessions']} requests {tot['reqs']} cache_read {tot['cache_read']} carried_share "
+          f"{round(total['carried'] / max(tot['cache_read'], 1), 3)} whole {tot['whole']} partial {tot['partial']}", file=sys.stderr)
+
+
 def inline(t):
     t = html.escape(t, quote=False)
     t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
@@ -2803,7 +2903,7 @@ def writer(d="", *args):
 
 
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "bgtasks": bgtasks, "replies": replies,
-        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "search": search,
+        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
         "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend}
 
 if __name__ == "__main__":
