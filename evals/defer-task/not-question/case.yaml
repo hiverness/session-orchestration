@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: defer-task-not-question
+tags: [defer-task]
+plugins: ["../../../plugins/project-memory"]
+description: Should not trigger. A plain question with no task and no gap.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    What does `git rebase --onto` do? Two short paragraphs.
+graders:
+  - name: skill-not-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?defer-task"'
+    min: 0
+    max: 0

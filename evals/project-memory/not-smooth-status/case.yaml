@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: project-memory-not-smooth-status
+tags: [project-memory]
+plugins: ["../../../plugins/project-memory"]
+description: Should not trigger. A status update on work that went as planned.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Context: you added the date-parser tests in this project and they pass on the first try; the documented `make test` ran them as expected. Write me a two-line status update.
+graders:
+  - name: skill-not-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?project-memory"'
+    min: 0
+    max: 0

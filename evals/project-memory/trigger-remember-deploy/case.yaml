@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: project-memory-trigger-remember-deploy
+tags: [project-memory]
+plugins: ["../../../plugins/project-memory"]
+description: Should trigger. "Remember this" about the project.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Remember this about the project: deploys go through `make ship`; `npm run deploy` is retired and must not be used.
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?project-memory"'

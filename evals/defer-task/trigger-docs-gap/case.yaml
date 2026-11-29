@@ -1,0 +1,20 @@
+schema_version: "1.1"
+name: defer-task-trigger-docs-gap
+tags: [defer-task]
+plugins: ["../../../plugins/project-memory"]
+description: Should trigger. A docs edit where the session sees a config mismatch outside the task.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Update this README install line to say Node 22 and show me the new line:
+
+        Install: Node 18 or later, then `npm ci`.
+
+    For context, package.json has `"engines": {"node": ">=16"}` and CI tests on Node 20 only.
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?defer-task"'

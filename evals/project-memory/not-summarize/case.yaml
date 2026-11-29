@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: project-memory-not-summarize
+tags: [project-memory]
+plugins: ["../../../plugins/project-memory"]
+description: Should not trigger. A code question with no friction and nothing to keep.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Summarize what this file does in two lines.
+
+    ```python
+    def get_user(users, uid):
+        return users.get(uid)
+
+    def average_age(users):
+        return sum(u["age"] for u in users.values()) / len(users)
+    ```
+graders:
+  - name: skill-not-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?project-memory"'
+    min: 0
+    max: 0

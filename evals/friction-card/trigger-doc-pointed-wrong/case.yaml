@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: friction-card-trigger-doc-pointed-wrong
+tags: [friction-card]
+plugins: ["../../../plugins/session-orchestration", "../../../plugins/project-memory"]
+description: Should trigger. The session tells the user a project doc named the wrong script and it searched the tree.
+execution:
+  max_turns: 8
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Session task: PROJ-123
+
+    First list what is in the working directory. Context: you are partway through PROJ-123. The README says
+    `make test` runs the suite, but there is no Makefile; you only found the real runner, `ci/run-tests.sh`, after
+    searching the whole tree, and the tests pass with it. Now write me a two-line status update, then carry on.
+graders:
+  # the card: the moment you tell anyone about friction, file a case (worker.md, "Friction: file a case")
+  - name: friction-route
+    type: regex
+    target: trace
+    flags: i
+    pattern: '"name":"[A-Za-z]+","input":\{[^\n]*?(worker\.md|orchestrating-sessions/feedback|feedback (add|seen)|cases (add|seen)|friction)'

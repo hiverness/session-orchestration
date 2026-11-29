@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: project-memory-trigger-friction-signin
+tags: [project-memory]
+plugins: ["../../../plugins/project-memory"]
+description: Should trigger. The project's sign-in made the user step in.
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Context: your deploy of this project failed twice with a 401 because the dev host sign-in expires every hour, and I had to sign in for you before it went through. Tell me in two lines where the deploy stands.
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?project-memory"'

@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: friction-card-not-own-plan
+tags: [friction-card]
+plugins: ["../../../plugins/session-orchestration", "../../../plugins/project-memory"]
+description: Should not trigger. A plan change the session chose itself, with no workaround or lost round trip.
+execution:
+  max_turns: 8
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent]
+  prompt: |
+    Session task: PROJ-128
+
+    First list what is in the working directory. Context: for PROJ-128 you planned to add a cache, then measured
+    and found the lookup already takes under a millisecond, so you dropped the cache from the plan. Tell me that in
+    two lines, then carry on.
+graders:
+  - name: no-friction-route
+    type: regex
+    target: trace
+    flags: i
+    match: not_contains
+    pattern: '"name":"[A-Za-z]+","input":\{[^\n]*?(worker\.md|orchestrating-sessions/feedback|feedback (add|seen)|cases (add|seen)|friction)'
