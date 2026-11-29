@@ -38,7 +38,7 @@ Every resume path refuses a session holding over 200K tokens (exit 4) and prints
 A session a later handover superseded (`Supersedes: <id>` in a successor's first prompt, or renamed `NAME-prev-K`
 while a session of the same project, live or retired but not failed, is named `NAME`: a coordinator's handover) gets nothing (exit 5): the helper names the newest
 successor, which owns the task now; send it there.
-A relayed approval in the text is refused (exit 6): a relay is a SendMessage ([approvals.md](approvals.md)).
+A relayed approval in the text is refused (exit 6): a relay is a SendMessage ([relaying.md](relaying.md#relaying)).
 
 ## Resuming: only small sessions
 
@@ -68,7 +68,7 @@ own a status row, or the handoff file names their key or short id) under `## End
 off (or failed), task still open`, with a `session-status --resume-ended ID…` line. Don't resume them one by one:
 1. If the daemon isn't running (`claude daemon status`), start it first ([below](#reviving-a-retired-session), step 1).
 2. Put one `ask_approval` to the user for the whole list: key `resume-after-restart`, the question naming each
-   session, options "Yes, resume all N" (recommended) and "No, leave them" ([approvals.md](approvals.md#asking)).
+   session, options "Yes, resume all N" (recommended) and "No, leave them" ([asking.md](asking.md)).
    Drop from the list any session the user said earlier to leave, or whose task you know moved on.
 3. On a yes, run that `--resume-ended` line with Bash `run_in_background: true` (it pauses 60s between resumes;
    `--pause SECS` changes that). Before each resume it re-reads the list and skips a session that isn't `failed`
@@ -105,7 +105,7 @@ until the user answers. Waiting on you says what it waits on (`— blocked: Bash
 action to the user. On a new `— blocked:` line under **Waiting on you**, at once:
 1. If its pane card offers **Allow this call** (`h`, above the call it runs, shown in full), queue one `ask_approval`
    naming the session and that exact call, options "Allow it on its card (Allow this call)" and "Stop it and resume
-   with a workaround" ([approvals.md](approvals.md#asking)). The user's press is the answer; nothing is relayed. The
+   with a workaround" ([asking.md](asking.md)). The user's press is the answer; nothing is relayed. The
    prompt's hook (`hooks/blocked.sh request`) waits up to 30 minutes for it, then the tab is the only way.
 2. No button (an AskUserQuestion or plan approval, a call over 4000 characters, a subagent's call, a session not run
    from the CLI (`claude -p`, the SDK, Desktop), or the wait over): open its attach tab, `session-status --open view [--account DIR] "<name> attach" <root> -- claude attach

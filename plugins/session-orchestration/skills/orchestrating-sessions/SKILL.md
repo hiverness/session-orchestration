@@ -36,12 +36,12 @@ Every coordinator session, before anything else; the user shouldn't have to ask.
 3. With `--start`'s output (the Start context, else its completion notice; don't poll it), do what each section and
    feature line names, plus whatever the project's coordinator doc adds. Its status and approvals are bounded (the
    plain status command and `--approvals` list them all). Then prune the handoff file against the status (Handoff
-   file), recheck each ask `open_pane` listed as OLD ([approvals.md](approvals.md), Asking), and read a reply whole
+   file), recheck each ask `open_pane` listed as OLD ([asking.md](asking.md)), and read a reply whole
    only when its header line or its `last section` needs you, or the two disagree (then the later of the two, by
    dates and the `Done:` line, is the state).
-4. Queue each open decision not on the pane yet ([approvals.md](approvals.md), Asking), then summarize what needs the user, including the handoff entries still
+4. Queue each open decision not on the pane yet ([asking.md](asking.md)), then summarize what needs the user, including the handoff entries still
    open. Then arm the watcher (Watching). A
-   successor (first prompt `You succeed "NAME"`) then does the successor's step ([handover.md](handover.md)).
+   successor (first prompt `You succeed "NAME"`) then does the successor's step ([successor.md](successor.md)).
 
 ## Status: tools first, sessions last
 
@@ -62,11 +62,13 @@ Waking a session makes it re-read its whole context, often hundreds of thousands
 4. **Routing reads go to a scan session.** A lookup to route something (a message thread, a tracker comment, new PR
    comments) is read by a scan-kind session (`session-status --kind scan`), which reports one line: belongs to task
    X / needs a reply / nothing. Read it yourself only when the answer is one short field.
-5. Before you start a session, give one task work or name a task's owner: [sessions.md](sessions.md).
+5. Before you start a session: [starting.md](starting.md); before you give one task work or name a task's owner:
+   [sessions.md](sessions.md).
 
 ## Messaging
 
-- **Every decision waiting on the user, and every relay: read [approvals.md](approvals.md) first**, each time. You
+- **Every decision waiting on the user: read [asking.md](asking.md) first; every answer and relay:
+  [relaying.md](relaying.md) first.** Read each once per context, and again after a compaction or a handover. You
   relay the user's decisions and don't make them, unless the project delegates approvals to you
   (`session-status --config approvals.delegate` prints `true`).
 - **A session on a permission prompt** (a new `— blocked:` line under **Waiting on you**): at once queue one ask,
@@ -104,8 +106,8 @@ otherwise live in your conversation alone, so the next coordinator can pick it u
 - **A PR waiting for a human reviewer is "waiting on review", not "on you"**, until a human approved it and the
   merge call is due. Before passing on an "on you" entry a day or more old, recheck it: the task may have moved.
 
-**Handing over** (at the context-watch hook's mark, at `Weekly limit:`, or a restart), and the successor's step:
-read [handover.md](handover.md) then, and do what each step prints.
+**Handing over** (at the context-watch hook's mark, at `Weekly limit:`, or a restart): read [handover.md](handover.md)
+then; the successor's step: [successor.md](successor.md). Do what each step prints.
 
 **The coordinator inbox** (`<replies>/coordinator-inbox.md`) holds the replies no live coordinator took; `--start`
 and `--watch` show them with what to do. Another project's coordinator, under any account, is told something with
@@ -127,7 +129,7 @@ flips itself, so never wrap it in a loop or filter. Report what changed, then re
 arming if one already runs. Never `/loop` the status command: every tick re-sends your whole context, and most ticks
 find nothing. Workers' reports that need nothing from you now are held for it (`hold`) and arrive together in
 one wake, under `Held reports`, already marked read: act on each as on a message. A `PR events` section in its output: [sessions.md](sessions.md), PR events. It also starts the
-scheduled starts that are due (`session-status --launch … --at`, sessions.md, Starting a session) and wakes you with
+scheduled starts that are due (`session-status --launch … --at`, starting.md) and wakes you with
 each result (`Scheduled start (due …): …`). A background session stopped by the 5-hour limit is resumed a minute
 after the reset, with no wake (status-reference.md, `--watch`). Messages you send it during the wait aren't lost:
 the resume acts on them.
@@ -156,12 +158,12 @@ user's call: ask before removing it.
   attach tab), and stop there ([resuming.md](resuming.md#permission-prompts-and-trust)).
 - **A command refused in your own session goes on the pane at once**: `hand_command` (key: the task's, or
   `coordinator`) with one line on what it does, plus the `! <command>` line in chat; a handoff-file line or chat
-  alone doesn't show on the pane. Not a step that needs the user's approval (`ask_approval`, [approvals.md](approvals.md), Asking), nor
+  alone doesn't show on the pane. Not a step that needs the user's approval (`ask_approval`, [asking.md](asking.md)), nor
   one the pane has as an action button.
 - **In Claude Code Desktop too, a task starts with `claude --bg`, never as a sidebar session** (`start_session`):
   the status, the watcher and `--stop` see only `claude --bg` sessions. The one sidebar session you start is your
   successor ([handover.md](handover.md)); a hook refuses any other. No `claude` on PATH: hand the user its install
-  (README). Config `start.sidebar`, the user's exception: [sessions.md](sessions.md), Starting a session.
+  (README). Config `start.sidebar`, the user's exception: [starting.md](starting.md).
 - **Read for coordination, never to do or pre-empt the task.** You may read a task's content (tracker comments, a
   PR, review comments, chat threads, code) when coordinating needs it: answering a worker's question, checking
   something before you relay or approve it, or resolving a dependency between two sessions. Read only what that
@@ -200,10 +202,13 @@ The files next to this one, each read whole when its event comes up, never at St
 
 | Read | When |
 |---|---|
-| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you start a session (`claude --bg`), give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; after a plugin update; the user names a start mode |
-| [approvals.md](approvals.md) | Before you put any decision to the user, queue or cancel an `ask_approval`, or relay an approval; a worker's `needs your approval:` line; an `Approval pane answer for …` prompt |
+| [starting.md](starting.md) | Before you start a session (`claude --bg`, `--launch`, a scheduled start); the user names a start mode |
+| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; after a plugin update |
+| [asking.md](asking.md) | Before you put any decision to the user, or queue or cancel an `ask_approval`; a worker's `needs your approval:` line |
+| [relaying.md](relaying.md) | An `Approval pane answer for …` prompt, or the user's yes in chat or the question box; before you relay an approval (`--relay`, a relay block or go note) |
 | [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one `claude stop` can't confirm; "Workspace not trusted" |
-| [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; before a restart; your first prompt says `You succeed "NAME"` |
+| [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; before a restart |
+| [successor.md](successor.md) | Your first prompt says `You succeed "NAME"` |
 | [plans.md](plans.md) | A task too big for one session; a `handoff ready: KEY cN` or `handoff ready: KEY` message |
 | [subcoordinator.md](subcoordinator.md) | Your first line is `Coordinate KEY: …` (sessions.md's Sub-coordinators covers starting one) |
 | [pane.md](pane.md) | A `Coordinator pane action for …`, `Coordinator pane: the user ran the command …` or `Coordinator pane: the user wants to talk about the ask …` or `Coordinator pane: the user pressed Run on the command …` prompt; the pane's Actions buttons; editing `.claude/coordinator-actions.json` |

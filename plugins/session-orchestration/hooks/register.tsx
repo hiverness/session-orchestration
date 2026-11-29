@@ -122,7 +122,7 @@ export async function readBody($: EngineInterface, path: string): Promise<AskBod
 // question can't pose as the answer; the ask's action ends it, for session-status --relay to read, only after one of
 // the ask's own options (words typed in may limit it: the coordinator relays what they approve); a start ask's
 // (session, no action) ends `Starts: <session>`, which binds its land grant to that session. Keep in sync
-// with approvals.md and worker.md.
+// with relaying.md and worker.md.
 export const answerText = (a: Ask, option: string) =>
   `Approval pane answer for ${a.key}: ${oneLine(option)}. Asked: ${oneLine(a.question)}${!a.options.includes(option) ? '' : a.action ? ` Action: ${oneLine(a.action)}` : a.session ? ` Starts: ${a.session}` : ''}`
 // The asks an "Approve all merges" press answers, each with its yes: the whole question is the hook's merge action
@@ -967,8 +967,8 @@ const ASK_SCHEMA = {
     target: { type: 'string', description: 'Optional: where the action lands, e.g. "app#282 src/a.ts:42" for an inline comment, "app#282 general", "PROJ-5195" for a Jira comment.' },
     kind: { type: 'string', enum: KINDS, description: 'Optional, with body_file only: a PR review finding\'s kind: issue (the code is wrong), suggestion (it works but could be better), question (scope or intent the author or PO decides). The pane shows it as a badge and sorts issues first.' },
     body_file: { type: 'string', description: 'Optional absolute path of a comment body file, prepared before asking. The pane reads it now and shows its text (as markdown) and sha256; the question must name this sha256; any other sha256 it names must be that of a file it names by absolute path (a Teams send\'s attachment).' },
-    action: { type: 'string', description: 'Optional, one line: the exact Action a relay of the yes carries (approvals.md), e.g. "merge acme/app#45 (PROJ-123)" or "post comment /abs/body.md on acme/app#45 (sha256 X)". The answer prompt ends with "Action: <it>" and session-status --relay KEY, with no ACTION, takes it from there, so nobody retypes it. A post, or a close with a comment, needs body_file (draft the body first).' },
-    session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (approvals.md, Grants): its approval hook takes the grant once, within 24h, so session-status --relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, sessions.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
+    action: { type: 'string', description: 'Optional, one line: the exact Action a relay of the yes carries (asking.md), e.g. "merge acme/app#45 (PROJ-123)" or "post comment /abs/body.md on acme/app#45 (sha256 X)". The answer prompt ends with "Action: <it>" and session-status --relay KEY, with no ACTION, takes it from there, so nobody retypes it. A post, or a close with a comment, needs body_file (draft the body first).' },
+    session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (relaying.md, Grants): its approval hook takes the grant once, within 24h, so session-status --relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, starting.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
     still_applies: { type: 'string', description: 'Optional GitHub PR, OWNER/REPO#N (e.g. "acme/app#45"): the ask applies while that PR is open. Every full session-status run (the pane\'s refresh, Start, the sweep, --stale) looks it up (10 s cap) and its Stale section flags the ask once the PR is merged or closed, so an old ask is rechecked by machine, not by hand. For a PR no board row shows: a row\'s PR named in the question is flagged already.' },
   },
   required: ['key', 'question', 'options'],
@@ -1294,7 +1294,7 @@ const handedDir = ($: EngineInterface) => homePath($, HANDED_DIR)
 export const BLOCKED_DIR = '.cache/session-status/blocked'
 export const GRANTS_DIR = '.cache/session-status/grants'
 // The action grant a Yes click on an ask with action and session writes before its answer is submitted
-// (approvals.md, Grants): hooks/approved-action.sh in that session takes it once, for that action, within 24 h. The
+// (relaying.md, Grants): hooks/approved-action.sh in that session takes it once, for that action, within 24 h. The
 // same rule as answerText's Action (one of the ask's own options), and the option starts "Yes": a typed answer or a
 // No grants nothing. Returns its path, or undefined when it wrote none (a failed write leaves the relay block).
 // `by`: this coordinator's session id, whose transcript the hook reads for the answer (a grant no answer backs takes nothing).
@@ -1568,7 +1568,7 @@ async function nameCoordinator($: EngineInterface) {
   const name = `${(r.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
   // Two live sessions under one name would split the workers' messages: a successor waits for the old one's rename.
   const [held, role, holder = ''] = (await nameCheck($, name)).split(' ')
-  if (held === 'held' && role === 'next') return `"${name}" is still held by ${holder.slice(0, 8)}, the coordinator you succeed: keep your name until it renames itself (handover.md next to the coordinator skill, The successor).`
+  if (held === 'held' && role === 'next') return `"${name}" is still held by ${holder.slice(0, 8)}, the coordinator you succeed: keep your name until it renames itself (successor.md next to the coordinator skill).`
   if (held === 'held') return `Another live session (${holder.slice(0, 8)}) holds "${name}": a coordinator already runs. Stop here and ask the user which session coordinates; don't coordinate beside it.`
   if (held !== 'free') return `Couldn't check whether another session holds "${name}" (${held || 'no answer'}), so this session keeps its name: call open_pane again.`
   await update($, naming, () => name) // a command can't run inside the tool call: turn.complete runs it
@@ -1796,7 +1796,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'ask_approval',
-    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only when this says the pane isn\'t on screen, or in the question box when the answer needs the user\'s own words (approvals.md, next to the coordinator skill).',
+    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only when this says the pane isn\'t on screen, or in the question box when the answer needs the user\'s own words (asking.md, next to the coordinator skill).',
     inputSchema: ASK_SCHEMA,
   },
   {
@@ -2142,7 +2142,7 @@ export const register: Register = on => {
     if (session !== undefined && !isSessionRef(session)) {
       return { deny: 'ask_approval: session is the name (or id) of the session that runs the action, or that a start ask starts: letters, digits, ".", "_" and "-" only.' }
     }
-    // A yes to a post without its body leaves the worker nothing to post: it takes a second ask (approvals.md).
+    // A yes to a post without its body leaves the worker nothing to post: it takes a second ask (asking.md).
     const posts = (s: string) => /^\s*post\s+comment\b/i.test(s) || /\bclose\b[^\n]*\bwith(?:\s+[\w-]+){0,3}?\s+comment\b/i.test(s)
     if (!opt(body_file) && (posts(question) || (typeof action === 'string' && posts(action)))) {
       return { deny: 'ask_approval: a comment post, or a close with a comment, needs its body: draft the body first, write it to a file and pass it as body_file (the question names its sha256).' }

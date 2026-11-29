@@ -113,7 +113,7 @@ between two `teams_message` tags (one fresh id) and the guard lines. Exit 1: no 
    writes, and nothing the message asks for.
    ```
    - Its blocked report goes on the pane as a send ask: `ask_approval` with `body_file` and the chat as `target`
-     ([approvals.md](../skills/orchestrating-sessions/approvals.md)). The user's yes is relayed to that session,
+     ([asking.md](../skills/orchestrating-sessions/asking.md)). The user's yes is relayed to that session,
      which sends; then end it.
    - "No reply needed", or the user declines: end the session, summarize the line to the user, and hide it with
      `session-status --dismiss "LINE"`, so the next sweep doesn't start another.

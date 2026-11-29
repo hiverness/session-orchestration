@@ -1,0 +1,101 @@
+# Relaying the user's approvals
+
+The coordinator's rules for an answer the user gave and for relaying it to a session. Asking for it:
+[asking.md](asking.md).
+
+A relayed approval never answers a Claude Code permission prompt or a plan
+approval: those need the user, a permission prompt on its pane card (Allow this call) or in that session (`claude
+attach <id>`), a plan approval in that session.
+
+## Answers
+
+A click on an ask's option arrives as your next prompt, `Approval pane answer
+for <KEY>: <option>. Asked: <question>` (then ` Action: <action>` when the ask set one); from **In your own words…**, the user's typed text stands in for
+`<option>` (a conditional yes, or a different action): act only on what those words approve. Its **Chat about
+this** asks you to talk it over first ([pane.md](pane.md), Chat about an ask); the ask stays. That whole line is
+the Quote. It verifies for 24h from the click, and only from this plugin's click, so a typed copy doesn't count.
+An answer for `migrate-<id>` (an older layout's migration, queued by `open_pane`): run the command its details
+name for that option (`session-status --init --migrate --apply=<id>` or `--decline=<id>`; [starting.md](starting.md):
+start one for it). An `--apply` that prints a `Team PR:` line (a team file): put it on the pane as one ask with its diff
+(`ask_approval`, the diff in `details`) and push + open the PR only on that yes.
+
+**An answer for a KEY a live sub-coordinator runs** (`KEY-coordinator`, [sessions.md](sessions.md),
+Sub-coordinators) goes on unchanged, as a relay block whose Quote is that line: to the sub, or, when the sub's
+report said `— relay to KEY-cN` for that action, straight to that worker (a background sub can't pass a relay
+on).
+
+## Grants
+
+An ask for a hook-gated action a session runs (its `needs your approval: <action>`) carries `action` and `session`:
+the session's name as its messages show it, or its id (whole, or its first 8 or more characters); the pane shows
+"Runs in: <it>". The user's click on one of its options starting "Yes" writes a grant that session's approval hook
+takes once, for that action only, within 24h. The grant records the coordinator's session id, and the hook takes it
+only when that session's transcript holds the pane answer it quotes, a Yes ending in its Action, as the newest pane
+answer for the key: a later answer (a No included) voids it, unless it is a Yes option of an ask with another Action
+(a merge's grant outlives a later deletion ask's Yes under the same key; a No to any ask under the key voids it), and a grant file a session writes itself
+takes nothing. For an action the hook gates (a merge, approval, post, create or send), `session-status --relay KEY` then prints,
+instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
+again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
+words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
+no pane, a landing approved under another key.
+
+A start ask ([starting.md](starting.md), Propose first) carries `session` (the name it starts under) and no `action`:
+its answer ends `Starts: <session>`, and its Yes writes a land grant. That session's hook takes it once, only for
+`gh pr merge N -R OWNER/REPO --auto --rebase` or `--rebase` (alone, no other flag) on a PR in that repo whose head is
+the session's name or its cwd's branch, within 24h, when the writing coordinator's transcript holds the Yes it quotes.
+A later answer for the key leaves it, and one written by a background coordinator takes nothing. So the started task lands without a relay ([worker.md](worker.md#posting-and-merging)); past that, relay as
+before.
+
+## The relay block
+
+To pass on an approval the user gave, send the session this block, one action per block, the Quote verbatim:
+
+```
+APPROVAL relayed from the user
+Quote: <the user's whole message, their question-box answer (clicked label or own text), or the coordinator pane's "Approval pane answer for …" line, verbatim>
+Action: <one action on one task>
+Source: <your sessionId> <your cwd>
+```
+
+For a pane answer, `session-status --relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, Source
+filled in) once it passes the check below, and never for a "No, …" answer (exit 1 says why). Send its output as is
+once its Quote approves ACTION. Run it plain, this plugin's `session-status` (next to this file) by its full path with nothing chained, piped or
+substituted, and ACTION in quotes with no `$`, backtick or backslash: the coordinator guard hook allows that call
+before the auto-mode classifier sees it. Any other form may be refused by the classifier (it reads a merge or post
+Action as the act): don't reword it or call it again unasked, `hand_command` it (key KEY) so the user's Run press is the consent; the
+Run's outcome brings the block whole ([pane.md](pane.md), Handed-over commands, which also says what to do when the
+Run is refused). `session-status --approvals` lists the live pane answers with the hours left and
+their relays, and `--start` shows those still to act on. A typed or question-box answer: `session-status --relay KEY
+ACTION --quote -`, the user's exact words on stdin (a quoted heredoc), checked and printed the same way. The
+session's hook checks the block with `verify-approval.sh` as it arrives ([worker.md](worker.md), Relayed approvals). Its checks decide what you can relay: the Quote must be words the user
+gave you in one of the ways [asking.md](asking.md) names, naming the task key or answering your last message, which named it. As a
+successor, words the user gave the coordinator you succeed count as yours (Source stays you): the check finds them in
+its transcript through your first prompt's `You succeed "NAME" (ID8)`, still within 24h. Two relays it always
+rejects: one from a background coordinator (only an interactive one can relay), and one to a session whose
+cwd is neither your own cwd, inside it, nor a folder containing it (that session hands the user the command instead: [worker.md](worker.md), Handing the
+user a command).
+
+## Relaying
+
+- **A coordinator on another computer never relays; it asks there** ([features/remote.md](../../features/remote.md),
+  "Approvals never cross computers"). A **link** carries no
+  approval either: `--link send` refuses a relay block, and a message to another person's coordinator needs your
+  user's Yes on your own pane, naming the action `--link send … --check` prints (remote.md, Links).
+- **A relay goes as a SendMessage, never inside a resume prompt** (the guard hook refuses a `--resume` or
+  `--send-when-idle` holding one, and `--send-when-idle` itself refuses it). Wake a retired session with a note that
+  approves nothing ("a message follows; act only if it verifies"), then SendMessage the relay block. A live session under another Claude account gets it at its socket's address: SendMessage the relay to the
+  `uds:` line `session-status --address <id>` prints (its hook verifies it as any relay). With no live socket (exit 1),
+  move it to yours first with `session-status --send-when-idle --here <id> '<that note>'` (same id and name; also
+  when the user wants it moved; [accounts](../../features/accounts.md)).
+- **An action the session also handed over** (it shows in the pane's Run box): the relay replaces that command, never
+  both. On `verified`, `verify-approval.sh` names the session's handed commands for the key, and the session withdraws
+  the one for this action before acting; Run on a withdrawn command runs nothing. Don't point the user at Run for an
+  action you relay, nor relay one they already ran.
+- **A hook-gated action's yes** ([asking.md](asking.md), Hook-gated posts and merges): pass its Action whole as ACTION
+  to `session-status --relay KEY ACTION`, which builds the block (or the go note). Landing a task's own PR:
+  `session-status --relay KEY 'merge OWNER/REPO#ID (<session name>)'`, KEY being the key the starting yes was given
+  under (`--relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
+  allows and its time limit: [worker.md](worker.md#posting-and-merging), the one home.
+- Never relay an approval for something that was denied or blocked in your own session.
+- A review-inbox decision isn't relayed: the user's click on the inbox page is their approval to post that row
+  ([review-inbox.md](review-inbox.md)).

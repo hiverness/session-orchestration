@@ -42,7 +42,7 @@ most seen first. Split a case that asks for several separate changes before any 
 its own case (`feedback add … --new`, with the original's where, found-while and evidence; without `--new` the shared
 where refuses it) and mark the original `dropped`; the new cases take its place in the order. One session given all of
 them reads every file first and reaches its handoff mark before its first edit. Start or propose the batches as `session-status --config start.kinds.feedback_apply` says
-(`read_only`, `propose` or `at_once`; [sessions.md](../skills/orchestrating-sessions/sessions.md), Starting a session): an
+(`read_only`, `propose` or `at_once`; [starting.md](../skills/orchestrating-sessions/starting.md)): an
 apply session pushes and opens a PR, so `read_only` proposes it, and `at_once` starts it, then one line to the user
 per session. Either way, one line per apply session, with its session name, its cases' titles, the done-when, and its
 kind with the reason, sized per batch with the `choosing-model-effort` skill (a one-file doc fix is `mechanical`, a new
@@ -55,7 +55,7 @@ so the status shows its owner. Its PR line follows `feedback.send`, then `approv
 issue themselves once `feedback scrub` passes ([feedback.md](../skills/orchestrating-sessions/feedback.md), Applying
 step 4); else with `approvals.pr_create` on (the default in this project), they open their PR without asking; off, it
 reaches you as an ask like any other (the approval hook refuses it without your relay).
-Because they work in your project, relayed approvals verify for them ([approvals.md](../skills/orchestrating-sessions/approvals.md)).
+Because they work in your project, relayed approvals verify for them ([relaying.md](../skills/orchestrating-sessions/relaying.md)).
 
 **Releases.** A batch's PR lands the way the repo's `CLAUDE.md` says (or the landing doc it points to). Once the release is on the repo's main (check it
 yourself, and take the version from it):

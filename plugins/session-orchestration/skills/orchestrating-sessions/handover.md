@@ -1,16 +1,14 @@
 # Handing over the coordinator
 
 The coordinator's rules for replacing itself. Read this at the context-watch hook's mark, at a `Weekly limit:` line,
-before a restart, after a plugin update your session can't reload ([sessions.md](sessions.md), Repeats and reloads),
-and as a successor (your first prompt says `You succeed "NAME"`). The status command here is
+before a restart, after a plugin update your session can't reload ([sessions.md](sessions.md), Repeats and reloads).
+The successor's side: [successor.md](successor.md). The status command here is
 `session-status`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
-
-## The old coordinator
 
 Overwrite `<replies>/coordinator-handover.md` with the state that's in no file: live sessions worth knowing and what
 each waits on, and why the restart. Pane asks and their answers carry over by themselves, but your successor's `--start`
 lists an answer clicked before your note only when the note or the handoff file names its key: name each one you
-haven't acted on yet ([approvals.md](approvals.md#the-relay-block)). An approval the user gave you in chat or
+haven't acted on yet ([relaying.md](relaying.md#the-relay-block)). An approval the user gave you in chat or
 the question box that a session will still need: ask it again on the pane first. No rules and no files to read: the next
 coordinator's Start reads those, and each restated rule is re-sent on its every wake. A `path:N-M` spot you name is
 pasted under the note in its `--start` (within 8000 characters with the note), so it reads none. Then start your successor:
@@ -29,22 +27,3 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
    yours), and run `session-status --successor --done`. Last, call `name_session` with what
    `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too, and in Desktop its result names
    the sidebar title's call) and end your turn: the rename lands then, and your terminal closes once you are idle.
-
-## The successor
-
-Your name is `NAME-next`. In Desktop your first prompt says to run `session-status --successor --started NAME` first:
-it records your id, so you count as `NAME-next` even when the app named you otherwise. Run Start as usual (your first
-prompt brings its Start context as any coordinator's does; `open_pane` keeps your name while the old one holds `NAME`), then
-arm `--await name` (Bash, background), your one wait. It wakes you when `NAME` is free and the old coordinator is idle and done forwarding,
-having closed its tab (only its split, when the tab has others, as when you opened as a split of its tab; when it runs in the background, the tab it was moved
-out of, or a `claude attach` to it). Then call `name_session` with `NAME`, as its last line says, and tell the user
-what was left open, if anything. In Desktop it closes nothing and says how to finish the old one: check it holds no
-other side session (one it still holds keeps it unarchived, for the user), detach from it, take its pin, archive it.
-
-- Your wait ends only on its step (or a refusal or timeout); coordinator inbox entries that came meanwhile print after
-  its outcome: act on each, then mark it read (`session-status --inbox --read N`).
-- The note's blockers (a login out, a session stuck, a PR failing) are claims from when it was written: check each
-  against `--start`'s output (a login: whether its source's notices line still starts `(failed)`; a session: its
-  row) before you tell the user, and drop the ones that cleared.
-- A live session other than the one you succeed holds `NAME` (`open_pane` says so): stop and ask the user.
-- An `--await` that times out: check the other coordinator (`--activity`), then re-arm or finish by hand.

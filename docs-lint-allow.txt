@@ -26,7 +26,7 @@ dup	plugins/session-orchestration/features/retro.md | plugins/session-orchestrat
 dup	plugins/session-orchestration/features/plugin-coordinator.md | plugins/session-orchestration/skills/orchestrating-sessions/feedback.md: footer reads plugin feedback n open m seen 2 for the plugin coordinator which
 dup	plugins/session-orchestration/features/remote.md | plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: peer a link to a coordinator on another account held by the coordinator of
 dup	plugins/session-orchestration/skills/orchestrating-sessions/handover.md | plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: an interactive claude model m effort e remote-control n name-next act as a coordinator
-dup	plugins/session-orchestration/skills/orchestrating-sessions/sessions.md | plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: ask_approval key reason start anyway on a separate branch leave it on start anyway
+dup	plugins/session-orchestration/skills/orchestrating-sessions/starting.md | plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: ask_approval key reason start anyway on a separate branch leave it on start anyway
 
 # A doc index row quotes its doc's trigger words, so a session matches them to what it sees.
 dup	plugins/session-orchestration/hooks/reply-card.txt | plugins/session-orchestration/skills/orchestrating-sessions/SKILL.md: you worked around this plugin or the project took an extra round trip misreported
@@ -36,10 +36,10 @@ dup	plugins/session-orchestration/skills/orchestrating-sessions/SKILL.md | plugi
 # The reply card is worker.md's always-loaded summary; worker.md is read only on the card's triggers.
 dup	plugins/session-orchestration/hooks/reply-card.txt | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: a report you send unasked only when you're done blocked a decision waits on
 
-# Two sides of one protocol: the coordinator reads approvals.md, the worker worker.md, never both; the relay block's
+# Two sides of one protocol: the coordinator reads relaying.md, the worker worker.md, never both; the relay block's
 # text must match word for word on both sides.
-dup	plugins/session-orchestration/skills/orchestrating-sessions/approvals.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: a relayed approval never answers a claude code permission prompt or a plan approval
-dup	plugins/session-orchestration/skills/orchestrating-sessions/approvals.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: approval relayed from the user quote the user's whole message their question-box answer clicked
+dup	plugins/session-orchestration/skills/orchestrating-sessions/relaying.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: a relayed approval never answers a claude code permission prompt or a plan approval
+dup	plugins/session-orchestration/skills/orchestrating-sessions/relaying.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: approval relayed from the user quote the user's whole message their question-box answer clicked
 
 # Each skill runs alone in its own session (a research or retro task) and loads no other doc.
 dup	plugins/session-orchestration/skills/research/SKILL.md | plugins/session-orchestration/skills/retro/SKILL.md: replies folder the one the project's claude.md names its replies folder line none named

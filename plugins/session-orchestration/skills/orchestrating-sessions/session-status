@@ -1229,7 +1229,7 @@ if [ "${1:-}" = --successor ]; then
   # its advisor too, where it still pairs with that model and, for fable, the account has it (the terminal line only)
   sa=$(last_advisor "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id".jsonl 2>/dev/null | head -1)")
   [ -z "$sa" ] || { FABLE_OK=1 advisor_ok "$sm" "$sa" && { [ "$sa" != fable ] || ! fable_no "$acct"; }; } || sa=
-  cmd="${SESSION_STATUS_CLAUDE:-claude} --model $(printf %q "$sm")${se:+ --effort $se}${sa:+ --advisor $sa}$(remote_flag "$ROOT") -n $n-next 'Act as a coordinator. You succeed \"$n\" (${id:0:8}): end your Start with the successor step (${SELF%/*}/handover.md).'"
+  cmd="${SESSION_STATUS_CLAUDE:-claude} --model $(printf %q "$sm")${se:+ --effort $se}${sa:+ --advisor $sa}$(remote_flag "$ROOT") -n $n-next 'Act as a coordinator. You succeed \"$n\" (${id:0:8}): end your Start with the successor step (${SELF%/*}/successor.md).'"
   next="Then arm \`$SELF --await ready\` (Bash, run_in_background) and end your turn. From now on act on no message: forward each to the inbox (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin)."
   # Desktop (claude-desktop, claude-desktop-3p), same account: the coordinator starts the successor as an app session
   # (start_session), so it stays in the sidebar. The successor records its id first: whether start_session's title
@@ -1239,7 +1239,7 @@ if [ "${1:-}" = --successor ]; then
     echo "  title \"$n-next\", context \"fresh\", use_worktree false${sm:+, model \"$sm\"}${se:+, effort \"$se\"},"
     echo "  initiation \"user_asked\" if the user asked for this handover in this turn, else \"own_initiative\" (a card the user starts),"
     echo "  background: goal, decisions and constraints from <replies>/coordinator-handover.md,"
-    echo "  prompt: Act as a coordinator. You succeed \"$n\" (${id:0:8}). First run \`$SELF --successor --started $n\`, then end your Start with the successor step (${SELF%/*}/handover.md)."
+    echo "  prompt: Act as a coordinator. You succeed \"$n\" (${id:0:8}). First run \`$SELF --successor --started $n\`, then end your Start with the successor step (${SELF%/*}/successor.md)."
     [ -z "$(remote_flag "$ROOT")" ] || echo "features.remote is on, and an app session can't be started with Remote Control: once it holds \"$n\", tell the user to turn it on there (/remote-control) for your other computers to reach it (features/remote.md)."
     echo "Leave your pin and never archive this session yourself: the successor moves the pin and archives this one once it holds \"$n\" (archiving it before then takes the successor with it). An approval you relay in the handover note may not verify for the successor (its prompt isn't typed by the user): if its approval check rejects one, it asks the user again."
     echo "$next"; exit 2
@@ -1367,7 +1367,7 @@ ended_free() {
 # --approvals: the approval answers clicked in this coordinator's pane (approvals.jq) that are still live (MAX_AGE_H,
 # 24h, as long as verify-approval.sh takes the quote), its transcript's and its predecessors' (lib.sh
 # chain_transcripts), newest first, with the hours left and the relays sent of each.
-# --relay KEY [ACTION]: the approval block (approvals.md) for KEY's newest live pane answer, checked first as the worker
+# --relay KEY [ACTION]: the approval block (relaying.md) for KEY's newest live pane answer, checked first as the worker
 # will (verify-approval.sh, from this session's listed cwd), to send as is; exit 1 with why when there's none, it is a
 # No, or the check fails. A Yes that granted its action on the pane prints the go note instead. --relay KEY ACTION
 # --quote -: the block for the user's own words on stdin. Both run in the coordinator's own session.
@@ -1396,9 +1396,9 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
   if [ -n "$typed" ]; then q=$(cat); [ -n "$q" ] || { echo "--quote -: no quote on stdin" >&2; exit 2; }
   else
     pick=$(jq -c --arg k "$key" --argjson since $(( now - age_s )) 'select(.key == $k and .ts > $since)' <<<"$ans")
-    [ -n "$pick" ] || { echo "no pane answer for $key in the last $(( age_s / 3600 )) hours (--approvals lists them): ask on the pane, or relay the user's own words with --quote - (approvals.md)" >&2; exit 1; }
+    [ -n "$pick" ] || { echo "no pane answer for $key in the last $(( age_s / 3600 )) hours (--approvals lists them): ask on the pane, or relay the user's own words with --quote - (relaying.md)" >&2; exit 1; }
     q=$(head -1 <<<"$pick" | jq -r .quote)
-    # The newest answer stands: a "No, …" option (approvals.md, Asking) leaves nothing to relay, not even an older yes.
+    # The newest answer stands: a "No, …" option (relaying.md, The relay block) leaves nothing to relay, not even an older yes.
     [[ ${q#"Approval pane answer for $key: "} != [Nn][Oo][![:alnum:]]* ]] ||
       { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
     # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
@@ -1860,7 +1860,7 @@ fi
 
 # --launch NAME --kind K[:S|M|L] [--anyway] [--at WHEN | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN': a task
 # start in one command. It runs --kind (the claim, the usage start line; its exit 3 and 2 are --launch's, nothing
-# started), builds sessions.md's brief (`Work on KEY: WHAT. Why: WHY. Done when: DONE-WHEN. Read MEMORY first. Keep
+# started), builds starting.md's brief (`Work on KEY: WHAT. Why: WHY. Done when: DONE-WHEN. Read MEMORY first. Keep
 # working until done or blocked. When finished: reply with done and the check that proves it.`; KEY: the task key NAME
 # starts with, else NAME; MEMORY: CLAUDE.md's "Project memory: `PATH`", the sentence left out when it names none) and
 # starts it as --handover does, printing `started "NAME" (ID8) · K M/E` (Desktop with start.sidebar: the
@@ -2798,7 +2798,7 @@ if [ -n "$SEND" ]; then
   here=; [ "${1:-}" != --here ] || { here=1; shift; }
   want=${1:-}; text=${2:-}
   [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: session-status --send-when-idle [--here] ID TEXT (ID: 8+ characters)"; exit 2; }
-  # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (approvals.md):
+  # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (relaying.md):
   # each path that resumes with TEXT refuses one (exit 6). A live session's `send:` leaves TEXT to SendMessage, which it reads.
   no_relay() {
     [[ $text != *'APPROVAL relayed from the user'* ]] ||

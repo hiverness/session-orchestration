@@ -9,7 +9,7 @@ to talk about the ask …` or `Coordinator pane: the user pressed Run on the com
 characters as `-`, e.g. `myproj-coordinator`). The root is `session-status --root`: the nearest folder up with an
 adapter or a `.claude/coordination.local.json`, else the git top. It also sets what you see, so a coordinator for
 one subfolder of a set-up project needs its own setup in that subfolder first (the outer root's coordinator still
-sees it). The pane shows the queued approvals ([approvals.md](approvals.md)), the status output grouped by what each
+sees it). The pane shows the queued approvals ([asking.md](asking.md)), the status output grouped by what each
 task needs, and the adapter's `pending` text (the handoff file).
 
 ## Project actions
@@ -70,13 +70,13 @@ project's after its session ends, so a coordinator handover keeps it. A command 
 makes the Bash call in your session with the press as the user's consent, so your hooks, rules, classifier and
 permission prompt still decide; **Copy** and **Dismiss** do what they say. Never run one yourself unasked: it is the
 user's button, like an action. A command its session withdrew (it did the action itself, on a relayed approval:
-[approvals.md](approvals.md), Relaying, or saw it done another way) isn't run: Run drops it and says so. After a Run
+[relaying.md](relaying.md#relaying), or saw it done another way) isn't run: Run drops it and says so. After a Run
 you get a prompt with the outcome:
 - Send it to the session that handed it over, one line. A failure or refusal stays in the box with what happened,
   for another try or Copy (a failure's last few lines, stderr's included). A command that failed from Run but whose
   output doesn't say why: ask the user to run it with `!`, which runs in their own shell, before retrying Run.
 - A plain `session-status --relay` you handed yourself: its outcome ends with the relay block (or the go note of a
-  granting Yes, [approvals.md](approvals.md#grants)), whole. Send that block as is to the session it is for, once its
+  granting Yes, [relaying.md](relaying.md#grants)), whole. Send that block as is to the session it is for, once its
   Quote approves its Action, not the outcome's one line. When you ran it yourself after a refused Run (below), the
   block is in your own Bash output: send it the same way.
 - Refused by anything but the user's own No (the pane's own call can't show a permission prompt; a rule; the

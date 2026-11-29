@@ -178,8 +178,8 @@ plugin depends on.
 ## More
 
 - `skills/setting-up-coordination/SKILL.md`: setup, the config keys, shared mode.
-- `skills/orchestrating-sessions/SKILL.md`: the coordinator's playbook, with `approvals.md`, `resuming.md`,
-  `sessions.md`, `handover.md`, `plans.md`, `pane.md`, `memory-rules.md`, `feedback.md`, `subcoordinator.md` and `review-inbox.md` beside it, each read when its event comes up; `worker.md`: the rules
+- `skills/orchestrating-sessions/SKILL.md`: the coordinator's playbook, with `asking.md`, `relaying.md`, `resuming.md`,
+  `starting.md`, `sessions.md`, `handover.md`, `successor.md`, `plans.md`, `pane.md`, `memory-rules.md`, `feedback.md`, `subcoordinator.md` and `review-inbox.md` beside it, each read when its event comes up; `worker.md`: the rules
   for a session that receives messages (`hooks/reply-card.txt` is its short form); `status-reference.md`: the status
   command, the adapter contract, writing your own terminal module.
 - `features/`, `terminals/` and `messages/`: one doc per optional feature, terminal module and messages module, each

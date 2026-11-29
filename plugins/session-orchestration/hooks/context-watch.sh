@@ -43,7 +43,7 @@ here=$(cd "$(dirname "$0")" && pwd); input=$(cat)
 d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; s=$d/handoff-$sid
 [ -f "$tp" ] || [ -n "${CW_DETACHED:-}" ] || [ ! -f "$s.kind" ] || exit 0
 emit() { jq -nc --arg e "$ev" --arg m "$1" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $m}}'; }
-# A relayed approval (approvals.md's block) in a peer message: each block checked now as the approval hook will
+# A relayed approval (relaying.md's block) in a peer message: each block checked now as the approval hook will
 # (verify-approval.sh; the sender is the from-name of the tag it came in, the key as approved-action.sh takes it: a
 # tracker key in the Action, else its "(<this session's name>[, approved under KEY])", else REPO#N, else this session's
 # name), one line each: `relay verified: ACTION` (then what the script adds) or `relay rejected: REASON (ACTION)`.

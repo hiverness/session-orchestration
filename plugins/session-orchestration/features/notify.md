@@ -19,7 +19,7 @@ can notify the same ask once more.
 - It sends nothing off the machine. There's no phone push, ntfy or any other relay, because a queued ask's content
   must not leave the machine.
 - It doesn't answer anything. Approvals stay a press on the pane: the click is the Quote that verifies
-  (the orchestrating-sessions skill's `approvals.md`). The notification only brings the user to the pane.
+  (the orchestrating-sessions skill's `relaying.md`). The notification only brings the user to the pane.
 
 It works only while a coordinator has its pane open (the pane's 1-minute check runs it), and only on macOS.
 Elsewhere, or when `osascript` fails (notifications turned off for the terminal app, say), nothing is shown and

@@ -57,7 +57,7 @@ change is the kind's or an escalation's (`session-status --handover --escalate`,
 
 ## Use it
 
-- **A task start (`claude --bg`)**: `session-status --launch <session-name> --kind <kind>[:S|M|L] …` (sessions.md) runs
+- **A task start (`claude --bg`)**: `session-status --launch <session-name> --kind <kind>[:S|M|L] …` (starting.md) runs
   `--kind` itself and logs the start once; don't run `--kind` first, which logs it twice and double-counts retro's `kinds`.
   Run `session-status --kind <kind>[:S|M|L] <session-name>` alone, as its own call, only for a start `--launch` doesn't
   cover (`<session-name>` is the `-n` value; its usage text says what a name may hold), and paste the

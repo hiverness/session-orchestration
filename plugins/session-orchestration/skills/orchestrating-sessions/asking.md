@@ -1,0 +1,74 @@
+# Asking the user
+
+The coordinator's rules for putting a decision to the user: an approval or any other choice, on the pane or without
+it. The answer, and relaying it to a session: [relaying.md](relaying.md).
+
+When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`), decide and
+give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
+
+- **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved
+  approval, and just as much any other choice (which option to take, whether to start or stop a task, a scope
+  question). Never a numbered plain-text round. Call `ask_approval` (ToolSearch:
+  `mcp__session-orchestration__ask_approval`) with the task key (or a 3-5 word name joined by `-` when there is
+  none), the question, and one option per answer, **your recommended option first** (label it `(recommended)`),
+  each naming the key and the exact action ("Yes, patch the PROJ-4172 config and restart the frontend" / "No, leave
+  PROJ-4172 as is"). One question per decision. It returns at once and the buttons wait in the pane, so you keep
+  receiving worker messages; the user's click arrives as your next prompt ([relaying.md](relaying.md#answers)).
+  - Make each option stand alone: the worker sees the answer and the question, not the other options.
+  - Keep the question one line (the action, as the hook names it) and put what the user reads into the optional
+    fields: `details` (markdown: what's being decided, the review comment being answered), `target` (`app#282
+    src/a.ts:42`, `app#282 general`, `PROJ-5195`) and, for a comment post, `body_file`. **For a post, write the
+    body file first, pass its absolute path, and don't edit it after asking** (the pane checks its sha256, and
+    refuses a post or a close with a comment that has none). No control characters in the question or options.
+  - Pass `action`, the exact Action a relay of the yes carries (`merge OWNER/REPO#N (KEY)`, `post comment FILE on T
+    (sha256 X)`): the answer line ends with `Action: <it>`, and `session-status --relay KEY` with no ACTION relays it.
+    Add `session` for an action a session runs: a Yes then grants it ([Grants](relaying.md#grants)).
+  - **A send's draft holds every word that goes out**: each message's exact text, an attachment's caption or body
+    included (Teams won't send a file without one). Check it before you ask: text the session adds after the
+    approval isn't covered, and is refused as not in the draft.
+  - Pass `kind` for PR review findings, the comment's one kind: `issue` (the code is wrong), `suggestion` (it works
+    but could be better) or `question` (scope or intent the author or PO decides). Leave it out for any other post
+    (a Jira status or backfill comment, a review reply); an ask without `body_file` takes none. How the pane shows
+    these fields: [Approval asks](status-reference.md#approval-asks). They are not part of the answer line.
+  - An ask stays on the pane until it is answered or cancelled, across coordinator restarts, handovers and plugin
+    releases (`open_pane`'s result lists the ones waiting): don't queue them again. One queued over 24h ago is
+    marked OLD and stays answerable: recheck each OLD ask yourself at Start, one by one (look the thing up: the PR
+    merged or rebased, the comment posted, the ticket moved), cancel what no longer applies and tell the user which
+    still do and why, so they never have to. Never "still apply as far as I can tell": an ask you couldn't check,
+    say so and what blocked it. Check again before you act on its answer. Queue an ask
+    that applies while a GitHub PR no board row shows is open with `still_applies: "OWNER/REPO#N"`, so the Stale
+    section flags it once that PR is merged or closed. When the decision no longer applies (a PR merged first, the
+    task closed), cancel it, and for a review finding note `Dropped` in the review's file header and tell the
+    reviewer session.
+  - **Several merges at once**: a chat line naming no key ("I approve all the merges from the pane") verifies for
+    none of them. Point the user at the APPROVE box's **Approve all N merges…**, which records one answer line per
+    ask, each relayed on its own. Queue merge asks as the hook's action alone (`merge app#271`), with options "Yes"
+    and "No, not yet" (ask_approval takes 2 to 6; the box needs exactly one starting "Yes") and no `details` (an ask
+    with a caveat waits for its own click); which asks the box takes: [Approval asks](status-reference.md#approval-asks).
+  - `features.notify` (`../../features/notify.md`) may show a local "N decisions waiting" notification for asks left
+    unseen; the answer is still the pane click. Ask the same way either way.
+- **Hook-gated posts and merges** (PR and Jira comments, PR merges and creates through `gh`, `bitbucketdc-cli`, `forgejo-cli`
+  and `jiradc-cli`, and Teams and mail sends through `msgraph`): the worker's blocked report carries `needs your
+  approval: <action>`. Ask the user about exactly that action; a send's action names every recipient, mention and
+  subject, so show them with the body; for a post show the body file (`ask_approval` with `body_file`, `target`, and
+  `kind` for a review finding; in plain text, its text). The Action is that line verbatim plus the task key in
+  parentheses (`merge app#271 (PROJ-5164)`), never the CLI command; give it as the ask's `action`, with `session`
+  ([Grants](relaying.md#grants)). Its yes is relayed whole ([relaying.md](relaying.md#relaying)).
+- **Resuming after a restart is one ask for the whole list**, not one per session: when `--start` lists sessions
+  that ended while the background service was off, ask once (key `resume-after-restart`, each session named in the
+  question; "Yes, resume all N" recommended, "No, leave them") and on a yes run its `--resume-ended` line
+  ([resuming.md](resuming.md#after-a-restart)). The resume prompt approves nothing those sessions would need.
+- **To replace or withdraw an ask**, queue the new one, then remove the old with `cancel_approval` (ToolSearch:
+  `mcp__session-orchestration__cancel_approval`): the key, plus the `id` `ask_approval` returned or the exact
+  question; the key alone removes all its asks. It submits no answer, and a click on a removed ask's buttons does
+  nothing.
+- **The question box** (`AskUserQuestion`) also verifies (the clicked label, or the user's "Other" text, is the
+  Quote; the key in the answer, the question or its header). But while it is open no worker message reaches you, so
+  use it only for an answer that needs the user's own words, and only when they're at the keyboard. It is yours
+  only: sessions ask in plain text.
+- **Without the pane** (the tool says so: a narrow terminal, the agent view, a background session): each decision is
+  its own plain-text message, recommended answer first, and the answer one standalone message, less than 24h old: the worker only accepts a whole message. It must name
+  the task key, or answer your last message, which names it. Ask about one action at a time: a bare "yes" only
+  counts when your question was about exactly that action. "yes, merge PROJ-4668" works either way. A numbered
+  reply ("do 1, 3, 4") to a summary of several items doesn't verify, even when the summary named the keys: queue
+  each reserved action as its own `ask_approval`.

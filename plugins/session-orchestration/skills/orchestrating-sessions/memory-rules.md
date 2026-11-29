@@ -40,7 +40,7 @@ Sessions append to it; you prune it.
   of plugin feedback, project feedback or memory it is, queue one `ask_approval` with those three before writing.
 - When the user tells you to remember something for the project, or a preference about how you coordinate, append
   it to the coordinator topic file (a flat file: append there). A preference a config key holds (`start.mode`,
-  [sessions.md](sessions.md)) goes in that key instead.
+  [starting.md](starting.md)) goes in that key instead.
 - Prune in passing: delete an entry that is wrong, superseded, about a task state that has since resolved, already
   in a `CLAUDE.md`, a doc or a skill, or a caution whose reason no longer holds; merge two about the same trap; and
   rewrite an absolute rule ("never X") with its scope and reason. Splitting a flat file, `[team]`

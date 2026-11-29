@@ -10,7 +10,7 @@ restarted: read that file first and go on from its `## Handoff`.
 - **Plan and run KEY** by [plans.md](plans.md): the plan in `<replies>/KEY.md`, the briefs, the chunk starts
   (`KEY-cN`, from `--plan FILE --next`), their `handoff ready` messages and `--escalate`, the recalibrate step. Ask
   for the user's yes on the plan before the first start (Asking, below). Start each session as
-  [sessions.md](sessions.md) says (Starting a session), always with `claude --bg`, its name starting `KEY-` and its
+  [starting.md](starting.md) says, always with `claude --bg`, its name starting `KEY-` and its
   first prompt for KEY. A review or fix session for KEY is yours to start too.
 - **Watch KEY only**: `session-status --watch KEY`, as Bash `run_in_background: true` with a long `timeout`, re-armed
   after each wake, as SKILL.md's Watching says. It wakes you on KEY's sessions alone. A `PR events` line in its output
@@ -34,7 +34,7 @@ restarted: read that file first and go on from its `## Handoff`.
 You hold no approvals of your own: everything the user decides reaches you as a relay from the parent.
 
 - **Asking**: one `ask_approval` per decision, keyed KEY (never `KEY cN`), the chunk named in the question,
-  as [approvals.md](approvals.md)'s Asking says. It shows on the parent's pane; the
+  as [asking.md](asking.md) says. It shows on the parent's pane; the
   click reaches the parent, which relays it. Then report `decision waits on the user: <question>` to the parent.
 - **You never talk to the user.** No plain-text question, no question box, no plan mode: this overrides the reply
   card's "ask the user in plain text". Text the user types into your session with `claude attach` is not an

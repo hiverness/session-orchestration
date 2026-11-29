@@ -317,7 +317,7 @@ detect_host() {
 #   features.answers    true | false: the coordinator writes each answer it gives the user to the state folder's answers/,
 #                       listed on the pane (features/answers.md; person only)   default false
 #   start.mode          read_only | propose | at_once: when the coordinator starts a session for new work without the
-#                       user's yes (orchestrating-sessions sessions.md, Starting a session; person only)   default read_only
+#                       user's yes (orchestrating-sessions starting.md; person only)   default read_only
 #   start.kinds.feedback_apply  the same values, for a plugin feedback apply session (person only)
 #                       default start.mode's value
 #   start.sidebar       true | false: a Claude Code Desktop coordinator may start a task as a sidebar session
