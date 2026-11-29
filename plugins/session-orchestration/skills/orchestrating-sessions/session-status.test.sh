@@ -1766,6 +1766,13 @@ left="the plain terminal closes nothing: the old coordinator's terminal"
 # A renamed old coordinator (-prev-K) isn't a coordinator the reply tool sends to.
 setacct cfg "$(sess "$cid" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-coordinator ] &&
   setacct cfg "$(sess "$cid" p-coordinator-prev-1 idle 1)" && [ -z "$(run --coordinator)" ] || { echo "--coordinator listed a -prev-K"; exit 1; }
+# The renamed successor is: its first 50 lines past the pipe buffer (its Start context) SIGPIPE first_prompt's head.
+s=0d0d0d0d-1111-3333-4444-555555555555
+{ jq -nc '{type: "user", message: {content: "Act as a coordinator. You succeed \"p-coordinator\" (0a0a0a0a)."}}'
+  jq -nc --arg t "$(head -c 200000 /dev/zero | tr '\0' x)" '{type: "attachment", text: $t}'
+  echo '{"type":"assistant","input":{"command":"session-status --start"}}'; } > "$proj/$s.jsonl"
+setacct cfg "$(sess "$s" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-coordinator ] || { echo "--coordinator lost a successor with a long Start"; exit 1; }
+rm "$proj/$s.jsonl"
 # Under another account (features.accounts on): --coordinator prints it after this account's names, by its socket's
 # `uds:` address (pid $$, alive), and nothing with no socket; coord_live (--coordinator-of) names the address too.
 export SESSION_STATUS_SOCK_DIR=$tmp/socks; mkdir -p "$tmp/socks"
