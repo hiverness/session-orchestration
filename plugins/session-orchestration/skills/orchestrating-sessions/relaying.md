@@ -19,6 +19,9 @@ name for that option (`session-status --init --migrate --apply=<id>` or `--decli
 start one for it). An `--apply` that prints a `Team PR:` line (a team file): put it on the pane as one ask with its diff
 (`ask_approval`, the diff in `details`) and push + open the PR only on that yes.
 
+A yes typed in chat or the question box counts only as [asking.md](asking.md)'s Without the pane and The question box
+items say.
+
 **An answer for a KEY a live sub-coordinator runs** (`KEY-coordinator`, [sessions.md](sessions.md),
 Sub-coordinators) goes on unchanged, as a relay block whose Quote is that line: to the sub, or, when the sub's
 report said `— relay to KEY-cN` for that action, straight to that worker (a background sub can't pass a relay
