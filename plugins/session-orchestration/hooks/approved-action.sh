@@ -938,11 +938,12 @@ while IFS= read -r r; do
     grep -qiE "(^|[^a-z])$kind([^a-z]|$)" <<<"$act" && ! grep -qE '[0-9a-f]{64}' <<<"$act" || continue
   else
     grep -qF "$sha" <<<"$act" || continue
-    # A gh comment's relay isn't a review's, and a review's names its kind: read outside the body file's path,
-    # whose name may hold either word (…-review-pr-12-comment.md).
-    nb=${act//"$bodyfile"/}
-    [ "$kind" != prpost ] || [ -z "$host$fj" ] || ! grep -qiw review <<<"$nb" || continue
-    [ "$kind" != review ] || { grep -qiE "(^|[^a-z-])$mode([^a-z-]|$)" <<<"$nb" && grep -qiw review <<<"$nb"; } || continue
+    # A gh comment's relay isn't a review's, and a review's names its kind: the word review counts outside the body
+    # file's path and outside a name joined by - _ or . (…-review-pr-12-comment.md, a session x-review-y).
+    nb=${act//"$bodyfile"/} rv='(^|[^A-Za-z0-9_.-])review([^A-Za-z0-9_.-]|$)'
+    [ "$kind" != prpost ] || [ -z "$host$fj" ] || ! grep -qiE "$rv" <<<"$nb" ||
+      { tried=${tried:-"the relay naming this target and sha256 is a review's, not a comment's"}; continue; }
+    [ "$kind" != review ] || { grep -qiE "(^|[^a-z-])$mode([^a-z-]|$)" <<<"$nb" && grep -qiE "$rv" <<<"$nb"; } || continue
   fi
   # A pane grant's quote was checked in its coordinator's transcript (grant_backed): no relay to verify.
   if [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ]; then v="verified: the user's Yes on the coordinator pane: $(jq -r .quote <<<"$r")"
