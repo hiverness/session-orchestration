@@ -730,8 +730,8 @@ if [ "$kind" = create ]; then
   # An apply session (first prompt from feedback brief): its create on the plugin's repo is scrubbed below first.
   # (-R as given, a URL or HOST/ form too, any case as GitHub's: a wider match only scrubs more)
   fb="$here/../skills/orchestrating-sessions/feedback" fbr=$("$here/../skills/orchestrating-sessions/feedback" repo 2>/dev/null | tr A-Z a-z)
-  apply=; [ -n "$fbr" ] && [ -f "$tp" ] && grep -qE '^Work on [^ :]+: Apply plugin feedback: ' <<<"$(first_prompt "$tp" | head -n 1)" &&
-    [[ -z $repo || $(tr A-Z a-z <<<"$repo") == *"$fbr"* ]] && apply=1
+  apply= fbkey=; [ -n "$fbr" ] && [ -f "$tp" ] && fbkey=$(first_prompt "$tp" | head -n 1 | sed -nE 's/^Work on ([^ :]+): Apply plugin feedback: .*/\1/p') &&
+    [ -n "$fbkey" ] && [[ -z $repo || $(tr A-Z a-z <<<"$repo") == *"$fbr"* ]] && apply=1
   # approvals.pr_create: the session opens its own task's PR without an ask (an issue still asks).
   prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
   [ -z "$prc" ] || [ -n "$apply" ] || pass
@@ -804,11 +804,13 @@ else
       # (a glued -F/path among them: gh reads it as the body file, which the scrub below wouldn't see)
       [ -z "$cro" ] || decide deny "Blocked: under feedback.send auto (or approvals.pr_create in an apply session), gh $crk create takes only -R, -t/--title, -F/--body-file <absolute path> (space-separated), -l/--label, -B/--base, -H/--head and -d/--draft; not:$cro. Drop it and run it again."
       # The scrubbed flags: all, but -H only its branch, and not when it is the session's own (its name, which matches
-      # key_pattern): its fork owner is public, and git push publishes that branch anyway.
+      # key_pattern): its fork owner is public, and git push publishes that branch anyway. Own: the cwd's branch, or the
+      # first prompt's task key (the branch's name), since a session in the main checkout works in a worktree by path
+      # and name_session only renames it at turn end.
       own=$(git -C "$cwd" branch --show-current 2>/dev/null)
       ft=$(mktemp) || exit 1
       for x in ${crx[@]+"${crx[@]}"}; do case $x in
-        '-H '*|'--head '*) x=${x#* }; x=${x#*:}; [ "$x" = "$own" ] || printf -- '-H %s\n' "$x" ;;
+        '-H '*|'--head '*) x=${x#* }; x=${x#*:}; [ "$x" = "$own" ] || [ "$x" = "$fbkey" ] || printf -- '-H %s\n' "$x" ;;
         *) printf '%s\n' "$x" ;; esac; done > "$ft"
       out=$("$fb" scrub "$ft" "$bodyfile" 2>&1); fr=$?; rm -f "$ft"
       [ "$fr" != 0 ] || pass

@@ -324,6 +324,10 @@ check "$fbc --body-file $tmp/fb-clean.txt -H fork:$me-fix" deny "feedback.send a
 head0=$(git -C "$root" symbolic-ref HEAD) && git -C "$root" symbolic-ref HEAD "refs/heads/$me-fix" &&
   check "$fbc --body-file $tmp/fb-clean.txt -H fork:$me-fix" pass "feedback.send auto, -H naming the session's own branch isn't scrubbed"
 git -C "$root" symbolic-ref HEAD "$head0"
+typed "Work on $me-fix: Apply plugin feedback: $tmp/c.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
+check "$fbc --body-file $tmp/fb-clean.txt -H fork:$me-fix" pass "feedback.send auto, -H naming the first prompt's task key isn't scrubbed"
+check "$fbc --body-file $tmp/fb-clean.txt -H fork:$me-other" deny "feedback.send auto, -H naming another branch is still scrubbed"
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
 check "gh pr create -R acme/app --title 'Fix relay' --body-file $tmp/fb-clean.txt" deny "feedback.send auto, another repo"
 check "$fbc --body-file $tmp/fb-hit.txt" deny "feedback.send auto, scrub hit in the body"
 check "gh pr create -R $fbrepo --title 'Fix $home/x' --body-file $tmp/fb-clean.txt" deny "feedback.send auto, scrub hit in the title"

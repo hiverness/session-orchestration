@@ -132,8 +132,8 @@ footer's `— apply?` is then answered already.
    (space-separated), `-l`/`--label`, `-B`/`--base`, `-H`/`--head` and `-d`/`--draft`; any other flag is refused. A
    hit asks with the scrub's lines: reword and run it again; only when every line is a false positive (a commit SHA, a
    test key in quoted code) ask the user, whose relayed yes then passes it. `-H`'s fork owner isn't scrubbed (it is
-   public), nor its branch when that is the session's own (its name, which `git push` publishes anyway); any other
-   branch is. Under `approvals.pr_create` alone the same allow-list holds for an apply session's create there. Any other session (a handed-over apply session's successor too: its first
+   public), nor its branch when that is the session's own (the cwd's branch, or the first prompt's task key, which
+   names the branch; `git push` publishes it anyway); any other branch is. Under `approvals.pr_create` alone the same allow-list holds for an apply session's create there. Any other session (a handed-over apply session's successor too: its first
 prompt is the handover's), and any other repo, asks as above. The change itself
    goes through the repo's own checks (its `CLAUDE.md`, `./scrub-check.sh` here), not `feedback scrub`, which flags
    test keys, URLs and hashes in code. What `auto` gives up: the scrub is then the only gate, and it is a deny list of
