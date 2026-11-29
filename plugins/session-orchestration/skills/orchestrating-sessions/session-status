@@ -30,7 +30,8 @@
 #                  name with no row (or, when `tasks` with no keys doesn't answer, no status or PR on its row) is
 #                  finished too once its session's last `done` reply for it the reply tool let through says so
 #                  (reported_done): `report` with no prompt since (label
-#                  `reported done`), or `pr`/`pushed` whose worktree landed (`landed`).
+#                  `reported done`), or `pr`/`pushed` whose worktree landed (`landed`) with its GitHub PR's checks green on
+#                  the worktree's HEAD (head_ci; else the row's status is `done, CI pending`, `failed` or `unread`).
 #   key-pattern    one ERE matching a task key (default: the config's key_pattern, else [A-Z][A-Z0-9]+-[0-9]+).
 #   status-names   regex of the project's own status-command names (its wrapper); see below.
 #   repos          git repos to look for worktrees in, one per line, relative to the root (default: the root
@@ -3382,7 +3383,7 @@ pointed_keys() {
 # `Session task: KEY review` one). A merged PR's base is stale until a fetch: one per repo per run, none within 5 minutes
 # of the last.
 reported_done() {
-  local id f d wt p top base gd
+  local id f d wt p top base gd ci
   ! grep -q "^$1 " "$TMP/subs" || return 1
   [ -z "$(held_open "$1")" ] || return 1   # its next PR's worktree still runs
   for id in $( { awk -F'\t' -v k="$1" "$HAS"'has($2,k) && index($2, k "-review") == 0 {print $1}' "$TMP/agents"; awk -v k="$1" '$1==k {print $2}' "$TMP/owners.exact"; } | sort -u | grep -vxF -f "$TMP/reviewers"); do
@@ -3395,10 +3396,38 @@ reported_done() {
         [ "$(git -C "$top" symbolic-ref --short -q HEAD)" != "${base#origin/}" ] && [ -z "$(git -C "$top" status --porcelain)" ] &&
         { all_landed "$top" "$base" || { gd=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir) &&
             [ ! -e "$TMP/fetched.$(tr / _ <<<"${gd%/.git}")" ] && [ -z "$(find "$gd/FETCH_HEAD" -mmin -5 2>/dev/null)" ] && fetch_once "${gd%/.git}" && all_landed "$top" "$base"; }; } &&
-        { echo landed; return 0; } ;;
+        { ci=$(head_ci "$top"); [ -z "$ci" ] || { echo "done, $ci"; return 1; }; echo landed; return 0; } ;;
     esac
   done
   return 1
+}
+# head_ci WT: empty when the GitHub PR of WT's branch has its required checks (none marked required: all its checks)
+# green on WT's HEAD, the commit the done gate saw pushed, or when there's nothing to read (no github.com origin, no
+# gh, no PR, no checks: as before); else `CI pending` (also: the PR's head isn't that commit), `CI failed`, or
+# `CI unread` (gh failed: never taken as green).
+# shortcut: GitHub only; another host's checks don't hold a done reply back until a project needs it.
+head_ci() {
+  local url repo br sha head out req
+  command -v gh >/dev/null || return 0
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) && [[ $url =~ github\.com[:/]([^/]+/[^/]+)$ ]] || return 0
+  repo=${BASH_REMATCH[1]%.git}
+  br=$(git -C "$1" symbolic-ref --short HEAD 2>/dev/null) && sha=$(git -C "$1" rev-parse HEAD) || return 0
+  head=$(gh pr view "$br" -R "$repo" --json headRefOid --jq .headRefOid 2>&1) ||
+    { [[ $head == *'no pull requests found'* ]] || echo "CI unread"; return 0; }
+  [ "$head" = "$sha" ] || { echo "CI pending"; return 0; }
+  for req in --required --all; do
+    # gh errors on no checks (`no required checks …`, `no checks reported …`), or may print [] for them
+    out=$(gh pr checks "$br" -R "$repo" ${req#--all} --json bucket --jq '[.[].bucket] |
+      if . == [] then "none" elif any(. == "fail" or . == "cancel") then "CI failed"
+      elif all(. == "pass" or . == "skipping") then "green" else "CI pending" end' 2>&1)
+    case $out in
+      green) return 0 ;;
+      "CI failed"|"CI pending") echo "$out"; return 0 ;;
+      none|*'no required checks'*) [ "$req" = --required ] || return 0 ;;
+      *'no checks reported'*) return 0 ;;
+      *) echo "CI unread"; return 0 ;;
+    esac
+  done
 }
 : > "$TMP/reported"
 if [ -n "$TASKS" ]; then
@@ -3419,10 +3448,12 @@ else
   else sed 's/$/	-		/' "$TMP/pointed" > "$TMP/tasks"; fi
   # A row the tracker knows nothing about (no status, no PR: a PR on a branch without the key, a no-code spike) is
   # finished when its session said so (reported_done): it leaves the rows for Leftovers, so the watcher stops it at rest.
+  # One whose PR's checks aren't green yet stays a row, its status `done, CI pending` (or failed, unread).
   awk -F'\t' '($2 == "-" || $2 == "") && $4 !~ /#[0-9]/ {print $1}' "$TMP/tasks" | while read -r k; do
-    l=$(reported_done "$k") && printf '%s\t%s\n' "$k" "$l"
+    if l=$(reported_done "$k"); then printf '%s\t%s\n' "$k" "$l"; elif [ -n "$l" ]; then printf '%s\t%s\n' "$k" "$l" >> "$TMP/ci_wait"; fi
   done > "$TMP/reported"
   [ ! -s "$TMP/reported" ] || { awk -F'\t' 'NR == FNR { d[$1]; next } !($1 in d)' "$TMP/reported" "$TMP/tasks" > "$TMP/tasks.open"; mv "$TMP/tasks.open" "$TMP/tasks"; }
+  [ ! -s "$TMP/ci_wait" ] || { awk -F'\t' -v OFS='\t' 'NR == FNR { w[$1] = $2; next } $1 in w { $2 = w[$1] } 1' "$TMP/ci_wait" "$TMP/tasks" > "$TMP/tasks.ci"; mv "$TMP/tasks.ci" "$TMP/tasks"; }
 fi
 keys=$(cut -f1 "$TMP/tasks")
 

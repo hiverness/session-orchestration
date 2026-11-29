@@ -3893,6 +3893,7 @@ esac
 EOF
 chmod +x "$root/.claude/session-status-adapter"
 for n in 42 45; do git -C "$root" worktree add -q -b "ABC-$n" "$root/wt$n" origin/main && echo "$n" > "$root/wt$n/f$n" && git -C "$root/wt$n" add "f$n" && gc "$root/wt$n" -m "f$n"; done
+h45=$(git -C "$root/wt45" rev-parse HEAD)
 git -C "$root" update-ref refs/remotes/origin/main "$(git -C "$root" -c user.name=u -c user.email=u@u commit-tree -p origin/main -m 'f45 (rebased)' 'ABC-45^{tree}')"
 # rd N DONE RESULT [IS_ERROR] [WORKTREE]: session ABC-N's transcript, ending in a reply with `done` and its result
 rd() { local f=$proj/$1$1$1$1-0000-0000-0000-0000000000$1.jsonl
@@ -3927,6 +3928,36 @@ agents waiting; SESSION_STATUS_STOP_AFTER_S=0 run --changes >/dev/null; SESSION_
 jq '[.[] | if (.name | startswith("ABC-41")) then .status = "idle" else . end]' "$tmp/agents.json" > "$tmp/agents.t" && mv "$tmp/agents.t" "$tmp/agents.json"
 SESSION_STATUS_STOP_AFTER_S=0 run --changes >/dev/null; SESSION_STATUS_STOP_AFTER_S=0 SESSION_STATUS_FORWARD=1 run --changes >/dev/null
 [ "$(sort "$tmp/stops" | tr '\n' ' ')" = '41414141 45454545 ' ] || { echo "reported-done stops: $(cat "$tmp/stops")"; exit 1; }
+# On a GitHub origin, ABC-45's landed `pr` counts only with its PR's required checks (none required: all its checks)
+# green on the worktree's HEAD; else its row says `done, CI pending` or `done, CI failed` and the watcher leaves it.
+# A scripted gh: `pr view` prints $tmp/gh.head, `pr checks` runs its --jq over $tmp/gh.req (--required) or gh.all,
+# a missing file being gh's "no checks" error.
+git -C "$root" remote add origin https://github.com/acme/app.git
+cat > "$tmp/bin/gh" <<EOF
+#!/bin/sh
+[ "\$2" = view ] && { cat "$tmp/gh.head"; exit; }
+f=$tmp/gh.all r=; case " \$* " in *" --required "*) f=$tmp/gh.req r='required ' ;; esac
+while [ \$# -gt 0 ] && [ "\$1" != --jq ]; do shift; done
+[ -e "\$f" ] || { echo "no \${r}checks reported on the 'ABC-45' branch" >&2; exit 1; }
+jq -r "\$2" "\$f"
+EOF
+chmod +x "$tmp/bin/gh"; echo "$h45" > "$tmp/gh.head"
+ci() { [ -d "$root/wt45" ] || { git -C "$root" worktree prune && git -C "$root" worktree add -q -B ABC-45 "$root/wt45" "$h45"; }; rm -f "$tmp/gh.req" "$tmp/gh.all"
+  [ -z "$1" ] || echo "$1" > "$tmp/gh.req"; [ -z "${2:-}" ] || echo "$2" > "$tmp/gh.all"
+  agents; out=$(run); l=$(sed -n '/^Leftovers/,/^$/p' <<<"$out")
+  : > "$tmp/stops"; SESSION_STATUS_STOP_AFTER_S=0 run --changes >/dev/null; SESSION_STATUS_STOP_AFTER_S=0 SESSION_STATUS_FORWARD=1 run --changes >/dev/null; }
+for c in 'pending|[{"bucket":"pass"},{"bucket":"pending"}]|' 'failed|[{"bucket":"pass"},{"bucket":"fail"}]|' 'failed||[{"bucket":"cancel"}]' 'failed|[]|[{"bucket":"fail"}]'; do
+  IFS="|" read -r w req all <<<"$c"; ci "$req" "$all"
+  grep -qE "^ABC-45 +done, CI $w " <<<"$out" && ! grep -qF 'ABC-45' <<<"$l" && ! grep -qx 45454545 "$tmp/stops" ||
+    { echo "reported-done, CI $w ($req/$all): $out; stops: $(cat "$tmp/stops")"; exit 1; }
+done
+git -C "$root" rev-parse HEAD > "$tmp/gh.head"; ci '[{"bucket":"pass"}]'
+grep -qE '^ABC-45 +done, CI pending ' <<<"$out" || { echo "reported-done, the PR's head isn't the worktree's: $out"; exit 1; }
+echo "$h45" > "$tmp/gh.head"
+for c in '[{"bucket":"pass"},{"bucket":"skipping"}]|' '|[{"bucket":"pass"}]' '||'; do
+  IFS="|" read -r req all <<<"$c"; ci "$req" "$all"
+  grep -qF 'ABC-45 landed — ' <<<"$l" && grep -qx 45454545 "$tmp/stops" || { echo "reported-done, green ($req/$all): $out; stops: $(cat "$tmp/stops")"; exit 1; }
+done
 fi
 
 if section land; then

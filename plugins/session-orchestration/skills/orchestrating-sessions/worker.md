@@ -44,6 +44,10 @@ what that kind needs holds; otherwise it comes back unsent with what's missing. 
 same way a hook's exit 2 sends you back. The kinds:
 - `pr` (with `key`): the task's worktree has no uncommitted files, every commit of its branch is on the remote,
   and the board (`session-status KEY`) shows a PR for the key; an open one without `CI-FAILED` or a conflict.
+  Pending checks don't hold the reply back. Where the board goes by your `done` (the tracker knows no status or
+  PR for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's
+  required checks are green on your pushed head: until then the row says `done, CI pending` or `done, CI failed`.
+  A check that turns red after your report is still yours to fix.
 - `pushed`: clean and pushed, no PR (a branch someone else lands, e.g. by a release command you hand over).
 - `report`: research or a report, no code: every file path the text names (`/…` or `~/…` with an extension) exists,
   and each `.html` the text names with a same-name `.md` beside it carries `retro.py html`'s generator mark (A report
