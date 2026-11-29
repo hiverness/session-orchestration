@@ -1766,10 +1766,11 @@ left="the plain terminal closes nothing: the old coordinator's terminal"
 # A renamed old coordinator (-prev-K) isn't a coordinator the reply tool sends to.
 setacct cfg "$(sess "$cid" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-coordinator ] &&
   setacct cfg "$(sess "$cid" p-coordinator-prev-1 idle 1)" && [ -z "$(run --coordinator)" ] || { echo "--coordinator listed a -prev-K"; exit 1; }
-# The renamed successor is: its first 50 lines past the pipe buffer (its Start context) SIGPIPE first_prompt's head.
+# The renamed successor is: its first 50 lines past the pipe buffer (its Start context) break first_prompt's head
+# (SIGPIPE, or EPIPE where SIGPIPE is ignored, as in CI).
 s=0d0d0d0d-1111-3333-4444-555555555555
 { jq -nc '{type: "user", message: {content: "Act as a coordinator. You succeed \"p-coordinator\" (0a0a0a0a)."}}'
-  jq -nc --arg t "$(head -c 200000 /dev/zero | tr '\0' x)" '{type: "attachment", text: $t}'
+  jq -nc '{type: "attachment", text: ("x" * 200000)}'
   echo '{"type":"assistant","input":{"command":"session-status --start"}}'; } > "$proj/$s.jsonl"
 setacct cfg "$(sess "$s" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-coordinator ] || { echo "--coordinator lost a successor with a long Start"; exit 1; }
 rm "$proj/$s.jsonl"

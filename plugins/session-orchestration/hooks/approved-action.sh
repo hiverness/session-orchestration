@@ -84,7 +84,7 @@ ask_for() {
 # first_prompt TRANSCRIPT: its first prompt as lib.sh first_prompt reads it (not sourced here), and only when it isn't a
 # peer's message.
 first_prompt() {
-  { head -n 50 "$1" || [ $? = 141 ]; } | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not))
+  { head -n 50 "$1" || :; } | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not))
     | [.origin.kind?, (.message.content
       | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end)]
     | select((.[1] | length > 0) and (.[1] | startswith("This session is being continued") | not)))

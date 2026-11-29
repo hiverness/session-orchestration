@@ -684,10 +684,11 @@ sub_key() {
 }
 # first_prompt TRANSCRIPT [N]: its first prompt (within its first N lines: the hook passes 50), a string or text
 # blocks, skipping isMeta lines and a compaction summary; "" when none. The hook and session-status.
-# jq stops at the first prompt, so head or cat gets SIGPIPE (141) once the lines pass the pipe buffer (a successor's
-# Start context): not a failure, or pipefail callers drop the session (`--coordinator` lost a live coordinator).
+# jq stops at the first prompt, so head or cat fails once the lines pass the pipe buffer (a successor's Start
+# context): SIGPIPE, or EPIPE (exit 1) where SIGPIPE is ignored, as in CI. jq's status decides, or pipefail callers
+# drop the session (`--coordinator` lost a live coordinator).
 first_prompt() {
-  { if [ -n "${2:-}" ]; then head -n "$2" "$1"; else cat "$1"; fi || [ $? = 141 ]; } 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not)) | .message.content
+  { if [ -n "${2:-}" ]; then head -n "$2" "$1"; else cat "$1"; fi || :; } 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not)) | .message.content
     | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end
     | select(length > 0 and (startswith("This session is being continued") | not))) // ""'
 }
