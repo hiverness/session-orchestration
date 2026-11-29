@@ -69,15 +69,15 @@ What a host has, and what is lost without each. A host doc lists its own.
   command is copied for the user to run.
 - **App sessions**: sessions the host app itself starts, titles, pins and archives with its own tools, with ids of its
   own; the status lists a worker only as a background session. Where the host has them, `--successor` prints the
-  host's call to start the successor as one, its first prompt starts with `session-status --successor --started NAME`,
-  and config `start.sidebar` lets a task start as one, outside the status's view.
+  host's call to start the successor as one, its first prompt saying to run `session-status --successor --started NAME`
+  first, and config `start.sidebar` lets a task start as one, outside the status's view.
 
 ## Approvals
 
 The reserved actions (a merge, a post under the user's name, a release) run only once the approval hook passes them,
-before each Bash command. A host without that event enforces nothing: there `approvals.delegate` counts as off
-whatever the config says, so a coordinator's message never stands in for the user's approval, and the host's doc
-says so in its Start line.
+before each Bash command. A host without that event enforces nothing, and nothing turns `approvals.delegate` off
+there for you: its doc says, in its Start line, to keep it off, so a coordinator's message never stands in for the
+user's approval.
 
 ## Terms
 
@@ -95,8 +95,9 @@ The core docs use these words as any host means them:
 
 ## What the core docs don't name
 
-A host's own words stay in its doc: its commands (`claude …`), its tool and hook event names, its slash commands,
-its app's name and tools, its environment variables and config dirs. A core doc that needs one branches on a
+A host's own words belong in its doc: its commands (`claude …`), its tool and hook event names, its slash commands,
+its app's name and tools, its environment variables and config dirs. New text keeps them there; the CLI's words the
+core docs still carry move here in turn. A core doc that needs one branches on a
 capability above ("where the host has app sessions") and points here, never to a host's doc: the `interface` line
 names that.
 

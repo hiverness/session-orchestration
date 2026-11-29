@@ -152,7 +152,8 @@ plugin depends on.
   for a session that receives messages (`hooks/reply-card.txt` is its short form); `status-reference.md`: the status
   command, the adapter contract, writing your own terminal module.
 - `features/`, `terminals/` and `messages/`: one doc per optional feature, terminal module and messages module, each
-  named by `session-status --start` when it's on.
+  named by `session-status --start` when it's on; `interfaces/`: one doc per host (the contract in its README), the
+  one your session runs on always named.
 - `skills/retro/SKILL.md` and `skills/research/SKILL.md`: the retro run and the research run.
 - `skills/choosing-model-effort/SKILL.md`: sizing work into a `plan.models` kind, for a session start, a subagent or
   a retro. Typed only (`disable-model-invocation`): sessions read it through the links that name it.

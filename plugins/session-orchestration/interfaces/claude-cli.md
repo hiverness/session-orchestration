@@ -5,7 +5,7 @@
 > `claude attach` or `claude logs`, a deferred tool loads with `ToolSearch`, and a wait runs with Bash's
 > `run_in_background` (TaskStop ends it).
 > **Read when**: a verb's call fails or isn't there (no `claude` on PATH, a plugin tool missing), or you need the
-> call or hook behind a verb or event of [README.md](README.md).
+> call or hook behind a verb or event of [interfaces/README.md](README.md).
 
 The Claude Code CLI, and the engine under the hosts built on it ([claude-desktop.md](claude-desktop.md) extends this
 doc). Every session gets its `interface claude-cli:` line.

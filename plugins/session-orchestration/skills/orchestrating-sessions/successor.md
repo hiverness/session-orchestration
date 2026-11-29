@@ -3,9 +3,9 @@
 Your first prompt says `You succeed "NAME"`: the coordinator NAME handed over to you ([handover.md](handover.md) is
 its side). Each step's `session-status` prints the next; flags: [status-reference.md](status-reference.md#commands-in-detail).
 
-Your name is `NAME-next`. A first prompt that starts with `session-status --successor --started NAME` (a host with app
-sessions, [interfaces/](../../interfaces/README.md)): run it first, so you count as `NAME-next` whatever the host
-named you. Run Start as usual (your first
+Your name is `NAME-next`. A first prompt that says to run `session-status --successor --started NAME` first (a host
+with app sessions, [interfaces/](../../interfaces/README.md)): run it first, so you count as `NAME-next` whatever the
+host named you. Run Start as usual (your first
 prompt brings its Start context as any coordinator's does; `open_pane` keeps your name while the old one holds `NAME`), then
 arm `--await name` (Bash, background), your one wait. It wakes you when `NAME` is free and the old coordinator is idle and done forwarding,
 having closed its tab (only its split, when the tab has others, as when you opened as a split of its tab; when it runs in the background, the tab it was moved

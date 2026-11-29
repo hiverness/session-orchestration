@@ -38,6 +38,8 @@ docs=("$P/skills/orchestrating-sessions/"*.md "$P/hooks/reply-card.txt" "$P/skil
 while IFS= read -r d; do docs+=("$(find "$P" -path "*/$d" | head -1)"); done < <(grep -oE '[a-z-]+/[a-z-]+\.md' <<<"$c")
 written=$(git ls-files -o --exclude-standard; git ls-files -o -i --exclude-standard; find "$sp" -type f 2>/dev/null)
 deny="${private:+$private|}~/bin|(^|[^[:alnum:]_])ghostty([^[:alnum:]_]|\$)"
+# A `Read <doc>` line names the plugin's own path, which is wherever it is installed, not something setup wrote.
+o=$(<"$out"); printf '%s\n' "${o//"$P"/PLUGIN}" > "$out"
 hits=$(grep -HinE "$deny" "$out" "${docs[@]}" $written 2>/dev/null | grep -v CLAUDE_CONFIG_DIR)
 [ -z "$hits" ] || fail "personal strings: $hits"
 
