@@ -28,6 +28,29 @@ To act on one: read the page (a platform page's URL plus `.md` gives its Markdow
 where it changes how they should be written, then add the page to the list, with a period only at its end, and
 update the date.
 
+## Where an instruction goes
+
+The trigger decides whether an instruction is followed, not its wording: here a script doing the step or a brief
+naming it held 93–100% of the time, an always-on line carrying its action 89%, a bare "read X when Y" pointer 40–59%.
+Put each instruction in the first layer that fits:
+
+| Layer | What goes there | Not there |
+|---|---|---|
+| Hook | A rule that must always hold and a script can check (approvals, the question box); its text is the denial message, plus one always-on line | Advice, procedure |
+| Script | A deterministic step or lookup (kind → model and effort, status, checks) | Judgement |
+| First prompt or brief | What this task reads first; its one-off decisions | Standing rules |
+| Always-on line (CLAUDE.md, the reply card) | A requirement a model can't infer, one line carrying the common-case action itself, then "details: X" | Overviews, procedure, a rule for one file type |
+| Path-scoped rule (`.claude/rules/*.md` with `paths:`; repo only, a plugin can't ship one) | A rule that matters only when touching matching files | What a session needs before it opens a file |
+| Skill | A named, multi-step workflow a name starts (a slash command, a first prompt, a session kind) | A procedure inside another workflow; reference |
+| Linked doc, read whole for its situation | One situation's procedure and edge cases; reference with a contents list | What the pointer line already carries |
+| Project memory | Decisions and incidents, until they graduate into a layer above | Rules a doc already has |
+| MCP tool schema | What the tool does and its parameters | The protocol (the card has it) |
+
+- **Skill or plain .md**: a skill only when a name starts it; everything reached from a read-when table, a skill,
+  the card or CLAUDE.md is plain .md, free until read, while a skill's description costs tokens on every request.
+- **Never rely on a description alone for a mid-task trigger**: back it with a one-line always-on cue, as the reply
+  card does for friction.
+
 ## From the per-model pages
 
 - **"Never" reads as absolute** (Fable 5.2). Write it only where no exception exists; otherwise "ask before X",
