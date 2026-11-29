@@ -4,6 +4,10 @@ paths:
   - "**/SKILL.md"
   - "CLAUDE.md"
   - "CLAUDE*.md"
+  - "LANDING.md"
+  - ".claude/rules/*.md"
+  - "plugins/**/reply-card.txt"
+  - "plugins/**/session-brief.jq"
 ---
 
 # Writing an instruction

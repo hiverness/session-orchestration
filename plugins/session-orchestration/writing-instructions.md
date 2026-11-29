@@ -30,7 +30,7 @@ update the date.
 
 ## Where an instruction goes
 
-The trigger decides whether an instruction is followed, not its wording: here a script doing the step or a brief
+The trigger decides whether an instruction is followed, not its wording: in the plugin repo's own sessions (14 days, 2026-11), a script doing the step or a brief
 naming it held 93–100% of the time, an always-on line carrying its action 89%, a bare "read X when Y" pointer 40–59%.
 Put each instruction in the first layer that fits:
 
