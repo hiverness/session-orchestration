@@ -3929,32 +3929,40 @@ jq '[.[] | if (.name | startswith("ABC-41")) then .status = "idle" else . end]' 
 SESSION_STATUS_STOP_AFTER_S=0 run --changes >/dev/null; SESSION_STATUS_STOP_AFTER_S=0 SESSION_STATUS_FORWARD=1 run --changes >/dev/null
 [ "$(sort "$tmp/stops" | tr '\n' ' ')" = '41414141 45454545 ' ] || { echo "reported-done stops: $(cat "$tmp/stops")"; exit 1; }
 # On a GitHub origin, ABC-45's landed `pr` counts only with its PR's required checks (none required: all its checks)
-# green on the worktree's HEAD; else its row says `done, CI pending` or `done, CI failed` and the watcher leaves it.
-# A scripted gh: `pr view` prints $tmp/gh.head, `pr checks` runs its --jq over $tmp/gh.req (--required) or gh.all,
-# a missing file being gh's "no checks" error.
-git -C "$root" remote add origin https://github.com/acme/app.git
+# green on its head; else its row says `done, CI pending` or `done, CI failed` and the watcher leaves it.
+# A scripted gh: `pr view` prints $tmp/gh.head ("STATE SHA"; "!RC TEXT": TEXT on stderr, exit RC), `pr checks` runs
+# its --jq over $tmp/gh.req (--required) or gh.all, a missing file being gh's "no checks" error.
+git -C "$root" remote add origin git@github.com:acme/app.git
 cat > "$tmp/bin/gh" <<EOF
 #!/bin/sh
-[ "\$2" = view ] && { cat "$tmp/gh.head"; exit; }
+if [ "\$2" = view ]; then read -r a b < "$tmp/gh.head"; case \$a in !*) echo "\$b" >&2; exit "\${a#!}" ;; esac; echo "\$a \$b"; exit; fi
 f=$tmp/gh.all r=; case " \$* " in *" --required "*) f=$tmp/gh.req r='required ' ;; esac
 while [ \$# -gt 0 ] && [ "\$1" != --jq ]; do shift; done
 [ -e "\$f" ] || { echo "no \${r}checks reported on the 'ABC-45' branch" >&2; exit 1; }
 jq -r "\$2" "\$f"
 EOF
-chmod +x "$tmp/bin/gh"; echo "$h45" > "$tmp/gh.head"
+chmod +x "$tmp/bin/gh"; echo "MERGED $h45" > "$tmp/gh.head"
+p='{"name":"a","bucket":"pass"}'
 ci() { [ -d "$root/wt45" ] || { git -C "$root" worktree prune && git -C "$root" worktree add -q -B ABC-45 "$root/wt45" "$h45"; }; rm -f "$tmp/gh.req" "$tmp/gh.all"
   [ -z "$1" ] || echo "$1" > "$tmp/gh.req"; [ -z "${2:-}" ] || echo "$2" > "$tmp/gh.all"
   agents; out=$(run); l=$(sed -n '/^Leftovers/,/^$/p' <<<"$out")
   : > "$tmp/stops"; SESSION_STATUS_STOP_AFTER_S=0 run --changes >/dev/null; SESSION_STATUS_STOP_AFTER_S=0 SESSION_STATUS_FORWARD=1 run --changes >/dev/null; }
-for c in 'pending|[{"bucket":"pass"},{"bucket":"pending"}]|' 'failed|[{"bucket":"pass"},{"bucket":"fail"}]|' 'failed||[{"bucket":"cancel"}]' 'failed|[]|[{"bucket":"fail"}]'; do
+for c in "pending|[$p,{\"name\":\"b\",\"bucket\":\"pending\"}]|" "failed|[$p,{\"name\":\"b\",\"bucket\":\"fail\"}]|" 'failed||[{"name":"a","bucket":"cancel"}]' "failed|[]|[{\"name\":\"b\",\"bucket\":\"fail\"}]"; do
   IFS="|" read -r w req all <<<"$c"; ci "$req" "$all"
   grep -qE "^ABC-45 +done, CI $w " <<<"$out" && ! grep -qF 'ABC-45' <<<"$l" && ! grep -qx 45454545 "$tmp/stops" ||
     { echo "reported-done, CI $w ($req/$all): $out; stops: $(cat "$tmp/stops")"; exit 1; }
 done
-git -C "$root" rev-parse HEAD > "$tmp/gh.head"; ci '[{"bucket":"pass"}]'
-grep -qE '^ABC-45 +done, CI pending ' <<<"$out" || { echo "reported-done, the PR's head isn't the worktree's: $out"; exit 1; }
-echo "$h45" > "$tmp/gh.head"
-for c in '[{"bucket":"pass"},{"bucket":"skipping"}]|' '|[{"bucket":"pass"}]' '||'; do
+# an open PR whose head isn't the worktree's yet; gh failing (not signed in: as before)
+for h in "OPEN $(git -C "$root" rev-parse HEAD)|pending" '!1 HTTP 502|unread'; do
+  echo "${h%|*}" > "$tmp/gh.head"; ci "[$p]"
+  grep -qE "^ABC-45 +done, CI ${h#*|} " <<<"$out" || { echo "reported-done, gh view ${h%|*}: $out"; exit 1; }
+done
+for h in "OPEN $h45" "MERGED $(git -C "$root" rev-parse HEAD)" '!4 To get started with GitHub CLI, please run:  gh auth login'; do
+  echo "$h" > "$tmp/gh.head"; ci '[{"name":"a","bucket":"cancel"},'"$p,{\"name\":\"s\",\"bucket\":\"skipping\"}]"
+  grep -qF 'ABC-45 landed — ' <<<"$l" && grep -qx 45454545 "$tmp/stops" || { echo "reported-done, green ($h): $out; stops: $(cat "$tmp/stops")"; exit 1; }
+done
+echo "MERGED $h45" > "$tmp/gh.head"
+for c in "|[$p]" '||'; do
   IFS="|" read -r req all <<<"$c"; ci "$req" "$all"
   grep -qF 'ABC-45 landed — ' <<<"$l" && grep -qx 45454545 "$tmp/stops" || { echo "reported-done, green ($req/$all): $out; stops: $(cat "$tmp/stops")"; exit 1; }
 done
