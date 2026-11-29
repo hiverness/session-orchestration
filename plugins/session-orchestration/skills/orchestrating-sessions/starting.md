@@ -3,7 +3,7 @@
 The coordinator's rules for starting a task session: a new task, a later start, a first prompt of your own, and the
 start mode. Owners, sub-coordinators and the rest: [sessions.md](sessions.md).
 
-From the project root, after confirming the owner ([sessions.md](sessions.md), Owners). A live session gets a `SendMessage`. Anything else (stopped,
+From the project root, after confirming the owner ([sessions.md](sessions.md), Owners). A live session gets a message. Anything else (stopped,
 closed, retired, too big, stuck on a prompt, a message for later, stopping one): [resuming.md](resuming.md). A task
 too big for one session: [plans.md](plans.md).
 
@@ -35,7 +35,7 @@ retro's followups): write it to a file and run `session-status --launch NAME --k
 of the three texts; the file's text is the first prompt verbatim, so keep its closing "When finished: reply with done
 and the check that proves it." (a Sonnet or Haiku session skips a done report the brief doesn't ask for), and the why
 and done-when a new session needs to make your judgement calls. `feedback apply NAME WHY CASE…` does it for plugin
-feedback. By hand (`claude --bg <the flags --kind printed> -n NAME '<prompt>'`) only for a handover or fresh restart of
+feedback. By hand (your host's start call, named NAME, with the flags `--kind` printed and the prompt) only for a handover or fresh restart of
 a started task: it takes the same flags without running `--kind` again, so the task logs one start.
 - **`--kind` exits 3, printing nothing: not yours to start** (ownership on start: `--kind`
   runs `session-status --claim` on the key the name starts with). The task is assigned to someone else, or a branch on
@@ -43,12 +43,12 @@ a started task: it takes the same flags without running `--kind` again, so the t
   REASON: start anyway on a separate branch / leave it"). On "start anyway", run the line it names (`--kind` or
   `--launch` again with `--anyway`, `--launch --now NAME --anyway` for a scheduled one), and brief the session to work on a new branch of its own; never take over, push to, rebase or force-push
   another person's branch. An unassigned task (the adapter's `owner` says `none`) is assigned to the user as `--kind`
-  runs (`claim`), before `claude --bg`: the start is their yes to it, by `start.mode` or their own request; a start
+  runs (`claim`), before the start: the start is their yes to it, by `start.mode` or their own request; a start
   dropped after that leaves it assigned, so unassign it in the tracker. A GitHub issue (`#N`) can't lead a session
   name: check and claim it with `session-status --claim '#N'` before the start.
 - The first prompt names the task. `-n` names the session by its ticket (e.g. `PROJ-1234-fix-settler`: no spaces).
   With the key not known yet, leave it out, and the session names itself with `name_session` once it finds it.
-  Without `-n` the real name shows in `ListAgents` a few seconds later and may repeat one: then message `name [ref]`.
+  Without `-n` the real name shows in the host's session list a few seconds later and may repeat one: then message `name [ref]`.
 
 **Propose first, or start at once.** How you start new work is the person key `start.mode` (`start=` on `--start`'s
 `active:` line; `session-status --config start.mode`), with `start.kinds.feedback_apply` overriding it for plugin

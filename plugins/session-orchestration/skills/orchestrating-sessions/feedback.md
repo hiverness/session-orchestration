@@ -80,9 +80,9 @@ the retro hands them on and never starts an apply session:
   ≥2×), for the plugin coordinator, which isn't running — start it? (feedback coordinator --start)`. On a yes, run
   that command.
 - When the user gives you plugin feedback, file it (`feedback add`, `--found 'coordinating; the user asked for it'`)
-  and tell them the plugin coordinator takes it. If they want it applied now, also `SendMessage` the name that
+  and tell them the plugin coordinator takes it. If they want it applied now, also message the name that
   `feedback coordinator` prints: one line with the case's path, saying the user wants it now. When it says the
-  plugin coordinator runs under another account, SendMessage can't reach it: ask the user to tell it there.
+  plugin coordinator runs under another account, a message can't reach it: ask the user to tell it there.
 - The retro's report lists the open cases as the plugin coordinator's, with no apply offer.
 
 Never apply without the user's yes for that batch. The one standing yes: in the coordinator that may start apply

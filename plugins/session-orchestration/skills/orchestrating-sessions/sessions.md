@@ -6,7 +6,7 @@ or acts on a `PR events` section; starting a session: [starting.md](starting.md)
 ## Which sessions
 
 **Coordinate only sessions whose `cwd` is inside the current project**: the status command lists exactly those;
-`ListAgents` lists the user's other projects too.
+the host's session list shows the user's other projects too.
 
 A subagent (Agent tool) instead of a session: its `model` is the model part of `session-status --config
 plan.models.<kind>` (before the `/`), as an alias; the kind and the rest: [choosing-model-effort](../choosing-model-effort/SKILL.md).
@@ -16,15 +16,15 @@ plan.models.<kind>` (before the `/`), as an alias; the kind and the rest: [choos
 A folder below the root with its own adapter is a project of its own, with its own coordinator; its sessions are
 that coordinator's, not yours. Before you start or message a session for work in a folder below the root, run
 `session-status --coordinator-of DIR`:
-- **It prints a name**: delegate. `SendMessage` it one line: `From the coordinator "<your name>": <the request, as
+- **It prints a name**: delegate. Message it one line: `From the coordinator "<your name>": <the request, as
   you'd brief a task session: what, why, done when>. Report back to me only its outcome, or a block I must resolve.`
   Write one handoff entry (`delegated to NAME: <request>`) and track only that; resolve it when NAME reports. Never
-  start, message or resume that project's sessions yourself. A name `under another account`: SendMessage it by
+  start, message or resume that project's sessions yourself. A name `under another account`: message it by
   that name or the `uds:` address that line names; one that says `reaches it only from there` (no live socket, or `features.accounts` off):
   queue it in its inbox (`--inbox-add --root DIR`, [accounts](../../features/accounts.md)), or with the feature off
   ask the user to tell it there.
 - **Exit 1** (not running): `--start` opens it, after the user's yes (exit 5: nothing opened; hand the user the
-  command it prints). SendMessage it the request once `--coordinator-of` names it.
+  command it prints). Message it the request once `--coordinator-of` names it.
 - **Exit 4** (no coordinator of its own: yours covers it): propose giving it one. On the user's yes, `--start` opens
   a coordinator there whose setup asks them for `--init --own`; then delegate as above. On a no, run the task
   yourself.
@@ -41,8 +41,8 @@ A matter that belongs to another of the user's projects (this machine's setup, a
 handles) goes to that project's coordinator, not to the user to route by hand. `session-status --coordinators` lists
 every coordinator of the user's projects, under any account: `NAME · ROOT · ACCOUNT · STATE · PURPOSE`. Pick the
 one whose purpose fits and send it the matter as you'd brief a task session: what, why, done when. STATE `running`
-(this account): SendMessage it by NAME (the live session's, a successor's too), as Subprojects says; one that prints
-`SendMessage to "uds:…"`, at that address. Otherwise
+(this account): message it by NAME (the live session's, a successor's too), as Subprojects says; one that prints
+a `uds:…` address, at that address. Otherwise
 (another account with no address, `not running`, `unknown`: the inbox reaches it either way):
 `session-status --inbox-add --root <its ROOT>` (text on stdin; [features/accounts.md](../../features/accounts.md),
 Messaging another project's coordinator), which needs features.accounts on in your project (off: ask the user to
@@ -51,7 +51,7 @@ turn it on) and refuses a target marked `no inbox` (ask the user to route that o
 Never start, message or resume that project's sessions yourself, and never pass an approval along.
 
 When the user added any, a `Remote` block follows: their coordinators on their other computers
-(`NAME · another computer (Remote Control) · PURPOSE`, added with `session-status --remote add`). SendMessage one by
+(`NAME · another computer (Remote Control) · PURPOSE`, added with `session-status --remote add`). Message one by
 NAME while your session is connected to Remote Control; not connected, it gets no reply address. No inbox reaches
 another computer ([features/remote.md](../../features/remote.md)). A `link` row is a coordinator under another account
 or another person's: message it with `session-status --link send` (remote.md, Links).
@@ -99,10 +99,10 @@ a subfolder with its own setup. What the sub does: [subcoordinator.md](subcoordi
   lists them). The sub's watcher handles KEY's PR events and its sessions' changes; yours stops the sub once KEY is
   finished and the sub at rest.
 - **Talking to it**: the user's instructions about KEY ("tell KEY to drop chunk 5") and relays go to
-  `KEY-coordinator` by SendMessage; never message its workers, except a relay it names ([relaying.md](relaying.md#answers)).
+  `KEY-coordinator` as a message; never message its workers, except a relay it names ([relaying.md](relaying.md#answers)).
   Cancel it with `stop: <why>`.
 - **`sub gone, KEY unfinished`** on its row: restart it once without asking, with the same flags (no `--kind`):
-  `claude --bg … -n KEY-coordinator 'Coordinate KEY: continue; read <replies>/KEY-coordinator.md'`, and pass it what
+  a background session named `KEY-coordinator` whose prompt is `Coordinate KEY: continue; read <replies>/KEY-coordinator.md`, and pass it what
   its workers sent you meanwhile. Gone again within a day: ask the user.
 
 ## PR events
@@ -115,7 +115,7 @@ wakes no one for it: a retired session or one in another account through `--send
 account (or of another, by its socket's `uds:` address) through your pane's timer (keep the pane open). What it sent shows under `Forwarded` beside the next change
 that wakes you: nothing to do. A `PR events` section in the output is one it couldn't send (`not forwarded: WHY`, or
 `→ no owner`): send that session the `nudge:` line under it through `session-status --send-when-idle ID TEXT` (it prints
-`send:` when SendMessage is yours to do, and refuses an ID a later handover superseded, naming its successor: send it
+`send:` when the send is yours to do, and refuses an ID a later handover superseded, naming its successor: send it
 there; [resuming.md](resuming.md)); an all-merged one with no owner: revive or start
 its session for the deploy and the status move. Don't relay it to the user or ask first: it is the worker's own task.
 A key a live sub-coordinator runs gets no per-PR events in yours: its own watcher lists them, as `(not forwarded: yours:
@@ -130,11 +130,11 @@ The script lists each PR, event and head SHA once.
   --escalate -- '<what fails, what was tried>'` (one rung up: effort, then model). A third time, or when `--escalate`
   refuses (no rung left, a review session, no `<KEY>.md` or chunk handoff to start from), tell the user what fails
   and what was tried, and stop re-sending it. Each round trip wakes both contexts. A repeated ask for an approval isn't a failure: it's still the user's to answer.
-- **After a plugin update** (`claude plugin update`, the plugin repo's release flow), call `reload_plugins`
-  (ToolSearch: `mcp__session-orchestration__reload_plugins`): `/reload-plugins` runs in your session when the turn
-  ends. Load a new tool with ToolSearch the turn after. To reload a worker, message it to call `reload_plugins`
-  itself. A plugin tool that goes missing mid-session (Claude Code can retract them after an interrupted call) is
-  registered again when the turn ends: ToolSearch it the turn after; if it still doesn't show, run `/reload-plugins`.
+- **After a plugin update** (the host's plugin update, the plugin repo's release flow), call `reload_plugins`
+  (tool search: `mcp__session-orchestration__reload_plugins`): the host's plugin reload runs in your session when the turn
+  ends. Load a new tool by tool search the turn after. To reload a worker, message it to call `reload_plugins`
+  itself. A plugin tool that goes missing mid-session (the host can retract them after an interrupted call) is
+  registered again when the turn ends: load it the turn after; if it still doesn't show, reload the plugins by hand (your host doc).
   Hooks and tools change on the reload, never before it. Where it fails (your turn ends with `Reloading plugins
-  failed`) or `/reload-plugins` can't run in your session, only a new session has the new version: hand over
+  failed`) or the reload can't run in your session, only a new session has the new version: hand over
   ([handover.md](handover.md)).

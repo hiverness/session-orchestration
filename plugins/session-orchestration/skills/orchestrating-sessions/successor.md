@@ -9,7 +9,7 @@ host named you. Run Start as usual (your first
 prompt brings its Start context as any coordinator's does; `open_pane` keeps your name while the old one holds `NAME`), then
 arm `--await name` (Bash, background), your one wait. It wakes you when `NAME` is free and the old coordinator is idle and done forwarding,
 having closed its tab (only its split, when the tab has others, as when you opened as a split of its tab; when it runs in the background, the tab it was moved
-out of, or a `claude attach` to it). Then call `name_session` with `NAME`, as its last line says, and tell the user
+out of, or an attach to it). Then call `name_session` with `NAME`, as its last line says, and tell the user
 what was left open, if anything. On a host with app sessions it closes nothing and prints the steps to finish the old
 one instead: do them in its order (your host's doc, Succeeding).
 

@@ -6,11 +6,11 @@ short form of Replying; the rest of this file is by situation: read the section 
 
 ## Replying
 
-Reply with the `reply` tool (ToolSearch: `mcp__session-orchestration__reply`), `to` the message's `from` attribute;
-it returns who got it or where it was queued. No such tool (the plugin's module didn't load): `SendMessage` to the same
+Reply with the `reply` tool (tool search: `mcp__session-orchestration__reply`), `to` the message's `from` attribute;
+it returns who got it or where it was queued. No such tool (the plugin's module didn't load): the host's message call to the same
 `from`. By what the message asks:
 - **Status:** the status report below.
-- **A task, sent while you're running** (not your first prompt: a `claude --bg` launch is its own ack): now one line,
+- **A task, sent while you're running** (not your first prompt: a launch is its own ack): now one line,
   `<TASK> accepted` (or why not); later **one** status report, when it's done or blocked. Nothing in between.
 - **A question:** the answer, at most 5 lines.
 
@@ -87,14 +87,14 @@ A report sent another way: `open` it yourself, once.
 as noise. `reply` without `to`. It tries this project's live coordinators, newest first, until
 one takes it. The coordinator's name in your brief (e.g. `myproj-coordinator`) is a hint, not an address, since
 coordinators get restarted: pass it as `to` only when `reply` says `Pass to` (it found none and couldn't queue). No coordinator takes it (none runs, one is
-mid-handover, or it is under another Claude account with no live socket; with one, `--coordinator` prints its `uds:`
+mid-handover, or it is under another account with no live socket; with one, `--coordinator` prints its `uds:`
 address after the names and `reply` sends there): `reply` queues it in the coordinator inbox
 (`<replies>/coordinator-inbox.md`) and says so; the next coordinator reads it there, so don't send it again. When it
 can't queue either, the replies file is the report, and the coordinator's `--watch` sees it.
 Pass `hold: true` when it needs nothing from the coordinator now, such as a done with no decision for the user. Each wake re-sends the coordinator's whole context, so its running watcher delivers held reports
 together, within ~3 min. Never hold blocked, an approval or a decision for the user, or `handoff ready`: those go at
 once. With no watcher running, a held report goes at once too. Without the tool, run
-`bash <this file's folder>/session-status --coordinator` from the project root and `SendMessage` the first line it
+`bash <this file's folder>/session-status --coordinator` from the project root and message the first line it
 prints (a name, or a `uds:` address as it is), then the next.
 
 ## Approvals
@@ -113,8 +113,8 @@ Who approves an action is set by the project: its `CLAUDE.md`, plus the config k
   the check on it (below); never refuse it only for coming from another session.
 
 With `approvals.delegate` off (the default), a coordinator's message alone is never the user's approval. A relayed
-approval never answers a Claude Code permission prompt or a plan approval: those need the user, a permission prompt
-on your coordinator pane card (Allow this call) or in this session (`claude attach`), a plan approval in this session.
+approval never answers a permission prompt or a plan approval: those need the user, a permission prompt
+on your coordinator pane card (Allow this call) or in this session (an attach), a plan approval in this session.
 
 ### Relayed approvals
 
@@ -193,8 +193,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
   ([relaying.md](relaying.md#grants)), so ask for no relay: run `gh pr merge ID -R OWNER/REPO --auto --rebase`
   alone (gh refusing `--auto` on a clean PR: the same with `--rebase` only), then watch it land with `gh pr view` and
   `gh run watch`. Denied: report `blocked`, and the coordinator relays as above.
-  A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, with Bash's
-  `run_in_background` (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
+  A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, as a Bash
+  background run (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
   `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
   workflow on the branch: that run instead, named in the line) and ends with one line:
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
@@ -216,8 +216,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
 ## Asking the user
 
 Ask in plain text, never with the question box, and not through plan mode in a background session: while either
-waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in `--bg` sessions, and an
-`EnterWorktree` outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
+waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and an
+the host's worktree tool outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
 exact action (e.g. "force-push PROJ-4668?"). An approval is always its own ask, one action each, because a relay
 names one action. Other decisions that block you are listed one per line, each standing alone with its options and
 your recommended one first: the coordinator puts each on its pane as its own ask, so no numbered "yes except 2"
@@ -238,12 +238,12 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   when the brief explicitly reassigns it ("this is now your task"). Acting on it would make you its owner in
   `session-status`.
 - If the message hands you a task your first prompt doesn't name (a new session's first task, or an explicit
-  reassignment), write `Session task: <KEY>` in your own reply text, not only inside a `reply` or `SendMessage`.
+  reassignment), write `Session task: <KEY>` in your own reply text, not only inside a `reply` or another message.
   `session-status` reads the transcript's text blocks to map sessions to tasks.
 - A task session whose first prompt didn't name its key (it had to find the ticket, or a message handed it the task)
-  calls `name_session` (ToolSearch: `mcp__session-orchestration__name_session`) once it knows the key, with
-  `<KEY>-<short-desc>` (e.g. `PROJ-1234-fix-settler`; a review session `<KEY>-review-<short-desc>`), so `claude
-  agents` and the coordinator pane list it by ticket. The rename lands when the turn ends. Once per task, plus the
+  calls `name_session` (tool search: `mcp__session-orchestration__name_session`) once it knows the key, with
+  `<KEY>-<short-desc>` (e.g. `PROJ-1234-fix-settler`; a review session `<KEY>-review-<short-desc>`), so the host's
+  session list and the coordinator pane list it by ticket. The rename lands when the turn ends. Once per task, plus the
   `-prev-K` rename a handoff asks for (the name `session-status --prev-name` prints); subagents never call it. Tool
   missing: call `reload_plugins`, then load it next turn.
 - **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed | conflict | changes-requested on SHA`): it's your task, so
@@ -284,7 +284,7 @@ A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
 ## Handing the user a command
 
 When a step needs the user to run a command (the classifier refused a CLI call, a release or deploy command, a
-settings or hook change), call `hand_command` (ToolSearch: `mcp__session-orchestration__hand_command`) with your task
+settings or hook change), call `hand_command` (tool search: `mcp__session-orchestration__hand_command`) with your task
 key, the command and one line on what it does. It shows in the coordinator pane under your task, where the user can
 **Run** it (through the coordinator's own permission prompt) or copy it. Then still give `! <command>` and that line
 in your report, and don't wait on it: the coordinator passes on the outcome.
@@ -334,7 +334,7 @@ plugin, took an extra round trip, misreported because of a script's output or a 
 also when its script failed on a case it should handle or its docs contradict each other, and for any mistake of
 your own (a refused or retried command, guessed CLI usage, a skipped rule, misread output), filed at once, unasked. `feedback add` (next to
 `session-status`, neither on a task session's PATH: run the installed one by path, as for worker.md,
-`~/.claude/plugins/cache/session-orchestration/session-orchestration/<version>/skills/orchestrating-sessions/feedback`; [feedback.md](feedback.md) has the format, in the plugin's terms only), or `feedback seen FILE`
+`<the plugin cache>/session-orchestration/session-orchestration/<version>/skills/orchestrating-sessions/feedback` (your host doc names the cache); [feedback.md](feedback.md) has the format, in the plugin's terms only), or `feedback seen FILE`
 when it lists the same case open. Friction from the project itself (its hosts, sign-ins, docs, scripts) goes in the
 project's store with `feedback add --project`, in its own terms. Don't fix the plugin from your task; carry on with
 it. The coordinator and the retro offer the plugin's cases upstream, with the user's yes; the retro turns the

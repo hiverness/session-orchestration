@@ -3,9 +3,9 @@
 The coordinator's rules for an answer the user gave and for relaying it to a session. Asking for it:
 [asking.md](asking.md).
 
-A relayed approval never answers a Claude Code permission prompt or a plan
-approval: those need the user, a permission prompt on its pane card (Allow this call) or in that session (`claude
-attach <id>`), a plan approval in that session.
+A relayed approval never answers a permission prompt or a plan
+approval: those need the user, a permission prompt on its pane card (Allow this call) or in that session (the
+pane's Attach), a plan approval in that session.
 
 ## Answers
 
@@ -84,9 +84,9 @@ user a command).
   "Approvals never cross computers"). A **link** carries no
   approval either: `--link send` refuses a relay block, and a message to another person's coordinator needs your
   user's Yes on your own pane, naming the action `--link send … --check` prints (remote.md, Links).
-- **A relay goes as a SendMessage, never inside a resume prompt** (the guard hook refuses a `--resume` or
+- **A relay goes as a message, never inside a resume prompt** (the guard hook refuses a resume or
   `--send-when-idle` holding one, and `--send-when-idle` itself refuses it). Wake a retired session with a note that
-  approves nothing ("a message follows; act only if it verifies"), then SendMessage the relay block. A live session under another Claude account gets it at its socket's address: SendMessage the relay to the
+  approves nothing ("a message follows; act only if it verifies"), then message it the relay block. A live session under another account gets it at its socket's address: send the relay to the
   `uds:` line `session-status --address <id>` prints (its hook verifies it as any relay). With no live socket (exit 1),
   move it to yours first with `session-status --send-when-idle --here <id> '<that note>'` (same id and name; also
   when the user wants it moved; [accounts](../../features/accounts.md)).

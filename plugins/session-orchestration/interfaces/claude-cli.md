@@ -4,8 +4,9 @@
 > messaged with `SendMessage` (its name, or a `uds:` address), listed with `claude agents`, watched with
 > `claude attach` or `claude logs`, a deferred tool loads with `ToolSearch`, and a wait runs with Bash's
 > `run_in_background` (TaskStop ends it).
-> **Read when**: a verb's call fails or isn't there (no `claude` on PATH, a plugin tool missing), or you need the
-> call or hook behind a verb or event of [interfaces/README.md](README.md).
+> **Read when**: a verb's call fails or isn't there (no `claude` on PATH, a plugin tool missing, the background
+> service off, a `claude stop` that can't confirm, "Workspace not trusted"), you resume a session by hand, or you need
+> the call or hook behind a verb or event of [interfaces/README.md](README.md).
 
 The Claude Code CLI, and the engine under the hosts built on it ([claude-desktop.md](claude-desktop.md) extends this
 doc). Every session gets its `interface claude-cli:` line.
@@ -63,3 +64,54 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   prefix (`CLAUDE_CONFIG_DIR=DIR claude`) reaches it under its own account.
 - A transcript is `<config dir>/projects/<the folder, as a dashed path>/<session id>.jsonl`.
 - `--compact ID` stops an idle background session and resumes it with `/compact` as its prompt.
+- The caller's own id is `CLAUDE_CODE_SESSION_ID` (`--self`, `--prev-name`, `--approvals`, `--relay`); each live
+  session's state is `<config dir>/sessions/*.json` (the watcher's tick, the history commits' names).
+- The plugin's installed copy is under `<config dir>/plugins/cache/session-orchestration/session-orchestration/<version>/`.
+- A session's compact window: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` in the project's
+  `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`.
+- The start lines `--kind`, `--launch`, `--handover` and `--plan --next` print or run are `claude --bg -n NAME --model M
+  --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
+  `ScheduleWakeup`, `Agent` except for `research` and `review`, and `EnterWorktree` where the project root has
+  `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool.
+- `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You
+  succeed …'`; `standup-summary` runs `claude -p --model haiku` with no tools.
+- The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.
+
+## Resuming
+
+The calls behind [resuming.md](../skills/orchestrating-sessions/resuming.md)'s table, from the project root:
+
+- A stopped session: `claude attach <id>` (its conversation is kept).
+- A closed one by hand: `claude --bg --resume <session-id> '<task>'` (single quotes). **Check `claude agents --json`
+  first**: resuming a session that still runs starts a duplicate under a new id. `--send-when-idle` checks for you.
+- Only when the old context is really needed: `claude --bg --resume <id> --autocompact 200000 '<note>'`.
+- If the user's default mode is plan, add `--permission-mode default` on `--resume` too.
+- A leftover the watcher didn't stop: `claude stop <id>` on the user's go (`session-status --stop` runs it).
+
+## Background service
+
+The background service (the daemon) runs every `claude --bg` session. A reboot or a crash of it ends them all
+(`claude agents`: `failed`), and it retires a session idle for an hour, exiting once none are left. Don't diagnose a
+retired session from `ps`: an attached background session runs as `claude bg-spare`. Sends to one fail with ENOENT.
+
+1. `claude daemon status`. Not running: `claude daemon run --json-path <config dir>/daemon.json --log-file <config
+   dir>/daemon.log` as a Bash `run_in_background: true` command (`<config dir>`: your `CLAUDE_CONFIG_DIR`, else
+   `~/.claude`).
+2. Wake a retired one: `claude --bg --resume <full id> '<task key>: a message follows; act only on what it says'`; it
+   wakes the same id and is reachable at once. A short id here can start a copy that never runs the prompt.
+   `claude attach` also works.
+3. `SendMessage` it the message you meant to send.
+
+**`claude stop` fails on an asleep background session** with "couldn't confirm <id> was stopped — the background
+service may be restarting", and retrying doesn't help: wake it with the closing note, as resuming.md says.
+
+## Permission prompts and trust
+
+- The pane's Allow this call works only in a session run from the CLI's terminal UI, in its main thread. No button
+  for a session run by `claude -p`, the SDK or an app session ([claude-desktop.md](claude-desktop.md)), nor for
+  `AskUserQuestion` or a plan approval: open its attach tab with `session-status --open view [--account DIR] "<name>
+  attach" <root> -- claude attach <id8>` (`--account DIR` when its attach command starts `CLAUDE_CONFIG_DIR=DIR`, as
+  the pane's Attach in tab builds it), or hand the user the `claude attach` command.
+- Resuming one after a stop, with a workaround: `claude --bg --resume <id> '<note>'` (`--send-when-idle` runs it).
+- **Trust**: if `claude --bg` fails with "Workspace not trusted", that directory isn't trusted yet: ask the user to run
+  `claude` there once and accept the trust prompt, then retry.

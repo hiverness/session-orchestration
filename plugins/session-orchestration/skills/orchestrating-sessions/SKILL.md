@@ -20,10 +20,10 @@ files here are read when their event comes up: the index at the end.
 
 Every coordinator session, first, unasked.
 
-1. One batch: ToolSearch `mcp__session-orchestration__open_pane` (that schema only: load others when first called)
-   and a Read of the project's coordinator doc if its `CLAUDE.md` names one. A hook has already put `--start`'s
+1. One batch: load `mcp__session-orchestration__open_pane` by tool search (that schema only: load others when first
+   called) and a Read of the project's coordinator doc if its `CLAUDE.md` names one. A hook has already put `--start`'s
    output and the memory files in your context ("Start context, part N of M"): do what its parts say. No Start
-   context: add the status command with `--start` as Bash `run_in_background: true` and a Read each of the memory
+   context: add the status command with `--start` as a background Bash command and a Read each of the memory
    files. Read files with Read, not `cat`: Bash truncates long output.
 2. Call `open_pane`. If it says the folder isn't set up, follow the `setting-up-coordination` skill (it ends with
    `open_pane` again), then run `--start` again.
@@ -43,8 +43,8 @@ Waking a session re-sends its whole context, often hundreds of thousands of toke
    goes to the user; its step runs only on their yes. Cancel, reword or archive a **Stale** item only on the
    user's word.
 2. Message a session only to give it work, or for something only it knows. `session-status --peek ID` shows its
-   last turns, `--activity` what each live one is doing, without waking anyone. Never `claude -p --resume` an old
-   session just to ask for status.
+   last turns, `--activity` what each live one is doing, without waking anyone. Never resume an old session
+   (headless or not) just to ask for status.
 3. **Routing reads go to a scan session.** A lookup to route something (a message thread, a tracker or PR comment)
    is read by a scan-kind session (`session-status --kind scan`), which reports one line: belongs to task X /
    needs a reply / nothing. Read it yourself only when the answer is one short field.
@@ -62,7 +62,7 @@ Waking a session re-sends its whole context, often hundreds of thousands of toke
 - One ask per message to a session. Each session has a reply card: don't explain how to reply or name this skill.
 - A watcher `Idle:` line may be a wait on an approval, not the finish: check its status. `notify_when_idle: true`
   only for a session the watcher doesn't cover (interactive, or outside the project folder). Never poll
-  `ListAgents` or send "are you done?". A send isn't proof of delivery, nor silence of progress:
+  the host's session list or send "are you done?". A send isn't proof of delivery, nor silence of progress:
   [resuming.md](resuming.md#a-send-with-no-reply).
 - Pass large content between sessions as a file or branch, never through your own context.
 - Never ask a session to do what was denied or blocked in your own session.
@@ -87,7 +87,7 @@ gives you: [memory-rules.md](memory-rules.md), Project memory.
 
 ## Watching
 
-Arm the status command with `--watch`, as Bash `run_in_background: true` with a long `timeout` (e.g. `7200000`). It
+Arm the status command with `--watch`, as a background Bash command with a long `timeout` (e.g. `7200000`). It
 retries blips and ignores working↔idle flips itself: never wrap it in a loop or filter, nor `/loop` the status
 command (each tick re-sends your whole context). Report what changed, then re-arm it; one watcher at a time. Each
 section of a wake names what to do; `PR events`: [sessions.md](sessions.md), PR events. What wakes it and what it does
@@ -135,11 +135,11 @@ The files next to this one, each read whole when its event comes up, never at St
 
 | Read | When |
 |---|---|
-| [starting.md](starting.md) | Before you start a session (`claude --bg`, `--launch`, a scheduled start); the user names a start mode |
+| [starting.md](starting.md) | Before you start a session (`--launch`, by hand, a scheduled start); the user names a start mode |
 | [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; after a plugin update |
 | [asking.md](asking.md) | Before you put any decision to the user, or queue or cancel an `ask_approval`; a worker's `needs your approval:` line |
 | [relaying.md](relaying.md) | An `Approval pane answer for …` prompt, or the user's yes in chat or the question box; before you relay an approval (`--relay`, a relay block or go note) |
-| [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one `claude stop` can't confirm; "Workspace not trusted"; a send with no reply |
+| [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one a stop can't confirm; a start refused for an untrusted folder; a send with no reply |
 | [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; before a restart |
 | [successor.md](successor.md) | Your first prompt says `You succeed "NAME"` |
 | [plans.md](plans.md) | A task too big for one session; a `handoff ready: KEY cN` or `handoff ready: KEY` message |

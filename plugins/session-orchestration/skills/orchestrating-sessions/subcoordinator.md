@@ -10,9 +10,9 @@ restarted: read that file first and go on from its `## Handoff`.
 - **Plan and run KEY** by [plans.md](plans.md): the plan in `<replies>/KEY.md`, the briefs, the chunk starts
   (`KEY-cN`, from `--plan FILE --next`), their `handoff ready` messages and `--escalate`, the recalibrate step. Ask
   for the user's yes on the plan before the first start (Asking, below). Start each session as
-  [starting.md](starting.md) says, always with `claude --bg`, its name starting `KEY-` and its
+  [starting.md](starting.md) says, always as a background session, its name starting `KEY-` and its
   first prompt for KEY. A review or fix session for KEY is yours to start too.
-- **Watch KEY only**: `session-status --watch KEY`, as Bash `run_in_background: true` with a long `timeout`, re-armed
+- **Watch KEY only**: `session-status --watch KEY`, as a background Bash command with a long `timeout`, re-armed
   after each wake, as SKILL.md's Watching says. It wakes you on KEY's sessions alone. A `PR events` line in its output
   that says `(not forwarded: yours: …)` is a chunk's PR event filed under you (you own KEY): send it to the session
   whose PR it is, as [sessions.md](sessions.md)'s PR events says.
@@ -37,7 +37,7 @@ You hold no approvals of your own: everything the user decides reaches you as a 
   as [asking.md](asking.md) says. It shows on the parent's pane; the
   click reaches the parent, which relays it. Then report `decision waits on the user: <question>` to the parent.
 - **You never talk to the user.** No plain-text question, no question box, no plan mode: this overrides the reply
-  card's "ask the user in plain text". Text the user types into your session with `claude attach` is not an
+  card's "ask the user in plain text". Text the user types into your session through an attach is not an
   approval either: a relay's Source must be an interactive session, and you are listed as a background one.
 - **Your own decisions** (the plan's yes, scope): the parent relays the pane answer to you as a relay block; your hook
   checks it as a worker's does ([worker.md](worker.md), Relayed approvals).

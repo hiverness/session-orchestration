@@ -81,6 +81,6 @@ Sessions append to it; you prune it.
   fresh followups session for them (`session-status --launch retro-<scope>-<N>-followups --kind build --brief-file
   FILE`, from the report's name `retro-<scope>-<N>`; FILE's brief: that report in the replies folder plus the approved numbers, reporting in
   `replies/retro-<scope>-<N>-followups.md`; a proposal that edits an untracked person file is yours to
-  make, since no `--bg` session may edit the main checkout: its isolation guard refuses it). Never resume the
+  make, since no background session may edit the main checkout: its isolation guard refuses it). Never resume the
   retro session for it. A proposal built from project feedback cases names them: the followups session marks each
   `feedback mark FILE fixed '<what changed>'` once its fix lands ([feedback.md](feedback.md)).

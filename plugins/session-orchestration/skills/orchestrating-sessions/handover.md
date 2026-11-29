@@ -15,14 +15,14 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
 
 1. `session-status --successor` (`--account DIR` for the weekly-limit move): it opens a split of your own tab (a new
    tab when the terminal can't, or your tab isn't found) running an interactive
-   `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You succeed …'`, on the model and effort you run on
-   (else config `plan.models.coordinator` for the account it starts under: `fable/medium` where `fable.accounts` lists it; `--remote-control` with features.remote on, ../../features/remote.md). It refuses while your handover note is missing or older than your start: write it (again, if your Write failed), then run it again. Nothing opened: hand the user the command it prints
+   session named `NAME-next` whose first prompt is `Act as a coordinator. You succeed …`, on the model and effort you run on
+   (else config `plan.models.coordinator` for the account it starts under: `fable/medium` where `fable.accounts` lists it; remote control on with features.remote, ../../features/remote.md). It refuses while your handover note is missing or older than your start: write it (again, if your Write failed), then run it again. Nothing opened: hand the user the command it prints
    (`hand_command`, key `coordinator`). Where it prints a host call to make instead of opening a terminal (a host with
    app sessions, [interfaces/](../../interfaces/README.md)): make it; your host's doc, Handover, says what else this
    step and the next take. Then arm `--await ready` (Bash, background) and end your turn. From here act
    on no message: forward each, text on stdin, with `session-status --inbox-add --from '<name> (<id8>)'`, run by its
    full path with a quoted heredoc (`<<'EOF'`), so the approval hook reads the text as text even when it quotes a merge.
-2. When `--await ready` wakes you: stop your watcher (TaskStop), forward what came meanwhile, do what it says for the
+2. When `--await ready` wakes you: stop your watcher, forward what came meanwhile, do what it says for the
    sessions you started, and run `session-status --successor --done`. Last, call `name_session` with what
    `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn: the rename
    lands then, and your terminal closes once you are idle (an app session's end: your host's doc, Handover).

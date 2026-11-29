@@ -8,7 +8,7 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
 - **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved
   approval, and just as much any other choice (which option to take, whether to start or stop a task, a scope
-  question). Never a numbered plain-text round. Call `ask_approval` (ToolSearch:
+  question). Never a numbered plain-text round. Call `ask_approval` (tool search:
   `mcp__session-orchestration__ask_approval`) with the task key (or a 3-5 word name joined by `-` when there is
   none), the question, and one option per answer, **your recommended option first** (label it `(recommended)`),
   each naming the key and the exact action ("Yes, patch the PROJ-4172 config and restart the frontend" / "No, leave
@@ -60,11 +60,11 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
   that ended while the background service was off, ask once (key `resume-after-restart`, each session named in the
   question; "Yes, resume all N" recommended, "No, leave them") and on a yes run its `--resume-ended` line
   ([resuming.md](resuming.md#after-a-restart)). The resume prompt approves nothing those sessions would need.
-- **To replace or withdraw an ask**, queue the new one, then remove the old with `cancel_approval` (ToolSearch:
+- **To replace or withdraw an ask**, queue the new one, then remove the old with `cancel_approval` (tool search:
   `mcp__session-orchestration__cancel_approval`): the key, plus the `id` `ask_approval` returned or the exact
   question; the key alone removes all its asks. It submits no answer, and a click on a removed ask's buttons does
   nothing.
-- **The question box** (`AskUserQuestion`) also verifies (the clicked label, or the user's "Other" text, is the
+- **The question box** also verifies (the clicked label, or the user's "Other" text, is the
   Quote; the key in the answer, the question or its header). But while it is open no worker message reaches you, so
   use it only for an answer that needs the user's own words, and only when they're at the keyboard. It is yours
   only: sessions ask in plain text.
