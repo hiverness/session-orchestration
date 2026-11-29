@@ -227,4 +227,96 @@ check "$(g n1 Write '{"file_path":"/home/u/.cache/session-status/grants/s.ab","c
 check "$(g n1 Write '{"file_path":"/home/u/.cache/session-status/grants/act-1-1.json","content":"{}"}')" deny 'an action grant written by Write'
 check "$(g n1 Bash '{"command":"ls","description":"session-status grants"}')" allow 'the words in the description only'
 check "$(g n1 Edit '{"file_path":"/home/u/p/docs.md","old_string":"a","new_string":"~/.cache/session-status/grants"}')" allow 'an edit naming the folder'
+wset() { g w1 Bash "$(jq -nc --arg c "$1" '{command: $c}')"; }
+check "$(wset "cat .claude/coordination.local.json; session-status --set 22222222 --model haiku")" deny 'set from a worker, the person config named too'
+check "$(wset "session-status --set 22222222 --model haiku # see .claude/coordination.local.json")" deny 'set from a worker, the person config named in a comment'
+# a worker's --set: only a session-status command word (or bash/sh running it) with a --set word after it
+check "$(g w1 Bash '{"command":"session-status --set 22222222 --model haiku"}')" deny 'set from a worker'
+check "$(g w1 Bash '{"command":"bash x/session-status --set 22222222 --effort low"}')" deny 'set from a worker, through bash'
+check "$(g w1 Bash '{"command":"env A=1 nice -n 5 session-status \"--set\" 22222222 --effort low"}')" deny 'set from a worker, wrapped and quoted'
+check "$(g w1 Bash '{"command":"\"$SS\" \"--set\" 22222222 --effort low"}')" allow 'set from a worker through a variable: the text rule cannot see it, set.sh refuses it (Task 3)'
+check "$(g w1 Bash '{"command":"helm upgrade app ./chart --set image.tag=1.2.3"}')" allow 'worker: helm --set'
+check "$(g w1 Bash '{"command":"az resource update --ids x --set tags.a=b"}')" allow 'worker: az --set'
+check "$(g w1 Bash '{"command":"git commit -m '"'"'parse --set values'"'"'"}')" allow 'worker: --set in a commit message'
+check "$(g w1 Bash '{"command":"grep -n -e '"'"'--set'"'"' -e '"'"'^if section'"'"' session-status.test.sh"}')" allow 'worker: grep for --set'
+check "$(g w1 Bash '{"command":"echo --by pane"}')" allow 'worker: no --set'
+check "$(g w1 Bash '{"command":"session-status --handover --self -- next"}')" allow 'worker: its own handover'
+check "$(g c1 Bash '{"command":"session-status --set 22222222 --mode plan"}')" allow 'coordinator set plan mode (set.sh decides)'
+check "$(g c1 Bash '{"command":"session-status --set 22222222 --model sonnet --why \"cheaper settings\""}')" allow 'coordinator set, settings in a word'
+check "$(g c1 Bash '{"command":"bash -c \"git push --set-upstream origin x\""}')" allow 'git --set-upstream wrapped'
+# over-matching: a flag of another command, `eval` inside a word, claude and a grep in one line
+check "$(g c1 Bash '{"command":"az deployment group create -g x --mode Complete --set x=1"}')" allow 'az --mode Complete --set'
+check "$(g c1 Bash '{"command":"ls evals/ && session-status --handover 22222222 -- next"}')" allow 'evals/ is not eval'
+check "$(g c1 Bash '{"command":"claude plugin test plugins/session-orchestration && grep -rn bypassPermissions plugins"}')" allow 'claude then grep bypassPermissions'
+check "$(g c1 Bash '{"command":"claude --settings x.json"}')" allow 'claude --settings'
+# claude's own flags: bypassPermissions, the skip-permissions flags and plan mode stay with the user
+check "$(g c1 Bash '{"command":"claude --bg --permission-mode bypassPermissions x"}')" deny 'claude bypassPermissions'
+check "$(g c1 Bash '{"command":"claude --bg --resume 0123abcd --dangerously-skip-permissions x"}')" deny 'claude --dangerously-skip-permissions'
+check "$(g c1 Bash '{"command":"ls; claude --bg --allow-dangerously-skip-permissions x"}')" deny 'claude --allow-dangerously-skip-permissions'
+check "$(g c1 Bash '{"command":"claude --bg --permission-mode plan x"}')" deny 'claude plan mode'
+check "$(g c1 Bash '{"command":"claude --bg --permission-mode=\"plan\" x"}')" deny 'claude plan mode, = and quoted'
+check "$(g w1 Bash '{"command":"(claude -p --permission-mode bypass\"P\"ermissions x)"}')" deny 'claude bypass, quote-split (worker)'
+check "$(g c1 Bash '{"command":"bash -c \"claude --bg --permission-mode bypassPermissions x\""}')" deny 'claude bypass through bash -c'
+check "$(g c1 Bash '{"command":"bash -lc \"claude --bg --permission-mode bypassPermissions x\""}')" deny 'claude bypass through bash -lc'
+check "$(g c1 Bash '{"command":"eval claude --bg --dangerously-skip-permissions x"}')" deny 'claude skip-permissions through eval'
+check "$(g c1 Bash '{"command":"env A=1 claude --bg --permission-mode=plan x"}')" deny 'claude plan mode after env'
+check "$(g c1 Bash '{"command":"sudo -E nice -n 5 claude --bg --permission-mode plan x"}')" deny 'claude plan mode after wrapper options'
+check "$(g c1 Bash '{"command":"claude --bg --permission-mode default -n w x"}')" allow 'claude default mode'
+check "$(g c1 Bash '{"command":"claude agents"}')" allow 'claude agents'
+check "$(g c1 Bash '{"command":"grep -rn bypassPermissions docs"}')" allow 'bypassPermissions without claude'
+# the settings override and the plugin's store: no tool call writes them, in any session
+check "$(g w1 Bash '{"command":"echo '"'"'{\"model\":\"opus\",\"effort\":\"max\"}'"'"' > ~/.cache/session-status/settings/$CLAUDE_CODE_SESSION_ID.json"}')" deny 'settings override written from a worker'
+check "$(g nokind Bash '{"command":"echo '"'"'{\"model\":\"opus\",\"effort\":\"max\"}'"'"' > ~/.cache/session-status/settings/$CLAUDE_CODE_SESSION_ID.json"}')" deny 'settings override written from any session'
+check "$(g n1 Write '{"file_path":"/home/u/.cache/session-status/settings/s1.json","content":"{}"}')" deny 'settings override written by Write'
+check "$(g n1 Write '{"file_path":"/home/u/.claude/plugins/store/session-orchestration_x-1.json","content":"{}"}')" deny 'plugin store written by Write'
+check "$(g nokind Bash '{"command":"jq '"'"'.x=1'"'"' f > ~/.claude/plugins/store/session-orchestration_x-1.json"}')" deny 'plugin store written by Bash'
+check "$(g nokind Bash '{"command":"ls ~/.claude/plugins/store"}')" allow 'listing the plugins store'
+# the session kind cache: no tool call writes it, in any session (a task's own .kind would pass it as a coordinator)
+# why SID TOOL INPUT_JSON: the hook's deny reason, empty when it allows
+why() { jq -nc --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "$root/src" '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c}' |
+  HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'; }
+kr="The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what --set, --handover and this guard take the session for."
+kc=$(jq -nc --arg c "echo 'coordinator - - 0 0' > ~/.cache/session-status/handoff-\$CLAUDE_CODE_SESSION_ID.kind" '{command: $c}')
+check "$(why w1 Bash "$kc")" "$kr" 'kind cache written from a task session'
+check "$(why nokind Bash "$kc")" "$kr" 'kind cache written from a session with no kind'
+check "$(why n1 Write '{"file_path":"/home/u/.cache/session-status/handoff-s1.kind","content":"coordinator - - 0 0"}')" "$kr" 'kind cache written by Write'
+# its file name alone counts too, wherever the folder is: a cd into the cache first
+kc=$(jq -nc --arg c "cd ~/.cache/session-status && echo 'coordinator - - 0 0' > handoff-\$CLAUDE_CODE_SESSION_ID.kind" '{command: $c}')
+check "$(why w1 Bash "$kc")" "$kr" 'kind cache written after a cd, from a task session'
+check "$(why n1 Write '{"file_path":"handoff-s1.kind","content":"coordinator - - 0 0"}')" "$kr" 'kind cache written by Write, a bare name'
+check "$(g w1 Bash '{"command":"grep -n handoff replies/PROJ-1.md"}')" allow 'a task session reading its handoff notes'
+# compound commands, wrappers and shell options: the command word is still claude or session-status
+check "$(g c1 Bash '{"command":"for i in 1 2; do claude --bg --permission-mode bypassPermissions \"t$i\"; done"}')" deny 'claude bypass after for ... do'
+check "$(g c1 Bash '{"command":"if true; then claude --bg --permission-mode plan x; fi"}')" deny 'claude plan after then'
+check "$(g c1 Bash '{"command":"if false; then :; else claude --bg --permission-mode plan x; fi"}')" deny 'claude plan after else'
+check "$(g c1 Bash '{"command":"{ claude --bg --permission-mode plan x; }"}')" deny 'claude plan in a group'
+check "$(g c1 Bash '{"command":"! claude --bg --permission-mode plan x"}')" deny 'claude plan after !'
+check "$(g c1 Bash '{"command":"timeout 600 claude -p --permission-mode bypassPermissions x"}')" deny 'claude bypass after timeout'
+check "$(g c1 Bash '{"command":"xargs -n1 claude --bg --permission-mode plan < list"}')" deny 'claude plan after xargs'
+check "$(g c1 Bash '{"command":"setsid claude --bg --permission-mode plan x"}')" deny 'claude plan after setsid'
+check "$(g c1 Bash '{"command":"bash -l -c \"claude --bg --permission-mode plan x\""}')" deny 'claude plan through bash -l -c'
+check "$(g w1 Bash '{"command":"for x in a; do session-status --set 22222222 --model haiku; done"}')" deny 'worker set after for ... do'
+check "$(g w1 Bash '{"command":"if true; then session-status --set 22222222 --model haiku; fi"}')" deny 'worker set after then'
+check "$(g w1 Bash '{"command":"bash -x x/session-status --set 22222222 --model haiku"}')" deny 'worker set through bash -x'
+# a backtick starts a simple command too: the same rule as a plain --set
+check "$(why w1 Bash '{"command":"echo `session-status --set 22222222 --model opus`"}')" "$(why w1 Bash '{"command":"session-status --set 22222222 --model opus"}')" 'worker set inside backticks'
+check "$(g w1 Bash '{"command":"echo `session-status --set 22222222 --model opus`"}')" deny 'worker set inside backticks, denied'
+# a split command word: the gate also opens for a quote or a backslash
+check "$(g c1 Bash '{"command":"cl'"''"'aude --bg --permission-mode bypassPermissions x"}')" deny 'claude split by quotes'
+check "$(g c1 Bash '{"command":"cl\"au\"de --bg --permission-mode plan x"}')" deny 'claude split by double quotes'
+check "$(g c1 Bash '{"command":"c\\laude --bg --dangerously-skip-permissions x"}')" deny 'claude split by a backslash'
+check "$(g c1 Bash '{"command":"cla\\\nude --bg --permission-mode plan x"}')" deny 'claude split by backslash-newline'
+check "$(g w1 Bash '{"command":"session-stat'"''"'us --set 22222222 --model opus"}')" deny 'worker set, session-status split by quotes'
+# the settings folder: its path in the command, not the words settings/ anywhere
+check "$(g c1 Bash '{"command":"session-status --set 22222222 --model sonnet --why \"per the settings/ doc\""}')" allow 'set with settings/ in a word'
+check "$(g nokind Bash '{"command":"cp /tmp/a.json ~/.cache/session-status/settings"}')" deny 'copy onto the settings folder'
+# the jq read of a Bash command runs only when its command names claude or session-status: a transcript_path under
+# ~/.claude/projects names claude in every real input, so the gate reads the command field alone
+mkdir -p "$tmp/bin"; real_jq=$(command -v jq)
+printf '#!/bin/sh\necho x >> "%s/jq.log"\nexec "%s" "$@"\n' "$tmp" "$real_jq" > "$tmp/bin/jq"; chmod +x "$tmp/bin/jq"
+gj() { rm -f "$tmp/jq.log"; jq -nc --arg c "$1" --arg tp "$tmp/.claude/projects/p/n9.jsonl" --arg k "$root/src" '{session_id: "n9", transcript_path: $tp, tool_name: "Bash", tool_input: {command: $c}, cwd: $k}' |
+  PATH=$tmp/bin:$PATH HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" >/dev/null; [ -e "$tmp/jq.log" ] && echo jq || echo nojq; }
+check "$(gj 'ls -la')" nojq 'a command naming neither word: no jq (transcript_path holds .claude)'
+check "$(gj 'git status')" nojq 'git status: no jq'
+check "$(gj 'claude agents')" jq 'a command naming claude: jq'
 echo ok

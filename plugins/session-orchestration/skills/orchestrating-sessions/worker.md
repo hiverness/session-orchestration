@@ -266,7 +266,8 @@ new text, indented so no line of it starts with `## `): a successor given only f
 reaches the mark again. The hard line asks the same. Your successor's first prompt carries the handoff and the text
 of each `path:N` or `path:N-M` spot it names, within 8000 characters ([status-reference.md](status-reference.md),
 `--handover`), so name the spots it needs that way, only those, and keep the handoff short. `--handover --self` starts your successor under
-your name (with no `--model`/`--effort`, on your plan row's model and effort, else yours); its last line names your
+your name (on your plan row's model and effort, else yours; its change flags are your coordinator's:
+[agent-settings.md](../../features/agent-settings.md#who-may-change-what)); its last line names your
 `-prev-K` rename; then end your turn. You are stopped once idle. Send no message: the coordinator sees the successor
 in its status, and approvals relayed to you still verify for it. Don't hand over when this handoff makes no progress on
 the one you continued (your first prompt's `Supersedes:`) or (a chunk) when you are past 2× your brief's est: message

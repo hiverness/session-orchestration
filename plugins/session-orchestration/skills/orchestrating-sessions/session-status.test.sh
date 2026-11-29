@@ -6,6 +6,7 @@
 # fixture (its own $tmp): all of them with no argument, the named ones otherwise; TEST_JOBS at a time (default the CPU
 # count, 1 = one after another).
 set -Eeuo pipefail; unset XDG_CONFIG_HOME XDG_CACHE_HOME   # the person-wide config.json and stamps: never the real ones
+unset CLAUDECODE   # the same results inside Claude Code and out (settings_caller reads it)
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${TEST_SECTION:-}" ]; then
   all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
@@ -57,6 +58,26 @@ hu() { printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","messag
 sess() { printf '{"sessionId":"%s","name":"%s","cwd":"%s","kind":"%s","status":"%s","state":"blocked","pid":%s}' "$1" "$2" "$root" "${5:-background}" "$3" "$4"; }
 setacct() { echo "[$2]" > "$tmp/agents-$1.json"; }
 calls() { cat "$tmp/calls" 2>/dev/null; : > "$tmp/calls"; }
+# Settings grants (--set, --handover): CID, a coordinator that runs them; ptext ACTION, the Yes to ACTION's settings
+# ask as the pane submits it (register.tsx answerText; PNAME the session's name, default rev); paneyes CID TEXT
+# [ORIGIN [UUID]], that answer as a pane row (ORIGIN: another origin, empty for the pane's; UUID: the row's) in CID's
+# transcript; grantf ACTION [AT [SESSION]], the
+# grant the Yes writes (register.tsx writeGrant), by CID, to SESSION (default CID); nogrants: none, no stamps, no pane
+# answers.
+CID=c0c0c0c0-2222-3333-4444-555555555555 gdir=$tmp/.cache/session-status/grants udir=$tmp/.cache/session-status/approved
+ptext() {
+  [[ $1 =~ [0-9a-f]{8} ]] || return 1
+  local i=${BASH_REMATCH[0]} n="\"${PNAME:-rev}\"" a
+  a=${1/$i/$n ($i)}
+  printf 'Approval pane answer for settings-%s: Yes, %s. Asked: %s%s? Action: %s' "$i" "${1/$i/$n}" "$(printf %s "${a:0:1}" | tr a-z A-Z)" "${a:1}" "$1"
+}
+paneyes() { local o=${3:-'{"kind":"plugin","name":"session-orchestration"}'}
+  jq -nc --arg t "$2" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson o "$o" --arg u "${4:-}" \
+    '{type: "user", origin: $o, timestamp: $ts, message: {content: $t}} + if $u == "" then {} else {uuid: $u} end' >> "$proj/$1.jsonl"; }
+grantf() { local at=${2:-$(date +%s)} q; q=$(ptext "$1"); mkdir -p "$gdir"; [[ $1 =~ [0-9a-f]{8} ]]
+  jq -n --arg a "$1" --arg q "$q" --arg k "settings-${BASH_REMATCH[0]}" --arg s "${3:-$CID}" --arg by "$CID" --argjson at "$at" \
+    '{kind: "action", session: $s, key: $k, action: $a, quote: $q, at: $at, by: $by}' > "$gdir/act-1-$at.json"; }
+nogrants() { rm -rf "$gdir" "$udir"; mkdir -p "$gdir" "$udir"; : > "$proj/$CID.jsonl"; }
 # An adapter whose tasks row ($tmp/prs: its PRs) and notices ($tmp/notices, exit $tmp/rc) the test sets; $tmp/fail
 # fails tasks, $tmp/stale marks the PRs stale, $tmp/fix adds a fix line.
 notices_adapter() { cat > "$root/.claude/session-status-adapter" <<EOF
@@ -897,6 +918,33 @@ tid=f100000c-2222-3333-4444-555555555555 ago=1; tj "$(up 'Session task: ABC-107\
 out=$(run --owner ABC-107)
 [ "$(head -1 <<<"$out" | sed 's/ closed [0-9]*h$//')" = 'ABC-107: sess:f100000b' ] && grep -q '^  f100000b subcoordinator · ' <<<"$out" &&
   grep -q '^  f100000c first-prompt · ' <<<"$out" || { echo "--owner, sub-coordinator: $out"; exit 1; }
+# owners: a settings copy owns its task (--set's resume tier: Claude Code's derived-from row naming its original and the
+# resume prompt's `Supersedes: ID (a settings copy)`; its first prompt is the original's), and the original reads as
+# superseded
+ca=a7000000-2222-3333-4444-555555555555 cb=b7000000-2222-3333-4444-555555555555
+tid=$ca ago=5; tj "$(up 'Work on ABC-70')"
+tid=$cb ago=1; tj "$(jq -nc --arg c "$cb" --arg o "$ca" '{type: "derived-from", v: 1, sessionId: $c, sessions: [{type: "claude_code_session", id: $o, via: "fork"}]}')" \
+  "$(up 'Work on ABC-70')" "$(jq -nc --arg o "$ca" '{type: "user", message: {content: "Settings changed by your coordinator: mode acceptEdits. You are a copy of \"w\" (a7000000) with its whole conversation, under a new id. Supersedes: \($o) (a settings copy). Carry on with your task; if it was finished, end your turn without a message."}}')"
+out=$(run --owner ABC-70)
+[ "$(head -1 <<<"$out" | sed 's/ closed [0-9]*h$//')" = 'ABC-70: sess:b7000000' ] && grep -q '^  a7000000 first-prompt,superseded · ' <<<"$out" ||
+  { echo "owners: a settings copy owns its task: $out"; exit 1; }
+rm "$proj/$ca.jsonl" "$proj/$cb.jsonl"
+# lib.sh copy_of: a copy of a copy names its parent, the first copy, whatever order the engine lists sessions in (the
+# copy's own resume prompt holds the last `Supersedes: … (a settings copy)` line); a fork row with no such line is a
+# user's own fork: nothing
+co=c0000001-2222-3333-4444-555555555555 c1=c0000002-2222-3333-4444-555555555555 c2=c0000003-2222-3333-4444-555555555555
+uf=c0000004-2222-3333-4444-555555555555 cpd=$tmp/copies; mkdir -p "$cpd"
+dfrom() { jq -nc --arg c "$1" '{type: "derived-from", v: 1, sessionId: $c, sessions: [$ARGS.positional[] | {type: "claude_code_session", id: ., via: "fork"}]}' --args "${@:2}"; }
+cprompt() { jq -nc --arg o "$1" '{type: "user", message: {content: "Settings changed by your coordinator: mode auto. You are a copy of \"w\" (\($o[:8])) with its whole conversation, under a new id. Supersedes: \($o) (a settings copy). Carry on with your task; if it was finished, end your turn without a message."}}'; }
+cof() { (trap - ERR; . "$here/../../lib.sh" && copy_of "$1"); }
+printf '%s\n' "$(up 'Work on ABC-71')" > "$cpd/$co.jsonl"
+{ dfrom "$c1" "$co"; cat "$cpd/$co.jsonl"; cprompt "$co"; } > "$cpd/$c1.jsonl"
+{ dfrom "$c2" "$c1" "$co"; cat "$cpd/$c1.jsonl"; cprompt "$c1"; } > "$cpd/$c2.jsonl"
+{ dfrom "$uf" "$co"; cat "$cpd/$co.jsonl"; } > "$cpd/$uf.jsonl"
+[ "$(cof "$cpd/$c1.jsonl")" = "$co" ] && [ "$(cof "$cpd/$c2.jsonl")" = "$c1" ] ||
+  { echo "copy_of: a copy of a copy names its parent: $(cof "$cpd/$c1.jsonl") / $(cof "$cpd/$c2.jsonl")"; exit 1; }
+rc=0; out=$(cof "$cpd/$uf.jsonl") || rc=$?
+[ $rc = 1 ] && [ -z "$out" ] || { echo "copy_of: a fork row with no settings-copy line: $rc $out"; exit 1; }
 # A chunked task: the live chunk (c4) owns it, not a done one (c3) whose transcript was touched since.
 tid=f100000d-2222-3333-4444-555555555555 ago=3; tj "$(up 'Session task: ABC-108\nChunk: ABC-108/4\nRead the brief.')"
 tid=f100000e-2222-3333-4444-555555555555 ago=1; tj "$(up 'Session task: ABC-108\nChunk: ABC-108/3\nRead the brief.')"
@@ -1080,6 +1128,532 @@ setacct .claude-work "$(sess "$rid" rev idle 1)"
 [ "$(run --outbox | cut -f2)" = "$rid" ] || { echo "--outbox, no socket: $(run --outbox)"; exit 1; }
 fi
 
+if section set; then
+# --set (features/agent-settings.md), against accounts_claude; rid last ran on opus/max (its transcript's last reply).
+# Live: the override file, merged, and a log line, nothing stopped. A mode: stopped while idle and resumed with flags,
+# which starts a copy under a new id (copyclaude): its job's saved options (J: Claude Code's jobs/ID8/state.json
+# respawnFlags, never written) with the change, and its name; the copy supersedes it, the override file gone. Refused,
+# nothing stopped: busy, waiting, interactive or locked (exit 3), over the resume limit (4), outside policy (5), a bad
+# value, no change or superseded (2), no job state (1).
+accounts_claude
+rid=22222222-2222-3333-4444-555555555555
+printf '%s\n' '{"type":"user","message":{"content":"Review the PR"}}' \
+  '{"type":"assistant","requestedModel":"opus","effort":"max","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}]}}' > "$proj/$rid.jsonl"
+J=$tmp/cfg/jobs/22222222/state.json; mkdir -p "${J%/*}"
+jq -n --arg id "$rid" '{sessionId: $id, name: "rev", state: "running", respawnFlags: ["-n", "rev", "--model", "opus", "--effort", "max"]}' > "$J"
+cp "$J" "$tmp/J.orig"
+# copyclaude: the stub claude answers `--bg --resume ID OPTION… PROMPT` as Claude Code does for a stopped background
+# session: a copy, cc (cccccccc), whose transcript holds a derived-from row naming ID, ID's rows and the prompt, whose
+# job state's respawnFlags are the options passed (CJ), and which cfg lists. With no options, the same-id answer as
+# before. uncopy: the copy gone again (its transcript, job state, override file and listing).
+cc=cccccccc-2222-3333-4444-555555555555 CJ=$tmp/cfg/jobs/cccccccc/state.json
+copyclaude() { mv "$tmp/bin/claude" "$tmp/bin/claude.real"
+  { printf '#!/usr/bin/env bash\nreal=%q proj=%q cc=%q cj=%q agents=%q root=%q\n' "$tmp/bin/claude.real" "$proj" "$cc" "$CJ" "$tmp/agents-cfg.json" "$root"
+    cat <<'EOF'
+out=$("$real" "$@") || { echo "$out"; exit 1; }
+[ "$1 $2" = '--bg --resume' ] && [ $# -gt 4 ] && [[ $4 == -* ]] || { echo "$out"; exit 0; }
+id=$3; shift 3; text=${!#}; set -- "${@:1:$#-1}"; n= p=
+for a; do [ "$p" != -n ] || n=$a; p=$a; done
+{ jq -nc --arg id "$id" --arg cc "$cc" '{type: "derived-from", v: 1, sessionId: $cc, sessions: [{type: "claude_code_session", id: $id, via: "fork"}]}'
+  cat "$proj/$id.jsonl" 2>/dev/null; jq -nc --arg t "$text" '{type: "user", message: {content: $t}}'; } > "$proj/$cc.jsonl"
+mkdir -p "${cj%/*}"; for a; do jq -n --arg a "$a" '$a'; done | jq -s --arg cc "$cc" '{sessionId: $cc, respawnFlags: .}' > "$cj"
+jq --arg cc "$cc" --arg n "$n" --arg cwd "$root" '. + [{sessionId: $cc, name: $n, cwd: $cwd, kind: "background", status: "idle", state: "blocked", pid: 2}]' \
+  "$agents" > "$agents.t" && mv "$agents.t" "$agents"
+echo "note: background session ${id:0:8} keeps its own saved options, so the flags you passed started a copy as cccccccc."
+echo "backgrounded · cccccccc · x"
+EOF
+  } > "$tmp/bin/claude"; chmod +x "$tmp/bin/claude"; }
+uncopy() { rm -rf "$proj/$cc.jsonl" "${CJ%/*}" "$tmp/.cache/session-status/settings/$cc.json"
+  jq --arg cc "$cc" '[.[]? | select(.sessionId != $cc)]' "$tmp/agents-cfg.json" > "$tmp/agents-cfg.t" && mv "$tmp/agents-cfg.t" "$tmp/agents-cfg.json"; calls >/dev/null; }
+copyclaude
+O() { cat "$tmp/.cache/session-status/settings/$rid.json"; }
+LOG() { tail -1 "$(pof "$root")/settings.jsonl"; }
+# a lead may loosen a mode only where the person's policy.modes says so (the default is default and manual)
+wide() { echo '{"policy":{"modes":["default","manual","acceptEdits","auto"]}}' > "$root/.claude/coordination.local.json"; }
+wide
+# 1. live: a model for its next request, an effort for its next turn; logged, nothing stopped or resumed
+setacct cfg "$(sess "$rid" rev idle 1)"
+out=$(run --set "$rid" --model sonnet --effort low --why cheap) &&
+  [ "$out" = '"rev" (22222222): model sonnet from its next request, effort low from its next turn (live, once it runs a plugin version with live settings)' ] &&
+  [ "$(O | jq -r '"\(.model) \(.effort) \(.by) \(.why)"')" = 'sonnet low lead cheap' ] &&
+  [ "$(LOG | jq -r '"\(.tier) \(.old.model) \(.new.model)"')" = 'live opus sonnet' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set live failed: $out / $(O) / $(LOG)"; exit 1; }
+# 2. merged into the override file
+out=$(run --set "$rid" --effort high) && [ "$out" = '"rev" (22222222): effort high from its next turn (live, once it runs a plugin version with live settings)' ] &&
+  [ "$(O | jq -r '.model+" "+.effort')" = 'sonnet high' ] || { echo "set live merge failed: $out / $(O)"; exit 1; }
+# 3. a rung up from the override file's values; a rung down from the transcript's (opus/max) once it's gone
+run --set "$rid" --up >/dev/null && [ "$(O | jq -r '.model+" "+.effort')" = 'sonnet xhigh' ] || { echo "set --up failed: $(O)"; exit 1; }
+rm "$tmp/.cache/session-status/settings/$rid.json"
+# only the half a rung changes is written: a model nobody changed isn't pinned
+run --set "$rid" --down >/dev/null && [ "$(O | jq -c '[.model, .effort]')" = '[null,"xhigh"]' ] || { echo "set --down failed: $(O)"; exit 1; }
+run --set "$rid" --up >/dev/null && [ "$(O | jq -c '[.model, .effort]')" = '[null,"max"]' ] || { echo "set --up, effort only: $(O)"; exit 1; }
+# --clear: the override file goes, logged with "new": {} (why: cleared); with none, it says so; alone or a usage error
+out=$(run --set "$rid" --clear) && [ "$out" = '"rev" (22222222): live override cleared' ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && [ "$(LOG | jq -c '[.tier, .by, .why, .new]')" = '["live","lead","cleared",{}]' ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set --clear: $out / $(LOG)"; exit 1; }
+out=$(run --set "$rid" --clear) && [ "$out" = '"rev" (22222222): no live override' ] || { echo "set --clear with none: $out"; exit 1; }
+# the user's Yes to a clear (its action: clear the live override of ID8) is taken, and logged by pane
+echo '{"effort":"low","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$rid.json"
+nogrants; paneyes "$CID" "$(ptext 'clear the live override of 22222222')"; grantf 'clear the live override of 22222222'
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --clear) && [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] &&
+  [ "$(LOG | jq -c '[.by, .new]')" = '["pane",{}]' ] && [ -z "$(ls -A "$gdir")" ] || { echo "set --clear with a grant: $out / $(LOG)"; exit 1; }
+for bad in '--model sonnet' '--up' '--mode default' '--how resume' '--dry-run'; do
+  rc=0; out=$(run --set "$rid" --clear $bad) || rc=$?; [ $rc = 2 ] || { echo "set --clear $bad: $rc $out"; exit 1; }; done
+# live while it isn't running: from when it next runs
+setacct cfg "$(sess "$rid" rev '' null)"
+out=$(run --set "$rid" --effort xhigh) && [ "$out" = '"rev" (22222222): effort xhigh when it next runs (live, once it runs a plugin version with live settings)' ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set live, not running: $out"; exit 1; }
+# 4. set: a copy keeps every saved option. A mode: stopped while idle, then resumed with flags, which starts a copy
+# under a new id: every saved option in order, each value one argument (one with spaces, --settings JSON: the copy's
+# job state lists the arguments it got), but the model, effort and mode (the change, else the override file's, else the
+# saved ones) and its name, which go last; the job state never written; the override file and the lock gone, logged
+# with the copy's id
+setacct cfg "$(sess "$rid" rev idle 1)"; echo '{"effort":"max","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$rid.json"
+jq '.respawnFlags = ["--plugin-dir", "/p", "--disallowedTools=Agent,AskUserQuestion", "--add-dir", "/a b", "--settings", "{\"a\": 1}", "-n", "rev", "--model", "opus", "--effort", "max", "--allowedTools", "Bash(ls:*)"]' \
+  "$tmp/J.orig" > "$J"; cp "$J" "$tmp/state.before"
+text="Settings changed by your coordinator: mode acceptEdits (trust). You are a copy of \"rev\" (22222222) with its whole conversation, under a new id. Supersedes: $rid (a settings copy). Carry on with your task; if it was finished, end your turn without a message."
+out=$(run --set "$rid" --mode acceptEdits --why trust) && c=$(calls | grep -v ' agents ') &&
+  [ "$out" = '"rev" (22222222): mode acceptEdits, resumed as a copy cccccccc with its whole conversation (resume)' ] &&
+  [ "$c" = "$(printf 'cfg stop 22222222\ncfg --bg --resume %s --plugin-dir /p --disallowedTools=Agent,AskUserQuestion --add-dir /a b --settings {"a": 1} --allowedTools Bash(ls:*) --model opus --effort max --permission-mode acceptEdits -n rev %s' "$rid" "$text")" ] &&
+  [ "$(jq -c .respawnFlags "$CJ")" = '["--plugin-dir","/p","--disallowedTools=Agent,AskUserQuestion","--add-dir","/a b","--settings","{\"a\": 1}","--allowedTools","Bash(ls:*)","--model","opus","--effort","max","--permission-mode","acceptEdits","-n","rev"]' ] &&
+  cmp -s "$J" "$tmp/state.before" && [ "$(LOG | jq -r '"\(.tier) \(.new_id)"')" = "resume $cc" ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && [ ! -e "$tmp/.cache/session-status/compact-$rid" ] ||
+  { echo "set: a copy keeps every saved option: $out / ${c:-} / $(jq -c .respawnFlags "$CJ" 2>&1) / $(LOG)"; exit 1; }
+# set: the old id is superseded by its copy: --set refuses it (exit 2), naming the copy, before anything else;
+# --send-when-idle points to the copy (exit 5)
+setacct cfg "$(sess "$rid" rev '' null),$(sess "$cc" rev idle 2)"
+rc=0; out=$(run --set "$rid" --effort low) || rc=$?
+[ $rc = 2 ] && [ "$out" = '"rev" (22222222) is superseded by cccccccc: --set that one' ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && ! calls | grep -q 'stop\|--bg' || { echo "set: the old id is superseded by its copy: $rc $out"; exit 1; }
+rc=0; out=$(run --send-when-idle 22222222 hi) || rc=$?
+[ $rc = 5 ] && grep -qF 'superseded by cccccccc' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "set: --send-when-idle to the superseded old id: $rc $out"; exit 1; }
+# set: --up after a copy starts from the copy's saved flags (sonnet/low), not its transcript's last reply (the
+# original's opus/max, copied)
+jq '.respawnFlags = ["-n", "rev", "--model", "sonnet", "--effort", "low"]' "$CJ" > "$CJ.t" && mv "$CJ.t" "$CJ"
+out=$(run --set cccccccc --up) && [ "$(jq -c '[.model, .effort]' "$tmp/.cache/session-status/settings/$cc.json")" = '[null,"medium"]' ] ||
+  { echo "set: --up after a copy: $out / $(cat "$tmp/.cache/session-status/settings/$cc.json" 2>&1)"; exit 1; }
+uncopy; cp "$tmp/J.orig" "$J"
+# set: a handover's successor supersedes a worktree session too: --handover starts the successor from the project root,
+# so its transcript is in the root's folder while the old one's is in the worktree's; --set refuses the old id (exit 2)
+wo=5a5a5a5a-2222-3333-4444-555555555555 ws=5b5b5b5b-2222-3333-4444-555555555555
+wproj=$tmp/cfg/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root/wt"); mkdir -p "$wproj"
+printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-60"}}' > "$wproj/$wo.jsonl"
+jq -nc --arg o "$wo" --arg t "$wproj/$wo.jsonl" \
+  '{type: "user", message: {content: "Work on ABC-60: continue from replies/ABC-60.md. Supersedes: \($o) (transcript \($t); read only the parts you need, never whole)."}}' > "$proj/$ws.jsonl"
+setacct cfg "$(sess "$wo" ABC-60 '' null),$(sess "$ws" ABC-60 idle 2)"; calls >/dev/null
+rc=0; out=$(run --set "$wo" --effort low) || rc=$?
+[ $rc = 2 ] && [ "$out" = '"ABC-60" (5a5a5a5a) is superseded by 5b5b5b5b: --set that one' ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$wo.json" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: a handover's successor supersedes a worktree session: $rc $out"; exit 1; }
+rm -f "$wproj/$wo.jsonl" "$proj/$ws.jsonl" "$tmp/.cache/session-status/settings/$wo.json"
+# set: a copy that doesn't start changes nothing: exit 1, saying it was stopped; the job state as it was, the override
+# file kept, the lock gone
+setacct cfg "$(sess "$rid" rev idle 1)"; echo '{"effort":"low","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$rid.json"
+cp "$J" "$tmp/state.before"
+rc=0; out=$(FAIL_BG_IN=cfg run --set "$rid" --mode auto) || rc=$?
+[ $rc = 1 ] && [ "$out" = "stopped \"rev\" (22222222), but its copy didn't start (Workspace not trusted): settings unchanged; wake it (--send-when-idle 22222222 TEXT) or run this --set again" ] &&
+  cmp -s "$J" "$tmp/state.before" && [ "$(O | jq -r .effort)" = low ] && [ ! -e "$proj/$cc.jsonl" ] &&
+  [ "$(ls -A "$tmp/.cache/session-status/settings")" = "$rid.json" ] && [ ! -e "$tmp/.cache/session-status/compact-$rid" ] ||
+  { echo "set: a copy that doesn't start changes nothing: $rc $out"; exit 1; }
+rm "$tmp/.cache/session-status/settings/$rid.json"; calls >/dev/null
+# 5. a mode mid-turn, on a prompt or otherwise not idle (as --compact): refused, nothing stopped
+for st in busy waiting; do setacct cfg "$(sess "$rid" rev $st 1)"
+  rc=0; out=$(run --set "$rid" --mode auto) || rc=$?; [ $rc = 3 ] && ! calls | grep -q 'stop\|--bg' || { echo "set $st not refused: $rc $out"; exit 1; }; done
+setacct cfg "$(sess "$rid" rev '' 1)"
+rc=0; out=$(run --set "$rid" --mode auto) || rc=$?
+[ $rc = 3 ] && [ "$out" = '"rev" (22222222) is blocked, not idle: not stopped; try when it is idle' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set while not idle: $rc $out"; exit 1; }
+# 6. interactive: a mode is refused (no resume); a model still changes live
+setacct cfg "$(sess "$rid" rev idle 1 interactive)"
+rc=0; out=$(run --set "$rid" --mode auto) || rc=$?
+[ $rc = 3 ] && grep -q interactive <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "set interactive mode not refused: $rc $out"; exit 1; }
+out=$(run --set "$rid" --model sonnet) && [ "$out" = '"rev" (22222222): model sonnet from its next request (live, once it runs a plugin version with live settings)' ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set interactive model failed: $out"; exit 1; }
+# 7. outside policy: exit 5, nothing stopped; how to queue the ask (key settings-ID8, the action, the caller's session),
+# then the approval line. bypassPermissions is never a lead's. The user's Yes on that ask writes upstream's grant
+# (register.tsx writeGrant), which --set takes itself: once, for that exact action, to the caller, within a day, when
+# its coordinator's transcript holds the pane answer it quotes. --by is gone: a caller's claim proves nothing.
+setacct cfg "$(sess "$rid" rev idle 1)"
+echo '{"policy":{"modes":["manual"]}}' > "$root/.claude/coordination.local.json"
+nogrants; a='set 22222222 to mode auto'
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode auto) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $a" ] &&
+  [ "$(tail -2 <<<"$out" | head -1)" = "queue it: ask_approval with key settings-22222222, action \"$a\" and session $CID; on the user's Yes, run this --set again" ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set: outside policy, no grant: $rc $out"; exit 1; }
+rc=0; out=$(CLAUDE_CODE_SESSION_ID='' run --set "$rid" --mode auto) || rc=$?
+[ $rc = 5 ] && grep -qF "action \"$a\" and session <your session id>; on" <<<"$out" || { echo "set: outside policy, no session id: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid" --by pane --mode auto) || rc=$?
+[ $rc = 2 ] && grep -q '^usage:' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "set: --by is a usage error: $rc $out"; exit 1; }
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to mode bypassPermissions' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: bypassPermissions needs a grant (none): $rc $out"; exit 1; }
+# exit 5 is an answer, not a fault: telemetry logs the failed copy's exit 1 above, never these
+U=$tmp/state/session-orchestration/usage.jsonl
+grep -q '"n":1,"at":"--set"' "$U" && ! grep -q '"n":5,"at":"--set"' "$U" || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
+paneyes "$CID" "$(ptext 'set 22222222 to mode bypassPermissions')"; grantf 'set 22222222 to mode bypassPermissions'
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) && c=$(calls | grep -v ' agents ') &&
+  [[ $c == *"cfg --bg --resume $rid "*" --permission-mode bypassPermissions -n rev Settings changed by the user: mode bypassPermissions. You are a copy of "* ]] &&
+  [ "$(grep -o -- --permission-mode <<<"$c" | wc -l | tr -d ' ')" = 1 ] &&
+  [ "$(LOG | jq -r '"\(.tier) \(.by)"')" = 'resume pane' ] && [ -z "$(ls -A "$gdir")" ] ||
+  { echo "set: bypassPermissions needs a grant (given): $out / ${c:-}"; exit 1; }
+uncopy
+# A live change outside a narrowed policy.max_effort: the grant applies once (its file gone, its stamp kept), by pane
+echo '{"policy":{"modes":["manual"],"max_effort":"high"}}' > "$root/.claude/coordination.local.json"
+nogrants; paneyes "$CID" "$(ptext 'set 22222222 to effort max')"; grantf 'set 22222222 to effort max'; cp "$gdir"/act-*.json "$tmp/grant.copy"
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --effort max) && [ "$(LOG | jq -r '"\(.tier) \(.by)"')" = 'live pane' ] &&
+  [ "$(O | jq -r '"\(.effort) \(.by)"')" = 'max pane' ] && [ -z "$(ls -A "$gdir")" ] && [ -n "$(ls -A "$udir")" ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set: a backed grant applies once: $out / $(LOG)"; exit 1; }
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --effort max) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to effort max' ] || { echo "set: a backed grant applies once, again: $rc $out"; exit 1; }
+# a copy of the used grant's file is the same grant (the same pane row backs it, and its stamp keys on that row): it
+# counts as none
+cp "$tmp/grant.copy" "$gdir/act-2-1.json"; n=$(wc -l < "$(pof "$root")/settings.jsonl")
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --effort max) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to effort max' ] && [ "$(wc -l < "$(pof "$root")/settings.jsonl")" = "$n" ] ||
+  { echo "set: a copy of a used grant: $rc $out"; exit 1; }
+rm "$tmp/.cache/session-status/settings/$rid.json"
+# A second Yes in the same words (a rung ask's text is fixed: register.tsx rungAsk) is a new pane row: each Yes applies
+# once, by pane both times, the second over the first's pane override; a copy of either grant file then counts as none
+nogrants; e='set 22222222 to effort max'
+for u in row-1 row-2; do
+  paneyes "$CID" "$(ptext "$e")" '' "$u"; grantf "$e"; cp "$gdir"/act-*.json "$tmp/grant.copy"
+  out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --effort max) && [ "$(LOG | jq -r '"\(.tier) \(.by)"')" = 'live pane' ] &&
+    [ "$(O | jq -r .by)" = pane ] && [ -z "$(ls -A "$gdir")" ] || { echo "set: the same words' Yes again ($u): $out / $(LOG)"; exit 1; }
+done
+[ "$(ls "$udir" | wc -l | tr -d ' ')" = 2 ] || { echo "set: two Yeses, two stamps: $(ls "$udir")"; exit 1; }
+cp "$tmp/grant.copy" "$gdir/act-2-1.json"
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --effort max) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $e" ] || { echo "set: a copy after the second Yes: $rc $out"; exit 1; }
+rm "$tmp/.cache/session-status/settings/$rid.json"
+# What takes nothing (exit 5, the grant file left): a grant for another action, one no pane answer backs (a session
+# can write a grant file; only the pane writes a row of this plugin's origin), one older than a day, one for another
+# session (a successor coordinator's, say)
+for g in 'another action' 'no pane answer' 'older than a day' 'another session'; do
+  nogrants; at=$(date +%s) s=$CID o= ga=$a
+  case $g in 'another action') ga='set 22222222 to mode default' ;; 'no pane answer') o='{"kind":"human"}' ;;
+    'older than a day') at=$(( at - 86401 )) ;; *) s=99999999 ;; esac
+  paneyes "$CID" "$(ptext "$ga")" "$o"; grantf "$ga" "$at" "$s"
+  rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode auto) || rc=$?
+  [ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $a" ] && [ -n "$(ls -A "$gdir")" ] && [ -z "$(ls -A "$udir")" ] &&
+    ! calls | grep -q 'stop\|--bg' || { echo "set: a grant for $g takes nothing: $rc $out"; exit 1; }
+done
+# A refusal after the grant is found (busy: 3) doesn't use it up: no stamp, the grant file left for the next try
+nogrants; paneyes "$CID" "$(ptext "$a")"; grantf "$a"; setacct cfg "$(sess "$rid" rev busy 1)"
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode auto) || rc=$?
+[ $rc = 3 ] && [ -z "$(ls -A "$udir")" ] && [ -n "$(ls -A "$gdir")" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: a busy target keeps the grant: $rc $out"; exit 1; }
+# A change that fails after the grant was taken puts it back: the stamp gone, the grant file still there
+setacct cfg "$(sess "$rid" rev idle 1)"; cp "$J" "$tmp/state.granted"
+rc=0; out=$(FAIL_BG_IN=cfg CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode auto) || rc=$?
+[ $rc = 1 ] && grep -qF "stopped \"rev\" (22222222), but its copy didn't start" <<<"$out" && cmp -s "$J" "$tmp/state.granted" &&
+  [ -z "$(ls -A "$udir")" ] && [ -n "$(ls -A "$gdir")" ] || { echo "set: a failed change puts the grant back: $rc $out"; exit 1; }
+calls >/dev/null
+# --dry-run changes nothing and takes no grant: the action its last line, exit 0 within the policy, else 5 (a grant
+# for it or not); no override file, log line or call
+nogrants; paneyes "$CID" "$(ptext 'set 22222222 to mode bypassPermissions')"; grantf 'set 22222222 to mode bypassPermissions'
+n=$(wc -l < "$(pof "$root")/settings.jsonl")
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --model sonnet --dry-run) && [ "$(tail -1 <<<"$out")" = 'action: set 22222222 to model sonnet' ] ||
+  { echo "set: --dry-run within the policy: $out"; exit 1; }
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions --dry-run) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'action: set 22222222 to mode bypassPermissions' ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && [ "$(wc -l < "$(pof "$root")/settings.jsonl")" = "$n" ] &&
+  [ -n "$(ls -A "$gdir")" ] && [ -z "$(ls -A "$udir")" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: --dry-run changes nothing: $rc $out"; exit 1; }
+nogrants; echo '{"policy":{"modes":["manual"]}}' > "$root/.claude/coordination.local.json"
+# a copy that leaves the mode carries the session's own (its saved --permission-mode here) only when it is no looser
+# than default or policy.modes lists it (lib.sh mode_carries): a saved bypassPermissions isn't carried, so the copy
+# starts in the account's default, and a line says so; a replaced --model=… or --effort=… entry goes; the rest stays in
+# order
+ncl="mode bypassPermissions not carried: it is looser than default and not in policy.modes, so the copy starts in the account's default mode"
+jq '.respawnFlags = ["-n", "rev", "--model=opus", "--plugin-dir", "/p", "--effort=max", "--permission-mode", "bypassPermissions"]' "$J" > "$J.t" && mv "$J.t" "$J"
+out=$(run --set "$rid" --model sonnet --effort high --how resume) && c=$(calls | grep -v ' agents ') &&
+  [[ $c == *"cfg --bg --resume $rid --plugin-dir /p --model sonnet --effort high -n rev Settings changed by your coordinator: model sonnet, effort high. "* ]] &&
+  ! grep -q -- '--permission-mode' <<<"$c" && grep -qxF "$ncl" <<<"$out" ||
+  { echo "set: a copy without a mode: $out / ${c:-}"; exit 1; }
+uncopy
+# a saved acceptEdits that policy.modes lists is carried, with no such line
+wide; jq '.respawnFlags = ["-n", "rev", "--permission-mode", "acceptEdits"]' "$J" > "$J.t" && mv "$J.t" "$J"
+out=$(run --set "$rid" --effort high --how resume) && c=$(calls | grep -v ' agents ') &&
+  [[ $c == *"cfg --bg --resume $rid --model opus --effort high --permission-mode acceptEdits -n rev Settings changed by your coordinator: effort high. "* ]] &&
+  ! grep -q 'not carried' <<<"$out" || { echo "set: a copy carries a mode the policy lists: $out / ${c:-}"; exit 1; }
+uncopy
+# no recorded mode (no permissionMode row, no mode in the job flags) on an account whose settings default to plan: the
+# copy gets --permission-mode default, as bg_cmd's starts do, never the account's plan
+echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"; jq '.respawnFlags = ["-n", "rev"]' "$J" > "$J.t" && mv "$J.t" "$J"
+out=$(run --set "$rid" --effort high --how resume) && c=$(calls | grep -v ' agents ') &&
+  [[ $c == *"cfg --bg --resume $rid --model opus --effort high --permission-mode default -n rev Settings changed by "* ]] &&
+  ! grep -q 'not carried' <<<"$out" || { echo "set: a copy on an account that defaults to plan: $out / ${c:-}"; exit 1; }
+rm "$tmp/cfg/settings.json"; uncopy; cp "$tmp/J.orig" "$J"; echo '{"policy":{"modes":["manual"]}}' > "$root/.claude/coordination.local.json"
+# mid: last ran on claude-opus-5-5/high (no requestedModel), started with --model opus and the skip-permissions flags
+mid=33333333-2222-3333-4444-555555555555 MJ=$tmp/cfg/jobs/33333333/state.json; mkdir -p "${MJ%/*}"
+printf '%s\n' '{"type":"user","message":{"content":"Tidy up"}}' \
+  '{"type":"assistant","effort":"high","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}]}}' > "$proj/$mid.jsonl"
+jq -n --arg id "$mid" '{sessionId: $id, respawnFlags: ["-n", "m", "--dangerously-skip-permissions", "--model", "opus", "--effort", "high", "--allow-dangerously-skip-permissions"]}' > "$MJ"
+# set: the skip-permissions flags give way to the mode. A mode-only copy keeps the saved --model opus (an alias, never
+# the transcript's full id) and --effort, and leaves out both skip-permissions flags, which would outrank the mode
+setacct cfg "$(sess "$mid" m idle 1)"; PNAME=m; paneyes "$CID" "$(ptext 'set 33333333 to mode default')"; grantf 'set 33333333 to mode default'; PNAME=
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$mid" --mode default) && c=$(calls | grep -v ' agents ') &&
+  [[ $c == *"cfg --bg --resume $mid --model opus --effort high --permission-mode default -n m Settings changed by the user: mode default. "* ]] &&
+  ! grep -q -- 'skip-permissions' <<<"$c" || { echo "set: the skip-permissions flags give way to the mode: $out / ${c:-}"; exit 1; }
+uncopy
+# set: a stopped session's copy starts now: nothing to stop; the copy gets the change (and the override file's fields),
+# the override file goes, logged as resume
+setacct cfg "$(sess "$rid" rev '' null)"; calls >/dev/null; wide
+echo '{"effort":"low","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$rid.json"
+out=$(run --set "$rid" --mode auto) && c=$(calls | grep -v ' agents ') &&
+  [ "$out" = '"rev" (22222222): mode auto, resumed as a copy cccccccc with its whole conversation (resume)' ] &&
+  ! grep -q stop <<<"$c" && [ "$(grep -c -- '--bg --resume' <<<"$c")" = 1 ] &&
+  [[ $c == "cfg --bg --resume $rid "*" --effort low --permission-mode auto -n rev Settings changed by "* ]] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && [ "$(LOG | jq -r '"\(.tier) \(.id) \(.new_id)"')" = "resume $rid $cc" ] &&
+  [ ! -e "$tmp/.cache/session-status/compact-$rid" ] || { echo "set: a stopped session's copy starts now: $out / ${c:-}"; exit 1; }
+uncopy; cp "$tmp/J.orig" "$J"
+# a policy.* value that isn't valid says so, and refuses a lead's change (exit 5): a mistyped limit still limits
+setacct cfg "$(sess "$rid" rev idle 1)"; calls >/dev/null
+echo '{"policy":{"max_effort":"extreme"}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(run --set "$rid" --model sonnet 2>&1) || rc=$?
+[ $rc = 5 ] && grep -qxF 'warning: config policy.max_effort=extreme is not valid: using the default' <<<"$out" &&
+  grep -qxF 'policy.max_effort is not valid: fix it in your personal config' <<<"$out" &&
+  [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to model sonnet' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set with an invalid policy value: $rc $out"; exit 1; }
+wide; calls >/dev/null
+# set: no job state refuses before stopping: none, one of another session (a short-id clash), or one whose
+# respawnFlags isn't a list of strings (Claude Code's file is undocumented): exit 1, nothing stopped, pointing to --how fresh
+setacct cfg "$(sess "$rid" rev idle 1)"; mv "$J" "$tmp/state.keep"
+printf '%s\n' '{"type":"user","permissionMode":"default","message":{"content":"x"}}' >> "$proj/$rid.jsonl"   # its mode known: only the job state is missing
+for bad in none '.sessionId = "22222222-0000-0000-0000-000000000000"' '.respawnFlags = "-n rev"' '.respawnFlags = ["-n", 1]'; do
+  [ "$bad" = none ] || jq "$bad" "$tmp/state.keep" > "$J"
+  rc=0; out=$(run --set "$rid" --mode auto) || rc=$?
+  [ $rc = 1 ] && [ "$out" = "\"rev\" (22222222) has no job state to carry its start options to a copy (Claude Code's jobs/22222222/state.json, read only): try --how fresh" ] &&
+    ! calls | grep -q 'stop\|--bg' || { echo "set: no job state refuses before stopping ($bad): $rc $out"; exit 1; }
+done
+mv "$tmp/state.keep" "$J"
+# 8. over the resume limit: exit 4, nothing stopped, naming --how fresh
+xid=77777777-2222-3333-4444-555555555555
+printf '%s\n' '{"type":"user","permissionMode":"default","message":{"content":"Big task"}}' \
+  '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":600000,"cache_creation_input_tokens":20000},"content":[{"type":"text","text":"hi"}]}}' > "$proj/$xid.jsonl"
+setacct cfg "$(sess "$xid" big idle 1)"
+rc=0; out=$(run --set "$xid" --mode auto) || rc=$?
+[ $rc = 4 ] && grep -qF -- '--how fresh' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "set over the resume limit: $rc $out"; exit 1; }
+# a model whose window the context overflows is refused (4) before anything is written, stopped or taken; a [1m] model's
+# window is 1M, so the same context fits there
+printf '%s\n' '{"type":"user","permissionMode":"default","message":{"content":"Big task"}}' \
+  '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":280000,"cache_creation_input_tokens":19998},"content":[{"type":"text","text":"hi"}]}}' > "$proj/$xid.jsonl"
+rc=0; out=$(run --set "$xid" --model sonnet) || rc=$?
+[ $rc = 4 ] && [ "$out" = '"big" (77777777) holds 300000 tokens of context, over sonnet'"'"'s 200000-token window: not changed' ] &&
+  [ ! -e "$tmp/.cache/session-status/settings/$xid.json" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: a model whose window the context overflows is refused: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$xid" --model sonnet --dry-run) || rc=$?
+[ $rc = 4 ] && grep -qF 'over sonnet'"'"'s 200000-token window' <<<"$out" || { echo "set: --dry-run runs the window check: $rc $out"; exit 1; }
+out=$(run --set "$xid" --model 'sonnet[1m]') && [ "$(jq -r .model "$tmp/.cache/session-status/settings/$xid.json")" = 'sonnet[1m]' ] ||
+  { echo "set: a [1m] model takes the same context: $out"; exit 1; }
+rm -f "$tmp/.cache/session-status/settings/$xid.json"
+# 9. a value the CLI wouldn't take, no change, a short id, an unknown one, a mode live: exit 2, nothing run
+setacct cfg "$(sess "$rid" rev idle 1)"
+rc=0; out=$(run --set "$rid" --effort extreme) || rc=$?; [ $rc = 2 ] || { echo "set --effort extreme: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid") || rc=$?; [ $rc = 2 ] && grep -q '^usage:' <<<"$out" || { echo "set with no change: $rc $out"; exit 1; }
+rc=0; out=$(run --set 1234) || rc=$?; [ $rc = 2 ] || { echo "set 1234: $rc $out"; exit 1; }
+rc=0; out=$(run --set 99999999 --mode auto) || rc=$?; [ $rc = 2 ] || { echo "set unknown id: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid" --mode auto --how live) || rc=$?; [ $rc = 2 ] || { echo "set a mode live: $rc $out"; exit 1; }
+! calls | grep -q 'stop\|--bg' || { echo "set usage errors ran something"; exit 1; }
+# 10. a --compact (or another --set) holds its lock: exit 3, nothing stopped, the lock left
+mkdir -p "$tmp/.cache/session-status/compact-$rid"
+rc=0; out=$(run --set "$rid" --mode auto) || rc=$?
+[ $rc = 3 ] && grep -q 'being compacted' <<<"$out" && [ -d "$tmp/.cache/session-status/compact-$rid" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set while locked: $rc $out"; exit 1; }
+# 11. fresh: --handover with only what changes (it reads the override file itself): another model doesn't take the
+# old one's effort along (opus/max here)
+fid=44444444-2222-3333-4444-555555555555
+printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-50"}}' \
+  '{"type":"assistant","requestedModel":"opus","effort":"max","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}]}}' > "$proj/$fid.jsonl"
+printf -- '- Replies folder (for reports): `replies/`.\n' > "$root/CLAUDE.md"; mkdir -p "$root/replies"; echo state > "$root/replies/ABC-50.md"
+setacct cfg "$(sess "$fid" ABC-50 idle 1)"; calls >/dev/null
+# its --dry-run: the handover's action, checked against the policy as --handover would; nothing run
+out=$(run --set "$fid" --model haiku --how fresh --dry-run -- 'Then land it.') && [ "$(tail -1 <<<"$out")" = 'action: hand over 44444444 with model haiku' ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "set fresh --dry-run: $out"; exit 1; }
+out=$(run --set "$fid" --model haiku --how fresh -- 'Then land it.') && c=$(calls | grep -v ' agents ') &&
+  grep -q '^cfg --bg --model haiku -n ABC-50 Work on ABC-50: continue from replies/ABC-50.md. Then land it.' <<<"$c" &&
+  [ "$(LOG | jq -r '"\(.tier) \(.id) \(.by)"')" = "fresh $fid lead" ] || { echo "set fresh: $out / ${c:-}"; exit 1; }
+# outside the policy, --handover takes the grant for its own action (hand over …); logged by pane
+nogrants; PNAME=ABC-50; paneyes "$CID" "$(ptext 'hand over 44444444 with mode bypassPermissions')"; grantf 'hand over 44444444 with mode bypassPermissions'; PNAME=
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$fid" --mode bypassPermissions --how fresh -- 'Then land it.') &&
+  grep -q '^cfg --bg --permission-mode bypassPermissions .* -n ABC-50 ' <<<"$(calls)" && [ "$(LOG | jq -r '"\(.tier) \(.by)"')" = 'fresh pane' ] &&
+  [ -z "$(ls -A "$gdir")" ] || { echo "set fresh with a grant: $out / $(LOG)"; exit 1; }
+# Who may call --set (best effort, by the caller's cached kind): a task, chunk or review session asks its coordinator, a
+# sub-coordinator its parent; the project coordinator, or no kind file, carries on. Exit 6, nothing written or called,
+# --dry-run too.
+WID=99999999-2222-3333-4444-555555555555 kf=$tmp/.cache/session-status/handoff-$WID.kind
+setacct cfg "$(sess "$rid" rev idle 1)"; nogrants; rm -f "$tmp/.cache/session-status/settings/$rid.json"; calls >/dev/null; n=$(wc -l < "$(pof "$root")/settings.jsonl")
+for k in 'task ABC-1' 'chunk ABC-1 3' 'review ABC-1' 'subcoordinator ABC-1'; do
+  printf '%s - 0 0\n' "$k" > "$kf"
+  want="--set is a coordinator's: a task, chunk or review session asks its coordinator"
+  [ "${k%% *}" != subcoordinator ] || want="--set is the project coordinator's: report it to your parent coordinator"
+  for extra in '' '--dry-run'; do
+    rc=0; out=$(CLAUDE_CODE_SESSION_ID=$WID run --set "$rid" --effort low $extra) || rc=$?
+    [ $rc = 6 ] && [ "$out" = "$want" ] && [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && ! calls | grep -q 'stop\|--bg' &&
+      [ "$(wc -l < "$(pof "$root")/settings.jsonl")" = "$n" ] || { echo "set from a $k session $extra: $rc $out"; exit 1; }
+  done
+done
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$WID run --set "$rid" --clear) || rc=$?; [ $rc = 6 ] || { echo "set --clear from a sub: $rc $out"; exit 1; }
+printf 'coordinator - - 0 0\n' > "$kf"
+out=$(CLAUDE_CODE_SESSION_ID=$WID run --set "$rid" --effort low) && [ -e "$tmp/.cache/session-status/settings/$rid.json" ] || { echo "set from a coordinator: $out"; exit 1; }
+rm -f "$kf" "$tmp/.cache/session-status/settings/$rid.json"
+out=$(CLAUDE_CODE_SESSION_ID=$WID run --set "$rid" --effort low) || { echo "set with no kind file: $out"; exit 1; }
+# Inside Claude Code (CLAUDECODE set) a caller with no valid session id can't be checked: exit 6 before the session is
+# read, nothing written or called, for --set and for --handover with a change flag alike. In a person's own terminal
+# (CLAUDECODE unset) it passes that check.
+rm -f "$tmp/.cache/session-status/settings/$rid.json"; calls >/dev/null; n=$(wc -l < "$(pof "$root")/settings.jsonl")
+for bad in '' 'bad id'; do
+  rc=0; out=$(CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=$bad run --set "$rid" --model opus) || rc=$?
+  [ $rc = 6 ] && [ "$out" = "--set needs CLAUDE_CODE_SESSION_ID inside Claude Code: without it the caller can't be checked" ] &&
+    [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] && [ -z "$(calls)" ] && [ "$(wc -l < "$(pof "$root")/settings.jsonl")" = "$n" ] ||
+    { echo "set inside Claude Code, the session id '$bad': $rc $out"; exit 1; }
+done
+rc=0; out=$(CLAUDECODE=1 CLAUDE_CODE_SESSION_ID= run --handover "$fid" --model opus -- 'Then land it.') || rc=$?
+[ $rc = 6 ] && [ "$out" = "--handover with --model, --effort, --mode or --escalate needs CLAUDE_CODE_SESSION_ID inside Claude Code: without it the caller can't be checked" ] &&
+  [ -z "$(calls)" ] || { echo "handover --model inside Claude Code, no session id: $rc $out"; exit 1; }
+rc=0; out=$(CLAUDE_CODE_SESSION_ID= run --set "$rid" --model opus) || rc=$?
+[ $rc != 6 ] && ! grep -q 'needs CLAUDE_CODE_SESSION_ID' <<<"$out" || { echo "set outside Claude Code, no session id: $rc $out"; exit 1; }
+rm -f "$tmp/.cache/session-status/settings/$rid.json"
+# --handover's --model, --effort, --mode and --escalate are settings changes too: from a task, chunk or review
+# session, of another session or itself (--self), the same check, exit 6, nothing stopped or started. A plain
+# --handover --self (the context-watch hook's) isn't checked. Exit 6 is an answer, not a fault: no error line for it,
+# from either flag.
+setacct cfg "$(sess "$fid" ABC-50 idle 1)"; calls >/dev/null; fk=$tmp/.cache/session-status/handoff-$fid.kind
+for kc in 'task ABC-1|--model opus' 'chunk ABC-1 3|--effort max' 'review ABC-1|--mode auto' 'task ABC-1|--escalate'; do
+  k=${kc%|*} fl=${kc#*|}; printf '%s - 0 0\n' "$k" > "$kf"; printf '%s - 0 0\n' "$k" > "$fk"
+  want="--handover with --model, --effort, --mode or --escalate is a coordinator's: a task, chunk or review session asks its coordinator"
+  for who in "$WID $fid" "$fid --self"; do
+    rc=0; out=$(CLAUDE_CODE_SESSION_ID=${who%% *} HANDOVER_STOP_TRIES=0 run --handover ${who#* } $fl -- 'Then land it.') || rc=$?
+    [ $rc = 6 ] && [ "$out" = "$want" ] && ! calls | grep -q 'stop\|--bg' || { echo "handover ${who#* } $fl from a $k session: $rc $out"; exit 1; }
+  done
+done
+grep -q '"n":1,"at":"--set"' "$U" && ! grep -qE '"n":6,"at":"--(set|handover)"' "$U" || { echo "exit 6 telemetry: $(cat "$U" 2>&1)"; exit 1; }
+printf 'task ABC-50 - 0 0\n' > "$fk"
+out=$(CLAUDE_CODE_SESSION_ID=$fid HANDOVER_STOP_TRIES=0 run --handover --self -- 'Then land it.') && grep -q '^cfg --bg .*-n ABC-50 ' <<<"$(calls)" ||
+  { echo "a plain handover --self from a task session: $out"; exit 1; }
+# A sub-coordinator escalates its own sessions (subcoordinator.md, plans.md's handoff ready): its --handover --escalate
+# isn't refused with exit 6. The lead policy still applies: over policy.max_effort it waits for the user (5), nothing
+# stopped; within it, handed over one rung up.
+printf 'subcoordinator ABC-1 - 0 0\n' > "$kf"; cp "$root/.claude/coordination.local.json" "$tmp/policy.keep"
+echo '{"policy":{"max_effort":"high"}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$WID run --handover "$fid" --model sonnet --effort high --escalate -- 'Then land it.') || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: hand over 44444444 with model sonnet, effort xhigh' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "a sub-coordinator's handover --escalate over the policy: $rc $out"; exit 1; }
+mv "$tmp/policy.keep" "$root/.claude/coordination.local.json"
+out=$(CLAUDE_CODE_SESSION_ID=$WID run --handover "$fid" --model sonnet --effort high --escalate -- 'Then land it.') &&
+  grep -q '^cfg --bg --model sonnet --effort xhigh -n ABC-50 ' <<<"$(calls)" || { echo "a sub-coordinator's handover --escalate: $out"; exit 1; }
+rm -f "$kf" "$fk"; setacct cfg "$(sess "$rid" rev idle 1)"; calls >/dev/null
+# A change the user made on the pane (the override's by: pane) isn't a lead's to change or clear: exit 5 with the reason
+# and the approval line, the file as it was; the user's Yes for that very change goes through, and the by stays pane.
+pf=$tmp/.cache/session-status/settings/$rid.json; pov='{"effort":"low","by":"pane","why":"","at":1}'
+reason="the live override is the user's (set on the pane)"
+echo "$pov" > "$pf"; nogrants; calls >/dev/null
+rc=0; out=$(run --set "$rid" --clear) || rc=$?
+[ $rc = 5 ] && [ "$(head -1 <<<"$out")" = "$reason" ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: clear the live override of 22222222' ] &&
+  [ "$(cat "$pf")" = "$pov" ] && ! calls | grep -q 'stop\|--bg' || { echo "set: a lead's --clear of a pane override: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid" --model sonnet) || rc=$?
+[ $rc = 5 ] && [ "$(head -1 <<<"$out")" = "$reason" ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to model sonnet' ] &&
+  [ "$(cat "$pf")" = "$pov" ] || { echo "set: a lead's change over a pane override: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid" --mode auto) || rc=$?   # a resume folds the override in too
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to mode auto' ] && [ "$(cat "$pf")" = "$pov" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: a lead's resume over a pane override: $rc $out"; exit 1; }
+# its --dry-run (the pane's j and v) takes no grant, so it is a lead's too: exit 5, the reason, then the action last;
+# outside the policy, the policy's reason first
+rc=0; out=$(run --set "$rid" --down --dry-run) || rc=$?
+[ $rc = 5 ] && [ "$(head -1 <<<"$out")" = "$reason" ] && [[ $(tail -1 <<<"$out") == 'action: set 22222222 to '* ]] && [ "$(grep -c . <<<"$out")" = 2 ] &&
+  [ "$(cat "$pf")" = "$pov" ] && ! calls | grep -q 'stop\|--bg' || { echo "set: a --dry-run over a pane override: $rc $out"; exit 1; }
+rc=0; out=$(run --set "$rid" --mode bypassPermissions --dry-run) || rc=$?
+[ $rc = 5 ] && [ "$out" = "$(printf '%s\n' 'mode bypassPermissions is not in policy.modes' "$reason" 'action: set 22222222 to mode bypassPermissions')" ] ||
+  { echo "set: a --dry-run outside the policy over a pane override: $rc $out"; exit 1; }
+paneyes "$CID" "$(ptext 'set 22222222 to model sonnet')"; grantf 'set 22222222 to model sonnet'
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --model sonnet) && [ "$(jq -r '"\(.model) \(.effort) \(.by)"' "$pf")" = 'sonnet low pane' ] ||
+  { echo "set: a granted change over a pane override: $out / $(cat "$pf")"; exit 1; }
+# A grant whose take fails (a copy of a used grant's file: the same pane row backs it, and its stamp is there) leaves the
+# change a lead's, so the pane override still needs the user's Yes: a --clear exits 5 with the reason, the file left.
+echo "$pov" > "$pf"; nogrants; ca='clear the live override of 22222222'
+paneyes "$CID" "$(ptext "$ca")"; grantf "$ca"; cp "$gdir"/act-*.json "$tmp/grant.copy"
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --clear) && [ ! -e "$pf" ] || { echo "set: a granted --clear of a pane override: $out"; exit 1; }
+echo "$pov" > "$pf"; cp "$tmp/grant.copy" "$gdir/act-2-1.json"
+rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --clear) || rc=$?
+[ $rc = 5 ] && [ "$(head -1 <<<"$out")" = "$reason" ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $ca" ] && [ "$(cat "$pf")" = "$pov" ] ||
+  { echo "set: a --clear of a pane override whose grant take fails: $rc $out"; exit 1; }
+# a lead's own override isn't the user's: no approval
+echo '{"effort":"low","by":"lead","why":"","at":1}' > "$pf"; nogrants
+out=$(run --set "$rid" --clear) && [ ! -e "$pf" ] || { echo "set: a lead's clear of a lead's override: $out"; exit 1; }
+# A lead never takes a session out of a mode policy.modes doesn't list (plan, dontAsk) by itself: its mode is the
+# transcript's last main-thread permissionMode (a sidechain row and a tool_result row without one don't count), else
+# its saved options'; one that isn't known counts as outside the policy.
+echo '{"features":{"accounts":true},"policy":{"modes":["default","manual"]}}' > "$root/.claude/coordination.local.json"
+setacct cfg "$(sess "$rid" rev idle 1)"; setacct .claude-work ""; nogrants; calls >/dev/null
+printf '%s\n' '{"type":"user","permissionMode":"plan","message":{"content":"x"}}' \
+  '{"type":"user","isSidechain":true,"permissionMode":"default","message":{"content":"side"}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$rid.jsonl"
+a='set 22222222 to mode default'
+for extra in '' '--dry-run'; do
+  rc=0; out=$(run --set "$rid" --mode default $extra) || rc=$?
+  want="needs your approval: $a"; [ -z "$extra" ] || want="action: $a"
+  [ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = "$want" ] && grep -qxF 'leaving mode plan for default loosens it' <<<"$out" &&
+    ! calls | grep -q 'stop\|--bg' || { echo "set: a lead can't take a session out of plan $extra: $rc $out"; exit 1; }
+done
+rc=0; out=$(run --set "$rid" --mode default --how resume) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $a" ] || { echo "set: out of plan, resume: $rc $out"; exit 1; }
+# the saved options say plan, the transcript nothing: the same
+pv=66666666-2222-3333-4444-555555555555 PJ=$tmp/cfg/jobs/66666666/state.json; mkdir -p "${PJ%/*}"
+printf '%s\n' '{"type":"user","message":{"content":"Tidy"}}' > "$proj/$pv.jsonl"
+jq -n --arg id "$pv" '{sessionId: $id, respawnFlags: ["-n", "p", "--permission-mode", "plan"]}' > "$PJ"
+setacct cfg "$(sess "$pv" p idle 1)"
+rc=0; out=$(run --set "$pv" --mode default) || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 66666666 to mode default' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: out of a saved plan: $rc $out"; exit 1; }
+# no permissionMode and no job state (an interactive session): unknown, so it needs approval, never read as default
+rm -r "${PJ%/*}"; setacct cfg "$(sess "$pv" p idle 1 interactive)"
+rc=0; out=$(run --set "$pv" --mode default) || rc=$?
+[ $rc = 5 ] && grep -qxF 'leaving an unknown mode for default loosens it' <<<"$out" && ! calls | grep -q 'stop\|--bg' ||
+  { echo "set: an unknown current mode needs approval: $rc $out"; exit 1; }
+# a mode the policy lists is the session's own to keep: tightening from it, or moving within the list, passes the dry run
+printf '%s\n' '{"type":"user","permissionMode":"acceptEdits","message":{"content":"x"}}' >> "$proj/$rid.jsonl"
+setacct cfg "$(sess "$rid" rev idle 1)"
+echo '{"features":{"accounts":true},"policy":{"modes":["default","manual","acceptEdits"]}}' > "$root/.claude/coordination.local.json"
+out=$(run --set "$rid" --mode default --dry-run) && [ "$(tail -1 <<<"$out")" = "action: $a" ] || { echo "set: out of a listed mode: $out"; exit 1; }
+# Fable is checked against the target's account, not the caller's (cfg has fable here; .claude-work doesn't)
+cf=$tmp/.config/session-orchestration/config.json; mkdir -p "${cf%/*}"; rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"
+echo '{"fable": {"accounts": ["~/cfg"]}}' > "$cf"
+echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
+rm -f "$tmp/.cache/session-status/settings/$rid.json"
+setacct cfg ""; setacct .claude-work "$(sess "$rid" rev idle 1)"; calls >/dev/null
+rc=0; out=$(run --set "$rid" --model fable) || rc=$?
+[ $rc = 2 ] && grep -q '^--model fable: ' <<<"$out" && [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] || { echo "set: fable for another account's target: $rc $out"; exit 1; }
+printf '%s\n' '{"type":"assistant","requestedModel":"opus","effort":"max","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}]}}' >> "$proj/$rid.jsonl"
+rc=0; out=$(run --set "$rid" --up) || rc=$?
+[ $rc = 2 ] && [[ $out == *'with no rung above it'* ]] && [ ! -e "$tmp/.cache/session-status/settings/$rid.json" ] || { echo "set: --up to fable for another account's target: $rc $out"; exit 1; }
+setacct .claude-work ""; setacct cfg "$(sess "$rid" rev idle 1)"
+out=$(run --set "$rid" --model fable) && [ "$(O | jq -r .model)" = fable ] || { echo "set: fable for the target's own account: $out"; exit 1; }
+rm "$tmp/.cache/session-status/settings/$rid.json"
+out=$(run --set "$rid" --up) && [ "$(O | jq -r .model)" = fable ] || { echo "set: --up to fable for the target's own account: $out"; exit 1; }
+rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
+# --up logs a usage escalate line (the model without [1m], its effort and the session's name, hashed), as handover does;
+# every settings.jsonl line has ctx and idle_s
+rm -f "$tmp/.cache/session-status/settings/$rid.json"
+mkdir -p "$tmp/.config/session-orchestration"; echo '{"telemetry": "local"}' > "$tmp/.config/session-orchestration/config.json"
+run --set "$rid" --model sonnet --effort low >/dev/null && out=$(run --set "$rid" --up) &&
+  [ "$(tail -1 "$U" | jq -r '"\(.k) \(.what) \(.model) \(.effort)"')" = 'escalate task sonnet medium' ] ||
+  { echo "set: --up logs a usage escalate line: $out / $(tail -1 "$U" 2>&1)"; exit 1; }
+n=$(grep -c . "$U"); run --set "$rid" --effort high >/dev/null && [ "$(grep -c . "$U")" = "$n" ] || { echo "set: only --up logs escalate"; exit 1; }
+# a fresh --up logs it once too (its --handover gets the rung as plain --model and --effort, so it logs none itself);
+# a fresh change without --up logs none
+setacct cfg "$(sess "$rid" rev idle 1),$(sess "$fid" ABC-50 idle 1)"; calls >/dev/null
+echo '{"model":"sonnet","effort":"low","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$fid.json"
+esc() { grep -c '"k":"escalate"' "$U" || :; }
+n=$(esc); out=$(run --set "$fid" --up --how fresh -- 'Then land it.') && [ "$(esc)" = $(( n + 1 )) ] &&
+  [ "$(grep '"k":"escalate"' "$U" | tail -1 | jq -r '"\(.what) \(.model) \(.effort)"')" = 'task sonnet medium' ] &&
+  grep -q '^cfg --bg --model sonnet --effort medium -n ABC-50 ' <<<"$(calls)" ||
+  { echo "set: a fresh --up logs one escalate line: $out / $(tail -2 "$U" 2>&1)"; exit 1; }
+n=$(esc); run --set "$fid" --effort high --how fresh -- 'Then land it.' >/dev/null && [ "$(esc)" = "$n" ] ||
+  { echo "set: a fresh change without --up logs no escalate line"; exit 1; }
+rm -f "$tmp/.config/session-orchestration/config.json"
+LOG | jq -e '(.ctx | type == "number") and (.idle_s | type == "number")' >/dev/null || { echo "set: the log line has ctx and idle_s: $(LOG)"; exit 1; }
+fi
+
 if section handover; then
 accounts_claude   # and an adapter, so --init --check is configured:
 printf '#!/bin/sh\nexit 2\n' > "$root/.claude/session-status-adapter"; chmod +x "$root/.claude/session-status-adapter"
@@ -1227,6 +1801,18 @@ touch -t 202001010000 "$root/replies/ABC-40.md"; echo report > "$root/replies/AB
   [ "$(calls | grep -v ' agents ')" = "$(printf 'cfg stop 88888888\ncfg --bg -n ABC-40-fix-it Work on ABC-40: continue from replies/ABC-40-report.md. Do X. Supersedes: %s (transcript %s; read only the parts you need, never whole).' "$hid" "$proj/$hid.jsonl")" ] ||
   { echo "handover failed"; calls; exit 1; }
 rm "$root/replies/ABC-40-report.md"
+# bypassPermissions waits for the user's grant: exit 5, nothing stopped or started, how to queue the ask, the action
+# last; with the grant its Yes wrote, the successor starts in that mode (one --permission-mode), the grant used up
+a='hand over 88888888 with mode bypassPermissions'; calls >/dev/null
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --handover "$hid" --mode bypassPermissions -- 'Do X.') && rc=0 || rc=$?
+[ "$rc" = 5 ] && [ "$(tail -1 <<<"$out")" = "needs your approval: $a" ] &&
+  [ "$(tail -2 <<<"$out" | head -1)" = "queue it: ask_approval with key settings-88888888, action \"$a\" and session $CID; on the user's Yes, run this --handover again" ] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "handover: bypassPermissions waits for a grant: $rc $out"; exit 1; }
+nogrants; PNAME='fix it'; paneyes "$CID" "$(ptext "$a")"; grantf "$a"; PNAME=
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --handover "$hid" --mode bypassPermissions -- 'Do X.') && c=$(calls) &&
+  [ "$(grep -o -- '--permission-mode' <<<"$c" | wc -l | tr -d ' ')" = 1 ] && grep -qF -- '--permission-mode bypassPermissions' <<<"$c" &&
+  [ -z "$(ls -A "$gdir")" ] && [ -n "$(ls -A "$udir")" ] || { echo "handover: bypassPermissions with a grant: $out / ${c:-}"; exit 1; }
+rm -rf "$gdir" "$udir" "$proj/$CID.jsonl"
 # One under the other account is stopped there, and its successor starts under this one (that one may be at its
 # weekly limit, and only this account's sessions can message the coordinator).
 oid=bbbbbbbb-2222-3333-4444-555555555555
@@ -1355,6 +1941,123 @@ printf '## c3b: handoff\nstate\n' > "$root/replies/PROJ-9-build.md"
 for bad in '--model fable' '--model claude-fable-5-1' '--effort ultra' '--model'; do
   out=$(run --handover "$kid" $bad -- 'x') && rc=0 || rc=$?
   [ "$rc" = 2 ] && ! calls | grep -q 'stop\|--bg' || { echo "handover $bad not refused: $out"; exit 1; }; done
+# The override file of the old id (skills/orchestrating-sessions/set.sh) stands in for flags left out; it goes after success.
+ovd=$tmp/.cache/session-status/settings; mkdir -p "$ovd"; echo '{"model":"sonnet","effort":"low","by":"lead","why":"x","at":1}' > "$ovd/$kid.json"
+calls >/dev/null; run --handover "$kid" -- 'x' >/dev/null; c=$(calls)
+grep -q '^cfg --bg --model sonnet --effort low -n PROJ-9-c3b ' <<<"$c" && [ ! -e "$ovd/$kid.json" ] || { echo "handover ignored the override file: $c"; exit 1; }
+# --mode: one --permission-mode on the line, though the account's settings default to plan.
+echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"
+echo '{"policy":{"modes":["default","manual","acceptEdits","auto"]}}' > "$root/.claude/coordination.local.json"   # a lead may loosen to acceptEdits
+KJ=$tmp/cfg/jobs/dddddddd/state.json; mkdir -p "${KJ%/*}"   # its mode known (default): a lead's loosening is checked from it
+jq -n --arg id "$kid" '{sessionId: $id, respawnFlags: ["--permission-mode", "default"]}' > "$KJ"
+calls >/dev/null; run --handover "$kid" --mode acceptEdits -- 'x' >/dev/null; c=$(calls)
+[ "$(grep -o -- '--permission-mode' <<<"$c" | wc -l | tr -d ' ')" = 1 ] && grep -qF -- '--permission-mode acceptEdits' <<<"$c" || { echo "handover --mode: $c"; exit 1; }
+rm "$root/.claude/coordination.local.json" "$KJ"
+calls >/dev/null; run --handover "$kid" -- 'x' >/dev/null; c=$(calls)
+grep -qF -- '--permission-mode default' <<<"$c" || { echo "handover kept no plan-default override: $c"; exit 1; }
+rm "$tmp/cfg/settings.json"
+out=$(run --handover "$kid" --mode yolo -- 'x') && rc=0 || rc=$?
+[ "$rc" = 2 ] && ! calls | grep -q 'stop\|--bg' || { echo "handover --mode yolo not refused: $rc $out"; exit 1; }
+# A handover carries the session's own mode where lib.sh mode_carries passes it: with no --mode the successor starts in
+# it (its saved options' here, hp's transcript having no permissionMode), unchecked; a lead's --mode default out of plan
+# needs the user's Yes.
+hp=87878787-2222-3333-4444-555555555555 HJ=$tmp/cfg/jobs/87878787/state.json; mkdir -p "${HJ%/*}"
+echo '{"type":"user","message":{"content":"Work on ABC-40"}}' > "$proj/$hp.jsonl"   # as hid's was, not superseded
+jq -n --arg id "$hp" '{sessionId: $id, respawnFlags: ["-n", "fix it", "--permission-mode", "plan"]}' > "$HJ"
+setacct cfg "$(sess "$hp" "fix it" idle 1)"; calls >/dev/null
+out=$(run --handover "$hp" -- 'x') && c=$(calls) &&
+  [ "$(grep -o -- '--permission-mode' <<<"$c" | wc -l | tr -d ' ')" = 1 ] && grep -qF -- 'cfg --bg --permission-mode plan -n ABC-40-fix-it ' <<<"$c" ||
+  { echo "handover: a session in plan hands over to one started in plan: $out / ${c:-}"; exit 1; }
+# the transcript's last main-thread permissionMode (a user row or a permission-mode row; a tool_result row has none, a
+# sidechain row doesn't count) comes before the saved options. acceptEdits carries only while policy.modes lists it;
+# outside it the successor starts in the account's default, and a line before the success line says so.
+cp "$proj/$hp.jsonl" "$tmp/hp.jsonl"
+printf '%s\n' '{"type":"user","permissionMode":"acceptEdits","message":{"content":"x"}}' \
+  '{"type":"user","isSidechain":true,"permissionMode":"auto","message":{"content":"side"}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$hp.jsonl"
+echo '{"policy":{"modes":["default","manual","acceptEdits"]}}' > "$root/.claude/coordination.local.json"
+calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls)
+grep -qF -- 'cfg --bg --permission-mode acceptEdits -n ABC-40-fix-it ' <<<"$c" && ! grep -q 'not carried' <<<"$out" ||
+  { echo "handover: the transcript's mode comes first, carried as policy.modes lists it: $out / $c"; exit 1; }
+rm "$root/.claude/coordination.local.json"
+ncl() { echo "mode $1 not carried: it is looser than default and not in policy.modes, so the successor starts in the account's default mode"; }
+calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls)
+grep -q '^cfg --bg -n ABC-40-fix-it ' <<<"$c" && ! grep -q -- '--permission-mode' <<<"$c" && [ "$(tail -2 <<<"$out" | head -1)" = "$(ncl acceptEdits)" ] ||
+  { echo "handover: acceptEdits outside policy.modes isn't carried: $out / $c"; exit 1; }
+# dontAsk is no looser than default: carried with no policy
+printf '%s\n' '{"type":"permission-mode","permissionMode":"dontAsk"}' >> "$proj/$hp.jsonl"
+calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls)
+grep -qF -- 'cfg --bg --permission-mode dontAsk -n ABC-40-fix-it ' <<<"$c" && ! grep -q 'not carried' <<<"$out" ||
+  { echo "handover: dontAsk is carried: $out / $c"; exit 1; }
+# A transcript ending in a bypassPermissions row (a session can append one itself): never carried, by a coordinator's
+# --handover or by a task session's own --handover --self (its kind cached as task)
+printf '%s\n' '{"type":"permission-mode","permissionMode":"bypassPermissions"}' >> "$proj/$hp.jsonl"
+calls >/dev/null; out=$(CLAUDE_CODE_SESSION_ID=$CID run --handover "$hp" -- 'go on'); c=$(calls)
+grep -q '^cfg --bg -n ABC-40-fix-it ' <<<"$c" && ! grep -q -- '--permission-mode bypassPermissions' <<<"$c" && grep -qxF "$(ncl bypassPermissions)" <<<"$out" ||
+  { echo "handover: a bypassPermissions row isn't carried: $out / $c"; exit 1; }
+hk=$tmp/.cache/session-status/handoff-$hp.kind; mkdir -p "${hk%/*}"; printf 'task ABC-40 - 0 0\n' > "$hk"
+calls >/dev/null; out=$(CLAUDE_CODE_SESSION_ID=$hp HANDOVER_STOP_TRIES=0 run --handover --self -- 'go on'); c=$(calls)
+grep -q '^cfg --bg -n ABC-40-fix-it ' <<<"$c" && ! grep -q -- '--permission-mode bypassPermissions' <<<"$c" && grep -qxF "$(ncl bypassPermissions)" <<<"$out" &&
+  [[ $(tail -1 <<<"$out") == 'handed over; rename yourself'* ]] || { echo "handover --self: a task session's own bypassPermissions row isn't carried: $out / $c"; exit 1; }
+rm "$hk"
+mv "$tmp/hp.jsonl" "$proj/$hp.jsonl"   # those rows gone: in plan again, by its saved options (not head -n -3: macOS's head takes no negative count)
+calls >/dev/null; rc=0; out=$(run --handover "$hp" --mode default -- 'x') || rc=$?
+[ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: hand over 87878787 with mode default' ] &&
+  grep -qxF 'leaving mode plan for default loosens it' <<<"$out" && ! calls | grep -q 'stop\|--bg' ||
+  { echo "handover: a lead's --mode default from plan needs approval: $rc $out"; exit 1; }
+# No recorded mode (no permissionMode row, job flags with no mode) on an account whose settings default to plan: that
+# default isn't the session's own, so bg_cmd's fix-up starts the successor in default, never plan
+jq -n --arg id "$hp" '{sessionId: $id, respawnFlags: ["-n", "fix it"]}' > "$HJ"; echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"
+calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls)
+grep -qF -- 'cfg --bg --permission-mode default -n ABC-40-fix-it ' <<<"$c" && ! grep -q -- '--permission-mode plan' <<<"$c" && ! grep -q 'not carried' <<<"$out" ||
+  { echo "handover: no recorded mode, an account that defaults to plan: $out / $c"; exit 1; }
+rm "$tmp/cfg/settings.json"
+rm -r "${HJ%/*}"; rm "$proj/$hp.jsonl"; setacct cfg "$(sess "$kid" "PROJ-9-c3b" idle 1)"; calls >/dev/null
+# A lead capped by policy.models or policy.max_effort: a --model or --effort given, or the half --escalate changes,
+# outside it is refused (exit 5) before anything is stopped or started, the action naming the parts given, a rung's
+# changed half in their place; the user's grant for that action lets it through.
+echo '{"policy":{"models":["sonnet","haiku"],"max_effort":"high","modes":["manual"]}}' > "$root/.claude/coordination.local.json"
+calls >/dev/null; out=$(run --handover "$kid" --model opus --mode manual -- 'x') && rc=0 || rc=$?
+[ "$rc" = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: hand over dddddddd with model opus, mode manual' ] &&
+  grep -qxF 'model opus is not in policy.models' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "handover --model outside policy: $rc $out"; exit 1; }
+out=$(run --handover "$kid" --model sonnet --effort high --escalate -- 'x') && rc=0 || rc=$?
+[ "$rc" = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: hand over dddddddd with model sonnet, effort xhigh' ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "handover --escalate outside policy: $rc $out"; exit 1; }
+nogrants; PNAME=PROJ-9-c3b; paneyes "$CID" "$(ptext 'hand over dddddddd with model sonnet, effort xhigh')"; grantf 'hand over dddddddd with model sonnet, effort xhigh'; PNAME=
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --handover "$kid" --model sonnet --effort high --escalate -- 'x') && grep -q '^cfg --bg --model sonnet --effort xhigh ' <<<"$(calls)" ||
+  { echo "handover --escalate with a grant: $out"; exit 1; }
+rm -rf "$gdir" "$udir" "$proj/$CID.jsonl"
+# An explicit --model, --effort or --escalate that changes a field the user's pane override set needs their Yes; a
+# handover without one, or changing a field it didn't set, doesn't (it carries the override on).
+pf=$tmp/.cache/session-status/settings/$kid.json; mkdir -p "${pf%/*}"
+echo '{"model":"sonnet","by":"pane","why":"","at":1}' > "$pf"; calls >/dev/null
+out=$(run --handover "$kid" --model haiku -- 'x') && rc=0 || rc=$?
+[ "$rc" = 5 ] && [ "$(head -1 <<<"$out")" = "the live override is the user's (set on the pane)" ] &&
+  [ "$(tail -1 <<<"$out")" = 'needs your approval: hand over dddddddd with model haiku' ] && [ -e "$pf" ] && ! calls | grep -q 'stop\|--bg' ||
+  { echo "handover --model over a pane override: $rc $out"; exit 1; }
+out=$(run --handover "$kid" --effort high -- 'x') && rc=0 || rc=$?
+[ "$rc" = 0 ] && grep -q '^cfg --bg --model sonnet --effort high ' <<<"$(calls)" || { echo "handover --effort beside a pane model: $rc $out"; exit 1; }
+echo '{"model":"sonnet","by":"pane","why":"","at":1}' > "$pf"; calls >/dev/null
+out=$(run --handover "$kid" -- 'x') && rc=0 || rc=$?
+[ "$rc" = 0 ] && grep -q '^cfg --bg --model sonnet ' <<<"$(calls)" || { echo "handover with no flags over a pane override: $rc $out"; exit 1; }
+# a grant whose take fails (a copy of a used one) makes the handover a lead's: still no Yes for a field the override
+# didn't set
+ge='hand over dddddddd with effort high'; nogrants; PNAME=PROJ-9-c3b; paneyes "$CID" "$(ptext "$ge")"; grantf "$ge"; PNAME=
+cp "$gdir"/act-*.json "$tmp/grant.copy"; echo '{"model":"sonnet","by":"pane","why":"","at":1}' > "$pf"
+CLAUDE_CODE_SESSION_ID=$CID run --handover "$kid" --effort high -- 'x' >/dev/null && [ -z "$(ls -A "$gdir")" ] || { echo "handover --effort with a grant beside a pane model"; exit 1; }
+echo '{"model":"sonnet","by":"pane","why":"","at":1}' > "$pf"; cp "$tmp/grant.copy" "$gdir/act-2-1.json"; calls >/dev/null
+out=$(CLAUDE_CODE_SESSION_ID=$CID run --handover "$kid" --effort high -- 'x') && rc=0 || rc=$?
+[ "$rc" = 0 ] && grep -q '^cfg --bg --model sonnet --effort high ' <<<"$(calls)" || { echo "handover --effort beside a pane model, its grant take failing: $rc $out"; exit 1; }
+rm -rf "$gdir" "$udir" "$proj/$CID.jsonl" "$pf"
+# a policy.* value that isn't valid: config's warning, and a lead refused
+echo '{"policy":{"max_effort":"extreme"}}' > "$root/.claude/coordination.local.json"
+out=$(run --handover "$kid" --model sonnet -- 'x' 2>&1) && rc=0 || rc=$?
+[ "$rc" = 5 ] && grep -qxF 'warning: config policy.max_effort=extreme is not valid: using the default' <<<"$out" &&
+  grep -qxF 'policy.max_effort is not valid: fix it in your personal config' <<<"$out" && ! calls | grep -q 'stop\|--bg' ||
+  { echo "handover with an invalid policy value: $rc $out"; exit 1; }
+rm "$root/.claude/coordination.local.json"
+out=$(run --handover "$kid" --by pane -- 'x') && rc=0 || rc=$?
+[ "$rc" = 2 ] && grep -q '^usage:' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "handover --by is a usage error: $rc $out"; exit 1; }
 # No flags: the old session's last model and effort (a user's hand-picked fable too); a flag given wins.
 cp "$proj/$kid.jsonl" "$tmp/kid.jsonl"
 echo '{"type":"assistant","effort":"xhigh","message":{"model":"claude-fable-5-2"}}' >> "$proj/$kid.jsonl"
@@ -2116,6 +2819,10 @@ cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"tracker"
 [ "$(cfg "$a" tracker 2>&1)" = "$(printf 'warning: config tracker=trello is not valid: using the default\nnone')" ] || { echo "config fallback: $(cfg "$a" tracker 2>&1)"; exit 1; }
 grep -x 'warning: config tracker=trello is not valid: using the default' <<<"$(init "$a" --check)" >/dev/null || { echo "check warning: $(init "$a" --check)"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
+# policy.* is a person key: a committed file can't set it
+cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"policy":{"max_effort":"low"}}' > "$a/.claude/coordination/coordination.json"
+[ "$(cfg "$a" policy.max_effort)" = max ] || { echo "config: the repo file set policy.max_effort"; exit 1; }
+mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
 rc=0; cfg "$a" nope 2>/dev/null || rc=$?; [ $rc = 2 ] || { echo "config: an unknown key didn't exit 2"; exit 1; }
 init "$a" --write --delegate >/dev/null && [ "$(cfg "$a/sub" approvals.delegate)" = true ] &&
   grep -x 'active: .* delegate=on pr_create=off start=read_only terminal=plain messages=none features=none' <<<"$(init "$a" --check)" >/dev/null || { echo "init --delegate: $(init "$a" --check)"; exit 1; }
@@ -2346,6 +3053,62 @@ init "$a" --check | grep -x '  terminal wezterm: read /.*/terminals/wezterm\.md 
   { echo "check doc without a start line: $(init "$a" --check)"; exit 1; }
 fi
 
+if section policy; then
+# policy helpers: mode_ok, deescalate_rung, policy_allows and the policy.* config keys (lib.sh), sourced in the fixture.
+mkdir -p "$root/.claude"
+L() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state XDG_CONFIG_HOME=$tmp/.config; . "$here/../../lib.sh"; "$@"); }
+[ "$(L deescalate_rung opus max)" = "opus xhigh" ] && [ "$(L deescalate_rung fable xhigh)" = "opus xhigh" ] &&
+[ "$(L deescalate_rung opus high)" = "opus medium" ] && [ "$(L deescalate_rung 'opus[1m]' low)" = "sonnet[1m] low" ] &&
+[ "$(L deescalate_rung sonnet low)" = "haiku low" ] && [ "$(L deescalate_rung 'sonnet[1m]' low)" = "haiku low" ] && ! L deescalate_rung haiku low && ! L deescalate_rung opus extreme ||
+  { echo "deescalate_rung"; exit 1; }
+L mode_ok acceptEdits && L mode_ok default && ! L mode_ok yolo || { echo mode_ok; exit 1; }
+# mode_carries: a mode no looser than default, else one policy.modes lists (never bypassPermissions); always exit 0
+[ "$(L mode_carries plan)" = plan ] && [ "$(L mode_carries dontAsk)" = dontAsk ] && [ "$(L mode_carries manual)" = manual ] &&
+  [ -z "$(L mode_carries acceptEdits)" ] && [ -z "$(L mode_carries bypassPermissions)" ] && [ -z "$(L mode_carries yolo)" ] &&
+  L mode_carries auto && L mode_carries '' || { echo mode_carries; exit 1; }
+# by default a lead only tightens a mode (default, manual); loosening one needs the user's Yes, unless policy.modes
+# widens it; a value the CLI wouldn't take is refused
+L policy_allows sonnet low manual default && L policy_allows '' '' default default && ! L policy_allows '' '' acceptEdits default &&
+  ! L policy_allows '' '' auto default && ! L policy_allows '' '' bypassPermissions default && ! L policy_allows '' '' plan default &&
+  [ "$(L policy_allows '' extreme '')" = 'effort extreme is not valid' ] &&
+  [ "$(L config policy.modes | paste -sd' ' -)" = 'default manual' ] || { echo "policy defaults"; exit 1; }
+# a mode change out of one policy.modes doesn't list (plan, dontAsk, bypassPermissions, an unknown one) only tightens
+rc=0; out=$(L policy_allows '' '' default plan) || rc=$?
+[ $rc = 1 ] && [ "$out" = 'leaving mode plan for default loosens it' ] || { echo "policy: out of plan: $rc $out"; exit 1; }
+! L policy_allows '' '' default dontAsk && L policy_allows '' '' manual bypassPermissions && L policy_allows '' '' default default &&
+  L policy_allows '' '' manual default || { echo "policy: out of dontAsk and bypassPermissions"; exit 1; }
+# policy: an unknown current mode loosens to anything (fail closed: never read as default)
+rc=0; out=$(L policy_allows '' '' default '') || rc=$?
+[ $rc = 1 ] && [ "$out" = 'leaving an unknown mode for default loosens it' ] && ! L policy_allows '' '' default yolo ||
+  { echo "policy: an unknown current mode loosens to anything: $rc $out"; exit 1; }
+echo '{"policy":{"modes":["default","manual","acceptEdits","auto"]}}' > "$root/.claude/coordination.local.json"
+L policy_allows '' '' acceptEdits default && L policy_allows '' '' auto default && L policy_allows '' '' auto acceptEdits &&
+  ! L policy_allows '' '' auto plan && [ "$(L mode_carries acceptEdits)" = acceptEdits ] && [ -z "$(L mode_carries bypassPermissions)" ] ||
+  { echo "policy.modes widened"; exit 1; }
+# a policy.models that names fable stays valid while fable isn't available; only setting fable is refused
+echo '{"policy":{"models":["opus","fable"]}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(L policy_allows '' low '') || rc=$?
+[ $rc = 0 ] || { echo "policy.models naming fable, an effort: $rc $out"; exit 1; }
+rc=0; out=$(L policy_allows fable '' '') || rc=$?
+[ $rc = 1 ] && [ "$out" = 'model fable is not valid' ] || { echo "policy.models naming fable, fable: $rc $out"; exit 1; }
+# a policy.* value that isn't valid refuses every change (a mistyped limit still limits)
+echo '{"policy":{"max_effort":"extreme"}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(L policy_allows sonnet low '' 2>/dev/null) || rc=$?
+[ $rc = 1 ] && [ "$out" = 'policy.max_effort is not valid: fix it in your personal config' ] || { echo "invalid policy.max_effort: $rc $out"; exit 1; }
+echo '{"policy":{"modes":["yolo"]}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(L policy_allows sonnet low '' 2>/dev/null) || rc=$?
+[ $rc = 1 ] && [ "$out" = 'policy.modes is not valid: fix it in your personal config' ] || { echo "invalid policy.modes: $rc $out"; exit 1; }
+echo '{"policy":{"models":"opus"}}' > "$root/.claude/coordination.local.json"
+rc=0; out=$(L policy_allows '' '' manual default 2>/dev/null) || rc=$?
+[ $rc = 1 ] && [ "$out" = 'policy.models is not valid: fix it in your personal config' ] || { echo "invalid policy.models: $rc $out"; exit 1; }
+echo '{"policy":{"models":["sonnet","haiku"],"max_effort":"high","modes":["manual"]}}' > "$root/.claude/coordination.local.json"
+! L policy_allows opus low '' && L policy_allows 'sonnet[1m]' high manual manual &&
+  [ "$(L policy_allows sonnet xhigh '')" = "effort xhigh is over policy.max_effort high" ] || { echo "policy narrowed"; exit 1; }
+echo '{"policy":{"modes":["bypassPermissions"]}}' > "$root/.claude/coordination.local.json"
+[ "$(L config policy.modes 2>&1 | head -1)" = 'warning: config policy.modes=["bypassPermissions"] is not valid: using the default' ] ||
+  { echo "bad modes fallback"; exit 1; }
+fi
+
 if section shared; then
 gh_offline; acme_repo; init "$a" --write >/dev/null
 # Shared mode. (s1) a repo others commit to, whose exclude hides .claude/* (SAIL's): setup writes nothing tracked and
@@ -2372,12 +3135,19 @@ grep -qF 'refused: --shared: these lines would put personal details in a team fi
 jq '.pending.file = "p.md"' "$tmp/sj" > "$sj"
 out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never go in a team file: pending.file (move them' <<<"$out" ||
   { echo "init (s1) person key: $out"; exit 1; }
+# policy.* (what --set lets a lead change) is a person key too
+jq '.policy.modes = ["default"]' "$tmp/sj" > "$sj"
+out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never go in a team file: policy.modes' <<<"$out" ||
+  { echo "init (s1) policy person key: $out"; exit 1; }
 cp "$tmp/sj" "$sj"
 # the team section is scrubbed too: a fact with a home path never reaches the committed CLAUDE.md
 out=$(init "$s" --write --shared 'branch_pattern=~/b/<key>') || :
 grep -qE '^  CLAUDE\.md \(team section\):[0-9]+: a home path: .*~/b/<key>' <<<"$out" &&
   ! git -C "$s" rev-parse -q --verify "refs/heads/coordination/setup-$(date +%F)" >/dev/null || { echo "init (s1) team section home path: $out"; exit 1; }
 sb=coordination/setup-$(date +%F); swt=$s/.worktrees/$sb
+# the person's own policy.* (their project file and their config.json) never reaches the team file
+pl=$s/.claude/coordination.local.json uc=$tmp/.config/session-orchestration/config.json; cp "$pl" "$tmp/pl"; mkdir -p "${uc%/*}"
+jq '.policy = {"modes": ["default", "manual", "acceptEdits"], "max_effort": "high"}' "$tmp/pl" > "$pl"; echo '{"policy":{"models":["sonnet"]}}' > "$uc"
 out=$(init "$s" --write --shared) && [ -z "$(git -C "$s" status --short --untracked-files=all)" ] &&
   [ "$(git -C "$s" diff --name-only origin/main "$sb" | paste -sd' ' -)" = ".claude/coordination/coordination.json .gitattributes CLAUDE.md" ] &&
   [ "$(git -C "$s" show "$sb:CLAUDE.md" | sed -n 1,3p)" = $'# c\n\n## Coordinated sessions (team)' ] &&
@@ -2389,6 +3159,9 @@ out=$(init "$s" --write --shared) && [ -z "$(git -C "$s" status --short --untrac
   [ "$(git -C "$s" log -1 --format=%an "$sb")" = t ] &&
   grep -qxF "Team PR: show its diff in one pane ask (git -C $swt show), then on yes: git -C $swt push -u origin $sb && gh pr create -R o/sail --base main --head $sb --title 'coordination: shared setup (repo keys, team CLAUDE.md section, merge=union for team memory)' --body 'Shared coordination files: every collaborator reads them once this merges; personal files stay out of git.'" <<<"$out" &&
   grep -qF 'Personal: everything above, out of git' <<<"$out" || { echo "init (s1) --shared: $out / $(git -C "$s" status --short --untracked-files=all)"; exit 1; }
+[ "$(git -C "$s" show "$sb:.claude/coordination/coordination.json" | jq -c .policy)" = null ] && [ "$(jq -c .policy.max_effort "$pl")" = '"high"' ] ||
+  { echo "init (s1) --shared carried policy.*, or dropped the person's: $(git -C "$s" show "$sb:.claude/coordination/coordination.json") / $(cat "$pl")"; exit 1; }
+cp "$tmp/pl" "$pl"; rm "$uc"
 out=$(init "$s" --write --shared) || :; grep -qF "refused: --shared: $sb exists already" <<<"$out" || { echo "init (s1) second --shared: $out"; exit 1; }
 # merged: the pull replaces this checkout's ignored repo file, and the next --shared has nothing to open
 git -C "$swt" push -q origin "$sb:main" && git -C "$s" pull -q --ff-only origin main && [ -z "$(git -C "$s" status --short)" ] &&

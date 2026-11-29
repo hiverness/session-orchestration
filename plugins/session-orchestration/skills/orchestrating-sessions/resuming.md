@@ -50,7 +50,8 @@ A resume re-reads the session's whole context on every turn. Before a resume, or
 session, read its context size (`ctx` in `--activity`, the pane's `ctx N%` on each session row). Over 200K tokens,
 for a small follow-up (a PR description, a reply), hand the task over to a fresh session: `session-status
 --handover <old-id> -- '<what next>'` (the successor runs on the model and effort the old one last ran on; pass
-`--model M --effort E` only to change them, `--escalate` for one rung up after the same failure twice). The helper refuses those resumes (exit 4) for you and prints that command. It
+`--model M --effort E` only to change them; `--escalate`: [sessions.md](sessions.md), Repeats and reloads; the mode it
+carries: [agent-settings.md](../../features/agent-settings.md#who-may-change-what)). The helper refuses those resumes (exit 4) for you and prints that command. It
 finds the old session's task key, refuses while it is mid-turn or waiting on a prompt, or when the replies folder
 has no `<KEY>.md` (ask the old session for a status report first, or write one), stops it (checked), and starts
 a background session under its name from the project root, whose brief is `replies/<KEY>.md`, the what-next and a
@@ -134,6 +135,20 @@ Bash command naming both `session-status` and `grants` (so a commit message nami
 tool's path into `session-status/grants`. Its limits: that check matches text, so code that builds the path evades
 it (a model that can run such code can already do what the call does), and any process running as the user could
 write a grant, as with the approval files.
+
+The guard refuses three more paths the same way, in every session and subagent, a call that only reads them too: a Bash
+command naming `session-status/settings`, or a file tool's path into `session-status/settings`, because the settings
+override there (`~/.cache/session-status/settings/<session_id>.json`) is applied to every request of that session, so
+a session that wrote it could pick its own model and effort; only `session-status --set` writes it. A Bash command
+naming `session-status/handoff-` or a `handoff-<session_id>.kind` file in any folder (a `cd` into the cache first),
+or a file tool's path to either: the session kind cache (`~/.cache/session-status/handoff-<session_id>.kind` and its
+stamps) is what `--set`, `--handover` and the guard take a session for, so a task session that wrote `coordinator`
+there could pass as one; only the plugin's hooks write it. And a Bash command
+naming `plugins/store` and `session-orchestration`, or a file tool's path into `plugins/store/session-orchestration`:
+the plugin's store (`plugins/store/session-orchestration_*.json` in the account's config dir) holds the paired
+phones and the phone page's pin, and only the plugin's own module writes it. These limits are the same: the check
+matches text, so a command that names the settings path in parts (`cd ~/.cache/session-status && cat settings/x`)
+gets past it.
 
 ### Stale prompts
 

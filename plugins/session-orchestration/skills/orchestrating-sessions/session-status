@@ -154,11 +154,20 @@
 #                       for; --coordinators lists it), to the project's .claude/coordination.local.json
 #        session-status --owner KEY…   who owns each task and why: the row's session, then each candidate
 #                       (first prompt, marker, review, maybe) with its state, first prompt line and markers
-#        session-status --handover ID|--self [--model M] [--effort E] [--escalate] [--] 'WHAT NEXT'   a task or chunk
+#        session-status --handover ID|--self [--model M] [--effort E] [--mode P] [--escalate] [--] 'WHAT NEXT'   a task or chunk
 #                       session too big to resume is stopped and a fresh one takes its task over, under its name, from the replies
 #                       folder's KEY.md (a chunk: KEY-build.md's handoff), the handoff and the lines it names pasted
 #                       into its first prompt (BRIEF_MAX); --self, a session hands itself over at its
 #                       context mark, coordinator or not (see the block)
+#                       ; exit 1 the listing, stop or start failed, 2 usage or nothing to hand over from, 3 mid-turn, on
+#                       a prompt or interactive, 5 needs the user's approval (last line `needs your approval: hand over …`)
+#        session-status --set ID [--model M] [--effort E] [--mode P] [--up|--down] [--how auto|live|resume|fresh]
+#                       [--why TEXT] [--dry-run] [-- 'NEXT'] | --set ID --clear [--why TEXT]   a session's model, effort
+#                       or permission mode, its conversation kept (set.sh, features/agent-settings.md): live, or a resume
+#                       that starts a copy under a new id, which supersedes it; --dry-run prints `action: …` and changes
+#                       nothing; exit 1 a listing, stop or copy failed or no job state, 2 usage, no such session or
+#                       superseded, 3 busy, waiting, not idle, locked or interactive, 4 too big to resume, 5 needs the
+#                       user's approval (`needs your approval: …`), 6 the caller may not run it
 #        session-status --prev-name [NAME]   NAME-prev-K, the name a session renames itself to when it hands off: K the
 #                       lowest free number over every listed session name (NAME: the caller's own); --title also
 #                       titles the caller's terminal tab with it
@@ -224,7 +233,7 @@
 #                       opens CMD in a tab or split of the configured terminal (config terminal; lib.sh's
 #                       load_terminal), with its exit code: 2 means nothing opened and CMD is printed to copy
 # Superseded: a first prompt's `Supersedes: ID` line (--handover writes it) or `You replace session ID` marks session
-# ID replaced. It never owns
+# ID replaced, and so does a settings copy of ID (--set's resume tier: lib.sh copy_of). It never owns
 # a task, nor shows as a leftover: under Other sessions it reads `· superseded by NEWID`.
 # Transcripts that ran session-status (or a status-names command) with --start, --changes, --watch or --owner, or that
 # opened the pane (open_pane), are a coordinator's and never own a task; a plain run (a worker checking its own
@@ -245,6 +254,7 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
   exit 0
 fi
 . "$(dirname "$0")/../../lib.sh" || exit 1
+. "$(dirname "$0")/../../hooks/grants.sh" || exit 1   # upstream's pane grants, which --set and --handover take
 # telemetry=full: a non-zero exit as an error line (lib.sh usage), named by its --flag (none: the board). Each later
 # EXIT trap ends with it too.
 SS_LIB=$(cd "$(dirname "$0")/../.." && pwd)/lib.sh SS_FLAG=${1:-}; [[ $SS_FLAG =~ ^--[a-z-]{1,40}$ ]] || SS_FLAG=
@@ -258,6 +268,7 @@ exit_fault() {
   case $SS_FLAG in --urls|--pending|--agents|--plan|--coordinator-of|--address|--successor|--handover|--resume-ended|--relay|--watch) return ;; esac
   [ "$SS_FLAG:$1" != --report-publish:1 ] || return   # its "publish: no" is an answer; a usage error (2) is logged
   [ "$SS_FLAG:$1" != --answers:1 ] || return   # features.answers off, the pane's every sweep
+  [ "$SS_FLAG:$1" != --set:5 ] && [ "$SS_FLAG:$1" != --set:6 ] || return   # needs the user's approval, or the caller may not: an answer, not a fault
   [ -n "${SESSION_STATUS_PEEK:-}${SESSION_STATUS_FORWARD:-}" ] ||
     bash -c '. "$1" && usage session-status error "$2" "$3"' _ "$SS_LIB" "$1" "${SS_FLAG:-skills/orchestrating-sessions/session-status}" </dev/null >/dev/null 2>&1
 }
@@ -459,17 +470,56 @@ fi
 # and est, with this session's act_K from `retro.py chunks 7 --session` (summed over the sessions its Supersedes: chain
 # reaches; left out if retro fails), go to lib.sh usage as a
 # chunk line; it prints the line or why nothing was logged.
-# bg_cmd PREFIX: `PREFIX --bg`, plus ` --permission-mode default` when that account's settings default to plan mode
-# (--handover and --plan --next start sessions with it).
+# bg_cmd PREFIX [MODE]: `PREFIX --bg`, plus ` --permission-mode default` when that account's settings default to plan mode
+# (--handover and --plan --next start sessions with it); with MODE, ` --permission-mode MODE` instead.
 # pre_dir PREFIX: the config dir a command prefix runs under, no trailing slash.
+# acct_mode PREFIX: permissions.defaultMode in the settings of the account PREFIX runs under, else nothing (bg_cmd,
+# saved_mode, set.sh's resume tier).
 pre_dir() {
   local cfg
   case $1 in claude) cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude} ;; 'env -u CLAUDE_CONFIG_DIR claude') cfg=$HOME/.claude ;; *) cfg=${1#CLAUDE_CONFIG_DIR=}; cfg=${cfg% claude}; cfg=${cfg/#\~/$HOME} ;; esac
   printf '%s' "${cfg%/}"
 }
+acct_mode() { jq -r '.permissions.defaultMode // empty' "$(pre_dir "$1")/settings.json" 2>/dev/null; }
 bg_cmd() {
-  printf '%s --bg' "$1"; [ "$(jq -r '.permissions.defaultMode // empty' "$(pre_dir "$1")/settings.json" 2>/dev/null)" != plan ] || printf ' --permission-mode default'
+  printf '%s --bg' "$1"; [ -z "${2:-}" ] || { printf ' --permission-mode %s' "$2"; return; }
+  [ "$(acct_mode "$1")" != plan ] || printf ' --permission-mode default'
 }
+# job_flags PRE ID: the job's saved options (respawnFlags in Claude Code's jobs/ID8/state.json, undocumented) under
+# PRE's account, NUL-separated; read-only. Exit 1 when the file isn't ID's, or its flags aren't a list of strings.
+job_flags() {
+  local j; j=$(pre_dir "$1")/jobs/${2:0:8}/state.json
+  jq -e --arg id "$2" '.sessionId == $id and (.respawnFlags | type) == "array" and all(.respawnFlags[]; type == "string")' "$j" >/dev/null 2>&1 || return 1
+  jq -j '.respawnFlags[] + "\u0000"' "$j"
+}
+# saved_mode PRE ID [OWN]: the permission mode its saved options start it in: the last --permission-mode (X or =X),
+# but --dangerously-skip-permissions outranks it (bypassPermissions); with neither, the account's
+# permissions.defaultMode, else default, and with OWN nothing (only what the job's own flags say). Nothing without job
+# state.
+saved_mode() {
+  local f m= prev= skip=
+  job_flags "$1" "$2" >/dev/null || return 0
+  while IFS= read -r -d '' f; do
+    if [ "$prev" = --permission-mode ]; then m=$f; prev=; continue; fi
+    prev=; case $f in --permission-mode) prev=$f ;; --permission-mode=*) m=${f#*=} ;; --dangerously-skip-permissions) skip=1 ;; esac
+  done < <(job_flags "$1" "$2")
+  [ -z "$skip" ] || m=bypassPermissions
+  [ -n "$m" ] || [ -n "${3:-}" ] || { m=$(acct_mode "$1"); m=${m:-default}; }
+  [ -z "$m" ] || echo "$m"
+}
+# cur_mode PRE ID TRANSCRIPT: the permission mode a session is in now: the permissionMode of the last main-thread row
+# of TRANSCRIPT that has one (a Shift+Tab in an attached terminal changes it without touching the saved options),
+# else saved_mode; nothing when neither says.
+# own_mode PRE ID TRANSCRIPT: the same from the session's own record alone, never the account's default (saved_mode
+# OWN): the only mode a handover or a settings copy may carry, and only where lib.sh mode_carries passes it.
+cur_mode() {
+  local m=
+  [ -z "${3:-}" ] || m=$({ grep -F '"permissionMode"' "$3" 2>/dev/null || :; } |
+    jq -rR 'fromjson? | select(.isSidechain != true) | .permissionMode | strings' 2>/dev/null | tail -1) || m=
+  [ -n "$m" ] || m=$(saved_mode "$1" "$2" ${4:+own})
+  [ -z "$m" ] || echo "$m"
+}
+own_mode() { cur_mode "$1" "$2" "${3:-}" own; }
 if [ "${1:-}" = --plan ]; then
   models= deny=; for k in design build mechanical review release scan; do models+="$k=$(config "plan.models.$k") " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
   read -r PLAN_W PLAN_WFROM < <(compact_window "$(find_root)")
@@ -2337,15 +2387,15 @@ killtree() {
 TMP=$(mktemp -d); NPID=; trap 'r=$?; [ -z "$NPID" ] || killtree "$NPID"; rm -rf "$TMP"; exit_fault $r' EXIT
 
 KEYRE=$(key_re "$ADAPTER")
-ACT=; SEND=; COMPACT=; HANDOVER=; PEEK=; WHERE=; ALLP=; YDAY=
+ACT=; SEND=; COMPACT=; HANDOVER=; PEEK=; WHERE=; ALLP=; YDAY=; SET=
 case "${1:-}" in --activity) ACT=1; shift ;; --send-when-idle) SEND=1; shift ;; --compact|--stop) COMPACT=$1; shift ;; --handover) HANDOVER=1; shift ;;
-  --peek) PEEK=1; shift ;; --dir|--diff) WHERE=$1; shift ;; --yesterday) YDAY=1; shift ;; esac
+  --peek) PEEK=1; shift ;; --dir|--diff) WHERE=$1; shift ;; --yesterday) YDAY=1; shift ;; --set) SET=1; shift ;; esac
 [ -n "$ACT" ] && [ "${1:-}" = --all-projects ] && { ALLP=1; shift; }
 # the sweep's flags are all taken by now (--claim [--anyway], --coordinator, --owner below): a --WORD left is a typo,
 # not a key or an adapter clause
-[ -n "$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY" ] || [ "${1:-}" = --claim ] || for a in "$@"; do case $a in --coordinator|--owner) [ "$a" = "$1" ] ;; --*) false ;; esac ||
+[ -n "$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY$SET" ] || [ "${1:-}" = --claim ] || for a in "$@"; do case $a in --coordinator|--owner) [ "$a" = "$1" ] ;; --*) false ;; esac ||
   { echo "session-status: unknown option $a (session-status --help)" >&2; exit 2; }; done
-if [ -z "$ACT$SEND$COMPACT$HANDOVER$PEEK" ]; then
+if [ -z "$ACT$SEND$COMPACT$HANDOVER$PEEK$SET" ]; then
   repos=$(adapter repos 2>/dev/null) ||
     repos=$(git rev-parse --git-dir >/dev/null 2>&1 && echo . || find . -mindepth 2 -maxdepth 2 -name .git | sed 's#/\.git$##')
   (cd "$ROOT" && while read -r r; do [ -n "$r" ] && (cd "$r" 2>/dev/null && pwd -P); done <<<"$repos") > "$TMP/repos"
@@ -2426,7 +2476,7 @@ messages_job() {
     grep -oE "^$KEYRE" "$NOTICE_ROWS" > "$NOTICE_MINE" 2>/dev/null
   messages_notices
 }
-if [ -n "$COORD$OWNER$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY" ]; then :
+if [ -n "$COORD$OWNER$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY$SET" ]; then :
 else
   # Notices run alongside everything else: the sweep only, like the other footers. Each source (the messages module,
   # the adapter) writes $TMP/notices.SOURCE and its exit code.
@@ -2537,6 +2587,89 @@ resume_with() {  # PREFIX DIR ID TEXT [NAME]
   grep -q "backgrounded · ${3:0:8}" <<<"$out" && return 0
   echo "resume of ${3:0:8} didn't keep its id: $(tail -1 <<<"$out")"; return 1
 }
+# Runs `<prefix> --bg --resume ID FLAG… TEXT` in DIR, which starts a copy of a stopped background session under a new
+# id (set.sh's resume tier), the arguments passed as "$@" to bash -c: prints the copy's 8-character id (the last
+# `backgrounded · XXXXXXXX` line), else `its copy didn't start (<its last output line>)` and exit 1.
+resume_copy() {  # PREFIX DIR ID TEXT FLAG…
+  local p=$1 d=$2 id=$3 text=$4 out n; shift 4
+  out=$(cd "$d" 2>/dev/null || cd "$ROOT"; bash -c "$p --bg --resume \"\$@\"" _ "$id" "$@" "$text" 2>&1)
+  n=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); n=${n##* }
+  [ -n "$n" ] && [ "$n" != "${id:0:8}" ] && { echo "$n"; return 0; }
+  echo "its copy didn't start ($(tail -1 <<<"$out"))"; return 1
+}
+# Who may make a settings change to the read row's session (--set, --handover; features/agent-settings.md, Who may
+# change what), in steps, ACTION its action string and FLAG the command to run again:
+#  - settings_caller WHAT (below), before the row is read: the caller's kind.
+#  - settings_who ACTION FLAG MODEL EFFORT MODE FROM: by=pane on the user's grant for ACTION (settings_grant); else by=lead
+#    (settings_policy).
+#  - settings_over_pane ACTION FLAG (below), where the change would touch the user's pane override.
+#  - settings_take (settings_who's arguments), after the last refusal and before the first write or stop, so a refused
+#    run never uses up the user's Yes: claims the grant ($stamp); one used already counts as none, which makes the
+#    change a lead's: the policy then, and settings_over_pane again when it ran before.
+#  - settings_done once the change is made (the grant file goes), settings_undo when it failed after the take.
+settings_who() {
+  stamp= by=lead opane=
+  if settings_grant "$1"; then by=pane; else settings_policy "$@"; fi
+}
+# settings_caller WHAT [SUB] (--set, or --handover with a change flag): a task, chunk or review session asks its
+# coordinator (exit 6); with SUB (--set), a sub-coordinator its parent too. A sub's --handover keeps its flags: it
+# escalates its own sessions (subcoordinator.md). By the caller's cached kind (its first word), so a script file
+# doesn't get around it. Inside Claude Code (CLAUDECODE set) a caller with no valid CLAUDE_CODE_SESSION_ID can't be
+# checked: exit 6; outside it (a person's own terminal) it passes. Best effort, against mistakes: a caller can set
+# another id, unset both, or write its kind file some other way (features/agent-settings.md).
+settings_caller() {
+  local ck=
+  if ! [[ ${CLAUDE_CODE_SESSION_ID:-} =~ ^[A-Za-z0-9_-]+$ ]]; then
+    [ -z "${CLAUDECODE:-}" ] || { echo "$1 needs CLAUDE_CODE_SESSION_ID inside Claude Code: without it the caller can't be checked"; exit 6; }
+    return 0
+  fi
+  { read -r ck _ < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$CLAUDE_CODE_SESSION_ID.kind"; } 2>/dev/null || :
+  case $ck in
+    task|chunk|review) echo "$1 is a coordinator's: a task, chunk or review session asks its coordinator"; exit 6 ;;
+    subcoordinator) [ -z "${2:-}" ] || { echo "$1 is the project coordinator's: report it to your parent coordinator"; exit 6; } ;;
+  esac
+}
+# settings_grant ACTION: $grant, PATH<TAB>JSON of a backed pane grant for exactly ACTION to the caller
+# ($CLAUDE_CODE_SESSION_ID, by its id or agent name; grants.sh grant_find); exit 1 when there is none.
+settings_grant() {
+  local sid=${CLAUDE_CODE_SESSION_ID:-} me
+  grant=
+  [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
+  me=$(grep -F '"agent-name"' "$(transcript_of "$sid")" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1)
+  grant=$(grant_find "$1" "$sid" "$me" "$(date +%s)") || { grant=; return 1; }
+}
+# settings_policy ACTION FLAG MODEL EFFORT MODE FROM: within the person's policy (lib.sh policy_allows; nothing to set
+# needs none), or exit 5: the reason, how to queue the ask whose Yes writes the grant, then the approval line. FROM: the
+# mode the session is in now (cur_mode), empty when unknown.
+settings_policy() {
+  local reason k
+  [ -n "$3$4$5" ] || return 0
+  for k in models max_effort modes; do config "policy.$k" >/dev/null; done   # a mistyped policy.* value, named
+  reason=$(policy_allows "$3" "$4" "$5" "${6:-}") && return 0
+  [ -z "$reason" ] || echo "$reason"
+  settings_ask "$1" "$2"
+}
+# settings_ask ACTION FLAG: how to queue the ask whose Yes writes the grant, then the approval line; exit 5.
+settings_ask() {
+  echo "queue it: ask_approval with key settings-${id:0:8}, action \"$1\" and session ${CLAUDE_CODE_SESSION_ID:-<your session id>}; on the user's Yes, run this $2 again"
+  echo "needs your approval: $1"; exit 5
+}
+# settings_over_pane ACTION FLAG, after settings_who: a lead's change that would write or remove an override file
+# ($ovr) the user made on the pane (its by is pane) is theirs to approve: exit 5. A grant makes the change the user's,
+# until its take fails ($opane: settings_take checks again then).
+settings_over_pane() {
+  opane=1
+  [ "$by" = lead ] && [ "$(jq -r '.by // empty' "$ovr" 2>/dev/null)" = pane ] || return 0
+  echo "the live override is the user's (set on the pane)"
+  settings_ask "$@"
+}
+settings_take() {
+  [ "$by" = pane ] || return 0
+  stamp=$(grant_take "${grant#*$'\t'}") && return 0
+  grant= stamp= by=lead; settings_policy "$@"; [ -z "${opane:-}" ] || settings_over_pane "$1" "$2"
+}
+settings_done() { [ -z "${stamp:-}" ] || grant_done "${grant%%$'\t'*}"; }
+settings_undo() { [ -z "${stamp:-}" ] || grant_undo "$stamp"; }
 # The `Session task: KEY[ review]` markers of FIRST (its first prompt) and transcript FILE: in its own text and the
 # messages it received, never its tool inputs.
 marks_of() {  # FIRST FILE
@@ -2546,8 +2679,9 @@ marks_of() {  # FIRST FILE
   } | grep -oE "Session task: $KEYRE( review([.,;:!)]|$))?" | sort -u
 }
 # `OLD NEW` for each `Supersedes: OLD` (or a brief's `You replace session OLD`) in the first prompt of a transcript
-# listed on stdin (any session's: a successor that later ran a status command still supersedes). A short OLD counts
-# when exactly one transcript beside it starts with it.
+# listed on stdin (any session's: a successor that later ran a status command still supersedes), and for a settings
+# copy of OLD (lib.sh copy_of: its line is in its resume prompt; its first prompt is OLD's). A short OLD counts when
+# exactly one transcript beside it starts with it.
 SUPRE='Supersedes: [0-9a-f]{8}[0-9a-f-]*|[Yy]ou replace (session )?[0-9a-f]{8}[0-9a-f-]*'
 resolve_old() {  # OLD DIR: OLD's full id
   [ "${#1}" != 36 ] || { echo "$1"; return; }
@@ -2558,6 +2692,7 @@ supersedes() {
     first_prompt "$f" | grep -oE "$SUPRE" | grep -oE '[0-9a-f-]+$' | while read -r o; do
       o=$(resolve_old "$o" "$(dirname "$f")") && echo "$o $(basename "$f" .jsonl)"
     done
+    ! o=$(copy_of "$f") || echo "$o $(basename "$f" .jsonl)"
   done
 }
 
@@ -2748,6 +2883,7 @@ if [ -n "$YDAY" ]; then
   exit 0
 fi
 
+if [ -n "$SET" ]; then . "$(dirname "$SELF")/set.sh"; exit $?; fi
 # --compact ID: makes an idle background session run /compact. A running session can't take a command from
 # outside, so it is stopped (its conversation is kept) and resumed under the same id with /compact as its prompt.
 # Only when it's idle: never mid-turn (busy) or while it waits on a prompt (waiting), whose pending call a stop
@@ -2905,23 +3041,46 @@ fi
 # --escalate: the successor runs one rung above that model/effort (lib.sh escalate_rung: effort up to xhigh, then
 # haiku → sonnet → opus, then max), for a session that failed the same way twice (sessions.md, Repeats and reloads); refused (exit 2,
 # nothing stopped) at the top rung or when the old model or effort is unknown. Logs a usage escalate line.
+# Before the plan row and the transcript, each of --model and --effort left out is the old id's override file's (set.sh),
+# when it has one; the file is removed once the successor has started.
+# --mode P (mode_ok) starts the successor with --permission-mode P, in place of the plan-default one. Without --mode the
+# successor starts in the old session's own mode (own_mode: its transcript's, else its saved options', never the
+# account's default) where that carries (lib.sh mode_carries: no looser than default, or in policy.modes), unchecked: it
+# changes nothing; else as bg_cmd starts it (the account's default), with a `mode X not carried: …` line before the
+# success line.
+# A lead's --mode out of a mode policy.modes doesn't list (plan, dontAsk) may only tighten.
+# The --model, --effort and --mode given (a rung's changed half in place of the first two) need the person's policy or
+# the user's Yes (settings_who: a lead never sets bypassPermissions or plan), checked once nothing else refuses, and
+# before anything is stopped: else exit 5, the last line `needs your approval: hand over ID8 with model M, effort E,
+# mode P` (those parts). An explicit --model, --effort or --escalate that changes a field the old id's override file
+# set, whose by is pane, needs the user's Yes too (settings_over_pane); a handover without one doesn't, --self included.
+# Any of --model, --effort, --mode and --escalate from a task, chunk or review session exits 6 before the session is
+# read (settings_caller, as --set); a plain --handover, --self included, isn't checked, nor a sub-coordinator's (it
+# escalates its own sessions; the policy still applies).
 # The old session's advisor (lib.sh last_advisor) goes onto the line as --advisor A, where it still pairs with the
 # successor's model (lib.sh advisor_ok: none once that is fable, an --escalate to fable too) and, for fable, the
 # account it starts under has it.
 if [ -n "$HANDOVER" ]; then
-  self= model= effort= esc=
+  self= model= effort= esc= mode= grant= stamp=
   if [ "${1:-}" = --self ]; then self=1; want=${CLAUDE_CODE_SESSION_ID:-}; shift; else want=${1:-}; [ $# -gt 0 ] && shift; fi
-  while [ $# -ge 2 ] && case $1 in --model) model=$2; shift ;; --effort) effort=$2; shift ;; --escalate) esc=1 ;; *) false ;; esac; do shift; done
+  while [ $# -ge 2 ] && case $1 in --model) model=$2; shift ;; --effort) effort=$2; shift ;; --mode) mode=$2; shift ;; --escalate) esc=1 ;; *) false ;; esac; do shift; done
   [ "${1:-}" = -- ] && shift; next=${1:-}
   [ -z "$self" ] || [ -n "$want" ] || { echo "--self: CLAUDE_CODE_SESSION_ID is unset (run it from the session handing itself over)"; exit 2; }
   [ "${#want}" -ge 8 ] && [ -n "$next" ] && [ $# = 1 ] ||
-    { echo "usage: session-status --handover ID|--self [--model M] [--effort E] [--escalate] [--] 'WHAT NEXT' (ID: 8+ characters)"; exit 2; }
+    { echo "usage: session-status --handover ID|--self [--model M] [--effort E] [--mode P] [--escalate] [--] 'WHAT NEXT' (ID: 8+ characters)"; exit 2; }
   [ -z "$model" ] || model_ok "$model" || { echo "--model $model: not a model name like opus (fable only under an account config fable.accounts lists, and not while its Fable limit is reached; leave --model out to keep the old session's)"; exit 2; }
   [ -z "$effort" ] || model_ok opus "$effort" || { echo "--effort $effort: one of low medium high xhigh max"; exit 2; }
+  [ -z "$mode" ] || mode_ok "$mode" || { echo "--mode $mode: one of default manual acceptEdits auto dontAsk plan bypassPermissions"; exit 2; }
+  [ -z "$model$effort$mode$esc" ] || settings_caller "--handover with --model, --effort, --mode or --escalate"   # exit 6
   row=$(find_session "$want") || { echo "couldn't list the sessions; try again"; exit 1; }
   [ -n "$row" ] || { echo "no session $want in any account"; exit 2; }
   read_row id name st pre started cwd kind status pid
+  gm=$model ge=$effort   # the --model and --effort given: what the user's approval names
   f=$(transcript_of "$id"); [ -n "$f" ] || { echo "no transcript for \"$name\" (${id:0:8}): not handed over"; exit 2; }
+  # the mode it is in now: FROM for a --mode's policy check. With no --mode the successor starts in its own recorded
+  # mode where that carries (no check: not a change), else in the account's default (bg_cmd, its plan fix-up kept)
+  fm=$(cur_mode "$pre" "$id" "$f"); hown= hmode=
+  [ -n "$mode" ] || { hown=$(own_mode "$pre" "$id" "$f"); hmode=$(mode_carries "$hown"); }
   first=$(first_prompt "$f")
   rdir=$(sed -nE 's/.*[Rr]eplies folder[^`]*`([^`]+)`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1); rdir=${rdir%/}
   [ -n "$rdir" ] || { echo "$ROOT/CLAUDE.md names no replies folder: nothing to hand over from"; exit 2; }
@@ -2954,6 +3113,11 @@ if [ -n "$HANDOVER" ]; then
     [ "$kind" = background ] || { echo "\"$name\" is interactive: close it in its terminal, then hand over"; exit 3; }
   fi
   [ -n "$n" ] || [ -f "$rd/$rf.md" ] || { echo "no $rdir/$rf.md: ask \"$name\" for a status report first, or write one"; exit 2; }
+  # the old id's override file (set.sh): a field kept only where valid, after the flags and before the plan row
+  ovr=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/settings/$id.json
+  vm=$(jq -r '.model | strings' "$ovr" 2>/dev/null); FABLE_OK=1 model_ok "$vm" || vm=
+  ve=$(jq -r '.effort | strings' "$ovr" 2>/dev/null); effort_step "$ve" 0 >/dev/null || ve=
+  model=${model:-$vm}; effort=${effort:-$ve}
   if [ -n "$n" ]; then
     b=$rd/$key-build.md own="\`## c$n: handoff ${id:0:8}\`"
     ! grep -qE "^## c$n: done" "$b" 2>/dev/null || { echo "c$n is done (## c$n: done in $rdir/$key-build.md): nothing to hand over"; exit 2; }
@@ -2980,9 +3144,19 @@ if [ -n "$HANDOVER" ]; then
     [ -n "$model" ] && r=$(escalate_rung "$model" "$effort") ||
       { if [ -n "$model" ] && [ -n "$effort" ]; then echo "--escalate: $model/$effort has no rung above it: not handed over; tell the user"
         else echo "--escalate: the old session's model or effort is unknown (pass --model and --effort of what it ran on): not handed over"; fi; exit 2; }
-    read -r model effort <<<"$r"
+    read -r em ee <<<"$r"   # the half the rung changes is what the approval names
+    [ "$em" = "$model" ] || gm=$em; [ "$ee" = "$effort" ] || ge=$ee
+    model=$em effort=$ee
   fi
-  if [ -n "$pid" ]; then stop_session "$pre" "$id" || { echo "couldn't stop \"$name\" (${id:0:8}): nothing started"; exit 1; }; fi
+  if [ -n "$gm$ge$mode" ]; then   # nothing else refuses now: the policy, or the user's grant taken
+    ch=${gm:+model $gm}; [ -z "$ge" ] || ch="${ch:+$ch, }effort $ge"; [ -z "$mode" ] || ch="${ch:+$ch, }mode $mode"
+    settings_who "hand over ${id:0:8} with $ch" --handover "$gm" "$ge" "$mode" "$fm"
+    # an explicit change to a field the user's pane override set is theirs to approve (none without such a flag: a
+    # handover that only carries the override on, --self too, changes nothing of it)
+    if { [ -n "$gm" ] && [ -n "$vm" ]; } || { [ -n "$ge" ] && [ -n "$ve" ]; }; then settings_over_pane "hand over ${id:0:8} with $ch" --handover; fi
+    settings_take "hand over ${id:0:8} with $ch" --handover "$gm" "$ge" "$mode" "$fm"
+  fi
+  if [ -n "$pid" ]; then stop_session "$pre" "$id" || { settings_undo; echo "couldn't stop \"$name\" (${id:0:8}): nothing started"; exit 1; }; fi
   base=$name; [[ $name =~ ^(.+)-prev-[0-9]+$ ]] && base=${BASH_REMATCH[1]}   # renamed already by its own handoff
   K=$(tr '[:lower:]' '[:upper:]' <<<"$key")
   case $(tr '[:lower:]' '[:upper:]' <<<"$base") in
@@ -3031,10 +3205,13 @@ if [ -n "$HANDOVER" ]; then
   oa=$(last_advisor "$f")
   [ -z "$oa" ] || { [ -n "$model" ] && FABLE_OK=1 advisor_ok "$model" "$oa" && { [ "$oa" != fable ] || ! fable_no "$(pre_dir "$acct")"; }; } || oa=
   pm+=${oa:+ --advisor $oa}
-  out=$(bash -c "$(bg_cmd "$acct")$pm -n \"\$0\" \"\$1\"" "$new" "$text" 2>&1)
+  out=$(bash -c "$(bg_cmd "$acct" "${mode:-$hmode}")$pm -n \"\$0\" \"\$1\"" "$new" "$text" 2>&1)
   nid=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); nid=${nid##* }
-  [ -n "$nid" ] || { echo "${pid:+stopped \"$name\" (${id:0:8}), but }the new session didn't start: $(tail -1 <<<"$out")"; exit 1; }
+  [ -n "$nid" ] || { settings_undo; echo "${pid:+stopped \"$name\" (${id:0:8}), but }the new session didn't start: $(tail -1 <<<"$out")"; exit 1; }
+  rm -f "$ovr"; settings_done
   [ -z "$esc" ] || usage "$([ -n "$n" ] && echo chunk || echo task)" escalate "${model%\[1m\]}" "$effort" "$base"
+  [ -n "$hmode" ] || ! mode_ok "$hown" ||
+    echo "mode $hown not carried: it is looser than default and not in policy.modes, so the successor starts in the account's default mode"
   if [ -n "$self" ]; then
     # A background caller is stopped once its turn ends, as a coordinator's --handover stops it, from a detached
     # process that outlives this call: --stop again while it says busy (3) or the listing or stop failed (1); done on
@@ -3127,13 +3304,14 @@ fi
 #   rv KEY ID     a "Session task: KEY review" marker; rr ID once: a reviewer, never an owner
 #   own KEY 2|1|0 MTIME ID   a key it coordinates (2: `Coordinate KEY`, before its chunks), names by first prompt (1)
 #                 or by marker (0); a reviewer has none
-#   sup OLD       a Supersedes: OLD in its first prompt (a short OLD is resolved per sweep, against the files then)
+#   sup OLD       a Supersedes: OLD in its first prompt (a short OLD is resolved per sweep, against the files then), or
+#                 the OLD it is a settings copy of (lib.sh copy_of)
 #   men N KEY ID  KEY named N times in its own text and the prompts it received (not tool results: a listing or
 #                 grep hit isn't work)
 # ponytail: a continued session's first prompt is the compaction summary, so it relies on the marker.
 SCANV=1
 scan_one() {  # MTIME FILE
-  local f=$2 id first fk marks rev k sk
+  local f=$2 id first fk marks rev k sk o
   id=$(basename "$f" .jsonl)
   first=$(first_prompt "$f"); sk=$(sub_key "$first")
   [ -n "$sk" ] || ! grep -qE "$CRE" "$f" || echo w   # a sub-coordinator owns its KEY: never a watcher here
@@ -3150,6 +3328,7 @@ scan_one() {  # MTIME FILE
       echo "own $k $([ "$k" = "$fk" ] && echo 1 || echo 0) $1 $id"; done
   fi
   grep -oE "$SUPRE" <<<"$first" | grep -oE '[0-9a-f-]+$' | sed 's/^/sup /' || :
+  ! o=$(copy_of "$f") || echo "sup $o"
   # A grep finding nothing fails the pipe (pipefail): a transcript with no key would never be cached.
   { grep -E "$KEYRE" "$f" | grep -vF '"type":"tool_result"' || :; } |
     jq -rR --arg kre "$KEYRE" 'fromjson? |
@@ -3159,7 +3338,7 @@ scan_one() {  # MTIME FILE
 }
 # One cache per salt (this format, the code and patterns that make the tags, the transcripts folder), so sweeps of two
 # plugin versions or accounts never empty each other's. Others idle a day are dropped.
-salt=$(printf '%s\n' "$SCANV" "$KEYRE" "$CRE" "$SUPRE" "$TRANSCRIPTS" "$(declare -f scan_one first_prompt first_key sub_key marks_of)" |
+salt=$(printf '%s\n' "$SCANV" "$KEYRE" "$CRE" "$SUPRE" "$TRANSCRIPTS" "$(declare -f scan_one first_prompt first_key sub_key marks_of copy_of)" |
   cksum | cut -d' ' -f1)
 SCAN=~/.cache/session-status/$ENC.scan/$salt; mkdir -p "$SCAN"
 find "${SCAN%/*}" -mindepth 1 -maxdepth 1 -type d ! -name "$salt" -mtime +1 -exec rm -rf {} + 2>/dev/null || :

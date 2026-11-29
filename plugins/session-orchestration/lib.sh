@@ -13,7 +13,7 @@
 #                                            terminal, messages
 #                                            (and its module's block, e.g. msgraph), trusted, team, feedback.mode,
 #                                            feedback.send, feedback.repo_dir, feedback.project_dir, telemetry, handoff.*, compact.window,
-#                                            pending.file, history.dirs, coordinator.purpose (always excluded;
+#                                            pending.file, history.dirs, policy.*, coordinator.purpose (always excluded;
 #                                            the repo file can't set them)
 # No file means every default. `config KEY` prints the key's value; an unknown value prints the default and one
 # warning line on stderr.
@@ -70,7 +70,7 @@ user_config() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/co
 # person_keys_drop [MODULE]: the jq filter that drops the person keys (and MODULE's messages block) from a repo file;
 # coord_json reads the repo file through it, and --shared refuses a team file it would change.
 person_keys_drop() {
-  echo "del(.approvals, .terminal, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .retro, .docs_watch, .pane, .coordinator, .report_artifacts$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.docs_watch, .features.report_artifacts) else . end"
+  echo "del(.approvals, .terminal, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.docs_watch, .features.report_artifacts) else . end"
 }
 
 coord_memo= coord_memo_pwd=   # never inherited: valid only for the cwd its caller built it in
@@ -386,6 +386,10 @@ detect_host() {
 #   handoff.stop_room   integer tokens: room left under the compaction ceiling (person only)   default 15000
 #   compact.window      integer tokens: the autoCompactWindow sessions are expected to have (person only)
 #                                                                       default 220000
+#   policy.models       JSON list of model names a lead may set with --set; default: any model (person only; features/agent-settings.md)
+#   policy.max_effort   low|medium|high|xhigh|max: the highest effort a lead may set; default max (person only; features/agent-settings.md)
+#   policy.modes        JSON list of the modes a lead may set, never bypassPermissions or plan; default default, manual
+#                       (person only; features/agent-settings.md)
 # fable_ok: the account a session starts under (FABLE_ACCT, else the current one) has fable: config fable.accounts
 # lists its config dir.
 fable_ok() {
@@ -419,6 +423,13 @@ model_ok() {
   [[ $1 =~ $re ]] && { [ "${FABLE_OK:-}" = 1 ] || [[ $1 != *fable* ]] || fable_ok; } &&
     { [ $# = 1 ] || [[ $2 =~ ^(low|medium|high|xhigh|max)$ ]]; }
 }
+# mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
+mode_ok() { [[ $1 =~ ^(default|manual|acceptEdits|auto|dontAsk|plan|bypassPermissions)$ ]]; }
+# mode_rank MODE: how loose a permission mode is, as a number (plan 0, dontAsk 1, default and manual 2, acceptEdits 3,
+# auto 4, bypassPermissions 5); fails on anything else.
+mode_rank() {
+  case $1 in plan) echo 0 ;; dontAsk) echo 1 ;; default|manual) echo 2 ;; acceptEdits) echo 3 ;; auto) echo 4 ;; bypassPermissions) echo 5 ;; *) return 1 ;; esac
+}
 # effort_step EFFORT N: EFFORT moved N steps (-1, 0, 1) along low medium high xhigh max, held at either end; fails on
 # any other EFFORT.
 effort_step() {
@@ -437,6 +448,20 @@ escalate_rung() {
     low|medium|high) echo "$m $(effort_step "$e" 1)" ;;
     xhigh|max) case $m in *haiku*) echo "sonnet$s $e" ;; *sonnet*) echo "opus$s $e" ;;
       *) if [ "$e" = xhigh ]; then echo "$m max"; else [[ $m == *opus* ]] && fable_ok && echo "fable$s max"; fi ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+# deescalate_rung MODEL EFFORT: "MODEL EFFORT" one rung down (session-status --set --down), the first rule that matches:
+# max → xhigh on the same model; fable → opus at the same effort; xhigh, high or medium one effort down; at low, opus →
+# sonnet and sonnet → haiku (haiku has no 1M window, so that step drops [1m]). Otherwise a [1m] suffix is kept. Fails at haiku/low or on an unknown effort.
+deescalate_rung() {
+  local m=$1 e=$2 s=; [[ $m == *'[1m]' ]] && s='[1m]'
+  case $e in
+    max) echo "$m xhigh" ;;
+    low|medium|high|xhigh)
+      if [[ $m == *fable* ]]; then echo "opus$s $e"
+      elif [ "$e" != low ]; then echo "$m $(effort_step "$e" -1)"
+      else case $m in *opus*) echo "sonnet$s low" ;; *sonnet*) echo "haiku low" ;; *) return 1 ;; esac; fi ;;
     *) return 1 ;;
   esac
 }
@@ -489,10 +514,11 @@ config() {
     plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
     plan.advisor.design|plan.advisor.build|plan.advisor.mechanical|plan.advisor.review|plan.advisor.release|plan.advisor.scan|plan.advisor.coordinator|plan.advisor.retro|plan.advisor.research) ;;
     handoff.at.chunk|handoff.at.task|handoff.at.coordinator|handoff.hard_after|handoff.stop_room|compact.window) ;;
+    policy.models|policy.max_effort|policy.modes) ;;
     pane.sections) pane_sections; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern approvals.delegate approvals.pr_create features.accounts features.accounts_weekly_switch features.review_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern terminal messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern approvals.delegate approvals.pr_create features.accounts features.accounts_weekly_switch features.review_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern terminal messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -524,6 +550,13 @@ config() {
     pending.file) [[ $v == '~'/* ]] && v=$HOME/${v#'~/'}; [[ $v == *.md && $v != '~'* && $v != *..* ]] && ok=1 ;;
     # a JSON list of folders, printed one per line
     history.dirs|fable.accounts|docs_watch.files) local l; l=$(jq -r 'if type == "array" and all(.[]; type == "string" and length > 0 and (test("\n") | not)) then .[] else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
+    # policy.* (a person key): the models a lead may set (empty: any), its top effort, and its permission modes, never
+    # bypassPermissions or plan (only on the user's Yes)
+    policy.models|policy.modes) local l x; l=$(jq -r 'if type == "array" and all(.[]; type == "string" and length > 0 and (test("\n") | not)) then .[] else error end' <<<"$v" 2>/dev/null) && ok=1 &&
+      while IFS= read -r x; do [ -z "$x" ] && continue
+        if [ "$key" = policy.models ]; then FABLE_OK=1 model_ok "$x" || ok=; else { mode_ok "$x" && [[ $x != bypassPermissions && $x != plan ]]; } || ok=; fi
+      done <<<"$l"; [ -z "$ok" ] || v=$l ;;
+    policy.max_effort) [[ $v =~ ^(low|medium|high|xhigh|max)$ ]] && ok=1 ;;
     plan.max_parallel) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && ok=1 ;;
     plan.models.*) [[ $v == */* ]] && model_ok "${v%%/*}" "${v#*/}" && ok=1 ;;
     plan.advisor.*) case $v in fable|opus|sonnet) ok=1 ;; esac ;;
@@ -547,6 +580,7 @@ config() {
     start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;;
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
+    policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
     plan.enabled) echo true ;; plan.max_parallel) echo 3 ;;
     plan.models.*) case ${key#plan.models.} in design|review) v=opus/xhigh ;; build|coordinator) v=opus/medium ;;
         mechanical|release) v=sonnet/medium ;; scan) v=haiku/low ;; retro) v=opus/xhigh ;; research) v=opus/high ;; esac
@@ -556,6 +590,57 @@ config() {
     handoff.at.chunk) echo 125000 ;; handoff.at.task) echo 145000 ;; handoff.at.coordinator) echo 145000 ;;
     handoff.hard_after) echo 25000 ;; handoff.stop_room) echo 15000 ;; compact.window) echo 220000 ;;
   esac
+}
+
+# policy_allows MODEL EFFORT MODE [FROM]: whether a lead may set them by itself, under the person's policy (an empty one
+# is unchanged): exit 0 allowed, 1 refused with the reason on stdout. A value the CLI wouldn't take is refused; else a
+# model equal to or starting with a policy.models entry (when it has any), an effort up to policy.max_effort, and a
+# mode in policy.modes (default: default and manual, a tightening). FROM is the mode the session is in now: a change
+# out of a mode policy.modes doesn't list (plan, dontAsk) may only tighten (mode_rank); an empty or unknown FROM counts
+# as one outside the list, at the tightest rank. A policy.* value that isn't valid refuses every change: a mistyped
+# limit still limits (the caller prints config's warning). Anything else needs the user's Yes (a pane grant,
+# features/agent-settings.md).
+policy_allows() {
+  local m=${1:-} e=${2:-} d=${3:-} f=${4:-} l x ok= seen= fr dr
+  [ -z "$m" ] || model_ok "$m" || { echo "model $m is not valid"; return 1; }
+  [ -z "$e" ] || effort_step "$e" 0 >/dev/null || { echo "effort $e is not valid"; return 1; }
+  [ -z "$d" ] || mode_ok "$d" || { echo "mode $d is not valid"; return 1; }
+  for x in models max_effort modes; do
+    [[ $(config "policy.$x" 2>&1 >/dev/null) != *"is not valid"* ]] || { echo "policy.$x is not valid: fix it in your personal config"; return 1; }
+  done
+  l=$(config policy.models 2>/dev/null)
+  if [ -n "$m" ] && [ -n "$l" ]; then
+    while IFS= read -r x; do [[ $m == "$x"* ]] && ok=1; done <<<"$l"
+    [ -n "$ok" ] || { echo "model $m is not in policy.models"; return 1; }
+  fi
+  if [ -n "$e" ]; then
+    l=$(config policy.max_effort 2>/dev/null)
+    for x in low medium high xhigh max; do
+      [ "$x" = "$l" ] && seen=1
+      [ "$x" = "$e" ] && [ -n "$seen" ] && [ "$x" != "$l" ] && { echo "effort $e is over policy.max_effort $l"; return 1; }
+    done
+  fi
+  # read whole first: piped to grep -q, config can die of SIGPIPE, and under pipefail (session-status) that refuses
+  l=$(config policy.modes 2>/dev/null)
+  [ -z "$d" ] || grep -qxF -- "$d" <<<"$l" || { echo "mode $d is not in policy.modes"; return 1; }
+  if [ -n "$d" ] && { [ -z "$f" ] || ! grep -qxF -- "$f" <<<"$l"; }; then
+    fr=0; [ -z "$f" ] || fr=$(mode_rank "$f") || fr=0
+    dr=$(mode_rank "$d")
+    [ "$dr" -le "$fr" ] || { echo "leaving $([ -n "$f" ] && echo "mode $f" || echo an unknown mode) for $d loosens it"; return 1; }
+  fi
+}
+# mode_carries MODE: MODE when a handover or a settings copy may start the next session in it without asking (it is
+# the session's own recorded mode, session-status own_mode): a mode the CLI takes that is no looser than default
+# (mode_rank 2 or under: plan, dontAsk, default, manual) or that policy.modes lists, so never bypassPermissions; else
+# nothing. Always exit 0.
+mode_carries() {
+  local l r
+  mode_ok "${1:-}" && r=$(mode_rank "$1") || return 0
+  if [ "$r" -gt 2 ]; then
+    l=$(config policy.modes 2>/dev/null)   # read whole first, as policy_allows
+    grep -qxF -- "$1" <<<"$l" || return 0
+  fi
+  echo "$1"
 }
 
 # The coordinator pane's section slugs (hooks/register.tsx sectionSlug: a title, lowercase, its "(…)" dropped), and
@@ -691,6 +776,21 @@ first_prompt() {
   { if [ -n "${2:-}" ]; then head -n "$2" "$1"; else cat "$1"; fi || :; } 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not)) | .message.content
     | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end
     | select(length > 0 and (startswith("This session is being continued") | not))) // ""'
+}
+# copy_of TRANSCRIPT: the full id of the session it is a settings copy of (session-status --set's resume tier), else
+# nothing and exit 1. Both must be there: Claude Code's derived-from row for the transcript's own id, naming OLD as a
+# fork, and the copy's resume prompt line `Supersedes: OLD (a settings copy)` (a user's own fork has none). A copy of a
+# copy also holds the line its parent was started with, in the conversation it copied: of the forks the rows name, the
+# parent is the one whose line comes last in the file (the copy's own resume prompt), whatever order the engine lists
+# them in.
+copy_of() {
+  local c o r=
+  grep -qF '"type":"derived-from"' "$1" 2>/dev/null || return 1   # most transcripts: no jq run
+  c=$(grep -F '"type":"derived-from"' "$1" | jq -rR --arg id "$(basename "$1" .jsonl)" 'fromjson? | select(.type == "derived-from" and .sessionId == $id)
+    | .sessions[]? | select(.type == "claude_code_session" and .via == "fork") | .id | strings' 2>/dev/null)
+  [ -n "$c" ] || return 1
+  while IFS= read -r o; do grep -qxF -- "$o" <<<"$c" && r=$o; done < <(grep -oE 'Supersedes: [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} \(a settings copy\)' "$1" | cut -d' ' -f2)
+  [ -n "$r" ] && echo "$r"
 }
 # chunk_of FIRST: "KEY N" from a first prompt's `Chunk: KEY/N` line; fails when it has none. The hook and --handover.
 chunk_of() {

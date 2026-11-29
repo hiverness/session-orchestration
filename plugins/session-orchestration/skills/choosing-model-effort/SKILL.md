@@ -54,7 +54,20 @@ Add a size when the work sits clearly at one end of its kind, by expected contex
 ≤ 22K (a one-file fix), `M` ≤ 43K, `L` ≤ 65K (several files, tests to write). `build:S` runs one effort step below
 `plan.models.build`, `build:L` one above, `build:M` or a bare `build` as configured. Show it with the kind
 ("build:L: three files and a new test"). Past L, split the work (plans.md). A size changes the effort only; a model
-change is the kind's or an escalation's (`session-status --handover --escalate`, after the same failure twice).
+change is the kind's or an escalation's (after the same failure twice: [sessions.md](../orchestrating-sessions/sessions.md), Repeats and reloads).
+
+## Stepping down
+
+Once a session's remaining work is a lower kind (review passed and only release steps remain), step it down:
+`session-status --set ID --down --why '…'`. Never go below the kind the remaining work needs.
+
+A model switch throws away the prompt cache, which is per model: the whole context is written again at the new
+model's cache-write price, and stepping back up pays it once more. So step a model down only for a phase long enough
+to repay that, or when the cache is cold anyway (a resume, a handover, a long idle). A few turns of waiting don't
+repay it. An effort-only change keeps the cache. Each switch is logged with its context size (`ctx` in
+`settings.jsonl`), which retro can measure.
+
+Going up when the same failure repeats: [sessions.md](../orchestrating-sessions/sessions.md), Repeats and reloads.
 
 ## Use it
 

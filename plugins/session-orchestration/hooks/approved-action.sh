@@ -68,6 +68,7 @@ set -uo pipefail
 # multibyte conversion failure), which blocked any gated-looking command holding one. Every separator here is ASCII.
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/grants.sh" || exit 1   # pane_def and upstream's pane grants (grant_lines, grant_backed)
 pass() { done=1; exit 0; }
 hit= apply= prc=
 # fault NAME KIND [N [AT]]: lib.sh usage, a telemetry=full fault line (never fails, prints nothing).
@@ -119,15 +120,6 @@ coordinated() {
   fi
   [ -z "$c" ] || echo "$sz" > "$c"; return 1
 }
-# jq -n: pane_texts(SINCE) gives {t, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
-# plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy.
-pane_def='def pane: (. // {}) | .kind == "plugin" and .name == "session-orchestration";
-  def pane_texts($since): inputs | . as $e
-    | (if .type == "user" and (.origin | pane) then (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)
-       elif .type == "attachment" and .attachment.type == "queued_command" and (.attachment.origin | pane) then .attachment.prompt | tostring
-       else empty end) as $t
-    | select(($e.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdate catch 0) >= $since)
-    | {t: $t, id: "\($e.uuid // $e.timestamp)"};'
 # A link message (session-status --link send, features/remote.md, Links) leaves for another person's coordinator, and
 # a renew keeps that link open: each runs alone, and only on the user's Yes in this session's own pane (no relay: the
 # coordinator acts itself), whose question names the action ("send link message FILE to PEER (sha256 SHA)", "renew
@@ -856,40 +848,31 @@ $relays}" || exit 1   # the predecessor's go first: older, and the loop below re
   nf=$(grep -m1 -oE "Supersedes: $sup \\(transcript [^;]+;" <<<"$first"); nf=${nf#*(transcript }; nf=${nf%;}
   [ "${nf##*/}" = "$sup.jsonl" ] && f=$nf || f=$(dirname "$tp")/$sup.jsonl
 done
+# A settings copy (session-status --set's resume tier: lib.sh copy_of) holds its original's rows, relays included: a
+# relay's used-once stamp keys on the transcript it came in, at the root of that transcript's copy chain (each original
+# beside its copy, 20 hops at most), so a relay used before the copy is used in it too. Any other transcript is its own
+# root. copy_root TRANSCRIPT sets croot, memoized in roots ("TRANSCRIPT<TAB>ROOT" lines); lib.sh fails closed.
+roots=
+copy_root() {
+  local l
+  while IFS= read -r l; do [ "${l%%$'\t'*}" != "$1" ] || { croot=${l#*$'\t'}; return 0; }; done <<<"$roots"
+  croot=$1
+  ! grep -qF '"type":"derived-from"' "$1" 2>/dev/null ||
+    croot=$( . "$here/../lib.sh" >/dev/null 2>&1 || exit 1
+      r=$1; for i in $(seq 20); do o=$(copy_of "$r") || break; r=${r%/*}/$o.jsonl; done; printf '%s' "$r") || exit 1
+  roots+=$1$'\t'$croot$'\n'
+}
 # A relay counts for this command when its Action names the target as a whole word, and the sha256 for a post or
 # "merge"/"approve" with no sha256 for a merge or bare approval (a gh review: its kind and "review" too); then the quote must verify, with the task key the Action names.
 tried= me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) now=$(date +%s)
 # The user's Yes on the coordinator pane to an ask that names this session as the one that runs its action: the pane
-# wrote a grant (register.tsx writeGrant), good for a day, to this session's name or an 8+ hex prefix of its id.
-# A session can write a grant file too, so it counts only when the answer it quotes is the newest pane answer for its
-# key (a Yes to an ask with another Action aside), a Yes ending in its Action, in the transcript of the coordinator
-# that wrote it (`by`): a row only the pane writes (pane_texts). Last line: tried first.
-grant_backed() { # $1 the grant, as JSON
-  local by bt
-  by=$(jq -r '.by // ""' <<<"$1")
-  [[ $by =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
-  for bt in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$by".jsonl; do [ -f "$bt" ] && break; done
-  [ -f "$bt" ] || return 1
-  grep -F "Approval pane answer for $(jq -r .key <<<"$1"): " "$bt" 2>/dev/null |
-    jq -en --argjson g "$1" --argjson since $(( now - 86400 )) "$pane_def"'
-      ("Approval pane answer for \($g.key): ") as $p
-      # a Yes under the key to an ask with another Action (a deletion after a merge) leaves it; a No voids it (register.tsx voidGrants)
-      | [pane_texts($since) | .t | select(startswith($p))
-         | select(((test("\\. Asked: .* Action: ") and (.[($p | length):] | test("^yes\\b"; "i"))) | not)
-                  or endswith(" Action: \($g.action)"))] | last
-      | . == $g.quote and endswith(" Action: \($g.action)") and (.[($p | length):] | test("^yes\\b"; "i"))' >/dev/null 2>&1
-}
-for g in ~/.cache/session-status/grants/act-*.json; do
-  [ -f "$g" ] || continue
-  l=$(jq -c --arg me "$me" --arg sid "$sid" --argjson now "$now" --arg f "$g" '
-    select(.kind == "action" and ([.action, .quote, .session, .key] | all(type == "string")) and (.at | type == "number")
-      and .at >= $now - 86400 and .at <= $now + 5
-      and (.session as $s | ($s == $me and $me != "") or (($s | test("^[0-9a-f]{8}[0-9a-f-]*$")) and ($sid | startswith($s)))))
-    | {grant: 1, name: .session, quote, action, key, by, tp: $f}' "$g" 2>/dev/null) || continue
-  [ -n "$l" ] && grant_backed "$l" || continue
+# wrote a grant (register.tsx writeGrant), good for a day, to this session's name or an 8+ hex prefix of its id
+# (grants.sh grant_lines), backed by the pane answer it quotes (grant_backed). Last line: tried first.
+while IFS= read -r l; do
+  grant_backed "$l" "$now" >/dev/null || continue   # the row id it prints is grant_take's; this hook's used stamp is below
   relays=${relays:+$relays
 }$l
-done
+done < <(grant_lines "$sid" "$me" "$now")
 # A land grant (register.tsx writeGrant): the user's Yes to the start ask that named this session, its answer ending
 # "Starts: <session>". It covers only this session's own PR, as gh pr merge N -R OWNER/REPO --auto --rebase alone (or
 # --rebase alone: gh refuses --auto on a PR already clean, and the retry rule below lets that rerun), once, within a
@@ -980,7 +963,8 @@ while IFS= read -r r; do
   # the PR's head is the one the first run saw (the used stamp holds it): new commits need a new approval.
   # A land grant is used once whatever the PR: its stamp leaves out the action.
   ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
-  used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$(jq -r .tp <<<"$r")" "$ua" "$uj" | shasum -a 256 | cut -c1-32)
+  ut=$(jq -r .tp <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ] || { copy_root "$ut"; ut=$croot; }
+  used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | shasum -a 256 | cut -c1-32)
   case "$v" in
     verified*) pr=; [ "$kind" != merge ] || [ "$host" != gh ] || pr=$(gh pr view "$target" -R "$repo" --json state,autoMergeRequest,headRefOid 2>/dev/null) || pr=
                [ ! -e "$used" ] || jq -e --arg h "$(cat "$used")" '$h != "" and .headRefOid == $h and .state == "OPEN" and .autoMergeRequest == null' <<<"${pr:-null}" >/dev/null 2>&1 ||

@@ -40,6 +40,7 @@ const actionResult = atom({ plugin: 'session-orchestration', key: 'actionResult'
 const actionBusy = atom({ plugin: 'session-orchestration', key: 'actionBusy' } as const, null)
 const activity = atom({ plugin: 'session-orchestration', key: 'activity' } as const, '')
 const compacting = atom({ plugin: 'session-orchestration', key: 'compacting' } as const, [])
+const setting = atom({ plugin: 'session-orchestration', key: 'setting' } as const, [])
 const naming = atom({ plugin: 'session-orchestration', key: 'naming' } as const, null)
 const reloading = atom({ plugin: 'session-orchestration', key: 'reloading' } as const, false)
 const asksOpen = atom({ plugin: 'session-orchestration', key: 'asksOpen' } as const, [])
@@ -295,7 +296,7 @@ export const BUILTIN_KEYS: Record<string, string> = {
   r: 'Refresh', ...Object.fromEntries(FIXES.map(f => [f.hotkey, f.label])), a: 'Attach', u: 'Refresh (row)',
   k: 'Ask', x: 'Dismiss', c: 'Copy command', z: 'Compact', p: 'Peek', d: 'Diff', w: 'All projects', e: 'Archive',
   t: 'Attach in tab', l: 'Logs in split', y: 'Daily brief', b: 'Earlier day', n: 'Later day', s: 'Brief or list',
-  h: 'Allow this call',
+  h: 'Allow this call', j: 'Up a rung', v: 'Down a rung',
 }
 const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : BUILTIN_KEYS[key]
 
@@ -805,6 +806,58 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
     await syncStatus($)
   }
   return dropped
+}
+
+// Claims an ask and submits its answer as the user's prompt. Resolves null when the ask is gone or already claimed
+// (the caller says so), else once the claim is written and the submit started: `sent` is separate because the submit
+// queues until the session is idle and resolves only when that turn starts. A pane click awaits it; a caller outside
+// a click (a background sweep inside a tool handler) must not, or it deadlocks. `sent` resolves undefined once
+// delivered (the ask dropped), or the drop reason (the ask put back); it rejects, ask put back, if the submit throws.
+// Any answer for the key (a No or typed words too) removes the grants earlier answers for it wrote, except a Yes option
+// to an ask with an action, which removes only those for that action (voidGrants). `grant`: a pane click's, whose Yes
+// on an ask with action and session writes its grant first (writeGrant); a phone answer writes none, so its relay
+// carries it (relaying.md, Grants).
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+  // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
+  // The store's list: another coordinator's pane may have answered or withdrawn it. Key and question too: an id
+  // freed by a cancel can be given to another coordinator's next ask. Action and session too: a re-queue keeps the id
+  // but may change them, and an answer for the old action must not take the new ask.
+  const now = await $.clock.now()
+  const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question &&
+    (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
+  let claimed = false
+  await setAsks($, l => {
+    claimed = l.some(x => same(x) && x.sending === undefined)
+    return claimed ? l.map((x): Ask => (same(x) ? { ...x, sending: now } : x)) : l
+  })
+  if (!claimed) return null
+  logPress($, label)
+  await syncStatus($)
+  // Not delivered (a throw, or a hook's drop): answerable again in its place, unless cancel_approval took it meanwhile.
+  await voidGrants($, a, option)
+  const grant = opts.grant ? await writeGrant($, a, option) : undefined
+  const putBack = async () => {
+    await dropGrant($, grant)
+    await setAsks($, l => l.map(x => (same(x) ? unsent(x) : x)))
+    await syncStatus($)
+  }
+  const sent = (async () => {
+    try {
+      const r = await $.prompt.submit({ text: answerText(a, option), asUser: true })
+      if (r.drop !== undefined) {
+        await putBack()
+        return r.drop
+      }
+    } catch (err) {
+      await putBack()
+      throw err
+    }
+    await dropAsks($, same)
+    return undefined
+  })()
+  // A caller that never awaits `sent` mustn't leave an unhandled rejection (awaiting callers still see it).
+  sent.catch(() => undefined)
+  return { sent }
 }
 
 // The queued asks outlive the session that queued them (a restart, a handover, a plugin release): one file per
@@ -1385,6 +1438,26 @@ async function loadAnswers($: EngineInterface) {
 // context-watch.sh's stamps, ${XDG_CACHE_HOME:-$HOME/.cache}/session-status: an empty XDG_CACHE_HOME is unset there (||).
 const stampDir = async ($: EngineInterface) => `${(await $.env.get('XDG_CACHE_HOME').catch(() => undefined)) ||
   `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/.cache`}/session-status`
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+// The first of fable, opus, sonnet, haiku in a model name or alias, or undefined.
+export function modelFamily(s: string | undefined): string | undefined {
+  return s?.toLowerCase().match(/fable|opus|sonnet|haiku/)?.[0]
+}
+
+let fableHit = false // this process only: the session that hit the Fable limit is the one that needs it (turn.step)
+
+// A live override file (session-status --set): its valid model and effort; a bad field is dropped, undefined when none is left.
+export function parseOverride(text: string): { model?: string; effort?: (typeof EFFORTS)[number] } | undefined {
+  let raw: unknown
+  try { raw = JSON.parse(text) } catch { return undefined }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const { model, effort } = raw as Record<string, unknown>
+  const out: { model?: string; effort?: (typeof EFFORTS)[number] } = {}
+  if (typeof model === 'string' && /^[a-z][a-z0-9.-]*(\[1m\])?$/.test(model)) out.model = model
+  const level = EFFORTS.find(l => l === effort)
+  if (level) out.effort = level
+  return out.model || out.effort ? out : undefined
+}
 let lastWeekly: string | undefined // the line this session last wrote
 // The usage file's line, "PERCENT<TAB>RESETS" (epoch s), from the seven_day window; undefined without one that resets.
 export function weeklyLine(limits: SessionRateLimit[]): string | undefined {
@@ -1662,6 +1735,47 @@ async function watchInbox($: EngineInterface, url: string) {
   if (w?.auto_reply === 'armed') return ' Review inbox watched: its decisions wake you.'
   if (w?.watching) return ` Review inbox watched but not armed, so its comments don't wake you: ask the user to paste ${url} once, then ArtifactComments watch it.`
   return ` Review inbox not watched (${oneLine(r.deny ?? r.text ?? '') || 'no answer'}): ArtifactComments watch ${url} yourself.`
+}
+
+// A card's Up/Down a rung: the dry run of `session-status --set <id> --up|--down`, run with this coordinator's id as the
+// caller, names the action (its last line, `action: ACTION`; exit 0, or 5 when the change needs the user). The pane never
+// runs the change: Up queues an ask for the user's Yes, Down queues the same ask and answers its Yes at once, and either
+// way the coordinator applies it with the --set its Action names, which takes the grant (relaying.md, Grants).
+export function rungAsk(name: string, id: string, dir: 'up' | 'down', action: string, session: string): Omit<Ask, 'id' | 'at'> {
+  const id8 = id.slice(0, 8)
+  const changes = action.slice(action.indexOf(' to ') + 4)
+  return {
+    key: `settings-${id8}`,
+    question: `${dir === 'up' ? 'Up' : 'Down'} a rung: set "${name}" (${id8}) to ${changes}?`,
+    options: [`Yes, set "${name}" to ${changes}`, `No, leave "${name}" as it is`],
+    action, session,
+  }
+}
+
+async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
+  const { id, name } = a
+  let taken = false // checked and marked in one write: a second press before the redraw finds it busy
+  await update($, setting, l => ((taken = !l.includes(id)) ? [...l, id] : l))
+  if (!taken) return $.ui.toast(`Settings "${name}" is already changing`)
+  try {
+    const me = await $.session.id()
+    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--set', id, `--${dir}`, '--dry-run'],
+      { timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: me } })
+    const action = (r.exitCode === 0 || r.exitCode === 5) ? /^action: (set [0-9a-f]{8} to .+)$/.exec(r.stdout.trimEnd().split('\n').pop() ?? '')?.[1] : undefined
+    if (!action) return $.ui.toast(`Settings "${name}": ${oneLine(r.stdout.split('\n')[0] || r.stderr) || `exit ${r.exitCode}`}`)
+    const ask = rungAsk(name, id, dir, action, me)
+    const { id: askId } = await queueAsk($, ask, x => x.key === ask.key && x.question === ask.question, await $.clock.now())
+    await syncStatus($)
+    if (dir === 'up') return $.ui.toast(`Up a rung for "${name}" waits for your Yes in APPROVE`)
+    const queued = (await liveAsks($)).find(x => x.id === askId)
+    const c = queued && await claimAndSubmit($, queued, ask.options[0] ?? '', 'Down a rung', { grant: true })
+    const why = c ? await c.sent : 'the ask went before it could be answered'
+    $.ui.toast(`Down a rung for "${name}": ${why === undefined && c ? 'sent to the coordinator to apply' : `not sent (${why})`}`)
+  } catch (err) {
+    $.ui.toast(`Settings "${name}" failed: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    await update($, setting, l => l.filter(x => x !== id))
+  }
 }
 
 async function runCompact($: EngineInterface, id: string, name: string) {
@@ -2055,12 +2169,36 @@ export const register: Register = on => {
     // Claude Code's own row (model <synthetic>), never a reply that quotes it
     const hit = e.message.type === 'assistant' && e.origin.kind === 'model' && e.origin.model === '<synthetic>' &&
       e.message.content.some(b => b.type === 'text' && typeof b.text === 'string' && /^You.ve hit your Fable limit/i.test(b.text))
+    if (hit) fableHit = true
     if (hit && done.uuid) {
       const dir = (await accountOf($)) || `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/.claude`
       await $.fs.write(`${await stampDir($)}/usage/${dir.replace(/\/+$/, '').split('/').at(-1)}.fable`,
         `${await $.session.id()}\t${done.uuid}\n`).catch(() => undefined)
     }
     return done
+  })
+
+  // The main loop applies the live override file to each model request; a failed read is no override.
+  // Engine facts (checked in -p and --bg, 2026-11-24): a rewritten model applies from the next request, even mid-turn;
+  // a rewritten effort from the next step that carries input. The transcript's requestedModel and effort record what was
+  // sent (lib.sh last_model reads them). $.session.id() is the transcript's file name, the override file's key.
+  // TurnStepInput.model includes a fallback's model (spike 2026-11-29: --model sonnet --fallback-model haiku, a failing request
+  // gives a second step carrying haiku while $.session.model() still says sonnet), so the override leaves that step's model alone.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) return yield* next(e)
+    const text = await $.session.id().then(async id => String(await $.fs.read(`${await stampDir($)}/settings/${id}.json`)), () => undefined).catch(() => undefined)
+    const o = text === undefined ? undefined : parseOverride(text)
+    if (!o) return yield* next(e)
+    let model = o.model
+    if (model) {
+      // Limit: only a plain one-family session model can show a fallback; opusplan reads opus but sends sonnet in its execution steps.
+      const mine = await $.session.model().catch(() => undefined)
+      const ours = mine !== undefined && !/plan/i.test(mine) ? modelFamily(mine) : undefined
+      const sent = modelFamily(e.model)
+      const fallback = ours !== undefined && sent !== undefined && sent !== ours && sent !== modelFamily(model)
+      if ((fableHit && /fable/i.test(model)) || fallback) model = undefined
+    }
+    return yield* next({ ...e, ...(model ? { model } : {}), ...(o.effort ? { effort: o.effort } : {}) })
   })
 
   // The commands a tool call queued for the turn's end: /rename (open_pane, name_session), then /reload-plugins (reload_plugins).
@@ -2312,6 +2450,11 @@ export const register: Register = on => {
       if (running) return act('z', 'Compacting…', () => runCompact($, running, a?.name ?? id))
       return a && canCompact(a) && act('z', 'Compact', () => runCompact($, a.id, a.name))
     }
+    // A card's Up/Down a rung (model and effort): any session with activity.
+    const rungActs = (a: Activity | undefined) => a ? [
+      act('j', 'Up a rung', () => rungPress($, a, 'up')),
+      act('v', 'Down a rung', () => rungPress($, a, 'down')),
+    ] : []
     // A row names its session by name: two live sessions of one name, and neither's activity shows.
     const activityOf = (name: string) => {
       const [a, ...more] = acts_.filter(x => x.name === name)
@@ -2319,38 +2462,10 @@ export const register: Register = on => {
     }
     const cols = e.props.bodyColumns
     const answer = (a: Ask, option: string) => async () => {
-      // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
-      // The store's list: another coordinator's pane may have answered or withdrawn it. Key and question too: an id
-      // freed by a cancel can be given to another coordinator's next ask.
-      const now = await $.clock.now()
-      const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
-      let claimed = false
-      await setAsks($, l => {
-        claimed = l.some(x => same(x) && x.sending === undefined)
-        return claimed ? l.map((x): Ask => (same(x) ? { ...x, sending: now } : x)) : l
-      })
-      if (!claimed) return $.ui.toast('That ask is gone: withdrawn or answered.')
-      logPress($, 'Approval answer')
-      await syncStatus($)
-      // Not delivered (a throw, or a hook's drop): answerable again in its place, unless cancel_approval took it meanwhile.
-      await voidGrants($, a, option)
-      const grant = await writeGrant($, a, option)
-      const putBack = async () => {
-        await dropGrant($, grant)
-        await setAsks($, l => l.map(x => (same(x) ? unsent(x) : x)))
-        await syncStatus($)
-      }
-      try {
-        const r = await $.prompt.submit({ text: answerText(a, option), asUser: true })
-        if (r.drop !== undefined) {
-          await putBack()
-          return $.ui.toast(`The answer wasn't sent (${r.drop}); the ask is back in the pane.`)
-        }
-      } catch (err) {
-        await putBack()
-        throw err
-      }
-      await dropAsks($, same)
+      const c = await claimAndSubmit($, a, option, 'Approval answer', { grant: true })
+      if (!c) return $.ui.toast('That ask is gone: withdrawn or answered.')
+      const why = await c.sent
+      if (why !== undefined) $.ui.toast(`The answer wasn't sent (${why}); the ask is back in the pane.`)
     }
     // A conditional or redirected answer ("no, delete the old one instead") in one round: the question dialog, its
     // options plus Other for the user's own words, submitted like a click. Dismissed: nothing is sent. Chat about this:
@@ -2620,6 +2735,7 @@ export const register: Register = on => {
           ...(g ? g.rest : []),
           act('u', rowBusy.includes(t.key) ? 'Refreshing…' : 'Refresh', refreshRow(t.key)),
           compactAct(sa),
+          ...rungActs(sa),
           ...viewActs(id, sid, [t.key, ...(sid ? [sid] : [])]),
           act('k', 'Ask', ask(`task ${t.key}${about ? ` (${about})` : ''}`)),
         ),
@@ -2651,6 +2767,7 @@ export const register: Register = on => {
           detail(accent, '│', <Text dimColor wrap="truncate-end">{w.command}</Text>),
           bar(accent, p && act('h', 'Allow this call', allowCall(p, w.name)), ...sessActs(w.command, w.name, wa, true).all,
             unanswered ? act('s', 'Stop', stopNow(w.id)) : compactAct(wa, w.id),
+            ...rungActs(wa),
             ...viewActs(id, w.id, [...(key ? [key] : []), w.id]),
             act('k', 'Ask', ask(`the session "${w.name}" that waits on me`))),
           ...peekView(id, accent),
@@ -2681,6 +2798,7 @@ export const register: Register = on => {
           // Superseded: its task moved on, so Stop (no need to ask, resuming.md) rather than Compact.
           bar(accent, ...sessActs(o.command, o.name, oa).all,
             o.superseded ? act('s', 'Stop', stopNow(o.id)) : compactAct(oa, o.id),
+            ...rungActs(oa),
             ...viewActs(id, o.id, [o.id]),
             act('k', 'Ask', ask(`the session "${o.name}"`))),
           ...peekView(id, accent),

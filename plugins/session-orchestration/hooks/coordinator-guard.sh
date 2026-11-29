@@ -29,9 +29,18 @@
 # in register.tsx. A parent's start_session of a `Coordinate` prompt is refused even under start.sidebar.
 # Every session and subagent: no tool call writes a pane grant (blocked.sh request, approved-action.sh; only the
 # coordinator pane's Allow this call press or Yes click does): a Bash command naming both session-status and grants, or a file tool's path into
-# session-status/grants, is refused.
-# Any other session pays one bash start and a file test (and, until context-watch caches its kind, lib.sh and a
-# first-prompt read).
+# session-status/grants, is refused. So is a Bash command naming session-status/settings, or a file tool's path into it
+# (a pane's settings override, which the turn.step hook applies to every request: a session that wrote it could raise
+# its own model), the same for the session kind cache (session-status/handoff-ID.*, or a handoff-ID.kind name in any
+# folder; context-watch.sh writes it: a session that wrote its own .kind could pass as a coordinator to --set,
+# --handover and this guard) and for the
+# plugin's store (plugins/store/session-orchestration_*.json: the paired phones and the phone page's pin). Each refuses
+# a read too (resuming.md, Permission prompts and trust).
+# A `claude` command with bypassPermissions, a skip-permissions flag or plan mode is refused in every session (the
+# user runs those in their own terminal), and so is a task, chunk or review session's `session-status --set`.
+# Any other session pays one bash start, a few string tests, and a jq read of a Bash call whose command names claude or
+# session-status or holds a quote or a backslash (and, until context-watch caches its kind, lib.sh and a first-prompt
+# read).
 input=$(cat)
 # deny REASON NAME: the decision, and NAME as a telemetry=full block line (lib.sh usage).
 deny() {
@@ -39,6 +48,61 @@ deny() {
   ( l=$(cd "${0%/*}/.." 2>/dev/null && pwd)/lib.sh; cd "${cwd:-.}" 2>/dev/null; . "$l" && usage "coordinator-guard-$2" block "" "hooks/coordinator-guard.sh:${BASH_LINENO[0]}" ) >/dev/null 2>&1
   exit 0
 }
+# A text check on a Bash command reads simple commands: the command without quotes or backslashes (a backslash-newline
+# first, so `cl''aude`, `c\laude` and `cla\<newline>ude` read as `claude`) split at `;`, `&`, `|`, `(`, `)`, a backtick
+# and a newline. In each piece it drops the leading words `if then elif else do while until ! {`, NAME=value words and the
+# wrapper words (env, nohup, command, exec, sudo, time, nice, timeout, xargs, setsid, stdbuf, caffeinate) with the
+# options and numbers right after them; then an `eval` or an `sh|bash|zsh` with its options up to `-c` (`-lc` too), and
+# repeats. The first word left, by its basename, is the command word. So `evals/` and `grep claude` are no command,
+# and a flag of one command is not another's. Quoted text counts as words, so a quoted prompt holding `--set` or
+# bypassPermissions can be refused: keeping a quoted string whole would hide `bash -c 'claude --bg …'` unless the -c
+# body were parsed again, and a false refusal costs less (features/agent-settings.md).
+# Pure bash, so no tool failure can fail open. The jq read runs only for a command naming claude or session-status, or
+# holding a quote or a backslash (it might spell one of them split).
+# shortcut: a text check. A command word built from a variable or a path, a script file, tmux or screen running it, a
+# wrapper option that takes a value (`sudo -u USER claude`, `env -u X claude`, `exec -a N claude`), a split write path
+# (`cd ~/.cache/session-status && echo > settings/x`) and an edit of Claude Code's files get past it; upgrade if one does
+nc=   # the copy of a Bash command (the task rule below reads it too)
+scmds() {
+  local p w b i wr
+  while IFS= read -r p; do
+    read -ra w <<<"$p"
+    while :; do
+      i=0 wr=
+      while [ "$i" -lt "${#w[@]}" ]; do
+        b=${w[i]##*/}
+        if [[ ${w[i]} =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then :
+        elif [[ " if then elif else do while until ! { " == *" $b "* ]]; then :
+        elif [[ " env nohup command exec sudo time nice timeout xargs setsid stdbuf caffeinate " == *" $b "* ]]; then wr=1
+        elif [ -n "$wr" ] && [[ ${w[i]} == -* || ${w[i]} =~ ^[0-9]+$ ]]; then :
+        else break; fi
+        i=$((i + 1))
+      done
+      w=("${w[@]:i}"); b=${w[0]##*/}
+      if [ "$b" = eval ]; then w=("${w[@]:1}")
+      elif [[ $b == sh || $b == bash || $b == zsh ]]; then
+        i=1; while [[ ${w[i]:-} == -* && ! ${w[i]} =~ ^-[a-z]*c[a-z]*$ ]]; do i=$((i + 1)); done
+        [[ ${w[i]:-} =~ ^-[a-z]*c[a-z]*$ ]] || break
+        w=("${w[@]:i+1}")
+      else break; fi
+    done
+    [ "${#w[@]}" -eq 0 ] || echo "${w[*]}"
+  done < <(tr ';&|()`' '\n\n\n\n\n\n' <<<"$nc")
+}
+q="'"; cmdre='"command": *"([^"\\]|\\.)*(claude|session-status|'$q'|\\\\|\\")'
+if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ $cmdre ]]; then
+  gc=$(jq -r '.tool_input.command // ""' <<<"$input") n=
+  bs='\'; n=${gc//"$bs"$'\n'/}; n=${n//\'/}; n=${n//\"/}; n=${n//"$bs"/}; nc=$n
+  fw='[^[:alnum:]_-]'
+  # Claude Code's own flags stay with the user: a `claude` command with bypassPermissions, a --(allow-)dangerously-skip-permissions
+  # token or --permission-mode plan
+  pp="(^|$fw)--permission-mode([[:space:]]+|=)plan($fw|\$)" sp="(^|$fw)--(dangerously-skip-permissions|allow-dangerously-skip-permissions)($fw|\$)"
+  while IFS= read -r p; do
+    read -ra w <<<"$p"; [ "${w[0]##*/}" = claude ] || continue
+    [[ $p == *bypassPermissions* || $p =~ $pp || $p =~ $sp ]] &&
+      deny "Only the user starts claude with bypassPermissions, a skip-permissions flag or plan mode: they run it in their own terminal. Start it without them, or queue an ask." claude-mode
+  done < <(scmds)
+fi
 # Every session, a subagent too: the person config files (a project's .claude/coordination.local.json, the person-wide
 # ${XDG_CONFIG_HOME:-~/.config}/session-orchestration/config.json) hold the approvals (approvals.*, feedback.send,
 # start.sidebar), so a session that wrote them could grant itself one. An Edit/Write of either, or a Bash command that
@@ -74,6 +138,25 @@ if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ session-status && $input 
      jq -e '.tool_input.command // "" | test("session-status") and test("grants")' <<<"$input" >/dev/null 2>&1 ||
    [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*session-status/grants ]]; then
   deny "A pane grant (~/.cache/session-status/grants) is written only by the coordinator pane's Allow this call press or Yes click, never by a tool call." pane-grant
+fi
+# the settings override (~/.cache/session-status/settings/ID.json) and the plugin's store: the same shape
+if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ session-status/settings ]] &&
+     jq -e '.tool_input.command // "" | test("session-status/settings")' <<<"$input" >/dev/null 2>&1 ||
+   [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*session-status/settings ]]; then
+  deny "A pane's settings override (~/.cache/session-status/settings/ID.json) is written only by session-status --set, which a coordinator runs; a tool call that writes it would change a session's model or effort around that check." session-settings
+fi
+# the session kind cache (~/.cache/session-status/handoff-ID.kind and its stamps): the same shape, plus a
+# handoff-….kind file name wherever its folder is (or isn't) named, so a `cd` into the cache first doesn't get past it
+kre='session-status/handoff-|handoff-[^[:space:]/]*\.kind'
+if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ $kre ]] &&
+     jq -e '.tool_input.command // "" | test("session-status/handoff-|handoff-[^\\s/]*\\.kind")' <<<"$input" >/dev/null 2>&1 ||
+   [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*(session-status/handoff-|handoff-[^\"/]*\.kind) ]]; then
+  deny "The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what --set, --handover and this guard take the session for." session-kind
+fi
+if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ plugins/store && $input =~ session-orchestration ]] &&
+     jq -e '.tool_input.command // "" | test("plugins/store") and test("session-orchestration")' <<<"$input" >/dev/null 2>&1 ||
+   [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*plugins/store/session-orchestration ]]; then
+  deny "The plugin's store (~/.claude/plugins/store/session-orchestration_*.json) holds the paired phones and the phone page's pin; only the plugin's own module writes it, never a tool call." plugin-store
 fi
 # a subagent: its cd and edits aren't the coordinator's, but a sidebar session it starts is just as unseen; a
 # sub-coordinator's subagent keeps the sub's limits (its starts and edits), all but the cd rule
@@ -156,6 +239,15 @@ other_key() {
   grep -oE "$KEYRE" <<<"$n" | grep -vxF -e "$skey" | head -1 | grep .
 }
 if [ -n "$task" ]; then
+  # any task, chunk or review session: --set is a coordinator's (features/agent-settings.md); --handover (--self) stays
+  # (a `session-status` command word, or bash/sh running it, with a --set word after it in the same simple command)
+  while IFS= read -r p; do
+    read -ra w <<<"$p"; b=${w[0]##*/}
+    if [[ $b == bash || $b == sh ]]; then i=1; while [[ ${w[i]:-} == -* ]]; do i=$((i + 1)); done; b=${w[i]##*/}; fi
+    [ "$b" = session-status ] || continue
+    [[ " ${w[*]:1} " != *" --set "* ]] ||
+      deny "Only a coordinator changes session settings (--set): ask your coordinator." task-set
+  done < <(scmds)
   # one that answers to a coordinator: a chunk, a review, keyed, or messaged (context-watch.sh's test for the reply
   # card; .card is gone after a compaction until the next PostToolUse, so a review doesn't rely on it)
   read -r _ key _ < "$k"; [ "$kind $key" != 'task -' ] || [ -e "${k%.kind}.card" ] || [ -e "${k%.kind}.msg" ] || exit 0

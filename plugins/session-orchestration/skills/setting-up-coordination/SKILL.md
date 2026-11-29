@@ -203,7 +203,7 @@ below reads the project's:
 Both person files are the user's to change: a session's edit of either asks the user, or is refused in a background
 session (`hooks/coordinator-guard.sh`), so run setup in a session you attend to have it write them.
 
-`handoff.*`, `compact.window`, `pending.file` and `history.dirs` are person-only too: dropped from the repo file (the
+`handoff.*`, `policy.*`, `compact.window`, `pending.file` and `history.dirs` are person-only too: dropped from the repo file (the
 last two name personal state), and setup never writes `pending.file`.
 Set the host's compact window setting to `compact.window` (220000); your host doc names the setting and the env
 variable that overrides it (a background service's included), and the context-watch hook's
@@ -257,6 +257,9 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `handoff.at.<chunk\|task\|coordinator>` | integer tokens of context, `0` = off: the context-watch hook's soft line for that kind of session, where it asks for a handoff | `chunk` 125000, `task` 145000, `coordinator` 145000; person-only |
 | `handoff.hard_after` | integer tokens: the hook's hard line, this far past the soft line | `25000`; person-only |
 | `handoff.stop_room` | integer tokens: room the hook keeps under the compaction ceiling (the hard line never passes it) | `15000`; person-only |
+| `policy.models` | JSON list of model names `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | any model; person-only; setup doesn't write it |
+| `policy.max_effort` | an effort, `low` to `max`: the top one `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | `max`; person-only; setup doesn't write it |
+| `policy.modes` | JSON list of permission modes `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | `default`, `manual`; person-only; setup doesn't write it |
 | `compact.window` | integer tokens: the auto-compact window the hook expects | `220000`; person-only |
 
 A value outside its set falls back to the default, with one warning line. A GitLab remote gives `host=none` and a

@@ -125,11 +125,17 @@ The script lists each PR, event and head SHA once.
 
 ## Repeats and reloads
 
-- **The same failure twice: escalate, don't nudge again.** When a session reports the same failure after you've
-  already sent it back with feedback once, hand its task to a stronger successor: `session-status --handover <id>
-  --escalate -- '<what fails, what was tried>'` (one rung up: effort, then model). A third time, or when `--escalate`
-  refuses (no rung left, a review session, no `<KEY>.md` or chunk handoff to start from), tell the user what fails
-  and what was tried, and stop re-sending it. Each round trip wakes both contexts. A repeated ask for an approval isn't a failure: it's still the user's to answer.
+- **Change a running session's model, effort or mode with `--set`**
+  ([agent-settings.md](../../features/agent-settings.md)), which keeps its context, not with a handover you start for
+  it. A session too big to keep (`--set` exits 4) is handed over instead: `--set --how fresh`, or the handover below.
+- **The same failure twice: step it up a rung, don't nudge again.** When a session reports the same failure after
+  you've already sent it back with feedback once, step it up in place, which keeps its context: `session-status --set
+  <id> --up --why '<what fails>'` (one rung: effort, then model; [agent-settings.md](../../features/agent-settings.md);
+  on a large context a model rung may cost more than the handover below: the cache cost is in
+  [choosing-model-effort](../choosing-model-effort/SKILL.md), Stepping down), then send it back with the feedback. Hand its task over instead, `session-status --handover <id> --escalate --
+  '<what fails, what was tried>'`, only when it is too big to keep (`--set` exits 4) or hands off anyway. A third time,
+  or when no rung is left (`--up` refuses; `--escalate` refuses too, as it does for a review session or with no
+  `<KEY>.md` or chunk handoff to start from), tell the user what fails and what was tried, and stop re-sending it. Each round trip wakes both contexts. A repeated ask for an approval isn't a failure: it's still the user's to answer.
 - **After a plugin update** (the host's plugin update, the plugin repo's release flow), call `reload_plugins`
   (tool search: `mcp__session-orchestration__reload_plugins`): the host's plugin reload runs in your session when the turn
   ends. Load a new tool by tool search the turn after. To reload a worker, message it to call `reload_plugins`

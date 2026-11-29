@@ -68,6 +68,11 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
 - The caller's own id is `CLAUDE_CODE_SESSION_ID` (`--self`, `--prev-name`, `--approvals`, `--relay`); each live
   session's state is `<config dir>/sessions/*.json` (the watcher's tick, the history commits' names).
 - The plugin's installed copy is under `<config dir>/plugins/cache/session-orchestration/session-orchestration/<version>/`.
+  Its store, which the coordinator guard keeps tool writes out of, is `<config dir>/plugins/store/`.
+- `--set` ([agent-settings.md](../features/agent-settings.md)): its caller check reads `CLAUDE_CODE_SESSION_ID`
+  and takes `CLAUDECODE` as the mark of a caller inside a session; the resume tier reads `respawnFlags` from
+  `<config dir>/jobs/<id8>/state.json`, an undocumented file it never writes; the guard's start command is
+  `claude`.
 - A session's compact window: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` in the project's
   `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`; the env variable
   wins in the background daemon's environment too.

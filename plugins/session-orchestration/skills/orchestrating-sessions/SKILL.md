@@ -136,7 +136,7 @@ The files next to this one, each read whole when its event comes up, never at St
 | Read | When |
 |---|---|
 | [starting.md](starting.md) | Before you start a session (`--launch`, by hand, a scheduled start); the user names a start mode |
-| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; after a plugin update |
+| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; a settings change; after a plugin update |
 | [asking.md](asking.md) | Before you put any decision to the user, or queue or cancel an `ask_approval`; a worker's `needs your approval:` line |
 | [relaying.md](relaying.md) | An `Approval pane answer for …` prompt, or the user's yes in chat or the question box; before you relay an approval (`--relay`, a relay block or go note) |
 | [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one a stop can't confirm; a start refused for an untrusted folder; a send with no reply |

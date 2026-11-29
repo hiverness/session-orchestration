@@ -922,7 +922,7 @@ for c in "0 $w deny" "1 $w ask" "1 $tmp/no-such.jsonl ask" "0 $tmp/no-such.jsonl
     { echo "FAIL (attended=$1, transcript $2): want $3 with the action, got: $got"; exit 1; }
 done
 # Fails closed: a broken verify step blocks, never allows.
-mkdir -p "$tmp/broken/hooks" && cp "$here/approved-action.sh" "$tmp/broken/hooks/"
+mkdir -p "$tmp/broken/hooks" && cp "$here/approved-action.sh" "$here/grants.sh" "$tmp/broken/hooks/"
 out=$(jq -nc --arg c "$bb pr merge 271 --repo app" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
   (cd "$root" && HOME=$home PATH=$tmp/bin:$PATH bash "$tmp/broken/hooks/approved-action.sh") 2>/dev/null) || true
 [ "$(jq -r .hookSpecificOutput.permissionDecision <<<"$out" 2>/dev/null)" != allow ] || { echo "FAIL: allowed without verify-approval.sh"; exit 1; }
@@ -982,6 +982,29 @@ check "$bb pr merge 306 --repo app" deny "the predecessor's relay, used once alr
 check "$bb pr merge 307 --repo app" deny "a relay the predecessor used"
 typed "Work on PROJ-16: fix it." "$now" > "$tmp/succ.jsonl"
 check "$bb pr merge 308 --repo app" deny "no Supersedes: no predecessor's relays"
+# A settings copy (session-status --set's resume tier: Claude Code's derived-from row naming its original, and the
+# resume prompt's `Supersedes: ID (a settings copy)`) holds its original's rows, relays included: a relay the original
+# used is used in the copy too, and in the copy's own handover successor; one it didn't use is the copy's, once.
+o1=0c0c0c0c-2222-3333-4444-555555555555 c1=1c1c1c1c-2222-3333-4444-555555555555
+q1="yes, merge PROJ-26 (app#311), PROJ-27 (app#312) and PROJ-28 (app#313)"
+typed "$q1" "$now" >> "$proj/$cid.jsonl"
+{ typed "Work on PROJ-26: fix it." "$now"; relay "$q1" "merge app#311 (PROJ-26)"; relay "$q1" "merge app#312 (PROJ-27)"
+  relay "$q1" "merge app#313 (PROJ-28)"; } > "$tmp/$o1.jsonl"
+w=$tmp/$o1.jsonl
+check "$bb pr merge 311 --repo app" allow "a relay, before the settings copy"
+check "$bb pr merge 312 --repo app" allow "another relay, before the settings copy"
+{ jq -nc --arg c "$c1" --arg o "$o1" '{type: "derived-from", v: 1, sessionId: $c, sessions: [{type: "claude_code_session", id: $o, via: "fork"}]}'
+  cat "$tmp/$o1.jsonl"
+  typed "Settings changed by your coordinator: mode acceptEdits. You are a copy of \"w\" (0c0c0c0c) with its whole conversation, under a new id. Supersedes: $o1 (a settings copy). Carry on with your task; if it was finished, end your turn without a message." "$now"
+} > "$tmp/$c1.jsonl"
+w=$tmp/$c1.jsonl
+check "$bb pr merge 311 --repo app" deny "a relay used once is used in its settings copy too"
+reason=$(run_reason "$bb pr merge 311 --repo app"); [[ $reason == *"used once already"* ]] || { echo "FAIL (a relay used once, in its settings copy): $reason"; exit 1; }
+check "$bb pr merge 313 --repo app" allow "a relay the original didn't use, in its settings copy"
+check "$bb pr merge 313 --repo app" deny "that relay, used once in the settings copy"
+typed $'Session task: PROJ-26\nChunk: PROJ-26/2\nSupersedes: '"$c1" "$now" > "$tmp/succ2.jsonl"
+w=$tmp/succ2.jsonl
+check "$bb pr merge 312 --repo app" deny "a relay used once is used in a handover successor of its settings copy too"
 w=$w0
 # A link message (session-status --link send) to another person's coordinator: only on the user's Yes in this session's
 # own pane, naming the action; --check and a self link pass; it must run alone.

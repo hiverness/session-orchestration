@@ -1,0 +1,81 @@
+# Upstream's pane grants (register.tsx writeGrant; skills/orchestrating-sessions/relaying.md, Grants): the user's Yes
+# on an ask that carries an action and a session writes ~/.cache/session-status/grants/act-<ask>-<at>.json, {kind:
+# "action", session, key, action, quote, at, by}. Sourced, definitions only, by hooks/approved-action.sh, which takes one
+# for the action a gated command names, and by session-status, whose --set and --handover take one for a settings
+# change (features/agent-settings.md).
+
+# jq -n: pane_texts(SINCE) gives {t, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
+# plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy.
+pane_def='def pane: (. // {}) | .kind == "plugin" and .name == "session-orchestration";
+  def pane_texts($since): inputs | . as $e
+    | (if .type == "user" and (.origin | pane) then (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)
+       elif .type == "attachment" and .attachment.type == "queued_command" and (.attachment.origin | pane) then .attachment.prompt | tostring
+       else empty end) as $t
+    | select(($e.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdate catch 0) >= $since)
+    | {t: $t, id: "\($e.uuid // $e.timestamp)"};'
+
+# grant_lines SID ME NOW: the action grants a session may take, unchecked against the pane (grant_backed), one JSON line
+# each in file order, {grant: 1, name, quote, action, key, by, tp} (tp: its file): its fields strings, dated within a
+# day of NOW (5 s ahead at most), naming the session by its name ME (non-empty) or an 8+ hex prefix of its id SID. A
+# file holding more than one grant gives none: it never passed grant_backed's --argjson.
+grant_lines() {
+  local g l
+  for g in ~/.cache/session-status/grants/act-*.json; do
+    [ -f "$g" ] || continue
+    l=$(jq -c --arg me "$2" --arg sid "$1" --argjson now "$3" --arg f "$g" '
+      select(.kind == "action" and ([.action, .quote, .session, .key] | all(type == "string")) and (.at | type == "number")
+        and .at >= $now - 86400 and .at <= $now + 5
+        and (.session as $s | ($s == $me and $me != "") or (($s | test("^[0-9a-f]{8}[0-9a-f-]*$")) and ($sid | startswith($s)))))
+      | {grant: 1, name: .session, quote, action, key, by, tp: $f}' "$g" 2>/dev/null) || continue
+    [ -z "$l" ] || [[ $l == *$'\n'* ]] || printf '%s\n' "$l"
+  done
+}
+
+# grant_backed GRANT NOW: GRANT (a grant_lines line) is the user's. A session can write a grant file too, so it counts
+# only when the answer it quotes is the newest pane answer for its key (a Yes to an ask with another Action aside), a
+# Yes ending in its Action, within a day of NOW, in the transcript of the coordinator that wrote it (`by`): a row only
+# the pane writes (pane_texts). Prints that row's id (pane_texts: its uuid, else its timestamp).
+grant_backed() {
+  local by bt
+  by=$(jq -r '.by // ""' <<<"$1")
+  [[ $by =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  for bt in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$by".jsonl; do [ -f "$bt" ] && break; done
+  [ -f "$bt" ] || return 1
+  grep -F "Approval pane answer for $(jq -r .key <<<"$1"): " "$bt" 2>/dev/null |
+    jq -enr --argjson g "$1" --argjson since $(( $2 - 86400 )) "$pane_def"'
+      ("Approval pane answer for \($g.key): ") as $p
+      # a Yes under the key to an ask with another Action (a deletion after a merge) leaves it; a No voids it (register.tsx voidGrants)
+      | [pane_texts($since) | select(.t | startswith($p))
+         | select(.t | ((test("\\. Asked: .* Action: ") and (.[($p | length):] | test("^yes\\b"; "i"))) | not)
+                       or endswith(" Action: \($g.action)"))] | last // empty
+      | select(.t == $g.quote and (.t | endswith(" Action: \($g.action)")) and (.t[($p | length):] | test("^yes\\b"; "i")))
+      | .id' 2>/dev/null
+}
+
+# grant_find ACTION SID ME NOW: PATH<TAB>GRANT of the backed grant (grant_lines, grant_backed) for exactly ACTION, the
+# newest by its at, GRANT with `row`, the id of the pane row that backs it; exit 1 when there is none.
+grant_find() {
+  local l f r
+  while IFS= read -r l; do
+    jq -e --arg a "$1" '.action == $a' <<<"$l" >/dev/null 2>&1 && r=$(grant_backed "$l" "$4") || continue
+    f=$(jq -r .tp <<<"$l")
+    printf '%s\t%s\t%s\n' "$(jq -r '.at | numbers' "$f" 2>/dev/null)" "$f" "$(jq -c --arg r "$r" '. + {row: $r}' <<<"$l")"
+  done < <(grant_lines "$2" "$3" "$4") | sort -t$'\t' -k1,1n | tail -1 | cut -f2- | grep .
+}
+
+# grant_take GRANT: claims GRANT (grant_find's) once, by the pane row that backs it: mkdir of its stamp,
+# ~/.cache/session-status/approved/grant-<first 32 hex of sha256("by|key|action|row")>, printed; exit 1 when the stamp
+# is there already (used) or GRANT has no row. A copy of its file is backed by the same row, so it is the same grant; a
+# second Yes in the same words is a new row, so a new grant.
+grant_take() {
+  local s
+  s=$(jq -j 'select(.row | type == "string" and . != "") | "\(.by)|\(.key)|\(.action)|\(.row)"' <<<"$1" 2>/dev/null) && [ -n "$s" ] || return 1
+  s=$(printf '%s' "$s" | shasum -a 256 | cut -c1-32)
+  [[ $s =~ ^[0-9a-f]{32}$ ]] || return 1
+  s=~/.cache/session-status/approved/grant-$s
+  mkdir -p "${s%/*}" && mkdir "$s" 2>/dev/null && echo "$s"
+}
+# grant_done PATH: the change it approved is made: its file goes (its stamp stays). grant_undo STAMP: the change
+# failed: unclaimed, for the next try.
+grant_done() { rm -f "$1"; }
+grant_undo() { rmdir "$1" 2>/dev/null; }

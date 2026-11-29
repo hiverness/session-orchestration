@@ -27,7 +27,7 @@ Sub-coordinators). Under a sub, the sub does everything below and you only start
    the user. It messages you only when that failed, made no progress, or (a chunk) ran past 2× its est:
    **A `handoff ready: PROJ-123 cN` message**: `session-status --handover <id> -- '<next step>'`,
    which takes the chunk's model and effort from its plan row; a chunk with `## cN: done` gets none. A chunk that
-   handed off past 2× its est, or failed the same way twice: add `--escalate` (one rung up from the row's). **A `handoff ready: PROJ-123` message** (a task): `session-status
+   handed off past 2× its est: add `--escalate` (one rung up from the row's). The same failure twice: sessions.md, Repeats and reloads. **A `handoff ready: PROJ-123` message** (a task): `session-status
    --handover <id> -- '<next step>'`, the next step from `## Handoff` in its replies file. Message and attach the
    successor's plain name; a `-prev-K` name is a finished predecessor.
 6. **Recalibrate** with `retro.py chunks` (its ratio line, act against est) and size the next ests by it.
