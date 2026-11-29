@@ -1,6 +1,6 @@
 ---
 name: project-memory
-description: A project's shared memory across sessions, its friction cases and skill drafts. Use when CLAUDE.md names a project memory file (read it at task start, append what another task needs), on "remember this" about the project, to set it up, the moment the project (hosts, sign-ins, docs, scripts, setup) cost you a workaround, round trip, whole-tree search or the user's help, on any task, coding or not, or when a procedure of 3+ steps no skill covers comes up a second time (a skill draft).
+description: Project memory, friction cases, skill drafts. Use at task start when CLAUDE.md names it, on "remember this" about the project, when the project cost you a workaround, round trip, whole-tree search or the user's help, or a 3+ step procedure recurs.
 ---
 
 # Project memory
