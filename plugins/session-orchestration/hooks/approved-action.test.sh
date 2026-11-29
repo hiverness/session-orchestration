@@ -856,7 +856,7 @@ check "git --no-pager log --grep 'gh pr merge 5 -R a/b'" pass "git --no-pager lo
 # A long heredoc stays fast (bash 3.2's ${x//pat/rep} took minutes on this, and the hook's timeout blocks).
 big="python3 - <<'EOF'"$'\n'$(printf 'x = "a b gh pr view" # it'"'"'s\n%.0s' $(seq 2000))$'\nEOF'
 s=$SECONDS; check "$big" pass "a 50 KB heredoc"
-[ $((SECONDS - s)) -lt 5 ] || { echo "FAIL: a 50 KB heredoc took $((SECONDS - s)) s"; exit 1; }
+[ $((SECONDS - s)) -lt 15 ] || { echo "FAIL: a 50 KB heredoc took $((SECONDS - s)) s"; exit 1; }   # a busy machine takes 5 s; the regression took minutes
 CLAUDE_CODE_SESSION_ATTENDED=1 check "gh pr merge 99 -R acme/app" ask "attended, unapproved gh merge"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "gh api -X POST repos/acme/app/merges" ask "attended, gh api write"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "for n in 112 116; do gh pr view \$n -R acme/app --json state; done" pass "attended, a read-only gh poll over a variable"

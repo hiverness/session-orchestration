@@ -2319,7 +2319,7 @@ fi
 killtree() {
   ps -A -o pid= -o ppid= | awk -v r="$1" '{ c[$2] = c[$2] " " $1 } END { q[n = 1] = r
     for (i = 1; i <= n; i++) { k = split(c[q[i]], x, " "); for (j = 1; j <= k; j++) q[++n] = x[j] }
-    for (i = n; i >= 1; i--) print q[i] }' | xargs kill 2>/dev/null
+    for (i = n; i >= 1; i--) print q[i] }' | xargs kill 2>/dev/null || true   # a pid gone since the snapshot isn't a fault
 }
 TMP=$(mktemp -d); NPID=; trap 'r=$?; [ -z "$NPID" ] || killtree "$NPID"; rm -rf "$TMP"; exit_fault $r' EXIT
 

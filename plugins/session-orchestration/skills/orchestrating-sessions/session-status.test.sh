@@ -321,7 +321,8 @@ rc=0; (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/
 [ "$rc" != 142 ] || { echo "a closed reader hangs the exit"; exit 1; }
 eval "$(sed -n '/^killtree() {/,/^}/p' "$here/session-status")"
 bash -c 'sleep 300 & bash -c "sleep 300 & wait" & wait' & tree=$!
-python3 -I -c 'import time; time.sleep(0.5)'; below=$(pgrep -P "$tree" | xargs -n1 pgrep -P || true)   # the inner bash's sleep
+below=; for _ in $(seq 100); do below=$(pgrep -P "$tree" | xargs -n1 pgrep -P || true); [ -z "$below" ] || break; sleep 0.1; done   # the inner bash's sleep, once the tree is up
+[ -n "$below" ] || { echo "the killtree test's process tree never came up"; exit 1; }
 killtree "$tree"; wait "$tree" 2>/dev/null || true
 [ -n "$below" ] && ! kill -0 "$tree" 2>/dev/null && ! ps -p "$(echo $below | tr ' ' ,)" >/dev/null ||
   { echo "killtree left part of a live tree"; exit 1; }
