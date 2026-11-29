@@ -1736,6 +1736,9 @@ test('ask_approval: a post or a close with a comment needs body_file; action is 
   const post = `post comment /tmp/c.md on acme/app#2 (sha256 ${sha})`
   expect((await ask(post, { body_file: '/tmp/c.md', action: `post comment /tmp/d.md on acme/app#2 (sha256 ${'1'.repeat(64)})` })).deny).toMatch(/the question doesn't/)
   expect((await ask(post, { body_file: '/tmp/c.md', action: post })).deny).toBeUndefined()
+  const rev = `post comment review /tmp/c.md on acme/app#2 (sha256 ${sha})`
+  expect((await ask(rev, { body_file: '/tmp/c.md', action: post })).deny).toMatch(/"post comment review", which the action drops/)
+  expect((await ask(rev, { body_file: '/tmp/c.md', action: rev })).deny).toBeUndefined()
   expect((await ask('Post the PROJ-1 comment?')).deny).toBeUndefined() // a question about posting, no post grammar
   expect((await ask('Close PROJ-1 with the fix merged; no comment needed?')).deny).toBeUndefined()
   const a = { id: '1', key: 'PROJ-1', question: 'Land it?', options: ['Yes', 'No'], at: 1 }

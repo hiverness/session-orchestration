@@ -21,7 +21,9 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
     body file first, pass its absolute path, and don't edit it after asking** (the pane checks its sha256, and
     refuses a post or a close with a comment that has none). No control characters in the question or options.
   - Pass `action`, the exact Action a relay of the yes carries (`merge OWNER/REPO#N (KEY)`, `post comment FILE on T
-    (sha256 X)`): the answer line ends with `Action: <it>`, and `session-status --relay KEY` with no ACTION relays it.
+    (sha256 X)`), copied word for word from the worker's needs-your-approval line (`post comment review FILE` is a
+    review, not a typo: the pane refuses an action that drops a question's `review`): the answer line ends with
+    `Action: <it>`, and `session-status --relay KEY` with no ACTION relays it.
     Add `session` for an action a session runs: a Yes then grants it ([Grants](relaying.md#grants)).
   - **A send's draft holds every word that goes out**: each message's exact text, an attachment's caption or body
     included (Teams won't send a file without one). Check it before you ask: text the session adds after the
