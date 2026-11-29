@@ -80,7 +80,7 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   schema loads and calls, median tokens of a skill load, a card and a reply schema
   reads [days=7]                  one row per Markdown doc Read returned: reads, whole re-reads since the last
                                   compaction, first-send tokens, tokens carried (re-sent on later requests until a
-                                  compaction) split edited/ref (the session edited it or not) and coord/task, most
+                                  compaction) split edited/ref (the session edited it or not) and coord/other, most
                                   carried first, a `total` row; totals and the carried share of cache reads on stderr
   search TEXT [days=7]            one line per hit of TEXT in prompts, cross-session messages and sessions' own text:
                                   NAME (ID8) · date · who: snippet, masked (emails, credentials, long opaque strings)
@@ -1561,19 +1561,21 @@ def doc_key(p):
     for k in ("/plugins/", "/replies/", "/memory/"):
         if k in p:
             return ("" if k == "/plugins/" else k[1:]) + p.split(k)[-1]
-    return p.replace(HOME, "~", 1)
+    return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + "/") else p
 
 
-READS_COLS = ["reads", "rereads", "first_tok", "carried", "edited", "ref", "coord", "task"]
+READS_COLS = ["reads", "rereads", "first_tok", "carried", "edited", "ref", "coord", "other"]
 
 
 def reads(days=7):
     """One row per Markdown doc a Read tool call returned in the window's main transcripts: reads, whole re-reads of a
     doc already read since the last compaction, first-send tokens (result chars / 2.6, the prose ratio) and the tokens
-    carried: re-sent on each later request until a compaction (an upper bound: Claude Code may clear old results
-    sooner), split by whether the session also edited the doc and by coordinator (and subcoordinator) vs other
-    sessions; most carried first, then a `total` row. stderr: sessions, requests, cache reads, the carried share, reads
-    whole and partial."""
+    carried: re-sent on each request after the one that first sent it, until a compaction (an upper bound: Claude Code
+    may clear old results sooner; a doc the compaction put back as a file attachment carries on, not a read), split by
+    whether the session also edited the doc and by coordinator (and subcoordinator) vs other sessions; most carried
+    first, then a `total` row. stderr: sessions, requests, cache reads, the carried share, reads whole and partial.
+    shortcut: Read tool calls only, not a doc cat or sed through Bash (scan() has that match); add it if such reads
+    turn up in the top rows' sessions."""
     window(days)
     docs, tot = {}, collections.Counter()
     for f in transcripts():
@@ -1593,6 +1595,11 @@ def reads(days=7):
             if o.get("isCompactSummary") or (t == "system" and o.get("subtype") == "compact_boundary"):
                 events.append(None)
                 continue
+            a = o.get("attachment") or {}
+            if a.get("type") == "file" and str(a.get("filename", "")).endswith(".md"):
+                fc = a.get("content")
+                fc = (fc.get("file") or {}).get("content", "") if isinstance(fc, dict) else str(fc or "")
+                events.append(("file", early, doc_key(a["filename"]), len(str(fc)) / 2.6))
             if t == "user" and not first and not o.get("isMeta"):
                 txt = c if isinstance(c, str) else "".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
                 first = txt if txt.strip() else first
@@ -1614,29 +1621,35 @@ def reads(days=7):
                     elif nm == "Read" and p.endswith(".md"):
                         pending[b.get("id")] = (doc_key(p), bool(inp.get("offset") or inp.get("limit")))
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
+                    if b.get("is_error"):
+                        pending.pop(b["tool_use_id"])
+                        continue
                     r = b.get("content")
                     s = r if isinstance(r, str) else "".join(x.get("text", "") for x in r or [] if isinstance(x, dict))
                     events.append(("read", early) + pending.pop(b["tool_use_id"]) + (len(s) / 2.6,))
         if not any(e and e[0] == "req" and not e[1] for e in events):
             continue
         tot["sessions"] += 1
-        who = "coord" if kind_of(first, name, coord) in ("coordinator", "subcoordinator") else "task"
-        live, read = [], set()
+        who = "coord" if kind_of(first, name, coord) in ("coordinator", "subcoordinator") else "other"
+        live, fresh, read = [], [], set()  # fresh: sent first by the next request, carried from the one after
         for e in events:
             if e is None:
-                live, read = [], set()
+                live, fresh, read = [], [], set()
             elif e[0] == "req":
                 tot["reqs"] += not e[1]
                 for k, tok in live if not e[1] else []:
                     d = docs[k]
                     d["carried"] += tok; d["edited" if k in edited else "ref"] += tok; d[who] += tok
+                live += fresh; fresh = []
+            elif e[0] == "file":
+                docs.setdefault(e[2], collections.Counter()); fresh.append(e[2:])
             else:
                 _, pre, k, part, tok = e
                 d = docs.setdefault(k, collections.Counter())
                 if not pre:
                     d["reads"] += 1; d["first_tok"] += tok; tot["partial" if part else "whole"] += 1
                     d["rereads"] += k in read and not part
-                read.add(k); live.append((k, tok))
+                read.add(k); fresh.append((k, tok))
     total = collections.Counter()
     print("doc\t" + "\t".join(READS_COLS))
     for k, d in sorted(docs.items(), key=lambda kv: -kv[1]["carried"]):
