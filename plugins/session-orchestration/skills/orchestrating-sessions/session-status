@@ -305,7 +305,8 @@ fi
 # branch and that checkout's files together, and refuses a dirty checkout or a non-fast-forward (no --force).
 # --land OWNER/REPO#N: land GitHub PR N in one run: merge it (--auto --rebase; a clean PR, which gh refuses --auto,
 # plain --rebase; "Base branch was modified" retried), wait until it merged, then watch every CI run on its merge
-# commit (one rerun of a job cancelled for want of a runner). One line at the end: merged and green, or what failed.
+# commit (one rerun of a job cancelled for want of a runner; a run cancelled with a later run of its workflow on the
+# same branch: that later run, watched in its place). One line at the end: merged and green, or what failed.
 # It gives up after SESSION_STATUS_LAND_MAX seconds (3 h), naming the read-only calls to go on with.
 # Checked before the branch form: # is legal in a branch name. The approval hook classifies with this same regex.
 # shortcut: gh only; a Forgejo or Bitbucket PR lands by hand until a project needs it here.
@@ -315,7 +316,7 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
   trap - EXIT   # every outcome here (refused, a conflict, red, gave up) is an answer on the last line, not a fault
   say() { local t; t=$(one_line "${1:0:200}"); echo "${t:-$1}"; }
   on() { echo "continue read-only: gh pr view $n -R $repo --json state,mergeCommit, gh run list -R $repo -c SHA, gh run watch ID -R $repo --exit-status --interval 60"; }
-  plain=
+  plain= superseded=
   for try in 1 2 3 4; do
     out=$(gh pr merge "$n" -R "$repo" --auto --rebase 2>&1) && break
     [[ $out != *'clean status'* ]] || { out=$(gh pr merge "$n" -R "$repo" --rebase 2>&1) && plain=1 && break; }
@@ -347,8 +348,9 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
   done
   [ -n "$ids" ] || [ -z "$listed" ] || { echo "merged: $sha (no CI run on it)"; exit 0; }
   [ -n "$ids" ] || { echo "merged: $sha, but gh run list failed: $(on)"; exit 1; }
-  for id in $ids; do
-    rerun=1
+  set -- $ids
+  while [ $# -gt 0 ]; do
+    id=$1 rerun=1; shift
     while :; do
       [ "$SECONDS" -lt "$deadline" ] || { echo "merged: $sha, its run $id still running: $(on)"; exit 1; }
       # gh run watch also fails on its own (HTTP 403, the network): only a completed run's conclusion decides.
@@ -357,7 +359,13 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
       case $v in "completed "success|"completed "skipped|"completed "neutral) break ;; completed*) ;; *) sleep "$poll"; continue ;; esac
       # One rerun of a job cancelled for want of a runner, then wait until the rerun shows before watching again.
       [ -n "$rerun" ] && log=$(gh run view "$id" -R "$repo" 2>&1) && [[ $log == *'acquired by Runner'* ]] &&
-        gh run rerun "$id" -R "$repo" --failed >/dev/null 2>&1 || { echo "merged: $sha, but its run $id is red: gh run view $id -R $repo"; exit 1; }
+        gh run rerun "$id" -R "$repo" --failed >/dev/null 2>&1 || {
+        # Cancelled with a later run of its workflow on the same branch (concurrency: the next push's run took over):
+        # that run covers this commit too, so it is watched in this one's place.
+        [ "$v" = "completed cancelled" ] && wb=$(gh run view "$id" -R "$repo" --json workflowDatabaseId,headBranch --jq '"\(.workflowDatabaseId) \(.headBranch)"' 2>/dev/null) &&
+          later=$(gh run list -R "$repo" -w "${wb%% *}" -b "${wb#* }" -L 20 --json databaseId --jq "[.[].databaseId | select(. > $id)] | max // empty" 2>/dev/null) &&
+          [ -n "$later" ] && { superseded+=" $id by $later,"; set -- "$@" "$later"; break; }
+        echo "merged: $sha, but its run $id is red: gh run view $id -R $repo"; exit 1; }
       rerun=
       for try in 1 2 3 4 5 6; do
         [ "$(gh run view "$id" -R "$repo" --json status --jq .status 2>/dev/null)" = completed ] || break
@@ -365,7 +373,7 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
       done
     done
   done
-  echo "merged and green: $sha"; exit 0
+  echo "merged and green: $sha${superseded:+ (cancelled, then green in a later run of its workflow:${superseded%,})}"; exit 0
 fi
 if [ "${1:-}" = --land ]; then
   [ $# = 2 ] && git check-ref-format --branch "$2" >/dev/null 2>&1 || { echo "usage: session-status --land TARGET-BRANCH | OWNER/REPO#N" >&2; exit 2; }

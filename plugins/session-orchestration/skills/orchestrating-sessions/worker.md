@@ -195,7 +195,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `gh run watch`. Denied: report `blocked`, and the coordinator relays as above.
   A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, with Bash's
   `run_in_background` (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
-  `Base branch was modified`), waits until merged, watches every CI run on its merge commit and ends with one line:
+  `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
+  workflow on the branch: that run instead, named in the line) and ends with one line:
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
   up, after the merge queued: finish with the read-only `gh pr view` and `gh run watch` calls its line names; don't
   ask for a new relay. A run (`--land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued

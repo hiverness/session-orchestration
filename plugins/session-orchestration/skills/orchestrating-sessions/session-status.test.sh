@@ -4038,6 +4038,21 @@ out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == *'failed 3 times'*'con
 gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42' run-watch '1 x' run-view '0 completed failure|0 a test failed'
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but its run 42 is red'* ]] && ! grep -q rerun "$lg/log" ||
   { echo "--land PR, a red run: $rc $out"; exit 1; }
+# A run cancelled with a later run of its workflow on the same branch (the next push's release run took over): that
+# run is watched in its place; green there is green, red there is red, and with none it is red.
+gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42|0 50' run-watch '1 x|0 x' \
+  run-view '0 completed cancelled|0 The run was canceled|0 7 main'
+out=$(landpr) && [ "$out" = "merged and green: abc123 (cancelled, then green in a later run of its workflow: 42 by 50)" ] &&
+  grep -q '^run list -R acme/app -w 7 -b main ' "$lg/log" && grep -qx 'run watch 50 -R acme/app --exit-status --interval 0' "$lg/log" ||
+  { echo "--land PR, a superseded run: $out"; cat "$lg/log"; exit 1; }
+gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42|0 50' run-watch '1 x' \
+  run-view '0 completed cancelled|0 The run was canceled|0 7 main|0 completed failure|0 a test failed'
+out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but its run 50 is red'* ]] ||
+  { echo "--land PR, a superseded run whose later run is red: $rc $out"; exit 1; }
+gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42|0 ' run-watch '1 x' \
+  run-view '0 completed cancelled|0 The run was canceled|0 7 main'
+out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but its run 42 is red'* ]] ||
+  { echo "--land PR, a cancelled run with no later one: $rc $out"; exit 1; }
 # gh run watch failing on its own (HTTP 403) while the run goes on: watched again, not red.
 gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42' run-watch '1 HTTP 403|0 x' run-view '0 in_progress'
 out=$(landpr) && [ "$out" = "merged and green: abc123" ] || { echo "--land PR, a failed watch: $out"; exit 1; }
