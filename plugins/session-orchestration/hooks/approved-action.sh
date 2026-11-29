@@ -39,7 +39,7 @@
 # ponytail: a text check, not a sandbox: a file one call writes (a script, a git hook) can run its text in a later
 # call this hook never links to it. Gate at execution (a wrapper for gh and the CLIs on PATH) if that matters.
 # ponytail: gh subcommands outside pr/issue/api (release, repo, workflow) aren't gated; add them when a project
-# reserves them. A name split by quotes (g''h) isn't seen.
+# reserves them. A gh built by an expansion ($(…), ${x}, $'\x67h', a glob g[h]) isn't seen.
 # A Teams or mail send under the user's name (msgraph message send|update, mail send|reply|forward) is gated like a
 # post: the action names the body file's sha256 and everything else the call sends (chat or message id, recipients,
 # mentions, subject, --format, a Teams attachment's absolute path and sha256, …) word for word. A --draft or --dry-run sends nothing and passes. What can't be named by a
@@ -57,7 +57,9 @@
 input=$(cat)
 # (The raw JSON: a newline before gh is the two characters \n.)
 pre='git[^A-Za-z0-9_].*push|session-status[[:space:]]+--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
-[[ $input =~ $pre ]] || exit 0
+# Also on the command as bash joins it (g\<nl>h, g''h, "g"h, g\h are gh): a quote or backslash beside a g or h only.
+[[ $input =~ $pre ]] || { [[ $input =~ g[\"\'\\]|[\"\'\\]h ]] &&
+  [[ $(jq -r '.tool_input.command // "" | gsub("\\\\\n"; "") | gsub("[\"'"'"'\\\\]"; "")' <<<"$input" 2>/dev/null) =~ $pre ]]; } || exit 0
 
 done=
 trap 'rc=$?; [ -n "$done" ] || { fault approved-action error "$rc" hooks/approved-action.sh 2>/dev/null; echo "approved-action hook failed, so this command is blocked. Report \"needs your approval: <the exact action>\" to the coordinator and end your turn." >&2; exit 2; }' EXIT
@@ -224,8 +226,9 @@ function lex(s,   o, c, j, n, iq) { o = ""; iq = ""; n = length(s)
     if (c == iq) { iq = ""; continue }
     # "…$x" expands and "…`cmd`" runs cmd: kept, so safe() sees them (its ( still becomes _: the scan below keeps a "…$(")
     if (iq == "\"" && (c == "`" || c == "$")) { o = o c; continue }
-    # quoted glob and brace characters are text too, so safe() sees only live ones
-    o = o (c ~ /[;|&()<>`$\n{}*?[^]/ ? "_" : c) }
+    # quoted glob and brace characters are text too, so safe() sees only live ones; a quoted blank is char 3, so a
+    # quoted run stays one word (claude "Use --plugin-dir x" names no option)
+    o = o (c ~ /[;|&()<>`$\n{}*?[^]/ ? "_" : c ~ /[ \t]/ ? sprintf("%c", 3) : c) }
   LQ = iq; return o }
 # qat(S, P): the quote open at char P of S ("" none, a backslash when an escape takes char P)
 function qat(s, p,   j, c, iq) { iq = ""
@@ -252,6 +255,13 @@ function safe(u, cat,   n, seg, x, m, w, y, t, z, M) {
     if (t == "npx") { for (y++; w[y] == "-y" || w[y] == "--yes"; y++); t = w[y]; sub(/@[^@\/]*$/, "", t); sub(/^@[^\/]*\//, "", t)
       if (t !~ /^(bitbucketdc|forgejo|jiradc|msgraph)-cli$/) return 0 }
     if (t == "rg" && seg[x] ~ /--pre/ || t == "printf" && seg[x] ~ /(^|[ \t])-v/) return 0
+    # claude --settings, --mcp-config, --plugin-dir or --agents (or a prefix of one; --agent only names an agent)
+    # gives the child hooks, servers or plugins that run commands this hook never sees: their JSON is code, not text
+    if (t == "claude") { if (seg[x] ~ /(^|[ \t])--(s(e(t(t(i(n(gs?)?)?)?)?)?)?|m(c(p(-(c(o(n(f(ig?)?)?)?)?)?)?)?)?|p(l(u(g(i(n(-(d(ir?)?)?)?)?)?)?)?)?|a(g(e(n(ts)?)?)?)?)([= \t]|$)/) return 0
+      # and a word the shell could rewrite into one: an escape, brace, glob or $ where it starts or in an --s/--m/--p/--a
+      # word (-\-settings, --sett{ings,}, --set*, --settings$_), or $_ (echo --settings=…; claude $_)
+      for (z = y + 1; z <= m; z++)
+        if (w[z] ~ ("^-?-?[" sprintf("%c", 1) "{}*?[]|^--?[$]|^--[smpa].*[" sprintf("%c", 1) "{}*?[$]") || w[z] ~ /\$(_|\{_\})([^A-Za-z0-9_]|$)/) return 0 }
     # -C DIR: a DIR the shell rewrites (-C {.,-c,core.sshCommand=sh}) adds a -c before the subcommand
     if (t == "git") { for (y++; w[y] == "-C" || w[y] == "--no-pager"; y += w[y] == "-C" ? 2 : 1)
         if (w[y] == "-C" && (index(w[y + 1], "$") || w[y + 1] ~ ("[" sprintf("%c", 1) "{}*?[]"))) return 0
@@ -374,6 +384,8 @@ function inert(u,   r, n, seg, x, m, w, y, t, k, val, asg) {
   }
   printf "%s", (ok || inert(u) ? out s : full) }') || exit 1
 ghn=$(grep -oE "$ghw" <<<"$scan" | wc -l | tr -d ' ')
+# A gh split by quotes or a backslash (g''h, "g"h, g\h) counts too: the walk below reads it as gh.
+ghq=$(tr -d "\"'\\\\" <<<"$scan" | grep -oE "$ghw" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
 ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
 # Matched with quotes dropped too, so a quoted subcommand (pr 'merge') or flag is still seen.
 # (tr, not ${scan//[\"\']/}: bash 3.2's is quadratic, 11 s on a 5 KB heredoc.)
@@ -386,6 +398,12 @@ grep -qiE "$msw"'[[:space:]](.*[[:space:]])?raw[[:space:]].*--method[=[:space:]]
   attended "Blocked: a msgraph raw call that writes can't be named as an approved action. Use msgraph message send or mail send|reply|forward, or hand the user the command with hand_command."
 grep -qE "$msind" <<<"$uq" && grep -qiE "(^|[[:space:]])($msv|raw[[:space:]].*--method[=[:space:]]+(POST|PUT|PATCH|DELETE))" <<<"$uq" &&
   attended "Blocked: msgraph reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (msgraph …, or npx -y <package> …), as one plain command."
+# claude --settings, --mcp-config, --plugin-dir or --agents (a prefix too) beside gh or a gated CLI: the child runs it as a hook
+# or a server (JSON needs no spaces: "command":"gh","args":["pr","merge"]), which no PreToolUse sees. safe() keeps the
+# JSON in the scan.
+grep -qE '(^|[^A-Za-z0-9_.-])claude[[:space:]](.*[[:space:]])?--(s(e(t(t(i(n(gs?)?)?)?)?)?)?|m(c(p(-(c(o(n(f(ig?)?)?)?)?)?)?)?)?|p(l(u(g(i(n(-(d(ir?)?)?)?)?)?)?)?)?|a(g(e(n(ts)?)?)?)?)([=[:space:]]|$)' <<<"$uq" &&
+  grep -qE "$ghw|bitbucketdc-cli|forgejo-cli|jiradc-cli|$msw" <<<"$uq" &&
+  attended "Blocked: claude with --settings, --mcp-config, --plugin-dir or --agents in a command that names gh or a gated CLI gives the new session hooks or servers that run commands the approval hook never sees. Start it without them, or hand the user the command with hand_command."
 [ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
 # A read-only gh call can still run code: the browser --web or gh browse opens (gh config set picks it), another gh
 # or config a variable picks (PATH=/x gh, HOME=…; gh, export, zsh's path, a function named gh), and a program its
@@ -398,7 +416,8 @@ grep -qE "$msind" <<<"$uq" && grep -qiE "(^|[[:space:]])($msv|raw[[:space:]].*--
 if [ "$ghn" -gt 0 ]; then
 mq=$(printf '%s' "$scan" | awk -v Q="'" '{ s = s $0 } END { n = length(s); iq = ""; d = 0
   for (j = 1; j <= n; j++) { c = substr(s, j, 1)
-    if (iq != Q && c == "\\") { printf "%s%s", c, substr(s, j + 1, 1); j++; continue }
+    # an escape: the char alone, as bash joins it (g\h is gh)
+    if (iq != Q && c == "\\") { c = substr(s, ++j, 1); printf "%s", (iq != "" && c ~ /[|;&<>()]/ ? "_" : c); continue }
     # a "$(…)": read as code, its own quotes too, back in the "…" at its closing )
     if (d && iq == "") { d += (c == "(") - (c == ")"); if (!d) iq = "\""; if (c != Q && c != "\"") printf "%s", c; else iq = c; continue }
     if (iq == "\"" && c == "$" && substr(s, j + 1, 1) == "(") { d = 1; iq = ""; printf "$("; j++; continue }
@@ -413,10 +432,21 @@ grep -qE "$ghcp([^[:space:]]*/)?gh([[:space:]]|$)" <<<"$mq" && grep -qE "$ghcp"'
   attended "Blocked: a command that runs or sources text (eval, ., bash, exec) can't share a command with gh: it could run gh's output. Run the gh call alone, as one plain command."
 # (a case pattern's | (in A|B), ;; C|D)) is no pipe)
 mp=$(sed -E 's/\|\|/;/g; s/\|&/|/g; s/([[:space:]]in|;;)[[:space:]]+[^;()]*\)/\1 _)/g' <<<"$mq")
+# xargs into one of those filters only hands them words as arguments: grep -l 'gh' * | xargs grep x runs nothing.
+filters=' cat head tail grep egrep fgrep jq wc cut tr uniq '
 while IFS= read -r s; do
-  case "$s" in cat|head|tail|grep|egrep|fgrep|jq|wc|cut|tr|uniq) ;;
-    *) attended "Blocked: in a command with gh, a pipe into ${s:-a command} could run gh's output, so the approval hook can't check it. Pipe only into jq, grep, head, tail, wc, cut, tr, uniq or cat." ;; esac
-done < <(grep -oE '\|[[:space:]]*[^[:space:]|]*' <<<"$mp" | sed -E 's/^\|[[:space:]]*//')
+  read -ra pw <<<"$s"; set -- ${pw[@]+"${pw[@]}"}; s=${1:-}
+  if [ "$s" = xargs ]; then shift
+    # its options: a value letter takes the rest of the word, or the next word when it ends one (-tE EOF, -0tI {})
+    while [[ ${1:-} == -* ]]; do
+      o=${1#-}; [[ $1 == --* ]] && o=
+      while [ -n "$o" ]; do c=${o:0:1} o=${o:1}; case "$c" in [adEIJLnPRsS]) [ -n "$o" ] || shift; break ;; esac; done
+      shift; done
+    [[ $filters == *" ${1:-} "* ]] && continue
+  fi
+  [[ $filters == *" $s "* ]] ||
+    attended "Blocked: in a command with gh, a pipe into ${s:-a command} could run gh's output, so the approval hook can't check it. Pipe only into jq, grep, head, tail, wc, cut, tr, uniq or cat (or xargs into one of them)."
+done < <(grep -oE '\|[[:space:]]*[^|;&)]*' <<<"$mp" | sed -E 's/^\|[[:space:]]*//')
 ghsegs=$(sed -E 's/&&/;/g' <<<"$mp" | grep -oE '(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^;&|)]*)?') || ghsegs=
 while IFS= read -r g; do
   g=" $g "
@@ -457,7 +487,7 @@ ghew='[A-Za-z0-9_.,/=:@%+-]' ghv='\$[A-Za-z_][A-Za-z0-9_]*'
 ghe="echo([[:space:]]+(($ghew|$ghv)+|\"([A-Za-z0-9_.,/=:@%+#-]|[[:space:]]|$ghv)*\")+)*"
 grep -qE "^[[:space:]]*(for[[:space:]]+[a-z_][a-z0-9_]*[[:space:]]+in([[:space:]]+$ghew+)*[[:space:]]*;[[:space:]]*do[[:space:]]+)?$ghe([[:space:]]*;[[:space:]]*$ghe)*([[:space:]]*;[[:space:]]*done)?[[:space:]]*;?[[:space:]]*\$" <<<"$ghph" &&
   ghi=$ghph
-grep -qE "$ghind" <<<"$ghi" &&
+{ grep -qE "$ghind" <<<"$ghi" || grep -qE "$ghind" <<<"$(tr -d "\"'\\\\" <<<"$ghi")"; } &&
   attended "Blocked: gh reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (gh …), as one plain command."
 alone="Run that CLI call alone, as one plain command (the CLI, then its subcommand, then the arguments)."
 # Fails closed on anything it can't read as exactly one call: a second CLI call (chained, or glued to a token), a

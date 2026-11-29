@@ -183,7 +183,8 @@ user's call: ask before removing it.
   update a session sends anyway stays with you.
 - **Check a session's wording against the project docs before repeating it** to the user.
 - **Run `gh` alone, or piped only into jq, grep, head, tail, wc, cut, tr, uniq or cat.** The approval hook refuses a
-  pipe into sed, awk or xargs, since that could run gh's output: a permission prompt for the user when you are
+  pipe into sed, awk or xargs, since that could run gh's output (a command where gh is only a word, as a grep
+  pattern, may pipe into xargs and one of those filters): a permission prompt for the user when you are
   attended, a denial otherwise.
 - **A report page a reply names** (an HTML file): on `opened: yes` it is open; on `opened: no`, or no `opened:`
   line, open it yourself. Either way give the user its path.
