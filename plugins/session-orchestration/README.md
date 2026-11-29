@@ -187,5 +187,5 @@ plugin depends on.
   named by `session-status --start` when it's on.
 - `skills/retro/SKILL.md` and `skills/research/SKILL.md`: the retro run and the research run.
 - `skills/choosing-model-effort/SKILL.md`: sizing work into a `plan.models` kind, for a session start, a subagent or
-  a retro.
+  a retro. Typed only (`disable-model-invocation`): sessions read it through the links that name it.
 - Tests: every `*.test.sh` prints `ok`.

@@ -21,7 +21,7 @@ Sub-coordinators). Under a sub, the sub does everything below and you only start
    `PROJ-123-chunk-rules.md` (paths, setup, interface, checks, landing by fast-forward). Keep plans in the replies folder.
 3. **Start** what `--plan FILE --next` prints; a chunk it lists again died or handed off: start it, or take its
    handoff. With `plan.enabled: false` run the task without a plan.
-4. **Models** by kind, from `plan.models` (`default` in the table); `fable` only under an account config `fable.accounts` lists.
+4. **Models** by kind ([choosing-model-effort](../choosing-model-effort/SKILL.md)), from `plan.models` (`default` in the table); `fable` only under an account config `fable.accounts` lists.
 5. **Handoffs.** A chunk or task session at its context mark hands itself over (`session-status --handover --self`:
    its successor keeps its name, it is stopped once idle) and sends nothing; its row shows `superseded by`. Don't tell
    the user. It messages you only when that failed, made no progress, or (a chunk) ran past 2× its est:

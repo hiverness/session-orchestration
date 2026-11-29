@@ -1,6 +1,7 @@
 ---
 name: choosing-model-effort
 description: Size work into a plan.models kind and get its model and effort. Use before starting or proposing a task session (claude --bg), before picking a subagent's model in a coordinated project, and in a retro comparing cost per kind.
+disable-model-invocation: true
 ---
 
 # Choosing a model and effort

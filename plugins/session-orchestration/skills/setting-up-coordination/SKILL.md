@@ -1,6 +1,6 @@
 ---
 name: setting-up-coordination
-description: Sets a project up for coordinated sessions (one coordinator, parallel task sessions) - detects tracker, host and task keys, writes the adapter, CLAUDE.md section and config. Use for "coordinate this project", setting up or checking coordination, when open_pane says the folder isn't set up, or to change a coordination config value (tracker, host, key_pattern, terminal, approvals.*, start.*, features.*, retro.*, docs_watch.*, report_artifacts.*).
+description: Sets a project up for coordinated sessions (adapter, config). Use for "coordinate this project", checking setup, when open_pane says the folder isn't set up, or to change a coordination config value (tracker, terminal, approvals, features, retro …).
 ---
 
 # Setting up coordination
@@ -253,7 +253,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `plan.max_parallel` | integer ≥ 1: chunks `session-status --plan` lets run at once | `3`; setup doesn't write it |
 | `fable.accounts` | JSON list of Claude config dirs (`~` expanded) whose account has the `fable` model; person only. Nothing tells reliably which accounts have fable, so the person lists them. An account at its weekly Fable limit (a session got "You've hit your Fable limit") counts as unlisted until the limit resets | empty: fable nowhere |
 | `plan.models.<kind>` | `model/effort` (`fable` only under an account `fable.accounts` lists, else the default), per kind `design` \| `build` \| `mechanical` \| `review` \| `release` \| `scan` \| `coordinator` \| `retro` \| `research`: what `session-status --plan` starts a chunk of that kind on, `session-status --kind` a plain task start, and (`coordinator`) a coordinator's start and a successor whose predecessor's model is unknown | `design` `opus/xhigh`, `build` `opus/medium`, `mechanical` `sonnet/medium`, `review` `opus/xhigh`, `release` `sonnet/medium`, `scan` `haiku/low`, `coordinator` `opus/medium`, `retro` `opus/xhigh`, `research` `opus/high`; under an account `fable.accounts` lists, `design`, `review` and `retro` `fable/xhigh`, `coordinator` `fable/medium`; setup doesn't write them |
-| `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`, per kind as `plan.models`: the advisor trial. `session-status --kind` (and a coordinator's start) adds `--advisor A` where it pairs with the kind's model (the `choosing-model-effort` skill) | unset: off; setup doesn't write them |
+| `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`, per kind as `plan.models`: the advisor trial. `session-status --kind` (and a coordinator's start) adds `--advisor A` where it pairs with the kind's model ([choosing-model-effort](../choosing-model-effort/SKILL.md)) | unset: off; setup doesn't write them |
 | `handoff.at.<chunk\|task\|coordinator>` | integer tokens of context, `0` = off: the context-watch hook's soft line for that kind of session, where it asks for a handoff | `chunk` 125000, `task` 145000, `coordinator` 145000; person-only |
 | `handoff.hard_after` | integer tokens: the hook's hard line, this far past the soft line | `25000`; person-only |
 | `handoff.stop_room` | integer tokens: room the hook keeps under the compaction ceiling (the hard line never passes it) | `15000`; person-only |

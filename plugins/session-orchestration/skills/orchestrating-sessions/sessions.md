@@ -8,6 +8,9 @@ or acts on a `PR events` section; starting a session: [starting.md](starting.md)
 **Coordinate only sessions whose `cwd` is inside the current project**: the status command lists exactly those;
 `ListAgents` lists the user's other projects too.
 
+A subagent (Agent tool) instead of a session: its `model` is the model part of `session-status --config
+plan.models.<kind>` (before the `/`), as an alias; the kind and the rest: [choosing-model-effort](../choosing-model-effort/SKILL.md).
+
 ## Subprojects
 
 A folder below the root with its own adapter is a project of its own, with its own coordinator; its sessions are

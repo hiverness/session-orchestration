@@ -45,7 +45,7 @@ them reads every file first and reaches its handoff mark before its first edit. 
 (`read_only`, `propose` or `at_once`; [starting.md](../skills/orchestrating-sessions/starting.md)): an
 apply session pushes and opens a PR, so `read_only` proposes it, and `at_once` starts it, then one line to the user
 per session. Either way, one line per apply session, with its session name, its cases' titles, the done-when, and its
-kind with the reason, sized per batch with the `choosing-model-effort` skill (a one-file doc fix is `mechanical`, a new
+kind with the reason, sized per batch with [choosing-model-effort](../skills/choosing-model-effort/SKILL.md) (a one-file doc fix is `mechanical`, a new
 feature `design`), never one kind for all.
 
 **Apply sessions.** Start one per batch the user names (with `at_once`, per batch), from this root:
