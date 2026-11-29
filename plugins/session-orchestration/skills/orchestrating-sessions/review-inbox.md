@@ -70,11 +70,11 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
 
 1. `ArtifactData` `query` on `findings`, `where` `[["status","==","approved"],["project","==","<project>"],["repo","==","<repo>"],["pr","==",<pr>]]`,
    with a **new, empty** `out_dir` each run: `/tmp/review-inbox-<your session id's first 8>-<unix
-   time>` (the account's config dir is refused as an out_dir; an old file would post a row the user has since
+   time>` (the default account's config dir is refused as an out_dir; an old file would post a row the user has since
    withdrawn). Note each row's `version` from the result.
 2. `bash <this skill's folder>/review-inbox/post-approved.sh <that out_dir>`. Per row it prints
    `posted <id> <commentId>`, `skipped <id>: <reason>` or `failed <id>: <error>`. It posts only
-   comments, adds the AI disclosure marker when `ai-disclosure.on` exists in the account's config dir, and keeps a
+   comments, adds the AI disclosure marker when `ai-disclosure.on` exists in the default account's config dir (whatever account runs), and keeps a
    ledger (`review-inbox-posted.tsv` in the account's config dir, one line per row id) so no row is posted twice: not
    by a re-run, nor after the user undoes and re-approves a row already posted. One run at a time
    (a lock next to the ledger). It posts through the host CLI command in `BITBUCKETDC` (Bitbucket rows) or

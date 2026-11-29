@@ -69,10 +69,11 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
 - The plugin's installed copy is under `<config dir>/plugins/cache/session-orchestration/session-orchestration/<version>/`.
 - A session's compact window: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` in the project's
   `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`.
-- The start lines `--kind`, `--launch`, `--handover` and `--plan --next` print or run are `claude --bg -n NAME --model M
+- The start lines `--kind`, `--launch` and `--plan --next` print or run are `claude --bg -n NAME --model M
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
   `ScheduleWakeup`, `Agent` except for `research` and `review`, and `EnterWorktree` where the project root has
-  `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool.
+  `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
+  successor line adds none.
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You
   succeed …'`; `standup-summary` runs `claude -p --model haiku` with no tools.
 - The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.

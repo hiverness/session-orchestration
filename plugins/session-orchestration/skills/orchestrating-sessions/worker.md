@@ -216,7 +216,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
 ## Asking the user
 
 Ask in plain text, never with the question box, and not through plan mode in a background session: while either
-waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and an
+waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and
 the host's worktree tool outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
 exact action (e.g. "force-push PROJ-4668?"). An approval is always its own ask, one action each, because a relay
 names one action. Other decisions that block you are listed one per line, each standing alone with its options and
@@ -334,7 +334,7 @@ plugin, took an extra round trip, misreported because of a script's output or a 
 also when its script failed on a case it should handle or its docs contradict each other, and for any mistake of
 your own (a refused or retried command, guessed CLI usage, a skipped rule, misread output), filed at once, unasked. `feedback add` (next to
 `session-status`, neither on a task session's PATH: run the installed one by path, as for worker.md,
-`<the plugin cache>/session-orchestration/session-orchestration/<version>/skills/orchestrating-sessions/feedback` (your host doc names the cache); [feedback.md](feedback.md) has the format, in the plugin's terms only), or `feedback seen FILE`
+`<the installed copy>/skills/orchestrating-sessions/feedback` (your host doc names the installed copy's path); [feedback.md](feedback.md) has the format, in the plugin's terms only), or `feedback seen FILE`
 when it lists the same case open. Friction from the project itself (its hosts, sign-ins, docs, scripts) goes in the
 project's store with `feedback add --project`, in its own terms. Don't fix the plugin from your task; carry on with
 it. The coordinator and the retro offer the plugin's cases upstream, with the user's yes; the retro turns the

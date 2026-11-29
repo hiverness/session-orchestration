@@ -107,15 +107,15 @@ action to the user. On a new `— blocked:` line under **Waiting on you**, at on
    naming the session and that exact call, options "Allow it on its card (Allow this call)" and "Stop it and resume
    with a workaround" ([asking.md](asking.md)). The user's press is the answer; nothing is relayed. The
    prompt's hook (`hooks/blocked.sh request`) waits up to 30 minutes for it, then the tab is the only way.
-2. No button (a question box or plan approval, a call over 4000 characters, a subagent's call, a session the host
-   doesn't run in a terminal (your host doc lists them), or the wait over): open its attach tab,
+2. No button (a question box or plan approval, a call over 4000 characters, a subagent's call, a session not run
+   from the host's interactive terminal UI (your host doc lists them), or the wait over): open its attach tab,
    `session-status --open view [--account DIR] "<name> attach" <root> -- <its attach command>` (the command the
    pane's Attach in tab runs; `--account DIR` when it runs under another account). Exit 2: nothing opened; give the
    user the attach command instead. Queue one `ask_approval`
    naming the session and the exact action, options "Approve it in the tab" and "Stop it and resume with a
    workaround".
 3. On "Stop it and resume", stop it (`session-status --stop <id>`) and resume it with a note to avoid the command that
-   prompted (`session-status --send-when-idle <id> '<note>'`); that answer is the user's go for the stop. Fix a recurring
+   prompted (`session-status --send-when-idle <id> '<note>'`; exit 4, over 200K tokens: hand it over with the `--handover` line it prints); that answer is the user's go for the stop. Fix a recurring
    refusal with an allow rule or setting (through a session).
 
 If a task will need the user's approval, say so up front. Auto-mode denials go to
