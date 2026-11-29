@@ -1315,15 +1315,24 @@ async function writeGrant($: EngineInterface, a: Ask, option: string) {
 const dropGrant = async ($: EngineInterface, f: string | undefined) => {
   if (f) await runBash($, ['-c', 'rm -f "$@"', '_', f]).catch(() => undefined)
 }
-// The newest answer stands: any answer for a key (a No or typed words too) removes the grants earlier answers for it wrote.
-async function voidGrants($: EngineInterface, key: string) {
+// The newest answer stands: any answer for a key (a No or typed words too) removes the grants earlier answers for it
+// wrote, except a Yes option to an ask with another action: two asks under one key (a merge, then a deletion) leave
+// each other's grants (approved-action.sh grant_backed reads them the same way). A No voids them all: a reworded
+// re-ask of the same merge is "another action" too, and the user's latest No must stand.
+async function voidGrants($: EngineInterface, a: Ask, option: string) {
   const dir = await homePath($, GRANTS_DIR)
   const files = (await $.fs.exists(dir).catch(() => false))
     ? (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && /^act-.*\.json$/.test(f.name)) : []
-  const keyOf = (text: string) => { try { return (JSON.parse(text) as { key?: unknown }).key } catch { return undefined } }
+  const other = a.action && a.options.includes(option) && /^yes\b/i.test(option.trim()) ? oneLine(a.action) : undefined
+  const voids = (text: string) => {
+    try {
+      const g = JSON.parse(text) as { key?: unknown, action?: unknown }
+      return g.key === a.key && (other === undefined || g.action === other)
+    } catch { return false }
+  }
   const ours = (await Promise.all(files.map(async f => {
     const p = `${dir}/${f.name}`
-    return keyOf(String(await $.fs.read(p).catch(() => ''))) === key ? p : undefined
+    return voids(String(await $.fs.read(p).catch(() => ''))) ? p : undefined
   }))).filter((p): p is string => !!p)
   if (ours.length) await runBash($, ['-c', 'rm -f "$@"', '_', ...ours]).catch(() => undefined)
 }
@@ -2317,7 +2326,7 @@ export const register: Register = on => {
       logPress($, 'Approval answer')
       await syncStatus($)
       // Not delivered (a throw, or a hook's drop): answerable again in its place, unless cancel_approval took it meanwhile.
-      await voidGrants($, a.key)
+      await voidGrants($, a, option)
       const grant = await writeGrant($, a, option)
       const putBack = async () => {
         await dropGrant($, grant)
@@ -2372,7 +2381,7 @@ export const register: Register = on => {
       await syncStatus($)
       const sent: Ask[] = [], failed: string[] = []
       for (const [a, y] of claimed) {
-        await voidGrants($, a.key)
+        await voidGrants($, a, y)
         const grant = a.action ? await writeGrant($, a, y) : undefined // a merge ask's yes is no start ask's land grant
         const r = await $.prompt.submit({ text: answerText(a, y), asUser: true })
           .catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))

@@ -1402,10 +1402,13 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     [[ ${q#"Approval pane answer for $key: "} != [Nn][Oo][![:alnum:]]* ]] ||
       { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
     # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
-    # hook takes it itself, so what it is sent is a go note, not a quote to verify.
+    # hook takes it itself, so what it is sent is a go note, not a quote to verify. Only for an action the hook gates
+    # (its "needs your approval" forms): for any other (a deletion) no hook takes the grant, so the relay block goes.
+    # shortcut: the hook's action verbs as a list; add one when approved-action.sh gates a new kind.
     for f in "$HOME"/.cache/session-status/grants/act-*.json; do
       [ -f "$f" ] && g=$(jq -r --arg q "$q" --arg k "$key" --arg a "$action" --argjson since $(( now - 86400 )) '
         select(.kind == "action" and .quote == $q and .key == $k and ($a == "" or .action == $a) and (.at | type == "number") and .at >= $since)
+        | select(.action | test("^(merge|approve|post|create|send|update teams message|reply to mail|forward mail|renew link) "; "i"))
         | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null) &&
         [ -n "$g" ] || continue
       echo "$g"; exit 0

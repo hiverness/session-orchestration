@@ -229,6 +229,15 @@ out=$(EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') CARD=1 fire relay "$task" 100
 [ "$out" = 'relay verified: merge acme/app#3 (PROJ-7)
 relay rejected: sessionId is not a UUID (merge acme/app#4 (PROJ-8))' ] || fail "relay lines: $out"
 CARD=1 expect relay "$task" 1000 "$c"
+# A landing relayed to x-land, asked on the pane under its name without the project prefix (x-coordinator's "x-").
+q='Approval pane answer for land: Yes, merge it. Asked: Merge acme/app#5?'
+sf=$CLAUDE_CONFIG_DIR/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$t/proj")/$src.jsonl
+{ jq -nc --arg q "$q" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now - 60 | todate), message: {content: $q}}'
+  jq -nc --arg m "$(blk 'merge acme/app#5 (x-land)' "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'
+} >> "$sf"
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'merge acme/app#5 (x-land)' "$src")")
+out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay2 "$task" 1000 UserPromptSubmit)
+[ "$out" = 'relay verified: merge acme/app#5 (x-land)' ] || fail "short-key relay: $out"
 CARD=1 expect card9 'Fix the bug.' 1000 ''
 # With the soft text in the same firing: both, the card first.
 out=$(CARD=1 fire card8 "$task" 146000); grep -qE "$c" <<<"$out" && grep -q 'at 146K: hand off' <<<"$(sed -n '/^$/,$p' <<<"$out")" ||

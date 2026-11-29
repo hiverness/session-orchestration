@@ -17,7 +17,8 @@
 #  3. In that session's transcript, one message the user typed (origin human, no pasted content)
 #     matches the quote as a whole (double quotes escaped \" or curled count as straight ones) and is at most MAX_AGE_H hours old (default 24; with
 #     the transcript proof of a send within MAX_AGE_H, or of a stopped source's, when it sent the relay). The task key is in
-#     the quote, or in the coordinator's last text before it (the message the user was answering).
+#     the quote, or in the coordinator's last text before it (the message the user was answering). A pane answer for
+#     <task-key> without the project prefix of a "<project>-coordinator" sender counts as naming it.
 #     An answer the user gave in the coordinator's question box (AskUserQuestion: the option label they
 #     clicked, or their "Other" text) counts the same way, with the question as the message answered.
 #     So does a click in the coordinator pane (hooks/register.tsx): the prompt it submits, a user row whose
@@ -35,6 +36,12 @@ quotes_def='def quotes: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub(
 [[ $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || reject "sessionId is not a UUID"
 [ -n "$key" ] && [ -n "$sender" ] && [ -n "$q" ] || reject "missing sender, task key or quote"
 case "$PWD/" in "$cwd"/*) ;; *) case "$cwd/" in "$PWD"/*) ;; *) reject "source cwd is outside this project" ;; esac ;; esac
+# A coordinator may ask under a session's name without the project prefix (the "<project>-" of its own
+# "<project>-coordinator…"): the full name verifies a pane answer asked under exactly that short key, and only a pane
+# answer (a short name is often a plain word a typed yes merely mentions). Never a tracker key (PROJ-123 isn't "123").
+pfx=${sender%-coordinator*}- fullkey=$key
+[[ $sender == ?*-coordinator* && $key == "$pfx"?* && ! $key =~ ^[A-Z][A-Z0-9]+-[0-9]+$ &&
+   $q == "Approval pane answer for ${key#"$pfx"}: "* ]] && key=${key#"$pfx"}
 
 # The source session's transcript (lib.sh's list_sessions: with features.accounts on, a coordinator under ~/.claude is
 # found by a worker under CLAUDE_CONFIG_DIR=~/.claude-work, both sharing the transcript store).
@@ -136,13 +143,14 @@ r=
 # The break leaves the chain unread: its next echo hits a closed pipe, which is no error here.
 while IFS= read -r t; do r=$(matches "$t"); [ -z "$r" ] || break
 done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) 2>/dev/null)
-[ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key in it or in the message it answers"
+[ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
+[ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers"
 echo "$r"
 # A command this session also handed the user for this task (hand_command) is still runnable from the pane: doing the
 # approved action and pressing Run would do it twice. Name each, with how to withdraw it.
 [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || for c in "$HOME/.cache/session-status/commands/"*.json; do
   [ -f "$c" ] || continue
-  jq -r --arg s "$CLAUDE_CODE_SESSION_ID" --arg k "$key" 'select(.session == $s and .key == $k)
+  jq -r --arg s "$CLAUDE_CODE_SESSION_ID" --arg k "$fullkey" 'select(.session == $s and .key == $k)
     | "you also handed the user this command for \($k): \(.command)\nif the approved action is the same, withdraw it before you act: hand_command with this key and command and withdraw: true"' "$c" 2>/dev/null
 done
 exit 0

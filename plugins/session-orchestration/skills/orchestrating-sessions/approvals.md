@@ -16,8 +16,9 @@ the session's name as its messages show it, or its id (whole, or its first 8 or 
 "Runs in: <it>". The user's click on one of its options starting "Yes" writes a grant that session's approval hook
 takes once, for that action only, within 24h. The grant records the coordinator's session id, and the hook takes it
 only when that session's transcript holds the pane answer it quotes, a Yes ending in its Action, as the newest pane
-answer for the key: a later answer (a No included) voids it, and a grant file a session writes itself takes nothing.
-`session-status --relay KEY` then prints,
+answer for the key: a later answer (a No included) voids it, unless it is a Yes option of an ask with another Action
+(a merge's grant outlives a later deletion ask's Yes under the same key; a No to any ask under the key voids it), and a grant file a session writes itself
+takes nothing. For an action the hook gates (a merge, approval, post, create or send), `session-status --relay KEY` then prints,
 instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
 again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
@@ -109,8 +110,9 @@ user a command).
     reviewer session.
   - **Several merges at once**: a chat line naming no key ("I approve all the merges from the pane") verifies for
     none of them. Point the user at the APPROVE box's **Approve all N merges…**, which records one answer line per
-    ask, each relayed on its own. Queue merge asks as the hook's action alone (`merge app#271`), one "Yes" option,
-    any caveat in `details`; which asks the box takes: [Approval asks](status-reference.md#approval-asks).
+    ask, each relayed on its own. Queue merge asks as the hook's action alone (`merge app#271`), with options "Yes"
+    and "No, not yet" (ask_approval takes 2 to 6; the box needs exactly one starting "Yes") and no `details` (an ask
+    with a caveat waits for its own click); which asks the box takes: [Approval asks](status-reference.md#approval-asks).
   - `features.notify` (`../../features/notify.md`) may show a local "N decisions waiting" notification for asks left
     unseen; the answer is still the pane click. Ask the same way either way.
 - **Resuming after a restart is one ask for the whole list**, not one per session: when `--start` lists sessions

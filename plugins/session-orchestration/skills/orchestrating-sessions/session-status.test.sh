@@ -3301,6 +3301,13 @@ out=$(ap --relay ABC-13 2>&1) && [ "$out" = 'Approved on the pane, granted to ab
 out=$(ap --relay ABC-13 'merge acme/app#9 (ABC-13)' 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: merge acme/app#9 (ABC-13)\n'* ]] ||
   { echo "--relay, a granted Yes, another action: $out"; exit 1; }
 rm "$g/act-x-1.json"
+# A granted Yes for an action no hook gates (a deletion): no hook takes the grant, so the relay block goes.
+pane 0.08 'DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' >> "$proj/$cid.jsonl"
+jq -nc --arg q 'Approval pane answer for DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' \
+  '{kind: "action", session: "abc-fix", key: "DEL-1", action: "delete tasks/old/ (DEL-1)", quote: $q, at: now}' > "$g/act-y-1.json"
+out=$(ap --relay DEL-1 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: delete tasks/old/ (DEL-1)\n'* ]] ||
+  { echo "--relay, a granted Yes no hook gates: $out"; exit 1; }
+rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # --quote -: the user's own words, verified like a pane answer; not typed by the user, or no ACTION: refused.
 jq -nc --arg ts "$(at 0.07)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "Yes, merge ABC-15 once CI is green"}}' >> "$proj/$cid.jsonl"
 out=$(ap --relay ABC-15 'merge acme/app#9 (ABC-15)' --quote - <<<'Yes, merge ABC-15 once CI is green') &&

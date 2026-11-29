@@ -47,6 +47,8 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Asked about ABC-13 in the pane."}]}}'
   pane() { jq -nc --arg ts "$now" --arg n "$1" --arg t "$2" '{type: "user", origin: {kind: "plugin", name: $n, asUser: true}, timestamp: $ts, message: {content: $t}}'; }
   pane session-orchestration "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?"
+  pane session-orchestration "Approval pane answer for 123: Yes, merge it. Asked: Merge PR #123?"
+  pane session-orchestration "Approval pane answer for fix: Yes, merge it. Asked: Merge PR #123?"
   jq -nc --arg ts "$now" '{type: "attachment", timestamp: $ts, attachment: {type: "queued_command", origin: {kind: "plugin", name: "session-orchestration"},
     prompt: "Approval pane answer for ABC-12: Yes. Asked: Deploy ABC-12?"}}'
   pane other-plugin "Approval pane answer for ABC-13: Yes, push ABC-13. Asked: Push?"
@@ -188,4 +190,17 @@ echo '{"session":"w2","key":"ABC-1","command":"echo other"}' > "$hd/2.json"
 echo '{"session":"w1","key":"ABC-2","command":"echo key"}' > "$hd/3.json"
 [ "$(CLAUDE_CODE_SESSION_ID=w1 CFG=$home/.claude v ABC-1 yes)" = "$(printf 'verified, answering: Merge ABC-1?\nyou also handed the user this command for ABC-1: teams-send a.txt\nif the approved action is the same, withdraw it before you act: hand_command with this key and command and withdraw: true')" ] ||
   { echo "FAIL handed command not named: $(CLAUDE_CODE_SESSION_ID=w1 CFG=$home/.claude v ABC-1 yes)"; exit 1; }
+# A pane answer asked under the session's name without the project prefix of a "<project>-coordinator" sender
+# verifies for the full name; a typed yes doesn't, nor does a sender that is no coordinator.
+rm -f "$hd"/*.json
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj-coordinator\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+vs() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$cid" "$root" "$1" "$2" x <<<"$3") || true; }
+[ "$(vs proj-coordinator proj-ABC-11 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?")" = verified ] ||
+  { echo "FAIL short key: $(vs proj-coordinator proj-ABC-11 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?")"; exit 1; }
+[[ $(vs proj-coordinator proj-ABC-2 "Yes, patch the ABC-2 config and restart fe") == rejected:* ]] || { echo "FAIL short key in a typed yes verified"; exit 1; }
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"PROJ-coordinator\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+[ "$(vs PROJ-coordinator PROJ-fix "Approval pane answer for fix: Yes, merge it. Asked: Merge PR #123?")" = verified ] || { echo "FAIL short key under an upper-case project"; exit 1; }
+[[ $(vs PROJ-coordinator PROJ-123 "Approval pane answer for 123: Yes, merge it. Asked: Merge PR #123?") == rejected:* ]] || { echo "FAIL tracker key shortened"; exit 1; }
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+[[ $(vs proj proj-ABC-11 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?") == rejected:* ]] || { echo "FAIL short key from no coordinator verified"; exit 1; }
 echo ok

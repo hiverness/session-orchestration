@@ -370,6 +370,14 @@ test('a Yes click on an ask with action and session writes its grant before the 
   const lq = 'Approval pane answer for PROJ-8: Yes, start it. Asked: Start PROJ-8-fix? Starts: PROJ-8-fix'
   expect(order[0]).toBe(`grant ${dir}/land-8-1000.json ${JSON.stringify({ kind: 'land', session: 'PROJ-8-fix', key: 'PROJ-8', quote: lq, at: 1000, by: 'sess-c' })}`)
   expect([...grants.keys()]).toEqual([`${dir}/act-1-1000.json`, `${dir}/land-8-1000.json`])
+  // Two asks under one key with other actions (a merge, then a deletion) leave each other's grants on a Yes; a No
+  // voids every grant under the key (a reworded re-ask of the same merge is "another action" too).
+  const del = { session: 'PROJ-9-fix', action: 'delete tasks/old/ (PROJ-9)' }
+  await click('PROJ-9', 'ask-10-0', { session: 'PROJ-9-fix' })
+  await click('PROJ-9', 'ask-11-0', del)
+  expect([...grants.keys()]).toEqual([`${dir}/act-1-1000.json`, `${dir}/land-8-1000.json`, `${dir}/act-10-1000.json`, `${dir}/act-11-1000.json`])
+  await click('PROJ-9', 'ask-12-1', { session: 'PROJ-9-fix' })
+  expect([...grants.keys()]).toEqual([`${dir}/act-1-1000.json`, `${dir}/land-8-1000.json`])
 })
 
 const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | wt dirty:0 unpushed:0 | sess:— | Race to settle

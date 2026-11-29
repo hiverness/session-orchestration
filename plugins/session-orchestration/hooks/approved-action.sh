@@ -830,8 +830,8 @@ tried= me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "a
 # The user's Yes on the coordinator pane to an ask that names this session as the one that runs its action: the pane
 # wrote a grant (register.tsx writeGrant), good for a day, to this session's name or an 8+ hex prefix of its id.
 # A session can write a grant file too, so it counts only when the answer it quotes is the newest pane answer for its
-# key, a Yes ending in its Action, in the transcript of the coordinator that wrote it (`by`): a row only the pane
-# writes (pane_texts). Last line: tried first.
+# key (a Yes to an ask with another Action aside), a Yes ending in its Action, in the transcript of the coordinator
+# that wrote it (`by`): a row only the pane writes (pane_texts). Last line: tried first.
 grant_backed() { # $1 the grant, as JSON
   local by bt
   by=$(jq -r '.by // ""' <<<"$1")
@@ -841,7 +841,10 @@ grant_backed() { # $1 the grant, as JSON
   grep -F "Approval pane answer for $(jq -r .key <<<"$1"): " "$bt" 2>/dev/null |
     jq -en --argjson g "$1" --argjson since $(( now - 86400 )) "$pane_def"'
       ("Approval pane answer for \($g.key): ") as $p
-      | [pane_texts($since) | .t | select(startswith($p))] | last
+      # a Yes under the key to an ask with another Action (a deletion after a merge) leaves it; a No voids it (register.tsx voidGrants)
+      | [pane_texts($since) | .t | select(startswith($p))
+         | select(((test("\\. Asked: .* Action: ") and (.[($p | length):] | test("^yes\\b"; "i"))) | not)
+                  or endswith(" Action: \($g.action)"))] | last
       | . == $g.quote and endswith(" Action: \($g.action)") and (.[($p | length):] | test("^yes\\b"; "i"))' >/dev/null 2>&1
 }
 for g in ~/.cache/session-status/grants/act-*.json; do
@@ -893,7 +896,7 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
 fi
 while IFS= read -r r; do
   [ -n "$r" ] || continue
-  act=$(jq -r .action <<<"$r") alt= hint=
+  act=$(jq -r .action <<<"$r") hint=
   # A send names all it sends: the whole action, word for word (none dropped or added, not another verb or target).
   if [ "$kind" = send ] || [ "$kind" = create ]; then grep -qF -- "$action" <<<"$act" || continue
     # a create's flags end its action: after them only the key or the session's name, so none was cut short
@@ -926,13 +929,8 @@ while IFS= read -r r; do
       # Under another key, the yes itself must speak of the landing: a yes to start some task approves no merge.
       if [ -n "$under" ] && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
         tried=${tried:-"the quote approved under $under doesn't speak of landing or merging"}; fault not-landing relay; continue; fi
+      # (a yes asked under the name without its project prefix: verify-approval.sh takes the short key itself)
       [ "$nm" != "$me" ] || key=${under:-$me}
-      # A coordinator may have asked under the name without its project prefix (the "<project>-" of its own
-      # "<project>-coordinator"): that key verifies the yes too, only as a pane answer asked under exactly it
-      # (a short name is often a plain word a typed yes merely mentions).
-      sn=$(jq -r .name <<<"$r"); pfx=${sn%-coordinator*}-
-      if [ "$nm" = "$me" ] && [ -z "$under" ] && [[ $sn == ?*-coordinator* && $me == "$pfx"?* ]] &&
-         [[ $(jq -r .quote <<<"$r") == "Approval pane answer for ${me#"$pfx"}:"* ]]; then alt=${me#"$pfx"}; fi
     elif [ -z "$key" ] && [ "$kind" = merge ] && [[ $act =~ \([A-Za-z0-9][^\)]*\)[^\)]*[^[:space:].\)][^\)]*$ ]]; then
       # A hand-written Action with words after its bracket (a merge instruction) isn't the landing form: say which is.
       hint=" (its Action has text after the closing bracket: relay exactly \"merge $what (<session name>)\", or \"merge $what (<session name>, approved under KEY)\", with nothing after it: session-status --relay KEY writes that)"
@@ -940,15 +938,8 @@ while IFS= read -r r; do
     # No tracker key (session-name keys): the user's words must name the target itself (REPO#ID; OWNER/ may precede).
     [ -n "$key" ] || key=$short
     [ -n "$key" ] || { tried=${tried:-"the matching relay's Action names no task key"}; fault no-key relay; continue; }
-    v1=
-    for k in "$key" ${alt:+"$alt"}; do
-      v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
-          bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$k" "$act")
-      [[ $v != verified* ]] || break
-      v1=${v1:-$v}
-    done
-    # Both keys failed: the deny gives the full key's reason.
-    [[ $v == verified* ]] || v=${v1:-$v}
+    v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
+        bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$key" "$act")
   fi
   # One use per relay: a rerun (the CLI timed out after the server took it) needs a new approval.
   # ponytail: used up when allowed, not when the command succeeds; the deny says to check before asking again. A gh
