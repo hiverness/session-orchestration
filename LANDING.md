@@ -1,7 +1,28 @@
-# Landing a plugin change
+# Releasing a plugin change
 
-CLAUDE.md "Releasing a plugin change" steps 3-5. Read it before you push a branch, and before you install or reload
-a release.
+Read this before your first commit on a plugin change, and before you install or reload a release.
+
+1. `version` lives only in `plugins/<plugin>/.claude-plugin/plugin.json`, and a branch leaves it alone: the release
+   workflow (`.github/workflows/release.yml`, running `.github/release.sh`) numbers each plugin from main's version
+   when the change lands, one push at a time, so two branches never claim the same number. Commit as
+   `<plugin>: <what changed, in plain words>`; the release commit becomes `<plugin> <version>: <that text>`: the next
+   minor, or the next patch when every commit of the change carries a `Release: patch` trailer
+   (`git commit --trailer 'Release: patch'`). A plugin's docs ship with its code, so they carry no "from the release
+   after <feature>" note (`docs-lint.py` refuses one outside migrations.md, whose From column says it that way, never
+   with a version that doesn't exist yet). A branch that bumped `version` in its last commit keeps that number.
+   A change to what setup writes, or to where a project's files live, ships its migration: see "Adding a migration" in
+   `plugins/session-orchestration/skills/setting-up-coordination/migrations.md`. A change to where coordinator files
+   live, or to what is kept out of git, says in its doc and migration what is shared and what stays personal: other
+   people may work in the project, with or without this plugin, and committing the shared files is a per-project
+   choice.
+2. Before committing: `claude plugin test plugins/<plugin>` (if it fails, compare with main before blaming your
+   change), `tsc -p plugins/<plugin>` on a change to a `.ts` file (`.claude/rules/typescript.md`: copy the generated types into
+   a new worktree first),
+   `claude plugin validate plugins/<plugin>` and `./scrub-check.sh` (no personal or company names: examples use
+   `PROJ-123`, paths `/home/u/…`), `./docs-lint.py` on a docs change (a rule in one doc only, flags the scripts have,
+   links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`), and only the shell suites
+   (`*.test.sh`) beside the files you changed (`session-status.test.sh`: only the sections your change touches,
+   `.claude/rules/shell-tests.md`). The full suite is CI's (`test.yml`, macOS and Ubuntu), not a local step.
 
 3. Land it through a PR: push the branch, open the PR and, once the task is approved, `gh pr merge <N> -R OWNER/REPO --auto --rebase`
    (`mergeStateStatus` already `CLEAN`: `gh pr merge <N> -R OWNER/REPO --rebase`, no `--auto`, which gh refuses there;

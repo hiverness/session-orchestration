@@ -1,2 +1,3 @@
 CLAUDE.local.md
+.claude/rules/*.local.md
 __pycache__/
