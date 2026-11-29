@@ -32,3 +32,4 @@ When you spot something worth fixing that is NOT part of the current task, do no
 - If the finding IS in scope, this skill does not apply — just fix it.
 - One finding = one file. Multiple unrelated findings = multiple files.
 - The [graduate](../graduate/SKILL.md) pass resolves these files later (ticket it, fix it or drop it, on the user's yes) and deletes them.
+- A task that resolves a deferred file never plans an `rm` of it in a handoff: auto mode refuses it as destructive. Leave the file to the graduate pass, or give the user the delete as a command (`hand_command`).
