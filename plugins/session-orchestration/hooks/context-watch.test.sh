@@ -311,7 +311,7 @@ chunk_of 'Chunk: foo' && fail 'Chunk: foo is a chunk'
 [ "$(chunk_of $'Session task: PROJ-123\nChunk: PROJ-123/3b')" = 'PROJ-123 3b' ] || fail 'chunk_of PROJ-123/3b'
 # first_key takes `Coordinate KEY`; sub_key only that, on the first line, and fails on anything else.
 KEYRE=$(key_re)
-[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] && [ "$(first_key 'Task PROJ-4 (design). Read x.')" = PROJ-4 ] || fail first_key
+[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] && [ "$(first_key 'Task PROJ-4 (design). Read x.')" = PROJ-4 ] && [ -z "$(first_key 'Task PROJ-4 is failing')" ] || fail first_key
 [ "$(sub_key $'Coordinate PROJ-12: continue\nSupersedes: x')" = PROJ-12 ] || fail 'sub_key Coordinate PROJ-12'
 ! sub_key 'Work on PROJ-12' && ! sub_key $'Fix it.\nCoordinate PROJ-12' && ! sub_key 'Coordinate the release' &&
   ! sub_key 'Act as a coordinator' || fail 'sub_key on a non-sub'

@@ -117,10 +117,10 @@ else
       [[ ! $c =~ ^Session\ task:\ retro\ run,\ scope\ ([a-z]+) ]] || key=retro-${BASH_REMATCH[1]}
     else KEYRE=$(key_re "$a"); key=$(first_key "$first")
       # a bare `KEY:` start names a task only where the project is coordinated; `Work on KEY` and `Task KEY` everywhere
-      [ -n "$a" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$first" | grep -qE '^[[:space:]]*([Ww]ork on|Task) ' || key=
+      [ -n "$a" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$first" | grep -qE '^[[:space:]]*([Ww]ork on |Task [^ ]+ \()' || key=
       # no key: a `Work on NAME` or `Task NAME (KIND)` start naming its own -n name (a tracker-less project's task) is keyed by that name
       if [ -z "$key" ] && nm=$(head -n 50 "$tp" | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""') &&
-        [ -n "$nm" ] && l=$(grep -m1 . <<<"$first") && l=${l#"${l%%[![:space:]]*}"} && l=${l/#Task /Work on } &&
+        [ -n "$nm" ] && l=$(grep -m1 . <<<"$first") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* ]] || l="Work on $nm"; } &&
         [[ $l == [Ww]"ork on $nm" || $l == [Ww]"ork on $nm"[!A-Za-z0-9_-]* ]]; then key=$nm; fi
     fi
   fi

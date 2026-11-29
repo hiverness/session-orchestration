@@ -100,6 +100,8 @@ printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-13: time the sta
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"},{\"sessionId\":\"$tsid\",\"name\":\"ABC-13-time\",\"cwd\":\"$root\",\"status\":\"idle\"}]'" > "$tmp/bin5/claude"; chmod +x "$tmp/bin5/claude"
 run5() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin5:$PATH "$here/session-status" "$@"); }
 touch "$proj/$tsid.jsonl"; [ "$(run5 --coordinator)" = coord ] &&
+  printf '%s\n' '{"type":"user","message":{"content":"Task ABC-13-time (build). Time the start"}}' '{"type":"assistant","input":{"command":"session-status --start"}}' > "$proj/$tsid.jsonl" &&
+  [ "$(run5 --coordinator)" = coord ] &&
   echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__session-orchestration__open_pane"}]}}' >> "$proj/$tsid.jsonl" &&
   [ "$(run5 --coordinator | paste -sd'|' -)" = 'ABC-13-time|coord' ] || { echo "--coordinator, keyed task: $(run5 --coordinator | paste -sd'|' -)"; exit 1; }
 rm "$proj/$tsid.jsonl"

@@ -118,11 +118,14 @@ on restore(prev)
 	try
 		if wid is not "" then
 			-- by id, not `repeat with w in windows` (positional: the split reorders them); the window forward again too
-			tell application "Ghostty"
-				set w to window id wid
-				select tab (tab id tid of w)
-				activate window w
-			end tell
+			-- its own try: a window or tab closed meanwhile must not keep the user's app from coming back
+			try
+				tell application "Ghostty"
+					set w to window id wid
+					select tab (tab id tid of w)
+					activate window w
+				end tell
+			end try
 		end if
 		-- open -a, not tell … to activate: an Apple Event to the user's app would ask them for Automation consent
 		if app_ is not "" then do shell script "open -a " & quoted form of app_
