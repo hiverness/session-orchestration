@@ -94,6 +94,15 @@ h=$(run --help --watch) && [[ $h == '| `session-status --watch '* ]] && [ "$(run
   ! run --help --nope 2>/dev/null && [ "$rc" = 2 ] && [ "$e" = 'session-status: unknown option --helpme (session-status --help)' ] ||
   { echo "--help: $h / $e"; exit 1; }
 [ "$(run --coordinator)" = coord ] && [ -z "$(CLAUDE_CODE_SESSION_ID=$cid run --coordinator)" ] || { echo "--coordinator failed"; exit 1; }
+# A keyed task that ran --start to test it is no coordinator (an unaddressed reply would reach it); open_pane makes it one.
+tsid=14141414-2222-3333-4444-555555555555; mkdir -p "$tmp/bin5"
+printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-13: time the start"}}' '{"type":"assistant","input":{"command":"session-status --start"}}' > "$proj/$tsid.jsonl"
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"},{\"sessionId\":\"$tsid\",\"name\":\"ABC-13-time\",\"cwd\":\"$root\",\"status\":\"idle\"}]'" > "$tmp/bin5/claude"; chmod +x "$tmp/bin5/claude"
+run5() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin5:$PATH "$here/session-status" "$@"); }
+touch "$proj/$tsid.jsonl"; [ "$(run5 --coordinator)" = coord ] &&
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__session-orchestration__open_pane"}]}}' >> "$proj/$tsid.jsonl" &&
+  [ "$(run5 --coordinator | paste -sd'|' -)" = 'ABC-13-time|coord' ] || { echo "--coordinator, keyed task: $(run5 --coordinator | paste -sd'|' -)"; exit 1; }
+rm "$proj/$tsid.jsonl"
 # Scope-aware: ABC-12's worker gets its sub-coordinator, ABC-12-coordinator, first; no one else sees the sub, the sub
 # itself gets the project's coordinator.
 bid=12121212-2222-3333-4444-555555555555; mkdir -p "$tmp/bin4"
@@ -3644,7 +3653,7 @@ out=$(run --launch ABC-91-fb --kind build --brief-file "$tmp/brief.txt") && [ "$
   printf 'Session task: ABC-90 review\nReview the PR.\n' > "$tmp/rbrief.txt" &&
   run --launch ABC-90-review --kind review --brief-file "$tmp/rbrief.txt" >/dev/null || { echo "--brief-file for a sub-coordinator or a key-named review: $(calls)"; exit 1; }
 # a key-named review whose brief would make it the task's owner ("Work on ABC-90")
-for a in "ABC-93 --kind build --brief-file $tmp/none" "ABC-93 --kind build --brief-file $tmp/brief.txt x" "ABC-93 --kind coordinator --brief-file $tmp/brief.txt" "ABC-90-review --kind review --brief-file $tmp/brief.txt"; do
+for a in "ABC-93 --kind build --brief-file $tmp/none" "ABC-93 --kind build --brief-file $tmp/brief.txt x" "ABC-93 --kind coordinator --brief-file $tmp/brief.txt" "my-coordinator --kind coordinator --brief-file $tmp/brief.txt" "ABC-93-x-coordinator --kind coordinator --brief-file $tmp/brief.txt" "ABC-90-review --kind review --brief-file $tmp/brief.txt"; do
   rc=0; run --launch $a >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "--launch $a exited $rc"; exit 1; }; done
 out=$(run --launch ABC-94-later --kind build --at "$(date -v+1d +%F 2>/dev/null || date -d tomorrow +%F) 12:00" --brief-file "$tmp/brief.txt") && : > "$tmp/calls" &&
   jq -c 'select(.name == "ABC-94-later") | .due = 1000' "$lf" > "$lf.x" && mv "$lf.x" "$lf" && run --launch --due >/dev/null &&

@@ -1980,7 +1980,8 @@ if [ "${1:-}" = --launch ]; then
   # A review named KEY-<more> reviews KEY's task: its brief's "Work on KEY" would make it KEY's owner. One whose
   # name has no key, or is a key whole (a project whose keys are session names), owns its own task (a docs audit).
   # With --brief-file the brief is the caller's own: a sub-coordinator's (KEY-coordinator) or a review's goes through.
-  [ "${kind%:[SML]}" != coordinator ] || [[ -n $bfile && $name == ?*-coordinator ]] || { echo "--launch: not for coordinator: a coordinator starts by --successor or --coordinator-of (a sub-coordinator: --launch KEY-coordinator --kind coordinator --brief-file FILE)" >&2; exit 2; }
+  # KEY is a whole task key (the project's key_pattern), so a misnamed X-coordinator doesn't pass.
+  [ "${kind%:[SML]}" != coordinator ] || { [ -n "$bfile" ] && [[ $name == ?*-coordinator ]] && grep -qxE "$(key_re "$(adapter_path "$ROOT")")" <<<"${name%-coordinator}"; } || { echo "--launch: not for coordinator: a coordinator starts by --successor or --coordinator-of (a sub-coordinator: --launch KEY-coordinator --kind coordinator --brief-file FILE)" >&2; exit 2; }
   rk=$(grep -oE -m1 "^$(key_re "$(adapter_path "$ROOT")")" <<<"$name" | head -1)
   if [ "${kind%:[SML]}" = review ] && [ -n "$rk" ] && [ "$rk" != "$name" ] && [[ -z $bfile || $lbrief != "Session task: $rk review"* ]]; then
     echo "--launch: not for a review named for task $rk: a review of $rk's task takes --brief-file FILE, its first prompt starting \`Session task: $rk review\` with the review brief (sessions.md, Owners); a review that owns its own task (a docs audit) takes a name without a task key" >&2; exit 2
@@ -3081,10 +3082,13 @@ if [ -n "$COORD" ]; then
   [ -z "$ck" ] || awk -F'\t' -v n="$ck-coordinator" -v me="$me" '$2 == n && $1 != me {print $4 "\t" $2 "\t" $9; exit}' "$TMP/agents" |
     while IFS=$'\t' read -r acct nm pid; do if [ "$acct" = claude ]; then echo "$nm"; else sock_addr "$pid" || :; fi; done
   tr '\n' '\0' < "$TMP/files" | xargs -0 grep -l -E "$CRE" > "$TMP/watchers"
+  # A keyed task, chunk or review counts only by open_pane, as in context-watch.sh: one runs --start only to test it.
   { IFS=$'\n' read -d '' -ra w < "$TMP/watchers"; [ ${#w[@]} = 0 ] || mtime_named "${w[@]}"; } | sort -rn | sed -E 's#.*/##; s#\.jsonl$##' |
     while read -r id; do
       [ "$id" != "$me" ] && l=$(awk -F'\t' -v id="$id" '$1==id && $2 !~ /-prev-[0-9]+$/ {print $4 "\t" $2 "\t" $9 "\t" $1}' "$TMP/agents") &&
-        [ -n "$l" ] && ! sub_key "$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50)" >/dev/null && echo "$l"
+        [ -n "$l" ] && wf=$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50) && ! sub_key "$wf" >/dev/null &&
+        { { [ -z "$(first_key "$wf")" ] && ! chunk_of "$wf" >/dev/null && ! grep -q '^Session task: ' <<<"$wf"; } ||
+          grep -qE "$(coord_pane_re)" "$TRANSCRIPTS/$id.jsonl"; } && echo "$l"
     done > "$TMP/coords"
   # A ready successor goes before an old one still holding NAME: that one is retiring, and a message to it costs a
   # forward and a turn of it. The successor is the id in handover/NAME.next (a Desktop one, under whatever name it is

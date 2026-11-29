@@ -664,10 +664,10 @@ key_re() {
   [ -n "$r" ] || [ -z "${1:-}" ] || r=$("$1" key-pattern 2>/dev/null) || r=
   echo "(${r:-[A-Z][A-Z0-9]+-[0-9]+})"
 }
-# first_key FIRST: the key a first prompt names: only at its start (`Work on KEY`, `Session task: KEY`, `Coordinate
+# first_key FIRST: the key a first prompt names: only at its start (`Work on KEY`, `Task KEY (KIND)`, `Session task: KEY`, `Coordinate
 # KEY`, `KEY:`), not one it mentions further on (history, an example key in docs work). Needs KEYRE (key_re).
 first_key() {
-  local l re="^[[:space:]]*(([Ww]ork on|Session task:|Coordinate) +$KEYRE([^0-9]|$)|$KEYRE:)"
+  local l re="^[[:space:]]*(([Ww]ork on|Task|Session task:|Coordinate) +$KEYRE([^0-9]|$)|$KEYRE:)"
   # bash's regex (the system regcomp) has no \w, \< or \b, which grep -E takes: a pattern with a \ goes through grep
   [[ $KEYRE != *\\* ]] || { grep -m 1 . <<<"$1" | grep -oE "$re" | grep -oE "$KEYRE" | head -1; return; }
   while IFS= read -r l; do [ -z "$l" ] || break; done <<<"$1"   # its first non-empty line, in bash: no process per call

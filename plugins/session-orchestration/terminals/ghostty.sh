@@ -74,14 +74,17 @@ on run argv
 					repeat with x in terminals of t
 						set y to tty of x
 						if y is tname or y is ("/dev/" & tname) then
+							-- ids first: w, t and x are positional (item k of windows, front to back), and the split brings
+							-- its window forward, so after it they may name another window's tab
+							set {wid, tid, xid} to {id of w, id of t, id of x}
 							set term to split x direction right with configuration cfg
 							delay 0.3
 							-- the new split takes the keyboard: give it back to the old pane, the user may be typing there
 							try
-								focus x
+								focus terminal id xid
 							end try
 							my restore(prev)
-							return "window " & (id of w) & " tab " & (id of t) & " terminal " & (id of term)
+							return "window " & wid & " tab " & tid & " terminal " & (id of term)
 						end if
 					end repeat
 				end repeat
@@ -114,14 +117,11 @@ on restore(prev)
 	set {app_, wid, tid} to prev
 	try
 		if wid is not "" then
+			-- by id, not `repeat with w in windows` (positional: the split reorders them); the window forward again too
 			tell application "Ghostty"
-				repeat with w in windows
-					if (id of w) is wid then
-						repeat with t in tabs of w
-							if (id of t) is tid then select tab t
-						end repeat
-					end if
-				end repeat
+				set w to window id wid
+				select tab (tab id tid of w)
+				activate window w
 			end tell
 		end if
 		-- open -a, not tell … to activate: an Apple Event to the user's app would ask them for Automation consent

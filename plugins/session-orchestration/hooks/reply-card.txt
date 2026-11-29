@@ -20,7 +20,8 @@ Coordinated session (session-orchestration): messages from other Claude sessions
 - Keep working until done or blocked: don't end a turn to announce the next step or offer to go on;
   waiting on CI or a watcher, end it with no report. Ask the user in plain text, never with the
   question box or plan mode.
-- Start no other session (worker.md): name the need in your report.
+- Start no other session (worker.md): name the need in your report. Your own self-handover at the context
+  mark (`session-status --handover --self`) is the sanctioned exception: run it when the context-watch hook asks.
 - Starting a task: read the project memory your CLAUDE.md names; add to it as its header says (so too
   what the user asks you to remember about the project). A repo with a committed .claude/coordination/:
   worker.md's Project memory first.

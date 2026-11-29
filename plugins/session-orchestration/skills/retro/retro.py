@@ -1353,7 +1353,7 @@ def kind_of(first, name, coord):
         return "chunk"
     if re.search(r"^Session task: \S+ review([.,;:!)]|$)", first, re.M):
         return "review"
-    if re.match(r"\s*([Ww]ork on |[A-Z][A-Z0-9]+-\d+:)", first) or re.search(r"^Session task: ", first, re.M):
+    if re.match(r"\s*([Ww]ork on |Task \S+ \(|[A-Z][A-Z0-9]+-\d+:)", first) or re.search(r"^Session task: ", first, re.M):
         return "task"
     if re.search(r"R&D run|(rnd|retro)-weekly|<command-name>/?(session-orchestration:)?(rnd|retro)<", first) or name.startswith(("rnd", "retro-weekly")):
         return "retro"

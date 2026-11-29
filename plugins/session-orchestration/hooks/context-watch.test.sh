@@ -49,7 +49,7 @@ expect task "$task" 171000 'Stop now.*you have edited none yet, write the edits 
 expect task "$task" 180000 ''
 grep -q 'handoff ready: PROJ-123 c2' <<<"$(fire chunk2 "$chunk" 126000)" || fail 'chunk message names PROJ-123 c2'
 grep -q '## c2: handoff chunklon' <<<"$(fire chunklong9 "$chunk" 126000)" || fail 'chunk message names its build section'
-grep -qE "unless .*past 2× your brief's est, hand yourself over: \`.*session-status --handover --self -- '<next step>'\`, and do what it prints.*needs no message\. In those cases, or when that command fails, don't hand over: message it \"handoff ready: PROJ-123 c2\"" <<<"$(fire chunk5 "$chunk" 151000)" ||
+grep -qE "unless .*past 2× your brief's est, hand yourself over: \`.*session-status --handover --self -- '<next step>'\` \(the plugin's own continuation of this task, which a brief's .start no session. allows[^)]*\), and do what it prints.*needs no message\. In those cases, or when that command fails, don't hand over: message it \"handoff ready: PROJ-123 c2\"" <<<"$(fire chunk5 "$chunk" 151000)" ||
   fail 'chunk hard text: the self-handover, the coordinator message only on a failure'
 out=$(fire task2 "$task" 146000); grep -q 'handoff ready: PROJ-123"' <<<"$out" && grep -q '## Handoff' <<<"$out" || fail "task message: $out"
 expect coord "$coord" 144000 ''
@@ -107,6 +107,7 @@ out=$(jq -nc --arg f "$t/plain.jsonl" '{session_id: "plain", transcript_path: $f
 grep -q 'handoff ready: PROJ-123"' <<<"$(fire work "Work on PROJ-123: fix the bug." 146000)" || fail 'Work on KEY: task'
 # No key match: `Work on NAME` naming its own -n name (agent-name) is keyed by it; another name stays keyless.
 grep -q 'handoff ready: proj-fix-bug"' <<<"$(LINE='{"type":"agent-name","agentName":"proj-fix-bug"}' fire named "Work on proj-fix-bug: fix the bug." 146000)" || fail 'Work on NAME: task'
+grep -q 'handoff ready: proj-design"' <<<"$(LINE='{"type":"agent-name","agentName":"proj-design"}' fire tasknamed "Task proj-design (design). Read x." 146000)" || fail 'Task NAME (design): task'
 LINE='{"type":"agent-name","agentName":"proj-fix"}' expect unnamed "Work on proj-fix-bug: fix the bug." 190000 ''
 expect review 'Session task: PROJ-123 review' 160000 ''
 expect nochunk $'Chunk: foo\nRead the brief.' 160000 ''
@@ -310,7 +311,7 @@ chunk_of 'Chunk: foo' && fail 'Chunk: foo is a chunk'
 [ "$(chunk_of $'Session task: PROJ-123\nChunk: PROJ-123/3b')" = 'PROJ-123 3b' ] || fail 'chunk_of PROJ-123/3b'
 # first_key takes `Coordinate KEY`; sub_key only that, on the first line, and fails on anything else.
 KEYRE=$(key_re)
-[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] || fail first_key
+[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] && [ "$(first_key 'Task PROJ-4 (design). Read x.')" = PROJ-4 ] || fail first_key
 [ "$(sub_key $'Coordinate PROJ-12: continue\nSupersedes: x')" = PROJ-12 ] || fail 'sub_key Coordinate PROJ-12'
 ! sub_key 'Work on PROJ-12' && ! sub_key $'Fix it.\nCoordinate PROJ-12' && ! sub_key 'Coordinate the release' &&
   ! sub_key 'Act as a coordinator' || fail 'sub_key on a non-sub'
