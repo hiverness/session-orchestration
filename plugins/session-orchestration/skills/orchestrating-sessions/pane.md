@@ -60,7 +60,8 @@ prompt approves nothing and is never a Quote. When the talk changes the decision
 
 ## Handed-over commands
 
-A session that needs the user to run a command hands it over with `hand_command`; the pane's **Run** box lists each
+A session that needs the user to run a command hands it over with `hand_command` (the coordinator too, for a
+command refused in its own session; never for a step that needs the user's approval: that is an `ask_approval`); the pane's **Run** box lists each
 under its task with the session, its age, what it does and the full command (files in
 `~/.cache/session-status/commands/`, dropped after 3 days). It lists the commands of the sessions the status command
 shows you (wherever they work, e.g. a plugin session in another repo's worktree, which the card says) and of folders

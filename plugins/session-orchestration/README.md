@@ -143,7 +143,8 @@ Installing the plugin adds these to every Claude Code session, in every project:
   session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. So is a call it can't
   name as one action (a writing `gh api` call; msgraph calendar, mail rule and file grant writes), and a read-only gh call
   that could run code: `--web` or `gh browse`, `gh config set`, a variable set in its command (`PATH=…`, `export`),
-  or its output piped into anything but a plain filter (`jq`, `grep`, `head`, …). It acts only on
+  or its output piped into anything but a plain filter (`jq`, `grep`, `head`, …; a command where gh is only a word,
+  such as a grep pattern, may pipe into xargs and one of those). It acts only on
   coordinated work: a project setup has written files for (an adapter, `.claude/coordination.local.json` or
   `.claude/coordination/`, in the folder or one above), or a session a coordinator started or messaged. Elsewhere,
   `claude -p` and `--bg` runs included, those commands run as without the plugin.

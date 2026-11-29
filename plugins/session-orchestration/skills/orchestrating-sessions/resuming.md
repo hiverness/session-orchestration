@@ -1,7 +1,7 @@
 # Resuming, waking and stopping sessions
 
 The coordinator's rules for sessions that aren't simply live. Read this before you resume a session, queue a message
-for later, or stop one; when a send says "not reachable", a session is too big to resume (over 200K, exit 4), sits
+for later, or stop one; when a send says "not reachable" or gets no reply, a session is too big to resume (over 200K, exit 4), sits
 on a permission prompt, `claude stop` can't confirm, or `claude --bg` says "Workspace not trusted". Run these from
 the project root, after confirming the session owns the task (`session-status --owner KEY`).
 
@@ -39,6 +39,13 @@ A session a later handover superseded (`Supersedes: <id>` in a successor's first
 while a session of the same project, live or retired but not failed, is named `NAME`: a coordinator's handover) gets nothing (exit 5): the helper names the newest
 successor, which owns the task now; send it there.
 A relayed approval in the text is refused (exit 6): a relay is a SendMessage ([relaying.md](relaying.md#relaying)).
+
+## A send with no reply
+
+A successful send isn't proof of delivery. A session in a different permission mode may hold your message for its
+user's approval and let it expire; a `[Cross-session delivery notice]` tells you when that happened. The watcher's
+`Idle:` line (or a `notify_when_idle` notice) but no reply: ask the user to check that session. Don't read silence
+as progress.
 
 ## Resuming: only small sessions
 

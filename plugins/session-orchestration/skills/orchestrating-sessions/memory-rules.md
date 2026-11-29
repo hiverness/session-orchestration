@@ -1,8 +1,24 @@
 # Handoff file and project memory: the details
 
-The coordinator's rules beyond the core's short form. Read this when you resolve a handoff entry while config
-`pending.file` is set, need an entry's past, append to, split or prune project memory, file a lesson the user gives you, carry `[team]` lines, graduate an entry,
+The coordinator's rules beyond the core's short form. Read this when you write or resolve a handoff entry, need an entry's past, append to, split or prune project memory, file a lesson the user gives you, carry `[team]` lines, graduate an entry,
 or act on a retro's approved proposals.
+
+## Handoff file
+
+- Three kinds of entry, one dated `- ` line each: decisions waiting on the user off the pane, instructions you
+  drafted but haven't sent, and open requests to sessions. Nothing the status or the pane holds: no ask queued on
+  the pane restated (the pane keeps it across handovers), no copied status or quoted approvals. Name the session's id
+  when there is one. A landing waiting on its relay names the key, the session and the PR, never a ready relay command
+  or block: the successor runs `session-status --relay` itself. Write "on you", "the user" or "your call" in an
+  entry that waits on the user: that puts it at the top of the pane.
+- Each entry is one short line: what waits, on whom. Add it among
+  the others, above any heading after them: the pane reads entries only up to the first heading, so one appended at
+  the end of the file (`>>`) doesn't show.
+- Resolve an entry once it's done (PR merged, session replied, ticket moved): delete it, or, with config
+  `pending.file` set, run `session-status --pending-done LABEL -- REASON` (below). At Start, check each entry
+  against the status and the replies. A decision still waiting on the user stays.
+- **A PR waiting for a human reviewer is "waiting on review", not "on you"**, until a human approved it and the
+  merge call is due. Before passing on an "on you" entry a day or more old, recheck it: the task may have moved.
 
 ## Handoff file with `pending.file`
 
@@ -65,6 +81,6 @@ Sessions append to it; you prune it.
   fresh followups session for them (`session-status --launch retro-<scope>-<N>-followups --kind build --brief-file
   FILE`, from the report's name `retro-<scope>-<N>`; FILE's brief: that report in the replies folder plus the approved numbers, reporting in
   `replies/retro-<scope>-<N>-followups.md`; a proposal that edits an untracked person file is yours to
-  make, since no `--bg` session may edit the main checkout: SKILL.md Rules). Never resume the
+  make, since no `--bg` session may edit the main checkout: its isolation guard refuses it). Never resume the
   retro session for it. A proposal built from project feedback cases names them: the followups session marks each
   `feedback mark FILE fixed '<what changed>'` once its fix lands ([feedback.md](feedback.md)).

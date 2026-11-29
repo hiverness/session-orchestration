@@ -1538,7 +1538,7 @@ if [ "${1:-}" = --start ]; then
   # The count only: an answer's text is the user's to read on the pane, not the next coordinator's context.
   if [ "$(config features.answers 2>/dev/null)" = true ]; then
     ad=$(proj_dir)/answers n=$(find "$ad" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
-    printf '\n## Answers (features.answers)\n%s unread on the pane; each answer you give the user goes to a new file in %s/ (orchestrating-sessions SKILL.md, Rules)\n' "$n" "$ad"
+    printf '\n## Answers (features.answers)\n%s unread on the pane; each answer you give the user goes to a new file in %s/ (features/answers.md, The file)\n' "$n" "$ad"
   fi
   # Other coordinators find this one by its purpose (--coordinators); the registry holds this root from now on.
   coord_register "$ROOT" || echo "couldn't write $(coord_registry): other coordinators won't list this one" >&2
