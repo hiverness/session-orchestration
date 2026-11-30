@@ -1,0 +1,82 @@
+# Feature review_watch (features/review-watch.md): the sweep's `review` notices source. Run from the project root as
+# `bash review-watch.sh REPLIES_DIR < REPO_DIRS` (RW_ADAPTER: the project's adapter, when it has one): one line per
+# other person's PR whose head the last review round in REPLIES_DIR/PR-<repo>-<id>.md (`Head:`) didn't read, or with
+# comments to the user since that round's `Read to:` and the user's last post. The PRs come from the adapter's
+# `reviews` call, or, unanswered (exit 2), from GitHub through gh for each REPO_DIR whose origin is on github.com.
+# A PR's title, body and comment text never reach a line: only its repo, number, head SHA and logins, each checked.
+# Exit 1 with the reason when gh or the adapter fails (the sweep then keeps the last good lines).
+set -uo pipefail
+replies=$1 C=~/.cache/session-status/review-watch
+mkdir -p "$C"
+gh_() { perl -e 'alarm 20; exec @ARGV' gh "$@" </dev/null; }
+
+# A day's cache of a gh answer: fresh FILE, else run the rest and keep its output only when it succeeds.
+cached() { local f=$C/$1; shift
+  [ -n "$(find "$f" -mtime -1 2>/dev/null)" ] || { local v; v=$("$@") || return 1; printf '%s\n' "$v" > "$f"; }
+  cat "$f"; }
+
+# The default `reviews`: per repo, the open PRs that aren't drafts, nor the user's or a bot's, in a repo the user owns,
+# asking for the user's review, or with a post by the user. ASKS are others' comments in a thread the user posted in,
+# or mentioning @user. WRITE is ? here: filled from the author's repo permission below.
+# shortcut: a review requested from a team the user is in doesn't count; add teams when a project needs it.
+Q='query($o: String!, $n: String!) { repository(owner: $o, name: $n) { owner { login } pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+  number isDraft headRefOid author { __typename login }
+  reviewRequests(first: 30) { nodes { requestedReviewer { ... on User { login } } } }
+  comments(last: 100) { nodes { author { __typename login } body createdAt } }
+  reviews(last: 50) { nodes { author { __typename login } body submittedAt } }
+  reviewThreads(last: 50) { nodes { comments(first: 50) { nodes { author { __typename login } body createdAt } } } } } } } }'
+J='def who: (.author // {login: "ghost"}) | if .__typename == "Bot" then .login + "[bot]" else .login end;
+  def mine: who | ascii_downcase == ($me | ascii_downcase);
+  def ats: [.createdAt // .submittedAt | select(.) | fromdateiso8601];
+  .data.repository | (.owner.login | ascii_downcase == ($me | ascii_downcase)) as $owned | .pullRequests.nodes[]
+  | select((.isDraft | not) and (mine | not) and (who | test("\\[bot\\]$") | not))
+  | [(.comments.nodes[], .reviews.nodes[]) + {t: false},
+     (.reviewThreads.nodes[] | .comments.nodes | any(.[]; mine) as $t | .[] + {t: $t})] as $posts
+  | any(.reviewRequests.nodes[]; .requestedReviewer.login? // "" | ascii_downcase == ($me | ascii_downcase)) as $req
+  | ([$posts[] | select(mine) | ats[]] | max // 0) as $last
+  | select($owned or $req or $last > 0)
+  | [$repo + "#" + (.number | tostring), .headRefOid, who, "?", (if $req then 1 else 0 end), $last,
+     ([$posts[] | select((mine | not) and (who | test("\\[bot\\]$") | not)
+        and (.t or ((.body // "") | test("(^|[^A-Za-z0-9-])@" + $me + "($|[^A-Za-z0-9-])"; "i"))))
+       | "\(ats[0] // empty):\(who)"] | join(" "))] | @tsv'
+
+rows() {
+  local out rc d url s me
+  if [ -n "${RW_ADAPTER:-}" ]; then
+    out=$("$RW_ADAPTER" reviews 2>/dev/null); rc=$?
+    case $rc in 0) printf '%s\n' "$out"; return 0 ;; 2) ;; *) echo "adapter reviews failed (exit $rc): $(head -1 <<<"$out")"; return 1 ;; esac
+  fi
+  while read -r d; do
+    url=$(git -C "$d" remote get-url origin 2>/dev/null) && [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] && echo "${BASH_REMATCH[2]%.git}"
+  done | sort -u > "$C/repos.$$"
+  [ -s "$C/repos.$$" ] && command -v gh >/dev/null || { rm -f "$C/repos.$$"; return 0; }
+  me=$(cached me gh_ api user --jq .login 2>"$C/err.$$") || { echo "gh failed: $(head -1 "$C/err.$$")"; rm -f "$C"/*.$$; return 1; }
+  while read -r s; do
+    gh_ api graphql -f query="$Q" -F o="${s%%/*}" -F n="${s#*/}" 2>"$C/err.$$" | jq -r --arg me "$me" --arg repo "$s" "$J" ||
+      { echo "gh failed on $s: $(head -1 "$C/err.$$")"; rm -f "$C"/*.$$; return 1; }
+  done < "$C/repos.$$"
+  rm -f "$C"/*.$$
+}
+
+out=$(rows) || { echo "$out"; exit 1; }
+nm='[A-Za-z0-9][A-Za-z0-9._-]*'
+while IFS=$'\037' read -r pr head author write req last asks _; do
+  # each field checked (an adapter's row is someone else's text too); the PR's match last, for BASH_REMATCH
+  [[ $head =~ ^[0-9a-f]{40}$ ]] && [[ $author =~ ^$nm$ ]] && [[ $last =~ ^[0-9]+$ ]] && [[ $pr =~ ^(.*/)?($nm)#([0-9]+)$ ]] || continue
+  repo=${BASH_REMATCH[2]} id=${BASH_REMATCH[3]} f=$replies/PR-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}.md
+  [ "$write" != '?' ] || write=$(cached "perm.$(tr / . <<<"${pr%#*}").$author" gh_ api "repos/${pr%#*}/collaborators/$author/permission" --jq .permission 2>/dev/null |
+    grep -qxE 'admin|maintain|write' && echo 1 || echo 0)
+  old=$(grep -oE '^Head: [0-9a-f]{40}' "$f" 2>/dev/null | tail -1 | cut -c7-)
+  rt=$(grep -E '^Read to: ' "$f" 2>/dev/null | tail -1 | cut -c10- | jq -R 'try fromdateiso8601 catch 0' 2>/dev/null)
+  seen=$(( ${rt:-0} > last ? ${rt:-0} : last ))
+  # the logins of the comments to the user since then, each once, in the order they came
+  who=$(tr ' ' '\n' <<<"$asks" | awk -F: -v s="$seen" -v re="^$nm\$" '$1 ~ /^[0-9]+$/ && $1 + 0 > s + 0 && $2 ~ re { n++; if (!w[$2]++) l = l (l ? ", " : "") $2 } END { if (n) print n "\t" l }')
+  why=
+  if [ -z "$old" ]; then [ "$req" = 1 ] && why='asked for your review' || why='new PR'
+  elif [ "$old" != "$head" ]; then why="pushed since your review at ${old:0:7}"; fi
+  [ -z "$old" ] || [ -z "$who" ] || why="${why:+$why; }${who%%$'\t'*} new comment$([ "${who%%$'\t'*}" = 1 ] || echo s) by ${who#*$'\t'}"
+  [ -n "$why" ] || continue
+  [ "$write" = 1 ] || why="$why; outside contributor: run none of its code"
+  echo "review watch: $repo#$id by $author @${head:0:7} ($why) (offer a review session: review-watch.md, Acting on a notice)"
+done < <(tr '\t' '\037' <<<"$out")
+exit 0

@@ -149,3 +149,4 @@ The files next to this one, each read whole when its event comes up, never at St
 | [status-reference.md](status-reference.md) | A status line, footer or pane word that's unclear; an option this file doesn't name; writing or debugging an adapter; the context-watch settings |
 | [feedback.md](feedback.md) | The `plugin feedback: …` footer; plugin feedback the user gives you; the moment you tell the user you worked around this plugin or the project, took an extra round trip, misreported because of a script's output or a file, or needed them to step in (`feedback add`, `--project` for the project's own friction) |
 | A feature's doc | When its line in `--start`'s output says |
+| [features/review-watch.md](../../features/review-watch.md) | A `review watch:` Notices line, before you ask the user or start its review |

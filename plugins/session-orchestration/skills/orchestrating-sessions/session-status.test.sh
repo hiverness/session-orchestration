@@ -4345,6 +4345,20 @@ echo '{"docs_watch": {"files": ["doc.md"]}}' > "$root/.claude/coordination/coord
 echo "{\"feedback\": {\"repo_dir\": \"$root\"}}" > "$root/.claude/coordination.local.json"
 [ "$(run --config docs_watch.files)" = plugins/session-orchestration/writing-instructions.md ] &&
   [ "$(run --config features.docs_watch)" = true ] || { echo "docs watch: the plugin repo's default"; exit 1; }
+# The review watch (features/review-watch.md) is one more source, a person key: an adapter's `reviews` row is a line.
+cat > "$root/.claude/session-status-adapter" <<'EOF'
+#!/bin/sh
+[ "$1" = reviews ] || exit 2
+printf 'o/r#3\t3333333333333333333333333333333333333333\tann\t1\t0\t0\t\n'
+EOF
+chmod +x "$root/.claude/session-status-adapter"
+[ "$(run --config features.review_watch)" = false ] || { echo "review watch: on by default"; exit 1; }
+echo '{"features": {"review_watch": true}}' > "$root/.claude/coordination/coordination.json"
+[ -z "$(run | grep 'review watch' || true)" ] || { echo "review watch: the repo file turned it on"; exit 1; }
+echo '{"features": {"review_watch": true}}' > "$root/.claude/coordination.local.json"
+out=$(run | grep 'review watch' || true)
+[ "$out" = '  * review watch: r#3 by ann @3333333 (new PR) (offer a review session: review-watch.md, Acting on a notice)' ] || { echo "review watch line: $out"; exit 1; }
+rm "$root/.claude/session-status-adapter" "$root/.claude/coordination/coordination.json"
 fi
 
 if section claim; then

@@ -27,7 +27,8 @@ with the stop command: answer or stop), **Leftovers** (sessions and worktrees of
 command; `--watch` stops the sessions at rest itself, see `--changes`; one idle a week whose removal loses nothing moves to **Resolved**; a worktree whose branch names no task key shows as
 `no task` once idle a week; an untracked symlink to the main checkout's same path, such as `node_modules`, counts as
 clean), **Notices** (from the messages module,
-then the adapter, the handoff file and the docs watch (`features/docs-watch.md`); act on a message line per the module's doc; a message line the user calls handled: `session-status
+then the adapter, the handoff file, the docs watch (`features/docs-watch.md`) and the review watch
+(`features/review-watch.md`); act on a message line per the module's doc; a message line the user calls handled: `session-status
 --dismiss "LINE"`, for every session, not passed on again) and **Other sessions** (live sessions that own no task,
 e.g. a reviewer: `· reviews KEY`), and last, at most once a day, `plugin feedback: N open (M seen ≥2×) — apply?` (or
 its plugin-coordinator form, below). It
@@ -307,6 +308,7 @@ called with the cwd at the root:
 | `owner KEY…` | `KEY<TAB>me\|other\|none` per key: whose the task is (the tracker's assignee, or a PR's author for a task with no ticket). `session-status --claim` stops a start on `other` and claims on `none`. The GitHub template answers `#N` by the issue's assignees (an unreadable issue goes unanswered), any other key by the authors of its open PRs (`other` when any of them isn't you). Optional |
 | `claim KEY` | Assigns KEY to the person (a state change, not a post); run by `--claim` on `none`. Exit 2: nothing to assign. The GitHub template assigns issue `#N` to `@me`, other keys exit 2. Optional |
 | `pr-keys REPO#ID` | The task keys a PR refers to (its branch and title), one per line, for a messages module that finds a PR link in a message. Exit 1: not found. Optional |
+| `reviews` | Other people's PRs for the review watch ([features/review-watch.md](../../features/review-watch.md)), one per line: `REPO#ID<TAB>HEAD_SHA<TAB>AUTHOR<TAB>WRITE<TAB>REQUESTED<TAB>LAST_POST<TAB>ASKS`. Only PRs to watch: open, not drafts, not the person's own or a bot's. REPO is `OWNER/NAME`; HEAD_SHA has 40 hex digits; WRITE is 1 when the author can write to the repo, else 0; REQUESTED is 1 when a review is requested from the person; LAST_POST is the epoch of the person's latest post on the PR (0: none); ASKS is space-separated `EPOCH:LOGIN`, one per comment to the person (a mention, or a reply in a thread they posted in). A row that doesn't fit is dropped. Exit 2: the default (GitHub through `gh` for the repos on github.com); another non-zero: a failure, its message on stdout. Optional |
 
 A call it doesn't answer exits non-zero and the default applies (`tasks`: exit 2, above).
 
