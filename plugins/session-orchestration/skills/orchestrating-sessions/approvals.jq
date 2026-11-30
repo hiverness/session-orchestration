@@ -1,6 +1,6 @@
 # approvals.jq: the approval answers clicked in the coordinator pane, and the coordinator's relays of them, for
 # session-status --approvals and --relay. Input (jq -Rn): rows of a coordinator's transcript and its predecessors' that
-# name a pane answer or a relay, in any order. Output: one object per distinct answer, newest first,
+# name a pane answer or a relay, in any order (a row of held answers gives one per line). Output: one object per distinct answer, newest first,
 # {key, ts, quote, relays: [{to, action, ts}]}: quote is the answer as verify-approval.sh matches it, relays the
 # SendMessage relays of that quote sent since it (one sent before a later click of the same answer doesn't count).
 # quotes, trim and typed are verify-approval.sh's, so a quote round-trips.
@@ -21,6 +21,8 @@ def epoch: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch 0;
        .attachment.prompt | tostring
      else empty end
    | typed | select(startswith("Approval pane answer for "))
+   # held answers the pane sent as one prompt: one answer per line, as verify-approval.sh takes them
+   | splits("\n") | select(startswith("Approval pane answer for "))
    | {key: capture("^Approval pane answer for (?<k>[^:]+): ").k, ts: $ts, quote: .}]
 | group_by(.quote) | map(max_by(.ts))
 | map((.quote | quotes | typed) as $qn | .ts as $at | .relays = [$relays[] | select(.q == $qn and .ts >= $at) | del(.q)])

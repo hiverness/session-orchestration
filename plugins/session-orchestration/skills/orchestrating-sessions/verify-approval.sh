@@ -109,7 +109,10 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
          | if pane(.[0]) and (.[1] | startswith("Approval pane answer for ") | not) then [null, null] else . end) as [$o, $text]
      # The message a typed message answers: the assistant text of the turn just before it. A pane answer
      # carries its own question, so it answers nothing before it.
-     | if $text != null then .cands = [{text: $text, answered: (if pane($o) then "" else .turn end), ts: $e.timestamp}] | .turn = ""
+     # Held answers the pane sent as one prompt: each "Approval pane answer for " line is a message of its own.
+     | if $text != null then (if pane($o) then "" else .turn end) as $answered
+       | .cands = [(if pane($o) then [$text | splits("\n") | select(startswith("Approval pane answer for "))] else [$text] end)[]
+                   | {text: ., answered: $answered, ts: $e.timestamp}] | .turn = ""
        # Another prompt from the pane (the Ask button of an item) ends the turn too: a later answer answers
        # what follows it.
        elif ($e.type == "user" and ($e.origin.kind == "peer" or pane($e.origin))) or

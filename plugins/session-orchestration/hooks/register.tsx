@@ -57,6 +57,7 @@ const perms = atom({ plugin: 'session-orchestration', key: 'perms' } as const, [
 const terminal = atom({ plugin: 'session-orchestration', key: 'terminal' } as const, 'plain')
 const inboxWatched = atom({ plugin: 'session-orchestration', key: 'inboxWatched' } as const, null)
 const answers = atom({ plugin: 'session-orchestration', key: 'answers' } as const, [])
+const heldAnswers = atom({ plugin: 'session-orchestration', key: 'heldAnswers' } as const, 0)
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 // Text a session wrote, made safe to draw and kept whole: CRLF to LF, then every other control character (an
@@ -808,7 +809,39 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
   return dropped
 }
 
-// Claims an ask and submits its answer as the user's prompt. Resolves null when the ask is gone or already claimed
+// Pane answers go out together: each waits until HOLD_MS pass with no other answer (or the pane's Send now), then all
+// that wait go as one prompt, one answer line each, so a run of clicks wakes the coordinator once. Each line is still a
+// Quote of its own: verify-approval.sh, approvals.jq and grants.sh take a pane row's "Approval pane answer for " lines
+// one by one (answerText keeps each to one line). Resolves as the submit does, for every answer in the prompt.
+export const HOLD_MS = 30_000
+type Held = { text: string; done: (r: { drop?: string }) => void; fail: (err: unknown) => void }
+let held: Held[] = []
+let holdTimer: { cancel: () => void } | undefined
+export function holdAnswer($: EngineInterface, text: string): Promise<{ drop?: string }> {
+  return new Promise((done, fail) => {
+    held.push({ text, done, fail })
+    void update($, heldAnswers, () => held.length)
+    holdTimer?.cancel()
+    holdTimer = $.clock.after(HOLD_MS, () => void sendHeld($))
+  })
+}
+// Submits the held answers now, as one prompt. Resolves once it is delivered or dropped.
+export async function sendHeld($: EngineInterface) {
+  holdTimer?.cancel()
+  holdTimer = undefined
+  const batch = held
+  held = []
+  await update($, heldAnswers, () => 0)
+  if (!batch.length) return
+  try {
+    const r = await $.prompt.submit({ text: batch.map(h => h.text).join('\n'), asUser: true })
+    for (const h of batch) h.done(r)
+  } catch (err) {
+    for (const h of batch) h.fail(err)
+  }
+}
+
+// Claims an ask and submits its answer as the user's prompt (held: holdAnswer). Resolves null when the ask is gone or already claimed
 // (the caller says so), else once the claim is written and the submit started: `sent` is separate because the submit
 // queues until the session is idle and resolves only when that turn starts. A pane click awaits it; a caller outside
 // a click (a background sweep inside a tool handler) must not, or it deadlocks. `sent` resolves undefined once
@@ -843,7 +876,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   }
   const sent = (async () => {
     try {
-      const r = await $.prompt.submit({ text: answerText(a, option), asUser: true })
+      const r = await holdAnswer($, answerText(a, option))
       if (r.drop !== undefined) {
         await putBack()
         return r.drop
@@ -1769,6 +1802,7 @@ async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
     if (dir === 'up') return $.ui.toast(`Up a rung for "${name}" waits for your Yes in APPROVE`)
     const queued = (await liveAsks($)).find(x => x.id === askId)
     const c = queued && await claimAndSubmit($, queued, ask.options[0] ?? '', 'Down a rung', { grant: true })
+    if (c) void sendHeld($) // the press is the answer: no other click to wait for
     const why = c ? await c.sent : 'the ask went before it could be answered'
     $.ui.toast(`Down a rung for "${name}": ${why === undefined && c ? 'sent to the coordinator to apply' : `not sent (${why})`}`)
   } catch (err) {
@@ -2404,6 +2438,7 @@ export const register: Register = on => {
     const ranLast = await read($, handedResult)
     const perms_ = await read($, perms)
     const answers_ = await read($, answers)
+    const nHeld = await read($, heldAnswers)
     // Allow this call: the grant blocked.sh request takes (it binds to session and call, as the card showed it). Gone
     // within ~6 s: taken.
     const allowCall = (p: Perm, name: string) => async () => {
@@ -2449,8 +2484,9 @@ export const register: Register = on => {
     const answer = (a: Ask, option: string) => async () => {
       const c = await claimAndSubmit($, a, option, 'Approval answer', { grant: true })
       if (!c) return $.ui.toast('That ask is gone: withdrawn or answered.')
-      const why = await c.sent
-      if (why !== undefined) $.ui.toast(`The answer wasn't sent (${why}); the ask is back in the pane.`)
+      // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
+      void c.sent.then(why => { if (why !== undefined) $.ui.toast(`The answer wasn't sent (${why}); the ask is back in the pane.`) },
+        (err: unknown) => $.ui.toast(`The answer wasn't sent (${err instanceof Error ? err.message : String(err)}); the ask is back in the pane.`))
     }
     // A conditional or redirected answer ("no, delete the old one instead") in one round: the question dialog, its
     // options plus Other for the user's own words, submitted like a click. Dismissed: nothing is sent. Chat about this:
@@ -2487,13 +2523,18 @@ export const register: Register = on => {
       logPress($, 'Approval answer all')
       await syncStatus($)
       const sent: Ask[] = [], failed: string[] = []
+      const pending = []
       for (const [a, y] of claimed) {
         await voidGrants($, a, y)
         const grant = a.action ? await writeGrant($, a, y) : undefined // a merge ask's yes is no start ask's land grant
-        const r = await $.prompt.submit({ text: answerText(a, y), asUser: true })
-          .catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))
-        if (r.drop === undefined) sent.push(a)
-        else { failed.push(`${a.key} (${r.drop})`); await dropGrant($, grant) }
+        pending.push({ a, grant, r: holdAnswer($, answerText(a, y)).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) })) })
+      }
+      // One prompt, with any answer clicked just before.
+      await sendHeld($)
+      for (const { a, grant, r } of pending) {
+        const { drop } = await r
+        if (drop === undefined) sent.push(a)
+        else { failed.push(`${a.key} (${drop})`); await dropGrant($, grant) }
       }
       // Not delivered: answerable again in its place.
       if (failed.length) await setAsks($, l => l.map(x => (claimed.some(([a]) => same(x, a)) && !sent.some(a => same(x, a)) ? unsent(x) : x)))
@@ -3178,6 +3219,12 @@ export const register: Register = on => {
           </Box>
         </Box>
 
+        {nHeld > 0 && (
+          <Box key="held" marginTop={1} paddingX={1}>
+            <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} held, sent together {HOLD_MS / 1000} s after the last click </Text>
+            <Button key="held-send" label="Send now" onPress={() => (logPress($, 'Send held answers'), sendHeld($))} />
+          </Box>
+        )}
         {list.length > 0 && (
           <Box key="asks" flexDirection="column" marginTop={1} borderStyle="bold" borderColor="permission" paddingX={1}>
             <Text>

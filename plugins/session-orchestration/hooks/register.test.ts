@@ -1,7 +1,7 @@
 import type { On, ToolCallResult } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -173,7 +173,7 @@ test('name_session renames any session at turn end and refuses a bad name', asyn
 })
 
 test('a queued approval becomes buttons; a click submits the answer once and clears it', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const submitted: string[] = []
   on('prompt.submit', async (_, e) => {
     submitted.push(e.text)
@@ -196,7 +196,11 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   expect(await ui.find({ type: 'Button', text: 'Yes, merge ABC-1' })).toBeDefined()
   await ui.press({ key: 'ask-1-0' })
+  expect(submitted).toEqual([]) // held for more clicks
+  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last click `)
+  await clock.advance(HOLD_MS)
   expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1 (PR #5)?'])
+  expect(await ui.find({ type: 'Text', text: /answer held/ })).toBeUndefined()
   await ui.unmount()
 
   const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
@@ -205,11 +209,39 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
   expect(await again.find({ type: 'Text', text: 'PENDING TEXT' })).toBeDefined()
 })
 
+test('clicks within the hold go out as one prompt, one answer line each; Send now sends them at once', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('process.run', async () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  for (const k of ['A-1', 'B-2', 'C-3']) await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: k, question: `Merge ${k}?`, options: ['Yes', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'askgrp-A-1' })
+  await ui.press({ key: 'ask-1-0' })
+  await clock.advance(HOLD_MS - 1000)
+  await ui.press({ key: 'askgrp-B-2' })
+  await ui.press({ key: 'ask-2-1' })
+  await clock.advance(HOLD_MS - 1000) // the second click started the wait over
+  expect(submitted).toEqual([])
+  await clock.advance(1000)
+  expect(submitted).toEqual(['Approval pane answer for A-1: Yes. Asked: Merge A-1?\nApproval pane answer for B-2: No. Asked: Merge B-2?'])
+  await ui.press({ key: 'ask-3-0' }) // alone now: its group is drawn open
+  await ui.press({ key: 'held-send' })
+  expect(submitted.slice(1)).toEqual(['Approval pane answer for C-3: Yes. Asked: Merge C-3?'])
+  await ui.unmount()
+})
+
 test('Approve all merges answers each waiting merge ask with its own answer line, after a confirm', async ($, on) => {
   mock.clock(on)
   const submitted: string[] = []
+  let drop = ''
   on('prompt.submit', async (_, e) => {
-    if (e.text.includes('PROJ-6')) return { drop: 'busy' }
+    if (drop) return { drop }
     submitted.push(e.text)
     return { text: e.text }
   })
@@ -246,19 +278,28 @@ test('Approve all merges answers each waiting merge ask with its own answer line
   said = 'Yes, approve all 4 merges'
   await ui.press({ key: 'asks-merge-all' })
   expect(confirms[1]).toBe('Approve PROJ-1 (merge acme/app#1), PROJ-2 (merge acme/app#2 (PROJ-2)?), PROJ-6 (merge acme/app#6), PROJ-7 (merge acme/app#7)?')
-  expect(submitted).toEqual([
+  // One prompt, one answer line each.
+  expect(submitted).toEqual([[
     'Approval pane answer for PROJ-1: Yes, merge acme/app#1 (PROJ-1). Asked: merge acme/app#1',
     'Approval pane answer for PROJ-2: Yes. Asked: merge acme/app#2 (PROJ-2)?',
-  ])
-  expect(toasts).toEqual(['Sent 2 of 4 merge answers. Not sent, back in the pane: PROJ-6 (busy). 1 changed meanwhile (answered, withdrawn, OLD or stale): answer it on its own.'])
+    'Approval pane answer for PROJ-6: Yes. Asked: merge acme/app#6',
+  ].join('\n')])
+  expect(toasts).toEqual(['Sent 3 of 4 merge answers. 1 changed meanwhile (answered, withdrawn, OLD or stale): answer it on its own.'])
   await ui.unmount()
+  // A dropped prompt puts every answer in it back.
+  await ask('PROJ-9', 'merge acme/app#9', ['Yes', 'No'])
+  await ask('PROJ-10', 'merge acme/app#10', ['Yes', 'No'])
+  drop = 'busy'
+  said = 'Yes, approve all 2 merges'
   const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
-  expect(await again.find({ type: 'Button', key: 'asks-merge-all' })).toBeUndefined() // PROJ-6 alone
-  expect((await again.find({ type: 'Text', text: /APPROVE/ }))?.text).toMatch(/^ ⚑ APPROVE 5 /)
+  await again.press({ key: 'asks-merge-all' })
+  expect(toasts[1]).toBe('Sent 0 of 2 merge answers. Not sent, back in the pane: PROJ-9 (busy), PROJ-10 (busy).')
+  expect((await again.find({ type: 'Button', key: 'asks-merge-all' }))?.text).toBe('Approve all 2 merges…')
+  expect((await again.find({ type: 'Text', text: /APPROVE/ }))?.text).toMatch(/^ ⚑ APPROVE 6 /)
 })
 
 test('an ask answered in the user\'s own words submits them as the answer', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const submitted: string[] = []
   on('prompt.submit', async (_, e) => {
     submitted.push(e.text)
@@ -276,6 +317,7 @@ test('an ask answered in the user\'s own words submits them as the answer', asyn
   await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-2', question: 'Post the ABC-2 comment?', options: ['Yes, post it', 'No'] })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'ask-1-words' })
+  await clock.advance(HOLD_MS)
   expect(submitted).toEqual(['Approval pane answer for ABC-2: No, delete the old comment instead. Asked: Post the ABC-2 comment?'])
   await ui.unmount()
   said = ''
@@ -291,7 +333,7 @@ test('an ask answered in the user\'s own words submits them as the answer', asyn
 })
 
 test('a Yes click on an ask with action and session writes its grant before the answer; a No, typed words or a dropped answer leave none, and a later answer for the key voids it', async ($, on) => {
-  mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/h' })
   on('session.id', async () => ({ value: 'sess-c' }))
   const order: string[] = []
@@ -333,6 +375,7 @@ test('a Yes click on an ask with action and session writes its grant before the 
     await ask(key, extra)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
     await ui.press({ key: button })
+    await ui.press({ key: 'held-send' }); await clock.settle() // Send now: the clock and so each grant's at stay put
     await ui.unmount()
   }
   await click('PROJ-1', 'ask-1-0', { session: 'PROJ-1-fix' })
@@ -364,6 +407,7 @@ test('a Yes click on an ask with action and session writes its grant before the 
     if (button !== 'ask-7-1') await $.tool.call(start)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
     await ui.press({ key: button })
+    await ui.press({ key: 'held-send' }); await clock.settle()
     await ui.unmount()
     if (button === 'ask-7-1') order.length = 0
   }
@@ -892,7 +936,7 @@ test('a task card offers the fixes that apply and sends them through the coordin
 })
 
 test('asks group per key, one line each until opened; an open ask shows its body file as markdown and its sha256', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const submitted: string[] = []
   on('prompt.submit', async (_, e) => {
     submitted.push(e.text)
@@ -930,6 +974,7 @@ test('asks group per key, one line each until opened; an open ask shows its body
   expect(await ui.find({ type: 'Text', text: 'target app#2 src/a.ts:42' })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'askgrp-PROJ-1' }))?.text).toMatch(/^▾ PROJ-1 2 asks · 1 issue · 1 new · /)
   await ui.press({ key: 'ask-1-0' })
+  await clock.advance(HOLD_MS)
   expect((await ask('PROJ-3', `merge app#4 (sha256 ${sha})`)).deny).toMatch(/pass it as body_file/)
   expect((await ask('PROJ-3', 'merge app#4', { options: ['Yes\u202e', 'No'] })).deny).toMatch(/control or bidi/)
   // The answer line is unchanged: the option, then the question in full, sha256 and all.
@@ -999,7 +1044,7 @@ test('a review finding post names its kind; a group lists its other asks, then i
 })
 
 test('cancel_approval removes asks by key, by id or by question, and a stale click on one submits nothing', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const submitted: string[] = []
   const cancel = (key: string, extra = {}) => $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key, ...extra })
   let late: unknown
@@ -1060,13 +1105,16 @@ test('cancel_approval removes asks by key, by id or by question, and a stale cli
   expect((await cancel('IVAN-1')).result).toBe('Removed 1 ask for IVAN-1: (id 3) create IVAN-1 a+b.')
 
   await ask('PROJ-3', 'race app#9')
-  await expect(ui.press({ key: 'ask-7-0' })).rejects.toThrow()
+  await ui.press({ key: 'ask-7-0' })
+  await clock.advance(HOLD_MS)
+  expect(toasts.at(-1)).toMatch(/^The answer wasn't sent \(.+\); the ask is back in the pane\.$/)
   expect(late).toBe('No queued ask matched PROJ-3. (id 7) was clicked just before: its answer may still arrive.')
   expect(await ui.find({ type: 'Button', key: 'ask-7-0' })).toBeUndefined() // not put back
 
   // A failed submit with no cancel: the ask is answerable again, in its place.
   await ask('PROJ-4', 'flaky app#8')
-  await expect(ui.press({ key: 'ask-8-0' })).rejects.toThrow()
+  await ui.press({ key: 'ask-8-0' })
+  await clock.advance(HOLD_MS)
   expect(await ui.find({ type: 'Button', key: 'ask-8-0' })).toBeDefined()
   expect(submitted).toEqual([])
   await ui.unmount()
@@ -1241,6 +1289,7 @@ test('queued asks live in a store per project root: a new coordinator finds them
   // An answer the session drops (busy) isn't sent: the ask is back, answerable.
   await ui.press({ key: 'askgrp-PROJ-5' })
   await ui.press({ key: 'ask-6-0' })
+  await clock.advance(HOLD_MS)
   expect(toasts).toEqual(["The answer wasn't sent (busy); the ask is back in the pane."])
   expect(stored()).toEqual(['6 merge app#5', '7 merge app#1', '8 merge app#3', '9 merge app#4'])
   expect(await ui.find({ type: 'Button', key: 'ask-6-0' })).toBeDefined()
@@ -1251,6 +1300,7 @@ test('queued asks live in a store per project root: a new coordinator finds them
   expect((await ui.find({ type: 'Button', key: 'askrow-7' }))?.text).toMatch(/OLD merge app#1 30h ago/)
   expect(await ui.find({ type: 'Text', text: /^⚠ Note for you, not sent with the answer: queued 30h ago, it may be out of date\. Ask the coordinator/ })).toBeDefined()
   await ui.press({ key: 'ask-7-0' })
+  await clock.advance(HOLD_MS)
   expect(submitted).toEqual(['Approval pane answer for PROJ-1: Yes, merge app#1. Asked: merge app#1'])
   expect(stored()).toEqual(['8 merge app#3', '9 merge app#4'])
   // A cancel clears it from the store too.

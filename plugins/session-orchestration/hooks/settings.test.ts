@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import './register'
-import { parseActions, parseOverride } from './register'
+import { HOLD_MS, parseActions, parseOverride } from './register'
 
 test('parseOverride keeps valid fields, drops bad ones, and rejects the rest', () => {
   expect(parseOverride('{"model":"sonnet","effort":"low"}')).toEqual({ model: 'sonnet', effort: 'low' })
@@ -85,7 +85,7 @@ type Call = { args: string[], env: Record<string, string> | undefined }
 // after the press. No project root is answered, so the asks stay in this session, and a click on one is how the test
 // reads it: the answer the coordinator gets and the grant written carry its question, options, action and session.
 const press = async ($: Engine, on: On, key: string, exitCode: number, out: string, then: (click: (key: string) => Promise<unknown>) => Promise<unknown> = async () => undefined) => {
-  mock.clock(on, { now: NOW })
+  const clock = mock.clock(on, { now: NOW })
   mock.env(on, { HOME: '/h' })
   on('session.id', async () => ({ value: 's1' }))
   const calls: Call[] = []
@@ -111,7 +111,7 @@ const press = async ($: Engine, on: On, key: string, exitCode: number, out: stri
   await ui.press({ key })
   const queued = (await ui.find({ type: 'Button', key: 'ask-1-0' }))?.text
   const submitted = [...submits]
-  await then(key => ui.press({ key }))
+  await then(async key => { await ui.press({ key }); await clock.advance(HOLD_MS) })
   await ui.unmount()
   return { calls, toasts, submits, submitted, grants, queued }
 }

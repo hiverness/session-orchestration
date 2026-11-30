@@ -99,6 +99,8 @@ declare module 'claude-code' {
       terminal: string
       // The review inbox open_pane watched in this session: a reopen doesn't watch it again (or repeat its line).
       inboxWatched: string | null
+      // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).
+      heldAnswers: number
     }
   }
 }

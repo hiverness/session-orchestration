@@ -5,14 +5,18 @@
 # change (features/agent-settings.md).
 
 # jq -n: pane_texts(SINCE) gives {t, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
-# plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy.
+# plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy. A row of
+# held answers (register.tsx, one "Approval pane answer for " line each) gives one per line, its id the row's, `#N`
+# after it from the second line on.
 pane_def='def pane: (. // {}) | .kind == "plugin" and .name == "session-orchestration";
+  def answer_lines: if startswith("Approval pane answer for ") then [splits("\n")] | map(select(startswith("Approval pane answer for "))) else [.] end;
   def pane_texts($since): inputs | . as $e
     | (if .type == "user" and (.origin | pane) then (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)
        elif .type == "attachment" and .attachment.type == "queued_command" and (.attachment.origin | pane) then .attachment.prompt | tostring
        else empty end) as $t
     | select(($e.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdate catch 0) >= $since)
-    | {t: $t, id: "\($e.uuid // $e.timestamp)"};'
+    | $t | answer_lines | to_entries[]
+    | {t: .value, id: "\($e.uuid // $e.timestamp)\(if .key > 0 then "#\(.key)" else "" end)"};'
 
 # grant_lines SID ME NOW: the action grants a session may take, unchecked against the pane (grant_backed), one JSON line
 # each in file order, {grant: 1, name, quote, action, key, by, tp} (tp: its file): its fields strings, dated within a

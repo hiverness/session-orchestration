@@ -4167,6 +4167,10 @@ ABC-52: Yes. Asked: Push ABC-52? · 23h left
 [ "$(sed -n '/^## Approvals/,/^$/p' <<<"$out" | sed '/^$/d' | grep -v '^ABC-1[34]: ')" = "$want" ] && [ "$(ap --approvals | grep -c 'ABC-4[0-6]')" = 7 ] ||
   { echo "--start, trimmed approvals: $out"; exit 1; }
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
+# Held answers the pane sent as one prompt: each line an answer of its own.
+pane 0.04 $'ABC-70: Yes. Asked: Ship ABC-70?\nApproval pane answer for ABC-71: No. Asked: Ship ABC-71?' >> "$proj/$cid.jsonl"
+out=$(ap --approvals); [[ $out == *'ABC-70: Yes. Asked: Ship ABC-70? · 23h left · not relayed'* && $out == *'ABC-71: No. Asked: Ship ABC-71? · 23h left · not relayed'* ]] ||
+  { echo "--approvals, held answers: $out"; exit 1; }
 fi
 
 if section idle; then
