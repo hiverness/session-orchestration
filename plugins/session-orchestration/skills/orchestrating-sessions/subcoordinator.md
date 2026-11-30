@@ -24,7 +24,7 @@ restarted: read that file first and go on from its `## Handoff`.
 - **Report to the parent** with reply, no `to` (it reaches the project's coordinator), and only for: done (the check
   that proves it, with reply's `done`), blocked on something only the parent or the user can resolve, or a decision
   that waits on the user once its ask is queued. No progress, no chunk handoffs. Workers under KEY report to you, not
-  to the parent.
+  to the parent. A report page a worker names: don't open it; name its path in your report, and the parent opens it.
 - **Done**: every chunk landed and KEY's done-when holds. Stop the sessions you still run, write the report, send it.
   The parent checks it, and its watcher stops you.
 - **`stop: <why>` from the parent**: stop your sessions, write your handoff, report `idle`.

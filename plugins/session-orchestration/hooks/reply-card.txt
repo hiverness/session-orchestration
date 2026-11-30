@@ -17,7 +17,7 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   from the coordinator now (done, no decision): pass hold true; never on blocked, a decision or handoff. The report that says done passes reply's
   done (pr with key, pushed, or report): it's sent only once that holds (worker.md's Done). A report's
   .html: only `python3 -I {dir}/../retro/retro.py html IN.md OUT.html` (never pandoc), else done refuses it;
-  never open it, whatever else says to: the coordinator does.
+  never open one you send the coordinator, whatever else says to: it opens it (worker.md, Done).
 - Keep working until done or blocked: don't end a turn to announce the next step or offer to go on;
   waiting on CI or a watcher, end it with no report. Ask the user in plain text, never with the
   question box or plan mode.
