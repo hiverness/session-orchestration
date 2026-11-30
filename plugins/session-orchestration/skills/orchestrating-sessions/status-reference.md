@@ -450,7 +450,9 @@ over 24h ago stays, marked OLD with its age in the warning colour and, opened, a
 with the answer) that it may be out of date and the coordinator can recheck it. The asks are kept per project root in `~/.cache/session-status/asks/` (one file, the store every
 change goes through), so a new coordinator's pane shows what the last one queued; open_pane's result lists them.
 With two or more merge asks waiting, the APPROVE box shows **Approve all N merges…**: a confirm naming each, then
-one ordinary answer line per ask, as if each Yes were clicked, so each relay verifies for its own key. A merge ask
+one ordinary answer line per ask, as if each Yes were clicked, so each relay verifies for its own key; they go as
+one prompt at once. Other clicks are held until `HOLD_MS` (30 s) pass with no other click, then sent together as one
+prompt, one answer line each; while any are held the pane shows "N answers held …" with **Send now**. A merge ask
 here: the whole question is the hook's action (`merge app#271`, a trailing `(KEY)` and `?` allowed), exactly one
 option starts "Yes", and it has no `details`; OLD and stale ones are left out. The asks are rechecked after the
 confirm and claimed together; a toast names any not sent (back in the pane) or changed meanwhile.

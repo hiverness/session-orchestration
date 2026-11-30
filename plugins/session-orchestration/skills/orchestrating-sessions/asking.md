@@ -13,7 +13,7 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
   none), the question, and one option per answer, **your recommended option first** (label it `(recommended)`),
   each naming the key and the exact action ("Yes, patch the PROJ-4172 config and restart the frontend" / "No, leave
   PROJ-4172 as is"). One question per decision. It returns at once and the buttons wait in the pane, so you keep
-  receiving worker messages; the user's click arrives as your next prompt ([relaying.md](relaying.md#answers)).
+  receiving worker messages; the user's clicks arrive as a later prompt, batched until 30 s pass with no other click ([relaying.md](relaying.md#answers)).
   - Make each option stand alone: the worker sees the answer and the question, not the other options.
   - Keep the question one line (the action, as the hook names it) and put what the user reads into the optional
     fields: `details` (markdown: what's being decided, the review comment being answered), `target` (`app#282
