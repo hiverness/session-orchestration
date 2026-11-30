@@ -68,7 +68,12 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
   Quote; the key in the answer, the question or its header). But while it is open no worker message reaches you, so
   use it only for an answer that needs the user's own words, and only when they're at the keyboard. It is yours
   only: sessions ask in plain text.
-- **Without the pane** (the tool says so: a narrow terminal, the agent view, a background session): each decision is
+- **The pane waiting for width** (`open_pane` or `ask_approval` says it isn't on screen, its reason naming a width: a
+  narrow terminal): tell the user to run `/coordinator` (it opens at any width) before any ask, and queue every
+  decision with `ask_approval` anyway, not as plain text: one click each, where plain text costs a keyed standalone
+  reply per decision. A yes the user types anyway still counts as Without the pane says.
+- **Without the pane** (no pane shows here: the agent view, a background session, an app that draws no panes): each
+  decision is
   its own plain-text message, recommended answer first, and the answer one standalone message, less than 24h old: the worker only accepts a whole message. It must name
   the task key, or answer your last message, which names it. Ask about one action at a time: a bare "yes" only
   counts when your question was about exactly that action. "yes, merge PROJ-4668" works either way. A numbered

@@ -1887,6 +1887,9 @@ async function forwardOutbox($: EngineInterface) {
 // ponytail: the timers (sweep 10 min, activity 1 min, ~1s each) run for the module's life once opened, a
 // closed pane included; cancel both on ui.close if they cost too much.
 let timer: { cancel: () => void } | undefined
+// After an unplaced open, its engine reason in brackets: a width floor (a narrow terminal), or no surface placing panes.
+// A narrow terminal only delays the pane, and a typed yes costs the user a keyed standalone reply per decision.
+const PANE_WAITS = 'If that names a width (a narrow terminal), tell the user to run /coordinator, which opens it at any width, and queue every decision with ask_approval anyway, not as plain text. Otherwise no pane shows here (a background session, the agent view, Desktop over WSL or an older Desktop): ask in plain text.'
 async function open($: EngineInterface) {
   const opened = await $.ui.open({ id: PANE, title: 'Coordinator' })
   if (!timer) {
@@ -1910,7 +1913,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'ask_approval',
-    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only when this says the pane isn\'t on screen, or in the question box when the answer needs the user\'s own words (asking.md, next to the coordinator skill).',
+    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only where this says no pane shows here (a background session, the agent view, Desktop over WSL; a narrow terminal only delays it, so queue the ask and have the user run /coordinator), or in the question box when the answer needs the user\'s own words (asking.md, next to the coordinator skill).',
     inputSchema: ASK_SCHEMA,
   },
   {
@@ -1976,7 +1979,7 @@ export const register: Register = on => {
     // shortcut: relies on .kind, written seconds after the first prompt; read the transcript's first line if a sub ever opens one that early
     const kind = await $.session.id().then(async id => String(await $.fs.read(`${await stampDir($)}/handoff-${id}.kind`)), () => '').catch(() => '')
     if (kind.startsWith('subcoordinator ')) return { deny: 'open_pane: a sub-coordinator has no pane: queue asks with ask_approval; the parent\'s pane shows them.' }
-    const { isPlaced } = await open($)
+    const opened = await open($)
     root = undefined // a bootstrap may have just moved the root (an own adapter under a parent's)
     const init = await initCheck($)
     // Not set up yet: no name, which would be the parent's coordinator's or not the one the setup writes.
@@ -1988,7 +1991,7 @@ export const register: Register = on => {
     await loadAsks($, init.setUp).catch(() => undefined)
     const migrated = init.setUp ? await migrateAsks($).catch(() => '') : ''
     const queued = queuedText(await liveAsks($), await $.clock.now())
-    return { result: `${isPlaced ? 'Coordinator pane open.' : 'The pane is waiting: this terminal is too narrow, or this app draws no panes (a background session, the agent view, a Desktop session over WSL). Tell the user /coordinator opens it at any width; where none shows, ask in plain text.'} ${named}${init.text}${inbox}${migrated}${queued}` }
+    return { result: `${opened.isPlaced ? 'Coordinator pane open.' : `The pane is waiting (${opened.reason}). ${PANE_WAITS}`} ${named}${init.text}${inbox}${migrated}${queued}` }
   })
 
   // Any session's own name, `<KEY>-<short-desc>` once it knows its task, through open_pane's /rename at turn end.
@@ -2334,13 +2337,11 @@ export const register: Register = on => {
       ...(typeof action === 'string' ? { action: action.trim() } : {}),
       ...(isSessionRef(session) ? { session } : {}),
     }, a => a.key === key && a.question === question, at)
-    const { isPlaced } = await open($)
+    const opened = await open($)
     await syncStatus($)
     const unsaved = storeError ? ` (not saved for the next coordinator: ${storeError}; mention it in the handover)` : ''
     const queued = `${again ? `Re-queued ${key} (id ${id}): it replaces the same question waiting there` : `Queued ${key} (id ${id})`}${unsaved}`
-    if (!isPlaced) {
-      return { result: `${queued}, but the pane isn't on screen (terminal too narrow, or no panes here). Ask the user in plain text instead, and tell them /coordinator opens the pane at any width.` }
-    }
+    if (!opened.isPlaced) return { result: `${queued}, but the pane isn't on screen (${opened.reason}). ${PANE_WAITS}` }
     return { result: `${queued} in the coordinator pane. The answer arrives as a prompt; don't wait for it.` }
   })
 

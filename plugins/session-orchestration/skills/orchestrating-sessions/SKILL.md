@@ -26,7 +26,9 @@ Every coordinator session, first, unasked.
    context: add the status command with `--start` as a background Bash command and a Read each of the memory
    files. Read files with Read, not `cat`: Bash truncates long output.
 2. Call `open_pane`. If it says the folder isn't set up, follow the `setting-up-coordination` skill (it ends with
-   `open_pane` again), then run `--start` again.
+   `open_pane` again), then run `--start` again. If it says the pane waits for width, tell the user to run
+   `/coordinator` now, and still queue every decision with `ask_approval`; where no pane shows at all, ask in plain
+   text ([asking.md](asking.md)).
 3. With `--start`'s output (don't poll it), do what each section and feature line names, plus what the project's
    coordinator doc adds. Then prune the handoff file against the status, recheck each ask `open_pane` lists as OLD
    ([asking.md](asking.md)), and read a reply whole only as status-reference.md's `--start` row says.
