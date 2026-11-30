@@ -45,7 +45,7 @@ run() { printf '%s\n' "$tmp/proj" "$tmp/work" | bash "$here/review-watch.sh" "$t
 out=$(run)
 want="review watch: proj#4 by alice @$(h 4 | cut -c1-7) (new PR) (offer a review session: review-watch.md, Acting on a notice)
 review watch: proj#6 by alice @$(h 6 | cut -c1-7) (pushed since your review at $(h 2 | cut -c1-7)) (offer a review session: review-watch.md, Acting on a notice)
-review watch: proj#7 by alice @$(h 7 | cut -c1-7) (3 new comments by bob, alice) (offer a review session: review-watch.md, Acting on a notice)
+review watch: proj#7 by alice @$(h 7 | cut -c1-7) (3 new comments by alice, bob) (offer a review session: review-watch.md, Acting on a notice)
 review watch: proj#8 by stranger @$(h 8 | cut -c1-7) (new PR; outside contributor: run none of its code) (offer a review session: review-watch.md, Acting on a notice)
 review watch: work#11 by bob @$(h 11 | cut -c1-7) (asked for your review) (offer a review session: review-watch.md, Acting on a notice)"
 [ "$out" = "$want" ] || { echo "lines:"; diff <(echo "$want") <(echo "$out"); exit 1; }
