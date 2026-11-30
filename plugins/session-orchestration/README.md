@@ -1,6 +1,6 @@
 # session-orchestration
 
-Run several Claude Code sessions in parallel, one per task, with one **coordinator** session that keeps track of
+Run several coding-agent sessions in parallel, one per task, with one **coordinator** session that keeps track of
 them: it starts task sessions, passes on your answers, and shows what each one is doing and waiting on. Task
 sessions reply to it in short, structured status reports, so its context stays small.
 
@@ -25,12 +25,11 @@ installs; the review inbox posts only through the command you set in `BITBUCKETD
 
 - bash, `jq`, `git`; macOS or Linux (Windows through WSL);
 - `gh`, signed in, if your tasks are GitHub issues and PRs;
-- for the coordinator pane and the `reply`, `ask_approval` and `hand_command` tools: a Claude Code that loads a
-  plugin's hooks module (`hooks/register.tsx`; an early-access feature, so check after install: run
-  `/reload-plugins`, then ask for the coordinator pane, or look for the `session-orchestration` tools in `/mcp`).
+- for the coordinator pane and the `reply`, `ask_approval` and `hand_command` tools: a host that loads the plugin's
+  module (the Module capability in [interfaces/](interfaces/README.md); your host's doc says how to check it).
   Without it you lose the pane (the board, approvals as buttons, the Run box for handed commands) and those tools;
   the status command, the skills and the shell hooks still work: the coordinator asks in plain text, workers reply
-  with `SendMessage`.
+  with the host's message call.
 
 ### Hosts
 
@@ -38,42 +37,23 @@ The coordinator runs in each host [interfaces/](interfaces/README.md) has a doc 
 and changes: what to install beside it, how tasks start and show, how a handover goes. `session-status --start` names
 the docs of the host it runs in.
 
-## Install
+## Install and update
 
-From the public marketplace:
+Your host's doc in [interfaces/](interfaces/README.md) gives the commands. Installing this plugin installs
+[project-memory](../project-memory/README.md) too (a dependency); for memory, `/graduate` and the background guards
+without a coordinator, install only `project-memory@session-orchestration`.
 
-```
-claude plugin marketplace add vargroozzz/session-orchestration
-claude plugin install session-orchestration@session-orchestration
-```
-
-That installs [project-memory](../project-memory/README.md) too (a dependency). For memory, `/graduate` and the
-background guards without a coordinator, install only `project-memory@session-orchestration`.
-
-Updating an install from before project-memory split off: `claude plugin install project-memory@session-orchestration`
-too if `session-status --init --check` says it isn't installed (until then, background sessions have no guards).
-
-## Update
-
-```
-claude plugin marketplace update session-orchestration
-claude plugin update session-orchestration@session-orchestration
-claude plugin update project-memory@session-orchestration
-```
-
-The first refreshes the marketplace from its source, the others install the newest version it lists;
-`claude plugin list` shows the installed one. Releases carry no tags: each change lands on `main` as a commit titled
+Releases carry no tags: each change lands on `main` as a commit titled
 `session-orchestration <version>: <what changed>`, so the commit list is the changelog and `version` in
 `plugins/session-orchestration/.claude-plugin/plugin.json` on `main` is the newest.
 
 A running session keeps the hooks and tools it started with until its plugins reload: ask the coordinator to reload
-(it calls `reload_plugins`, which runs `/reload-plugins` when its turn ends, and messages a worker to do the same).
-Where the reload fails (the turn ends with `Reloading plugins failed`) or `/reload-plugins` can't run in that
+(it calls `reload_plugins`, and messages a worker to do the same). Where the reload fails or can't run in that
 session, only a new session has the new version: ask the coordinator to hand over to a successor.
 
 ## Start
 
-In a project folder, start Claude Code and say *coordinate this project*. Setup reads the folder, its repos and
+In a project folder, start a session and say *coordinate this project*. Setup reads the folder, its repos and
 remotes (no tracker call) and asks, in one round, with what it detected preselected:
 
 1. **Tracker**: `none` (a task is a short name), `github` (issues and PRs through `gh`) or `jira` (keys only, see
@@ -103,7 +83,7 @@ every change. Delegation, accounts, terminal and personal memory always stay per
 
 ## Hooks
 
-Installing the plugin adds these to every Claude Code session, in every project:
+Installing the plugin adds these to every session, in every project:
 
 - **Approval gate** (`hooks/approved-action.sh`, its header lists each command): a PR merge, review or comment post,
   a PR or issue opened (unless `approvals.pr_create` lets a PR through) and an issue or Jira comment (gh and the
@@ -116,7 +96,7 @@ Installing the plugin adds these to every Claude Code session, in every project:
   such as a grep pattern, may pipe into xargs and one of those). It acts only on
   coordinated work: a project setup has written files for (an adapter, `.claude/coordination.local.json` or
   `.claude/coordination/`, in the folder or one above), or a session a coordinator started or messaged. Elsewhere,
-  `claude -p` and `--bg` runs included, those commands run as without the plugin.
+  one-shot and background runs included, those commands run as without the plugin.
 - **Context watch** (`hooks/context-watch.sh`): asks a task or coordinator session to hand off before it compacts;
   a session that isn't coordinated gets nothing.
 - **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (`Act as a coordinator`), runs
@@ -140,7 +120,7 @@ Installing the plugin adds these to every Claude Code session, in every project:
   folder; one tracked file is enough) is skipped. Never pushed, files over 1 MB left out. `session-status --git-history replies|handoff` reads it.
   A project with none of them configured gets nothing.
 
-The background-session guards (no question box, plan mode or stray `EnterWorktree` in a `--bg` session; a compound
+The background-session guards (no question box, plan mode or stray host worktree in a background session; a compound
 Bash command split instead of raising a prompt) come with [project-memory](../project-memory/README.md), which this
 plugin depends on.
 

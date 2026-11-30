@@ -7,9 +7,9 @@ On when `terminal` is `ghostty` in `.claude/coordination.local.json` (a person k
 inside Ghostty (`TERM_PROGRAM=ghostty`); `session-status --init --check` names it while it is unset there. macOS only:
 it drives Ghostty through AppleScript (`osascript`).
 
-**What it changes.** A session card's **Attach in tab** (`t`) opens `claude attach` in a Ghostty tab titled
-`<name> attach`, under the session's account (`CLAUDE_CONFIG_DIR`) and in its folder (`$HOME` when the folder is
-gone); a tab with that title is reused rather than opened twice. **Logs in split** (`l`) opens `claude logs` in a
+**What it changes.** A session card's **Attach in tab** (`t`) opens the session's attach command in a Ghostty tab titled
+`<name> attach`, under the session's account (its prefix) and in its folder (`$HOME` when the folder is
+gone); a tab with that title is reused rather than opened twice. **Logs in split** (`l`) opens its logs command in a
 split to the right of the front window. Neither shows on an interactive session. Both go through
 `session-status --open view|split …`, which a session can run itself to hand the user a running view.
 

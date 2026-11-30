@@ -16,7 +16,7 @@ Two keys, in the project's own person file (`.claude/coordination.local.json`) o
 
 ```json
 { "features": { "report_artifacts": ["research", "retro", "design"] },
-  "report_artifacts": { "account": "~/.claude" } }
+  "report_artifacts": { "account": "<config dir>" } }
 ```
 
 - **`features.report_artifacts`**: the report kinds that may be published, from `research` (a research run's
@@ -24,7 +24,7 @@ Two keys, in the project's own person file (`.claude/coordination.local.json`) o
   (a PR review report, and only where `features.review_inbox` is off: an inbox takes the findings). Unset or empty
   means off. There is no `true`: each kind that may leave the machine is named. A value that isn't such a list warns
   and counts as off.
-- **`report_artifacts.account`**: the Claude config dir (absolute or `~/…`, an existing folder) whose sessions
+- **`report_artifacts.account`**: the account's config dir (absolute or `~/…`, an existing folder) whose sessions
   publish for this project. Needed when `features.accounts` is on: unset there, nothing is published. A session under
   another account keeps the report local. This stops a work project's report from landing in a personal claude.ai
   account when a session runs there as a fallback.

@@ -10,6 +10,8 @@ Checks, each printing one line per problem, in the form docs-lint-allow.txt take
 - link:    a relative markdown link whose file doesn't exist.
 - release: a "from the release after X" note. A plugin doc ships with its code, so the feature it names is in the same
            release: the note is dead text once on main. migrations.md's From column is the record and is exempt.
+- host:    a host's own word (its commands, tools, events, app, env) in a session-orchestration doc outside
+           interfaces/ and hooks/: interfaces/README.md's "What the core docs don't name"; HOST holds the list.
 - dup:     the same run of DUP_WORDS+ words in two docs (one rule, one home: point to the other doc instead).
 A known hit is listed in docs-lint-allow.txt with a `#` line saying why; an allow line nothing matches fails too.
 Prints "ok" or the problems; exits 1 on any.
@@ -137,6 +139,24 @@ for p, text in docs.items():
         start = text.rfind("\n", 0, m.start()) + 1
         end = text.find("\n", start)
         hits.append(("release", f"{p}: {text[start:end if end >= 0 else None].strip()}"))
+
+# host: a host's own word (its commands, tools, hook events, slash commands, app, env and config dirs) in a core doc;
+# interfaces/ holds each host's, and hooks/ is the Claude Code hosts' event wiring
+HOST = re.compile(
+    r"\bclaude (?:-{1,2}[a-z][\w-]*|attach|agents|plugin|logs|stop|daemon|bg-spare|mcp|update)\b|`claude`|Claude account"
+    r"|\b(?:SendMessage|ListAgents|ToolSearch|EnterWorktree|ExitWorktree|AskUserQuestion|EnterPlanMode|ExitPlanMode"
+    r"|TaskStop|run_in_background)\b|(?<![\w/.-])/(?:reload-plugins|remote-control|compact|rename|mcp)\b"
+    r"|\b(?:PreToolUse|PostToolUse|SessionStart|UserPromptSubmit|PermissionRequest|PermissionDenied)\b|\bDesktop\b"
+    r"|\b(?:start_session|hand_off_to_session|spawn_task|set_session_title|archive_session|detach_session"
+    r"|list_sessions|set_pinned)\b|ccd_session|Claude Code\b|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w+|~/\.claude\b"
+    # an app session's id prefix, not the template flag {{?local_sec}}; sidebar, not start.sidebar or
+    # coordinator-guard-sidebar
+    r"|`local_|local_…|(?<![\w.-])sidebar\b(?!-)")
+CORE = "plugins/session-orchestration/"
+for p, text in docs.items():
+    if p.startswith(CORE) and not p.startswith((CORE + "interfaces/", CORE + "hooks/")):
+        for w in sorted(set(HOST.findall(text))):
+            hits.append(("host", f"{p}: {w}"))
 
 # dup: word runs shared by two docs, each run reported once per pair
 words = {}

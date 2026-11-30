@@ -5,7 +5,7 @@ description: Measure how efficiently sessions turn tokens into finished work (co
 
 # retro
 
-The user runs many Claude Code sessions in parallel. A run measures how efficiently they turn tokens
+The user runs many sessions in parallel. A run measures how efficiently they turn tokens
 into finished work, checks whether the last run's proposals landed, and ranks the next few changes.
 Efficiency is **per unit of work**, not weekly spend: the user spends saved tokens on more work, so a
 weekly total stays flat.
@@ -79,7 +79,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
 ## Where things are
 
 - `retro.py`, next to this file: `python3 -I retro.py` prints its usage. It reads every account's
-  transcripts (`$CLAUDE_CONFIG_DIR`, `~/.claude`, `~/.claude-*`; a `projects/` tree shared by symlink
+  transcripts (each account's, as your host doc's Accounts names them; a `projects/` tree shared by symlink
   is read once) and all projects. **In project scope every call carries `--project <root>`** (the project root's
   absolute path: its transcripts and its worktrees', nothing else); in plugin scope none does. `--until <UTC time>`
   reruns an old window.
@@ -154,7 +154,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
    [report-artifacts.md](../../features/report-artifacts.md) and pass its link in step 6's message (`reply`'s `artifact`).
    A published page always gets its own message, even when nobody would get it (`reply` then queues it) and under
    `both` (one message per page): `artifact` records one page per reply.
-6. Send the coordinator at most 5 lines with the `reply` tool, no `to` (ToolSearch
+6. Send the coordinator at most 5 lines with the `reply` tool, no `to` (the tool search loads
    `mcp__session-orchestration__reply`, `done: report`; it finds the live coordinator at send time): the report paths, the top 2–3
    proposals, a research run when the scan is due, and anything that needs the user. With `both`, one message after
    both runs, naming both reports. Nobody gets it: skip the message; the report is enough, unless step 5 published a page (its reply records it).
@@ -238,7 +238,7 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
   `installed_plugins.json` at each start (a versioned path would run old code forever); from a checkout, it names it.
 - **Linux**: no installer. Set `retro.schedule` (without it there is no due check), then a cron line at its time
   plus an `@reboot` line, both
-  `<checkout>/plugins/session-orchestration/skills/retro/retro-run <root>` (prefix `CLAUDE_CONFIG_DIR=…` for another
+  `<checkout>/plugins/session-orchestration/skills/retro/retro-run <root>` (under another account's prefix for that
   account): the due check makes the reboot call start only a missed run. A systemd user timer with
   `Persistent=true` does the same.
 - **The old cron line** (`retro-weekly`) still works: both call `retro-run ROOT` and log the install

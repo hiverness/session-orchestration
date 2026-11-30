@@ -41,4 +41,13 @@ dup	plugins/session-orchestration/skills/orchestrating-sessions/relaying.md | pl
 
 # Each skill runs alone in its own session (a research or retro task) and loads no other doc.
 dup	plugins/session-orchestration/skills/research/SKILL.md | plugins/session-orchestration/skills/retro/SKILL.md: replies folder the one the project's claude.md names its replies folder line none named
-dup	plugins/session-orchestration/skills/research/SKILL.md | plugins/session-orchestration/skills/retro/SKILL.md: the coordinator at most 5 lines with the reply tool no to toolsearch mcp
+dup	plugins/session-orchestration/skills/research/SKILL.md | plugins/session-orchestration/skills/retro/SKILL.md: the coordinator at most 5 lines with the reply tool no to the tool
+
+# --search's WHO label, as retro.py prints it (script output, not the CLI's command).
+host	plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: `claude`
+# The example terminal module sets the account the way the shipped modules do (code a user copies, run on the CLI).
+host	plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: CLAUDE_CONFIG_DIR
+# Setup's summary line, its start= value naming the start.sidebar key.
+host	plugins/session-orchestration/skills/setting-up-coordination/SKILL.md: sidebar
+# Setup writes this section into the project's CLAUDE.md, where the start command is what the user runs.
+host	plugins/session-orchestration/skills/setting-up-coordination/templates/claude-section.md: claude --bg

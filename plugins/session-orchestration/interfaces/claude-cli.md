@@ -5,8 +5,9 @@
 > `claude attach` or `claude logs`, a deferred tool loads with `ToolSearch`, and a wait runs with Bash's
 > `run_in_background` (TaskStop ends it).
 > **Read when**: a verb's call fails or isn't there (no `claude` on PATH, a plugin tool missing, the background
-> service off, a `claude stop` that can't confirm, "Workspace not trusted"), you resume a session by hand, or you need
-> the call or hook behind a verb or event of [interfaces/README.md](README.md).
+> service off, a `claude stop` that can't confirm, "Workspace not trusted"), you resume a session by hand, a session
+> runs under another account or on another computer (Remote Control), the user asks how to install or update the
+> plugin, or you need the call or hook behind a verb or event of [interfaces/README.md](README.md).
 
 The Claude Code CLI, and the engine under the hosts built on it ([claude-desktop.md](claude-desktop.md) extends this
 doc). Every session gets its `interface claude-cli:` line.
@@ -75,7 +76,7 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
   successor line adds none.
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You
-  succeed …'`; `standup-summary` runs `claude -p --model haiku` with no tools.
+  succeed …'`; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
 - The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.
 
 ## Resuming
@@ -116,3 +117,60 @@ service may be restarting", and retrying doesn't help: wake it with the closing 
 - Resuming one after a stop, with a workaround: `claude --bg --resume <id> '<note>'` (`--send-when-idle` runs it).
 - **Trust**: if `claude --bg` fails with "Workspace not trusted", that directory isn't trusted yet: ask the user to run
   `claude` there once and accept the trust prompt, then retry.
+
+## Accounts
+
+The CLI's side of [features/accounts.md](../features/accounts.md):
+
+- An account is a `CLAUDE_CONFIG_DIR`, with its own background daemon and `claude agents` list; the accounts asked are
+  `~/.claude` and every `~/.claude-*` whose `projects/` is the same directory as yours. A command that reaches another
+  account's session starts with its prefix: `CLAUDE_CONFIG_DIR=DIR claude`, or `env -u CLAUDE_CONFIG_DIR claude` for
+  `~/.claude`.
+- `claude --bg` and `--resume` run from your Bash tool inherit your `CLAUDE_CONFIG_DIR`: don't set or unset it.
+  "Workspace not trusted": ask the user to run `claude` in that folder once under your account's
+  `CLAUDE_CONFIG_DIR` (if it isn't the default) and accept the trust prompt.
+- `claude agents`, `attach`, `logs`, `stop` and `ListAgents` see only your account's sessions, and `SendMessage` by
+  name or id reaches only those; `claude logs` on one stopped under another account says `No job matching`.
+- A live session's socket is `/tmp/cc-socks/<pid>.sock`; `SendMessage` to `uds:<that path>` reaches it.
+- A review inbox line names its account by config dir: "Review inbox (`~/.claude`): <url>", "Review inbox
+  (`~/.claude-work`): <url>"; a session with `CLAUDE_CONFIG_DIR` unset is `~/.claude`'s.
+
+## Remote Control
+
+The CLI's side of [features/remote.md](../features/remote.md):
+
+- With `features.remote` on, `--start` and `--successor`'s terminal command run `claude --remote-control -n NAME
+  'Act as a coordinator'`. By hand: that command, or `/remote-control` in a running session. The session's name
+  titles it on claude.ai.
+- `ListAgents` lists your account's Remote Control sessions on other machines; `SendMessage` by name reaches them
+  through Anthropic's servers. Rename a clashing coordinator there with `/rename`.
+- Settings (Claude Code's, any settings file; `session-init --check` reads the project's, yours and the managed ones):
+  - `crossSessionInbound`: `accept` or unset delivers a message from your other computers; `hold` and `refuse` (and
+    an unrecognized value, which holds) keep it out.
+  - `disableRemoteControl: true` turns Remote Control off, so coordinators start without it.
+  - `isolatePeerMachines: true` makes each `SendMessage` to another computer ask first. A `true` in any file wins.
+
+## Install and update
+
+From the public marketplace:
+
+```
+claude plugin marketplace add vargroozzz/session-orchestration
+claude plugin install session-orchestration@session-orchestration
+```
+
+Updating an install from before project-memory split off: `claude plugin install project-memory@session-orchestration`
+too if `session-status --init --check` says it isn't installed (until then, background sessions have no guards).
+
+To update:
+
+```
+claude plugin marketplace update session-orchestration
+claude plugin update session-orchestration@session-orchestration
+claude plugin update project-memory@session-orchestration
+```
+
+The first refreshes the marketplace from its source, the others install the newest version it lists;
+`claude plugin list` shows the installed one. Check the module after install: run `/reload-plugins`, then ask for
+the coordinator pane, or look for the `session-orchestration` tools in `/mcp`. `reload_plugins` runs
+`/reload-plugins` when its turn ends; a failed reload ends the turn with `Reloading plugins failed`.

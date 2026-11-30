@@ -43,4 +43,4 @@ changes. It only measures and proposes; the user approves.
 - **An overdue run**: `--init --check` (and `retro-run --status ROOT`) prints `retro overdue (SCOPE): newest report N
   days old`. Tell the user once, with `retro-run --status ROOT`'s lines (an agent not loaded is the usual cause), and
   on their yes start it with `retro-run ROOT --now` from the plugin's `skills/retro/`. Its `started "NAME" (ID8)` line is the
-  start (one per group): don't start it again while `claude agents` doesn't list it yet. Rerun only a scope whose line says `didn't start` (`--scope S`).
+  start (one per group): don't start it again while the session listing doesn't show it yet. Rerun only a scope whose line says `didn't start` (`--scope S`).

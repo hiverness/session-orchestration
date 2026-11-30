@@ -12,12 +12,12 @@ row's `detail2`, after `source/reasonType: `) starts "Background session: this c
 split hint, not a refusal: count those separately, and leave them and the retry after each out of the refusal and
 retry-waste counts, so runs stay comparable. The classifier's no-verdict denials (`denied.jsonl` logs them as
 "Classifier unavailable") get their cause from `events.txt`'s `noverdict` line: report it beside the count.
-`hook_changed` and `sibling_changed` come from a PreToolUse hook that rewrites a call's input (`updatedInput`), which
+`hook_changed` and `sibling_changed` come from a before-tool-call hook that rewrites a call's input (`updatedInput`), which
 the user can fix in their own hooks; `ended` is the classifier's side.
 
 ## Measure
 
-Classifier refusals, retries after a denial (same command opening, ≤5 min), `!`/`claude attach` handoffs to the user
+Classifier refusals, retries after a denial (same command opening, ≤5 min), `!`/attach handoffs to the user
 (`bang` rows are a session's suggestion, one per distinct session and command; `ran` rows are the user running one),
 wrong relayed claims (`self` rows plus corrections), lost reports (bg tasks SILENT, `replies.tsv` rows; a
 `NO NOTICE YET` task was still running at the window's end: not lost), waits over 5 minutes, those tagged `sleep` (the

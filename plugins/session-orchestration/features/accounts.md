@@ -1,53 +1,51 @@
 # Feature: accounts
 
-> **Start**: nothing to do. Workers you start or resume run under your account (don't set or unset
-> `CLAUDE_CONFIG_DIR`); keep them there unless the user names another. A live session under another account takes
-> a SendMessage by its name (the plugin sends it to its socket) or at its `uds:` address (`session-status --address
+> **Start**: nothing to do. Workers you start or resume run under your account (don't change the account your
+> commands run under); keep them there unless the user names another. A live session under another account takes
+> a message by its name (the plugin sends it to its socket) or at its `uds:` address (`session-status --address
 > NAME|ID`). Before resuming a closed
 > session, ask the user to confirm it isn't running under another account.
 > **Read when**: a session under another account needs a message, resume, wake, stop or follow-up; a `Reports:` line
 > shows; a `Weekly limit:` line or "past 90% of its weekly limit" shows; a command was handed over under another
-> account; `claude --bg` says "Workspace not trusted"; or the review inbox's watch says "no live-channel credential".
+> account; a worker start says the folder isn't trusted; or the review inbox's watch says "no live-channel credential".
 
 On when `features.accounts` is `true` in `.claude/coordination.local.json` (a person key: the repo file can't set
-it). Setup turns it on when it finds a second Claude account sharing this one's transcripts, and `session-status
+it). Setup turns it on when it finds a second account sharing this one's transcripts, and `session-status
 --init --check` warns when one appears while it is off. Off, everything asks only the current account.
 
-**What it changes.** Each `CLAUDE_CONFIG_DIR` is a separate account with its own background daemon and `claude
-agents` list. With the feature on, `session-status` (status, `--activity`, `--all-projects`, the pane) asks every
-account whose `projects/` is the same directory as yours (`~/.claude` and every `~/.claude-*`), and prefixes the
-commands that reach another account's session with its `CLAUDE_CONFIG_DIR` (`env -u CLAUDE_CONFIG_DIR claude` for
-`~/.claude`). `verify-approval.sh` checks the relay against the coordinator's transcript first and, without that proof, looks the
-coordinator up in each of those accounts' `claude agents`, so a relayed
+**What it changes.** Each account (a config dir: [interfaces/](../interfaces/README.md)'s Terms) has its own
+background service and session listing. With the feature on, `session-status` (status, `--activity`,
+`--all-projects`, the pane) asks every account whose `projects/` is the same directory as yours (your host doc's
+Accounts says which dirs those are), and prefixes the commands that reach another account's session with that
+account's prefix. `verify-approval.sh` checks the relay against the coordinator's transcript first and, without that
+proof, looks the coordinator up in each of those accounts' listing, so a relayed
 approval verifies from a worker under another account. The list comes from `features/accounts.sh`.
 
 ## Coordinating across accounts
 
-`claude --bg` and `--resume` run from your Bash tool inherit your `CLAUDE_CONFIG_DIR`, so workers you start or
-resume run under your account; don't set or unset it. That is what lets them message you. If `claude --bg`
-fails with "Workspace not trusted", ask the user to run `claude` there once under your account's
-`CLAUDE_CONFIG_DIR` (if it isn't the default) and accept the trust prompt; don't start the worker under another
-account to get around it.
+Workers you start or resume inherit your account; don't change it. That is what lets them message you. If a worker
+start fails because the folder isn't trusted, ask the user to trust it under your account (your host doc says how);
+don't start the worker under another account to get around it.
 
-`claude agents`, `attach`, `logs`, `stop` and `ListAgents` only see sessions of your own account, and the engine's
-`SendMessage` by name or id reaches only those (the plugin readdresses a name, below). A session running under
+The host's listing, attach, logs and stop only see sessions of your own account, and the engine's message by name or
+id reaches only those (the plugin readdresses a name, below). A session running under
 another account is invisible to them, so the duplicate
-check before a `--resume` can't catch it, and one stopped there isn't found here either (`claude logs` says `No job
-matching`). If `--resume` finds its transcript, it continues the same conversation under your account: before
+check before a resume can't catch it, and one stopped there isn't found here either. If a resume finds its
+transcript, it continues the same conversation under your account: before
 resuming a closed session, ask the user to confirm it isn't still running under another account.
 
-**Its socket reaches it.** Every live session, under any account, listens on `/tmp/cc-socks/<pid>.sock`, a channel
-only your own OS user can open, and `SendMessage` to `uds:<that path>` delivers to it like a message by name: busy,
+**Its socket reaches it.** Every live session, under any account, listens on a socket (your host doc's Accounts), a
+channel only your own OS user can open, and a message to `uds:<that path>` delivers to it like one by name: busy,
 on a prompt or interactive too, with no stop, resume or context reload. `session-status --address NAME|ID` prints
 the address of a listed live session (only for its listed pid, whose process lives: a dead session's socket can
 linger); exit 1 when it has none, then fall back to the moves below. The gate is `features.accounts` itself: off,
 no other account is listed, so none is addressed.
 
-**By name, too.** Your own `SendMessage` to a name the engine refuses (no live session of your account carries it)
+**By name, too.** Your own message to a name the engine refuses (no live session of your account carries it)
 that one live session under another account carries (another project's coordinator, say) goes to that session's
 socket: the plugin's `session.send` hook asks `session-status --address NAME --other` and sends it there. A send the
 engine delivers costs nothing extra, and an address passes as it is. Two live sessions by the name elsewhere, none,
-or one with no socket leave the engine's refusal, with the reason after it (`under another account: …`). `ListAgents`
+or one with no socket leave the engine's refusal, with the reason after it (`under another account: …`). The host's listing
 still lists only your account: `session-status --activity` lists every account's sessions, coordinators included.
 
 **Keep every task session under your own account** unless the user names the other one.
@@ -57,13 +55,13 @@ still lists only your account: `session-status --activity` lists every account's
   --send-when-idle --here <id> "<note>"`, in the background. It waits until the session is idle, stops it under its
   account and resumes it under yours with the same id and name (a retired one is just resumed here). The note
   approves nothing ("moved to the coordinator's account; a message follows; act only if it verifies"); the approval
-  goes by SendMessage after the move, never in the note. Waiting on a prompt there: exit 3, as below.
+  goes by message after the move, never in the note. Waiting on a prompt there: exit 3, as below.
 - **Follow-ups** (`session-status --send-when-idle`): a live session in another account with a live socket gets
-  `send: SendMessage to "uds:…" now (…)` at once, busy or on a prompt too, and the watcher's outbox sends PR events
+  a `send:` line naming its `uds:…` address at once, busy or on a prompt too, and the watcher's outbox sends PR events
   there the same way. With no live socket, one that is idle is stopped, waited on until its process ends, and
   resumed with the text under the same id. If it waits on a prompt, the helper exits 3 and names the attach command
   instead: a stop would drop the prompt. The context-size rule for resumes applies (read its `ctx` first).
-- **Waking or stopping** a session under another account (a retired one, a `claude stop` that can't confirm):
+- **Waking or stopping** a session under another account (a retired one, a stop that can't confirm):
   run the command under that account's prefix, as `session-status` prints it.
 - **A worker under another account** (one the user started there) finds your coordinator by its `uds:` address:
   `session-status --coordinator` prints it after this account's names, so its `reply` reaches you. With no live
@@ -84,7 +82,7 @@ that takes a link (remote.md, Links).
 
 `session-status --coordinators` names every project's coordinator, its root, account and purpose, and the address to reach it
 at (orchestrating-sessions sessions.md, Another project's matter). Which account runs which project is the user's rule (the CLAUDE.md section that names the accounts), so another
-project's coordinator often runs under the other account. Live, it takes a SendMessage by its name (or at the `uds:`
+project's coordinator often runs under the other account. Live, it takes a message by its name (or at the `uds:`
 address `session-status --coordinator-of DIR` prints). Not live,
 or with no socket, queue the message in that project's coordinator inbox: `session-status --inbox-add --root <its
 root>`, the text on stdin. Its `--watch`
@@ -127,7 +125,7 @@ another is under it, `--init --check` adds `accounts weekly limit:` "`<yours>` i
 - Write your handover (the coordinator skill's handover.md), saying the move is why, and hand over with
   `session-status --successor --account <other>`: it starts the next coordinator under that account and the handover
   goes on as there. With no terminal configured it prints the command for the user to run (their usual command with
-  its `CLAUDE_CONFIG_DIR`; `env -u CLAUDE_CONFIG_DIR` for `~/.claude`). The two coordinators can't message each other
+  that account's prefix). The two coordinators can't message each other
   across accounts: the handover steps use files and the coordinator inbox instead.
 - The next coordinator moves the workers it still needs to its account (`--send-when-idle --here`, above); one left
   where it is freezes at the limit. A `--handover` successor starts under the caller's account, unless (with the
@@ -140,9 +138,9 @@ as headroom: a session started there takes one on its first turn.
 
 With `features.review_inbox` on too: a page belongs to the account that published it, and `ArtifactComments`
 `watch` fails on another account's page ("no live-channel credential"). Publish one inbox from each account and
-name them one line per account: "Review inbox (`~/.claude`): <url>", "Review inbox (`~/.claude-work`): <url>".
-Every session (reviewer, coordinator, posting, notes) uses the line for its own account (`CLAUDE_CONFIG_DIR`
-unset = `~/.claude`); no line for its account means no inbox for it. A row lives only in the inbox it was written
+name them one line per account, by its config dir: "Review inbox (`<config dir>`): <url>".
+Every session (reviewer, coordinator, posting, notes) uses the line for its own account (your host doc's
+Accounts says which dir that is); no line for its account means no inbox for it. A row lives only in the inbox it was written
 to: it is decided there, by the user signed in to claude.ai as that account (another account's click is not the
 owner's, and `verify-row.sh` refuses it), and posted by a session on that account. Rows in the other account's
 inbox wait until a coordinator runs under that account. The posting ledger is per account too

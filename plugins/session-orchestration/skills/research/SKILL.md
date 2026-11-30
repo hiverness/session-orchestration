@@ -66,4 +66,4 @@ coordinator, review and approval UIs, agent memory systems.
 
 The report's `.md` and `.html` exist with the answer (or the proposals) and "Not checked"; for other-tools, the list
 has today's date on every tool checked. A session started for it then sends the coordinator at most 5 lines with the
-`reply` tool, no `to` (ToolSearch `mcp__session-orchestration__reply`; it finds the live coordinator): report path, top proposal, anything that needs the user, passing the report as `done`.
+`reply` tool, no `to` (the tool search loads `mcp__session-orchestration__reply`; it finds the live coordinator): report path, top proposal, anything that needs the user, passing the report as `done`.

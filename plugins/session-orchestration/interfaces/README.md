@@ -96,8 +96,9 @@ The core docs use these words as any host means them:
 ## What the core docs don't name
 
 A host's own words belong in its doc: its commands (`claude …`), its tool and hook event names, its slash commands,
-its app's name and tools, its environment variables and config dirs. New text keeps them there; the CLI's words the
-core docs still carry move here in turn. A core doc that needs one branches on a
+its app's name and tools, its environment variables and config dirs. `docs-lint.py`'s `host` check refuses them in
+the plugin's docs outside `interfaces/` and `hooks/` (its `HOST` pattern is the list; `docs-lint-allow.txt` holds the
+few kept, each with why). A core doc that needs one branches on a
 capability above ("where the host has app sessions") and points here, never to a host's doc: the `interface` line
 names that.
 

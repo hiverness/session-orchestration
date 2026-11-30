@@ -1,6 +1,6 @@
 ---
 name: choosing-model-effort
-description: Size work into a plan.models kind and get its model and effort. Use before starting or proposing a task session (claude --bg), before picking a subagent's model in a coordinated project, and in a retro comparing cost per kind.
+description: Size work into a plan.models kind and get its model and effort. Use before starting or proposing a task session, before picking a subagent's model in a coordinated project, and in a retro comparing cost per kind.
 disable-model-invocation: true
 ---
 
@@ -58,7 +58,7 @@ change is the kind's or an escalation's (`session-status --handover --escalate`,
 
 ## Use it
 
-- **A task start (`claude --bg`)**: `session-status --launch <session-name> --kind <kind>[:S|M|L] …` (starting.md) runs
+- **A task start (a background session)**: `session-status --launch <session-name> --kind <kind>[:S|M|L] …` (starting.md) runs
   `--kind` itself and logs the start once; don't run `--kind` first, which logs it twice and double-counts retro's `kinds`.
   Run `session-status --kind <kind>[:S|M|L] <session-name>` alone, as its own call, only for a start `--launch` doesn't
   cover (`<session-name>` is the `-n` value; its usage text says what a name may hold), and paste the

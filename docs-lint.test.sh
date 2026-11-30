@@ -89,6 +89,20 @@ printf 'Zed %s.\n' "$dup2" >"$tmp/t/plugins/p/c.md"
 expect dup-overlapping 1 $'dup\tplugins/p/a.md | plugins/p/c.md: the second passage'
 
 fixture
+so=$tmp/t/plugins/session-orchestration
+mkdir -p "$so/interfaces" "$so/hooks"
+printf 'Config `start.sidebar`, guard `coordinator-guard-sidebar`, flag {{?local_sec}}; Claude alone.\n' >"$so/a.md"
+printf 'Start with `claude --bg`, message by `SendMessage`.\n' >"$so/interfaces/cli.md"
+printf 'UserPromptSubmit card.\n' >"$so/hooks/card.txt"
+expect host-allowed 0 ok
+printf 'Run `claude --bg -n x`, then SendMessage; ids `local_…`; the sidebar.\n' >>"$so/a.md"
+expect host-word 1 $'host\tplugins/session-orchestration/a.md: claude --bg'
+for w in SendMessage '`local_' sidebar; do
+  grep -qF "a.md: $w" <<<"$out" || { echo "FAIL host-words: $w not flagged: $out"; fails=1; }
+done
+grep -qF -e 'interfaces/' -e 'hooks/' -e 'start.sidebar' <<<"$out" && { echo "FAIL host-exempt: $out"; fails=1; }
+
+fixture
 printf -- 'no tab here\n' >"$tmp/t/docs-lint-rules.txt"
 expect rules-malformed 1 'bad docs-lint-rules.txt line 1'
 

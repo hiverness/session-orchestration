@@ -77,7 +77,7 @@ The person's file only (the repo file can't set `messages` or `msgraph`):
 - `accept_ooo_invites`: `true` accepts a colleague's (`domain`) OOO calendar invite from the last two weeks, without
   a reply to the organizer. Off by default.
 
-The triage asks Haiku (`claude -p --model haiku`, no tools, no session saved) about each rule A, C, read-DM and mail
+The triage asks Haiku (a one-shot run with no tools, no session saved) about each rule A, C, read-DM and mail
 line once, 8 per call, 40s at most; it keeps what needs you or the team, with why. Unread DMs aren't triaged. A
 question to the team someone else has answered in the chat is dropped. A failed call keeps the lines (rule C: only
 those naming a key or replying to you; mail: only from a person; read DMs: none) and asks again next run.
@@ -98,7 +98,7 @@ between two `teams_message` tags (one fresh id) and the guard lines. Exit 1: no 
 1. **Route only the tags in `mine`.** A task you don't own is its assignee's, even when it's in your sweep: tell
    the user, don't forward. A tag that is still `repo#N` is a PR naming no task: treat the line as untagged.
 2. **A tag in `mine` with a running session:** forward what `--messages-forward` prints after the blank line with
-   `SendMessage`, once (each run gives a fresh tag id, so the message text can't close the tag early).
+   a message, once (each run gives a fresh tag id, so the message text can't close the tag early).
 3. **A `teams DM` line that step 2 didn't forward** (untagged, or tagged with tasks not in `mine`: the DM is still
    to the user): start a draft session for it at once, like a "read-only at once" session in any start mode, since
    nothing goes out before the user's yes on its send ask. One per chat: its name is the `dm session:` line; start

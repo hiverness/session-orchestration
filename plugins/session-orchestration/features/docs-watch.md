@@ -9,7 +9,7 @@ default wherever `docs_watch.files` names a doc, and the plugin repo's own proje
 Once a day the sweep fetches the public docs indexes (`platform.claude.com/llms.txt` and
 `code.claude.com/docs/llms.txt`) into `~/.cache/session-status/docs-index.txt`, shared by every project. Each page
 is a slug: a platform page's path after `docs/en/` less its first folder (`prompt-engineering/overview`,
-`agent-skills/best-practices`), a Claude Code page's as `cc/<path>` (`cc/hooks-guide`). For every doc in
+`agent-skills/best-practices`), a `code.claude.com` page's as `cc/<path>` (`cc/hooks-guide`). For every doc in
 `docs_watch.files`, each watched slug (`docs_watch.pattern` matches it) on neither of that doc's lists (below)
 prints one Notices line:
 
