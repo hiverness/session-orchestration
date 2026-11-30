@@ -4171,6 +4171,10 @@ rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 pane 0.04 $'ABC-70: Yes. Asked: Ship ABC-70?\nApproval pane answer for ABC-71: No. Asked: Ship ABC-71?' >> "$proj/$cid.jsonl"
 out=$(ap --approvals); [[ $out == *'ABC-70: Yes. Asked: Ship ABC-70? · 23h left · not relayed'* && $out == *'ABC-71: No. Asked: Ship ABC-71? · 23h left · not relayed'* ]] ||
   { echo "--approvals, held answers: $out"; exit 1; }
+# Two answers for one key in one prompt: the later line is the newer (--relay takes the first listed).
+pane 0.03 $'ABC-72: No, wait. Asked: Ship ABC-72?\nApproval pane answer for ABC-72: Yes. Asked: Ship ABC-72?' >> "$proj/$cid.jsonl"
+[ "$(ap --approvals | grep -m1 '^ABC-72: ' | cut -d. -f1)" = 'ABC-72: Yes' ] ||
+  { echo "--approvals, held answers' order: $(ap --approvals)"; exit 1; }
 fi
 
 if section idle; then

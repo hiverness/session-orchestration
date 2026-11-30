@@ -233,6 +233,14 @@ test('clicks within the hold go out as one prompt, one answer line each; Send no
   await ui.press({ key: 'ask-3-0' }) // alone now: its group is drawn open
   await ui.press({ key: 'held-send' })
   expect(submitted.slice(1)).toEqual(['Approval pane answer for C-3: Yes. Asked: Merge C-3?'])
+  // Withdrawn while held: the answer is taken back, never sent.
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'D-4', question: 'Merge D-4?', options: ['Yes', 'No'] })
+  await ui.press({ key: 'ask-4-0' })
+  expect((await ui.find({ type: 'Text', text: /answer held/ }))).toBeDefined()
+  expect((await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'D-4' })).result)
+    .toBe("No queued ask matched D-4. (id 4) was clicked but still held: its answer won't be sent.")
+  await clock.advance(HOLD_MS)
+  expect(submitted).toHaveLength(2)
   await ui.unmount()
 })
 

@@ -814,31 +814,49 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
 // Quote of its own: verify-approval.sh, approvals.jq and grants.sh take a pane row's "Approval pane answer for " lines
 // one by one (answerText keeps each to one line). Resolves as the submit does, for every answer in the prompt.
 export const HOLD_MS = 30_000
-type Held = { text: string; done: (r: { drop?: string }) => void; fail: (err: unknown) => void }
+export const WITHDRAWN = 'withdrawn'
+type Held = { text: string; ask: Ask; done: (r: { drop?: string }) => void; fail: (err: unknown) => void }
 let held: Held[] = []
 let holdTimer: { cancel: () => void } | undefined
-export function holdAnswer($: EngineInterface, text: string): Promise<{ drop?: string }> {
+export function holdAnswer($: EngineInterface, text: string, ask: Ask): Promise<{ drop?: string }> {
   return new Promise((done, fail) => {
-    held.push({ text, done, fail })
+    held.push({ text, ask, done, fail })
     void update($, heldAnswers, () => held.length)
     holdTimer?.cancel()
     holdTimer = $.clock.after(HOLD_MS, () => void sendHeld($))
   })
 }
-// Submits the held answers now, as one prompt. Resolves once it is delivered or dropped.
+// Takes back the held answers to asks cancel_approval removed: they resolve dropped (WITHDRAWN), so their grants go.
+export function withdrawHeld($: EngineInterface, hit: (a: Ask) => boolean): string[] {
+  const gone = held.filter(h => hit(h.ask))
+  if (!gone.length) return []
+  held = held.filter(h => !hit(h.ask))
+  if (!held.length) { holdTimer?.cancel(); holdTimer = undefined }
+  void update($, heldAnswers, () => held.length)
+  for (const h of gone) h.done({ drop: WITHDRAWN })
+  return gone.map(h => h.ask.id)
+}
+// Submits the held answers now, as one prompt. Resolves once it is delivered or dropped. The submit starts before
+// the first await, so a caller that doesn't await it (a reload at turn end, another pane prompt) still goes after it.
 export async function sendHeld($: EngineInterface) {
   holdTimer?.cancel()
   holdTimer = undefined
   const batch = held
   held = []
-  await update($, heldAnswers, () => 0)
   if (!batch.length) return
+  const submitted = $.prompt.submit({ text: batch.map(h => h.text).join('\n'), asUser: true })
+  await update($, heldAnswers, () => 0)
   try {
-    const r = await $.prompt.submit({ text: batch.map(h => h.text).join('\n'), asUser: true })
+    const r = await submitted
     for (const h of batch) h.done(r)
   } catch (err) {
     for (const h of batch) h.fail(err)
   }
+}
+// Another pane prompt (Chat about this, Ask, a fix, Explain, Cancel): the answers clicked before it go first.
+function paneSubmit($: EngineInterface, text: string) {
+  void sendHeld($)
+  return $.prompt.submit({ text })
 }
 
 // Claims an ask and submits its answer as the user's prompt (held: holdAnswer). Resolves null when the ask is gone or already claimed
@@ -876,7 +894,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   }
   const sent = (async () => {
     try {
-      const r = await holdAnswer($, answerText(a, option))
+      const r = await holdAnswer($, answerText(a, option), a)
       if (r.drop !== undefined) {
         await putBack()
         return r.drop
@@ -2245,6 +2263,9 @@ export const register: Register = on => {
     }
     if (await read($, reloading)) {
       await update($, reloading, () => false)
+      // Held answers live in this module, which the reload drops: send them first (not awaited: the submit queues
+      // until this turn has ended).
+      void sendHeld($)
       await run('reload-plugins', '', 'Reloading plugins')
     }
     return failed.length ? { ...done, text: [done.text, ...failed].filter(Boolean).join('\n\n') } : done
@@ -2398,8 +2419,10 @@ export const register: Register = on => {
     await loadAsks($).catch(() => undefined)
     const removed = await dropAsks($, hit)
     const queued = removed.filter(a => a.sending === undefined)
-    const clicked = removed.filter(a => a.sending !== undefined)
-    const late = clicked.length ? ` ${clicked.map(a => `(id ${a.id})`).join(', ')} was clicked just before: its answer may still arrive.` : ''
+    const pulled = withdrawHeld($, hit)
+    const clicked = removed.filter(a => a.sending !== undefined && !pulled.includes(a.id))
+    const late = (pulled.length ? ` ${pulled.map(i => `(id ${i})`).join(', ')} was clicked but still held: its answer won't be sent.` : '') +
+      (clicked.length ? ` ${clicked.map(a => `(id ${a.id})`).join(', ')} was clicked just before: its answer may still arrive.` : '')
     if (!queued.length) return { result: `No queued ask matched ${key}${id !== undefined ? ` id ${id}` : question !== undefined ? ` "${oneLine(question)}"` : ''}.${late}` }
     const differs = id !== undefined && question !== undefined && queued.some(a => a.question !== question) ? ' Its question isn\'t the one passed: check it was the ask you meant.' : ''
     return { result: `Removed ${queued.length} ask${queued.length === 1 ? '' : 's'} for ${key}: ${queued.map(a => `(id ${a.id}) ${oneLine(a.question)}`).join('; ')}.${differs}${late}` }
@@ -2485,7 +2508,10 @@ export const register: Register = on => {
       const c = await claimAndSubmit($, a, option, 'Approval answer', { grant: true })
       if (!c) return $.ui.toast('That ask is gone: withdrawn or answered.')
       // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
-      void c.sent.then(why => { if (why !== undefined) $.ui.toast(`The answer wasn't sent (${why}); the ask is back in the pane.`) },
+      void c.sent.then(why => {
+        if (why === WITHDRAWN) $.ui.toast(`The coordinator withdrew the ${a.key} ask; your answer to it wasn't sent.`)
+        else if (why !== undefined) $.ui.toast(`The answer wasn't sent (${why}); the ask is back in the pane.`)
+      },
         (err: unknown) => $.ui.toast(`The answer wasn't sent (${err instanceof Error ? err.message : String(err)}); the ask is back in the pane.`))
     }
     // A conditional or redirected answer ("no, delete the old one instead") in one round: the question dialog, its
@@ -2494,7 +2520,7 @@ export const register: Register = on => {
     const answerInWords = (a: Ask) => async () => {
       const said = await $.ui.ask(`${oneLine(a.question).replace(/\?*$/, '')}?`, { options: a.options, header: 'Approval' }).catch(async (err: unknown) => {
         if (!isChatAbout(err)) return ''
-        const r = await $.prompt.submit({ text: chatText(a) }).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))
+        const r = await paneSubmit($, chatText(a)).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))
         if (r.drop !== undefined) $.ui.toast(`Chat about this wasn't sent (${r.drop}); the ask is still in the pane.`)
         return ''
       })
@@ -2527,7 +2553,7 @@ export const register: Register = on => {
       for (const [a, y] of claimed) {
         await voidGrants($, a, y)
         const grant = a.action ? await writeGrant($, a, y) : undefined // a merge ask's yes is no start ask's land grant
-        pending.push({ a, grant, r: holdAnswer($, answerText(a, y)).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) })) })
+        pending.push({ a, grant, r: holdAnswer($, answerText(a, y), a).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) })) })
       }
       // One prompt, with any answer clicked just before.
       await sendHeld($)
@@ -2559,7 +2585,7 @@ export const register: Register = on => {
       $.ui.toast(r.isCopied ? `Copied: ${text}` : `Couldn't copy (${r.reason}): ${text}`)
     }
     // Not asUser: the item's text (a notice's is someone else's) reaches the model as this plugin's, not the user's.
-    const ask = (about: string) => () => $.prompt.submit({ text: askText(about) })
+    const ask = (about: string) => () => paneSubmit($, askText(about))
     const dismiss = (text: string) => async () => {
       await update($, dismissed, l => [...l, text])
       await update($, selected, () => null)
@@ -2757,7 +2783,7 @@ export const register: Register = on => {
           // The next step first, as on Projects' cards. Not asUser, like Ask: the coordinator reads it as the
           // user's press (only this plugin can submit it).
           g && g.first,
-          ...fixesOf(all).map(f => act(f.hotkey, f.label, () => $.prompt.submit({ text: fixText(t.key, f.says, open) }))),
+          ...fixesOf(all).map(f => act(f.hotkey, f.label, () => paneSubmit($, fixText(t.key, f.says, open)))),
           ...(g ? g.rest : []),
           act('u', rowBusy.includes(t.key) ? 'Refreshing…' : 'Refresh', refreshRow(t.key)),
           compactAct(sa),
@@ -2875,7 +2901,7 @@ export const register: Register = on => {
         detail(accent, '│', <Box flexDirection="column">{md(`answermd-${a.name}`, a.body || '_(no answer under the question)_')}</Box>),
         detail(accent, '│', <Text dimColor wrap="truncate-end">{path}</Text>),
         bar(accent, act('e', 'Mark as read', markRead(a)), act('k', 'Explain', async () => {
-          await $.prompt.submit({ text: explainText(a, path) })
+          await paneSubmit($, explainText(a, path))
           $.ui.toast('Asked the coordinator to expand it')
         }))])
     }
@@ -2906,7 +2932,7 @@ export const register: Register = on => {
       logPress($, 'Cancel stale')
       const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
       if (!(await dropAsks($, same)).length) return $.ui.toast('That ask is gone: withdrawn or answered.')
-      await $.prompt.submit({ text: cancelText(a, why) })
+      await paneSubmit($, cancelText(a, why))
       $.ui.toast(`Cancelled ask ${a.id} (${a.key})`)
     }
     // WAITING ON YOU lists everything the header counts but the approvals: the sessions, then the pending items

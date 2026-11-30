@@ -22,8 +22,9 @@ def epoch: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch 0;
      else empty end
    | typed | select(startswith("Approval pane answer for "))
    # held answers the pane sent as one prompt: one answer per line, as verify-approval.sh takes them
-   | splits("\n") | select(startswith("Approval pane answer for "))
-   | {key: capture("^Approval pane answer for (?<k>[^:]+): ").k, ts: $ts, quote: .}]
-| group_by(.quote) | map(max_by(.ts))
+   # (n: the line's place, so a later click in the same prompt is the newer)
+   | [splits("\n") | select(startswith("Approval pane answer for "))] | to_entries[]
+   | {key: (.value | capture("^Approval pane answer for (?<k>[^:]+): ").k), ts: $ts, n: .key, quote: .value}]
+| group_by(.quote) | map(max_by([.ts, .n]))
 | map((.quote | quotes | typed) as $qn | .ts as $at | .relays = [$relays[] | select(.q == $qn and .ts >= $at) | del(.q)])
-| sort_by(-.ts)[]
+| sort_by([-.ts, -.n])[] | del(.n)
