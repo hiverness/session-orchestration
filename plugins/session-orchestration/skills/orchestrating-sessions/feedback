@@ -61,6 +61,10 @@ pdir() {
   local d; d=$(config feedback.project_dir 2>/dev/null)
   case $d in '') cases store ;; /*) echo "$d" ;; *) echo "$(cases root)/$d" ;; esac
 }
+# A folder (physical path) in the plugin itself or a plugin cache or marketplace clone (any version) is no project: its
+# name is a plugin's. Tested before find_root, whose root above it (a git-managed ~/.claude) isn't a project either.
+PLUGIN_P=$(cd "$LIB_DIR" && pwd -P)
+in_plugin() { case $1 in "$PLUGIN_P" | "$PLUGIN_P"/* | */plugins/cache/* | */plugins/marketplaces/*) return 0 ;; esac; return 1; }
 repo() { jq -r '.repository // empty | if type == "object" then .url else . end' "$PLUGIN_JSON" 2>/dev/null |
   sed -E 's#^(git\+)?https?://github\.com/##; s#\.git$##; s#/$##' | grep -E '^[^/ ]+/[^/ ]+$'; }
 
@@ -80,7 +84,7 @@ add)
   out=$(cases --store "$store" --origin "$origin" add ${args[@]+"${args[@]}"}); rc=$?
   [ -z "$out" ] || echo "${out//cases seen FILE/feedback seen FILE}"
   # scrub's deny list covers this project even once its sessions are gone.
-  [ "$rc" != 0 ] || { mkdir -p "$DIR" && find_root >> "$DIR/.roots"; }
+  [ "$rc" != 0 ] || in_plugin "$(pwd -P)" || { mkdir -p "$DIR" && find_root >> "$DIR/.roots"; }
   exit "$rc" ;;
 seen) [ -f "${2:-}" ] || die "usage: feedback seen FILE"; cases seen "$2" ;;
 list)
@@ -173,7 +177,7 @@ scrub)
   lit=$(mktemp) keys=$(mktemp) v=$(mktemp); trap 'rm -f "$lit" "$keys" "$v"' EXIT
   # Cases come from every project, so every project root a case was added in or this person's sessions ran in adds to it.
   roots=$({ pwd -P; cat "$DIR/.roots" 2>/dev/null; list_sessions --all 2>/dev/null | cut -f6; } | sort -u | while read -r d; do
-    [ -d "$d" ] && (cd "$d" && find_root); done | sort -u)
+    [ -d "$d" ] && (cd "$d" && { in_plugin "$(pwd -P)" || find_root; }); done | sort -u)
   # A root at a linked worktree's top (.claude/worktrees/<feature>) is named for its work, not the project: its main
   # checkout joins the roots, and the worktree keeps its config on the list but not its folder name (a key still hits).
   # The worktree test is project-memory's `cases root`.

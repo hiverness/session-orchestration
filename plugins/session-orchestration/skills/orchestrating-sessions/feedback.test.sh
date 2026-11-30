@@ -213,6 +213,17 @@ mkdir -p quuxpkg/.claude && echo '{}' > quuxpkg/.claude/coordination.local.json
 printf '# x\n- in zorblax-room\n- in quuxpkg\n' > "$dirty"
 o=$(cd .claude/worktrees/frobnicate && "$FB" scrub "$dirty"; cd "$T/acme-widgets/quuxpkg" && "$FB" scrub "$dirty")
 grep -qF ':2: names a local name:' <<<"$o" && grep -qF ':3: names a local name:' <<<"$o" || fail "scrub from a worktree: $o"
+# A plugin cache folder is no project: add doesn't record it, and scrub ignores one an older version recorded (#267).
+c=$HOME/.claude/plugins/cache/mk/so/0.1.0/skills/zorbskill; mkdir -p "$c"; c=$(cd "$c" && pwd -P)
+(cd "$c" && "$FB" add features 'Cache case' --where x --found f --evidence e --new) >/dev/null || fail "add in the cache"
+grep -qF zorbskill "$D/.roots" && fail "add recorded a plugin cache folder"
+echo "$c" >> "$D/.roots"
+printf '# x\n- where: skills/zorbskill/SKILL.md\n' > "$dirty"
+"$FB" scrub "$dirty" >/dev/null || fail "scrub flagged a plugin cache folder: $("$FB" scrub "$dirty")"
+# Nor the git repo a config dir is kept in (dotfiles): find_root's top above the cache isn't recorded.
+c=$T/dotsrepo/plugins/marketplaces/mk/skills/x; mkdir -p "$c" && git -C "$T/dotsrepo" init -q
+(cd "$c" && "$FB" add features 'Dots case' --where x --found f --evidence e --new) >/dev/null || fail "add in a git config dir"
+grep -qF dotsrepo "$D/.roots" && fail "add recorded a config dir's repo"
 
 # usage (lib.sh): nothing with an explicit telemetry off; with local, fixed names only, no fault lines; full (the
 # default, no setting) adds the fault lines, each with the plugin's version, from the hooks and session-status too.
