@@ -67,7 +67,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   Jira, PRs. Proposals go in the report; the user approves them.
 - Never print transcript bodies; `retro.py` caps snippets. No Claude attribution anywhere.
 - Report only this run. Don't sweep or report other sessions' tickets.
-- Don't arm watchers or ScheduleWakeup. Finish in one pass.
+- Don't arm watchers or scheduled wake-ups. Finish in one pass.
 - No web searches or fetches: the other-tools scan is the `research` skill's (`/research other-tools`); a plugin
   run only reports how old the last scan is.
 - A proposal to disable or remove a plugin, skill or connector needs a **30-day window**
@@ -79,7 +79,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
 ## Where things are
 
 - `retro.py`, next to this file: `python3 -I retro.py` prints its usage. It reads every account's
-  transcripts (each account's, as your host doc's Accounts names them; a `projects/` tree shared by symlink
+  transcripts (every account dir your host doc's Accounts names, whether or not it shares `projects/`; a `projects/` tree shared by symlink
   is read once) and all projects. **In project scope every call carries `--project <root>`** (the project root's
   absolute path: its transcripts and its worktrees', nothing else); in plugin scope none does. `--until <UTC time>`
   reruns an old window.
@@ -238,7 +238,7 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
   `installed_plugins.json` at each start (a versioned path would run old code forever); from a checkout, it names it.
 - **Linux**: no installer. Set `retro.schedule` (without it there is no due check), then a cron line at its time
   plus an `@reboot` line, both
-  `<checkout>/plugins/session-orchestration/skills/retro/retro-run <root>` (under another account's prefix for that
+  `<checkout>/plugins/session-orchestration/skills/retro/retro-run <root>` (setting another account's config-dir variable before it, as your host doc's Accounts says, for that
   account): the due check makes the reboot call start only a missed run. A systemd user timer with
   `Persistent=true` does the same.
 - **The old cron line** (`retro-weekly`) still works: both call `retro-run ROOT` and log the install

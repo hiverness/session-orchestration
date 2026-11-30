@@ -1,7 +1,7 @@
 # Feature: review inbox
 
 > **Start**: open_pane watches the inbox (the `review_inbox url` line) and says how that went: do what it says.
-> With no such line, `ArtifactComments` `watch` the inbox URL yourself (with `features.accounts` on, your own
+> With no such line, watch the inbox URL's comments yourself (the host's comment watch; with `features.accounts` on, your own
 > account's), loading only that tool's schema; if the result doesn't say armed, ask the user to paste the URL once.
 > **Read when**: its "Review inbox: new decisions" comment wakes you, or the user says "inbox".
 
@@ -16,7 +16,7 @@ decisions don't pass through you: a row the user approved is their approval to p
 
 **Watch it, and wake only on a decision.** Once per coordinator session, at Start, open_pane watches the inbox URL
 setup found (with `features.accounts` on, the one on the line naming your account's config dir:
-`features/accounts.md`); with none it names, `ArtifactComments` `watch` it yourself. Replies are armed only when the
+`features/accounts.md`); with none it names, watch its comments yourself (the host's comment watch). Replies are armed only when the
 user gave that URL in their own message to you, so if the watch isn't armed, ask them to paste it once, then watch it
 again. When the user has decided some cards, the page's bar offers "Tell Claude": it posts one
 comment, "Review inbox: new decisions. …", sent to the sessions watching the page. That wakes you, and nothing

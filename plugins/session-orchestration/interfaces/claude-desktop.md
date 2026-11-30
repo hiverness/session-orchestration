@@ -16,7 +16,7 @@ sessions ([README.md](README.md#capabilities)): the sidebar's, started, titled, 
 Install the CLI too: the plugin's commands run `claude` in the session's shell (task sessions start with
 `claude --bg`, the status lists them with `claude agents`), and Desktop's own binary usually isn't on its PATH
 (`curl -fsSL https://claude.ai/install.sh | bash`; setup and `session-status --init --check` say when it's missing).
-Install the plugin with the CLI commands (the plugin README, Install); Desktop reads the same settings.
+Install the plugin with the CLI commands (claude-cli.md, Install and update); Desktop reads the same settings.
 
 ## As in a terminal, and what differs
 

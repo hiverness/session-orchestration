@@ -69,14 +69,16 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   session's state is `<config dir>/sessions/*.json` (the watcher's tick, the history commits' names).
 - The plugin's installed copy is under `<config dir>/plugins/cache/session-orchestration/session-orchestration/<version>/`.
 - A session's compact window: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` in the project's
-  `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`.
+  `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`; the env variable
+  wins in the background daemon's environment too.
 - The start lines `--kind`, `--launch` and `--plan --next` print or run are `claude --bg -n NAME --model M
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
   `ScheduleWakeup`, `Agent` except for `research` and `review`, and `EnterWorktree` where the project root has
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
   successor line adds none.
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You
-  succeed …'`; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
+  succeed …'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
+  the project folder; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
 - The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.
 
 ## Resuming
@@ -116,7 +118,8 @@ service may be restarting", and retrying doesn't help: wake it with the closing 
   the pane's Attach in tab builds it), or hand the user the `claude attach` command.
 - Resuming one after a stop, with a workaround: `claude --bg --resume <id> '<note>'` (`--send-when-idle` runs it).
 - **Trust**: if `claude --bg` fails with "Workspace not trusted", that directory isn't trusted yet: ask the user to run
-  `claude` there once and accept the trust prompt, then retry.
+  `claude` there once under your account (with your `CLAUDE_CONFIG_DIR=DIR` prefix when it isn't the default) and
+  accept the trust prompt, then retry.
 
 ## Accounts
 
@@ -127,13 +130,15 @@ The CLI's side of [features/accounts.md](../features/accounts.md):
   account's session starts with its prefix: `CLAUDE_CONFIG_DIR=DIR claude`, or `env -u CLAUDE_CONFIG_DIR claude` for
   `~/.claude`.
 - `claude --bg` and `--resume` run from your Bash tool inherit your `CLAUDE_CONFIG_DIR`: don't set or unset it.
-  "Workspace not trusted": ask the user to run `claude` in that folder once under your account's
-  `CLAUDE_CONFIG_DIR` (if it isn't the default) and accept the trust prompt.
+  "Workspace not trusted": Permission prompts and trust, above.
+- `retro.py` reads `$CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*`, whether or not it shares `projects/`.
+  A cron line for another account sets `CLAUDE_CONFIG_DIR=DIR` before `retro-run`.
 - `claude agents`, `attach`, `logs`, `stop` and `ListAgents` see only your account's sessions, and `SendMessage` by
   name or id reaches only those; `claude logs` on one stopped under another account says `No job matching`.
 - A live session's socket is `/tmp/cc-socks/<pid>.sock`; `SendMessage` to `uds:<that path>` reaches it.
 - A review inbox line names its account by config dir: "Review inbox (`~/.claude`): <url>", "Review inbox
-  (`~/.claude-work`): <url>"; a session with `CLAUDE_CONFIG_DIR` unset is `~/.claude`'s.
+  (`~/.claude-work`): <url>"; a session with `CLAUDE_CONFIG_DIR` unset is `~/.claude`'s. The comment watch is
+  `ArtifactComments` `watch` on the page's URL (load only that tool's schema).
 
 ## Remote Control
 
@@ -142,8 +147,8 @@ The CLI's side of [features/remote.md](../features/remote.md):
 - With `features.remote` on, `--start` and `--successor`'s terminal command run `claude --remote-control -n NAME
   'Act as a coordinator'`. By hand: that command, or `/remote-control` in a running session. The session's name
   titles it on claude.ai.
-- `ListAgents` lists your account's Remote Control sessions on other machines; `SendMessage` by name reaches them
-  through Anthropic's servers. Rename a clashing coordinator there with `/rename`.
+- The remote listing is `ListAgents` (not `claude agents`): it lists your account's Remote Control sessions on other
+  machines; `SendMessage` by name reaches them through Anthropic's servers. Rename a clashing coordinator there with `/rename`.
 - Settings (Claude Code's, any settings file; `session-init --check` reads the project's, yours and the managed ones):
   - `crossSessionInbound`: `accept` or unset delivers a message from your other computers; `hold` and `refuse` (and
     an unrecognized value, which holds) keep it out.

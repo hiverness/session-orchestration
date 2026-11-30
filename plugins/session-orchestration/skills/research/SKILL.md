@@ -18,7 +18,7 @@ the judgement: which sources are reliable, and what of it applies to this projec
 - Caps per run: at most 6 web searches and 8 deep reads (a README, docs page, changelog or source file read whole),
   unless the question names others.
 - Check this plugin's and the project's own docs before calling an idea new.
-- No Claude attribution anywhere. Finish in one pass: no watchers, no ScheduleWakeup.
+- No Claude attribution anywhere. Finish in one pass: no watchers, no scheduled wake-ups.
 - WebSearch or WebFetch refused: say so in the report, count the refusals, and change no list.
 
 ## Where things are

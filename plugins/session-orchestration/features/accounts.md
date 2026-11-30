@@ -45,7 +45,7 @@ no other account is listed, so none is addressed.
 that one live session under another account carries (another project's coordinator, say) goes to that session's
 socket: the plugin's `session.send` hook asks `session-status --address NAME --other` and sends it there. A send the
 engine delivers costs nothing extra, and an address passes as it is. Two live sessions by the name elsewhere, none,
-or one with no socket leave the engine's refusal, with the reason after it (`under another account: …`). The host's listing
+or one with no socket leave the engine's refusal, with the reason after it (`under another account: …`). The host's in-session listing
 still lists only your account: `session-status --activity` lists every account's sessions, coordinators included.
 
 **Keep every task session under your own account** unless the user names the other one.
@@ -136,8 +136,8 @@ as headroom: a session started there takes one on its first turn.
 
 ## Review inbox, one per account
 
-With `features.review_inbox` on too: a page belongs to the account that published it, and `ArtifactComments`
-`watch` fails on another account's page ("no live-channel credential"). Publish one inbox from each account and
+With `features.review_inbox` on too: a page belongs to the account that published it, and the host's
+comment watch fails on another account's page ("no live-channel credential"). Publish one inbox from each account and
 name them one line per account, by its config dir: "Review inbox (`<config dir>`): <url>".
 Every session (reviewer, coordinator, posting, notes) uses the line for its own account (your host doc's
 Accounts says which dir that is); no line for its account means no inbox for it. A row lives only in the inbox it was written

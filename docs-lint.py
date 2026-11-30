@@ -145,7 +145,7 @@ for p, text in docs.items():
 HOST = re.compile(
     r"\bclaude (?:-{1,2}[a-z][\w-]*|attach|agents|plugin|logs|stop|daemon|bg-spare|mcp|update)\b|`claude`|Claude account"
     r"|\b(?:SendMessage|ListAgents|ToolSearch|EnterWorktree|ExitWorktree|AskUserQuestion|EnterPlanMode|ExitPlanMode"
-    r"|TaskStop|run_in_background)\b|(?<![\w/.-])/(?:reload-plugins|remote-control|compact|rename|mcp)\b"
+    r"|TaskStop|run_in_background|ArtifactComments|ScheduleWakeup)\b|Claude app\b|(?<![\w/.-])/(?:reload-plugins|remote-control|compact|rename|mcp)\b"
     r"|\b(?:PreToolUse|PostToolUse|SessionStart|UserPromptSubmit|PermissionRequest|PermissionDenied)\b|\bDesktop\b"
     r"|\b(?:start_session|hand_off_to_session|spawn_task|set_session_title|archive_session|detach_session"
     r"|list_sessions|set_pinned)\b|ccd_session|Claude Code\b|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w+|~/\.claude\b"

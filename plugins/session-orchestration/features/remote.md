@@ -1,6 +1,6 @@
 # Feature: remote coordinators (your other computers)
 
-> **Start**: check that the host's listing shows your other computers' coordinators; `session-status --remote add NAME --purpose 'ONE LINE'` for each one it lists that `--coordinators` doesn't, once it has said what it is for (don't guess a purpose).
+> **Start**: check that the host's remote listing (your host doc's Remote Control) shows your other computers' coordinators; `session-status --remote add NAME --purpose 'ONE LINE'` for each one it lists that `--coordinators` doesn't, once it has said what it is for (don't guess a purpose).
 > **Read when**: the user wants a coordinator on another of their computers, under another of their accounts or another person's to reach this one, or a message to or from one went missing.
 
 Off by default. On when `features.remote` is `true`
@@ -8,7 +8,7 @@ in the person's `.claude/coordination.local.json` or the person-wide `~/.config/
 person key: the repo file can't set it), on each computer: `{"features": {"remote": true}}`.
 
 **What it covers.** Your own coordinators on your other computers, signed in to the same account with the host's
-vendor. While a session is connected to Remote Control, the host's listing shows that account's Remote Control
+vendor. While a session is connected to Remote Control, the host's remote listing shows that account's Remote Control
 sessions on other machines (and its cloud sessions), and a message by name reaches them through the vendor's servers.
 A message to a computer that is asleep arrives once it reconnects. The plugin only starts coordinators with Remote
 Control, lists the ones you named, and keeps approvals local. A coordinator under another vendor account, or another
@@ -23,7 +23,7 @@ person's, isn't covered by Remote Control, which reaches only your own account's
 - `session-init --check` warns about a host setting that keeps your other computers out (your host doc's Remote
   Control lists them).
 
-**Listing them.** Once the host's listing shows a coordinator on another computer and it has said what it is for, add it:
+**Listing them.** Once the host's remote listing shows a coordinator on another computer and it has said what it is for, add it:
 `session-status --remote add NAME --purpose 'ONE LINE'`. `session-status --remote remove NAME` drops it. It refuses a NAME this computer's own coordinators use: the same
 project on both computers names both coordinators alike, and a message by that name stays here. Rename the other
 one there and add that name. Both write
@@ -33,7 +33,7 @@ committed. `session-status --coordinators` lists them under `Remote`, after this
 Remote Control, as sessions.md's Another project's matter says. Without Remote Control on the sender, the message
 arrives with no reply address (`from="unknown"`).
 
-**A cloud session can't answer** until you allow that one session to reach your computers in the Claude app on a
+**A cloud session can't answer** until you allow that one session to reach your computers in the vendor's app on a
 trusted device. Messages to it get through; its answers are refused (HTTP 401) until then.
 
 **Approvals never cross computers.** The merge/post hook accepts a relay only from a local `uds:` sender, and a

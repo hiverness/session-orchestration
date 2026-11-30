@@ -14,7 +14,7 @@ while you aren't running.
 
 **Setting it up.** Once:
 1. Set `feedback.repo_dir` to a clone of the plugin repo that you can push to.
-2. Start an interactive session in that clone on model `opus`, effort `medium`, its first prompt `Act as a coordinator` (with Remote Control on too under features.remote: remote.md; config `plan.models.coordinator`,
+2. Start a coordinator by hand in that clone (your host doc's command) on model `opus`, effort `medium` (with Remote Control on too under features.remote: remote.md; config `plan.models.coordinator`,
    which `session-status --kind coordinator` prints; `feedback coordinator --start` passes it). Setup runs the first time. When `CLAUDE.md` is tracked, setup
    writes its section to `CLAUDE.local.md`.
 
