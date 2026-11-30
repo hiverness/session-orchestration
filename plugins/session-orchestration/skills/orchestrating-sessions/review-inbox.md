@@ -22,10 +22,12 @@ One document per proposed comment in the collection `findings`, id `<project>-<r
 
 | Field | Written by | Meaning |
 |---|---|---|
-| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo) |
+| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo, the owner on GitHub) |
 | `report` | reviewer | The replies-folder file with the whole review |
 | `n` | reviewer | The finding's number in that report |
-| `file`, `line`, `lineType` (`ADDED`/`CONTEXT`/`REMOVED`), `fileType` (`TO`/`FROM`) | reviewer | Where it goes. No `file`: a general comment. `file` without `line`: a file-level one (Bitbucket only: Forgejo has none, so put it on the file's first changed line) |
+| `file`, `line`, `lineType` (`ADDED`/`CONTEXT`/`REMOVED`), `fileType` (`TO`/`FROM`) | reviewer | Where it goes. No `file`: a general comment. `file` without `line`: a file-level one (Forgejo has none, so put it on the file's first changed line). On GitHub, `REMOVED` posts on the old side (LEFT), the rest on the new (RIGHT) |
+| `commit` | reviewer | GitHub: the reviewed head's 40-hex sha, which a comment on a file (inline or file-level) is anchored to; required there |
+| `replyTo` | reviewer | GitHub: the id (a number) of an inline comment to reply to in its thread; `file` and `line` are then only shown |
 | `severity` | reviewer | `blocking`, `should` or `nit` |
 | `why` | reviewer | The defect and its consequence, 1–3 lines |
 | `draft` | reviewer | The ready-to-post text (a ```suggestion block in it if any) |
@@ -55,7 +57,7 @@ A row the user approved on the page **is the user's own approval to post that ro
 there, once**. It goes through no relay, and `verify-approval.sh` doesn't apply. Check it instead
 with `verify-row.sh` (`post-approved.sh` runs it for each row): `verified` means the row says it was
 approved by the inbox owner, at most 72h ago (`MAX_AGE_H`), and nothing the decision covers (text,
-PR, file, line, note) changed since the click. It approves posting that one comment, nothing else:
+PR, file, line, note, and on GitHub the commit and thread) changed since the click. It approves posting that one comment, nothing else:
 not a PR approval, not a merge, not another comment.
 
 Its limit: sessions write the inbox as the user, so the store can't tell a click from a session's
@@ -80,7 +82,9 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
    (a lock next to the ledger). It posts through the host CLI command in `BITBUCKETDC` (Bitbucket rows) or
    `FORGEJO` (Forgejo rows), with no default: the user sets it once in the account's `settings.json` →
    `env` (e.g. `"BITBUCKETDC": "bitbucketdc-cli"`, or an `npx …` command), which every session inherits.
-   Unset, each row prints `skipped <id>: set BITBUCKETDC …`: report that line, don't set it yourself.
+   Unset, each row prints `skipped <id>: set BITBUCKETDC …`: report that line, don't set it yourself. GitHub rows
+   (a `github.com` `prUrl`, or host github) post with `gh api` (`GH`, default `gh`): a general comment on the PR's
+   conversation, an inline or file-level one on the row's `commit`, or a reply in the `replyTo` thread.
 3. For each `posted` line, `ArtifactData` `update` that row with `commentId` and `postedAt`,
    `if_version` from step 1. A `failed` row stays in the ledger as `unknown`, since the CLI may have
    failed after the host took the comment: report it. To retry, the PR must have no such comment;
@@ -89,7 +93,7 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
 4. Report: posted N, skipped/failed with the reasons, as the status report.
 
 Never post a row the script skipped, and never post by hand what the script would refuse. A direct
-`bitbucketdc-cli` or `forgejo-cli pr comment create` stays gated by the plugin's `approved-action.sh` hook, which
+`bitbucketdc-cli` or `forgejo-cli pr comment create`, or a `gh api` post, stays gated by the plugin's `approved-action.sh` hook, which
 wants a relayed approval: the script is the inbox's only way to post.
 
 **Known gap.** Auto mode may deny the post in a background session (it publishes under the user's

@@ -24,7 +24,7 @@ LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The project layout this plugin migrates to (session-status --init --migrate, stamped in P/setup.json): the highest
 # migration id (m1…) whose detector session-init's --check has, 10 once h1 and h2 joined m9. A release that adds a
 # migration adds 1.
-LAYOUT=12
+LAYOUT=13
 
 # pm_dir: the project-memory plugin's folder (plugin.json lists it as a dependency): the sibling in a checkout of the
 # marketplace, else the installed copy of this account (installed_plugins.json) that has the scripts, this
@@ -309,7 +309,7 @@ detect_host() {
 #   features.accounts_weekly_switch  true | false: past 90% of the weekly limit, the coordinator hands over to an
 #                       account under it (features/accounts.md, Weekly limits; person only)   default false
 #   features.review_inbox  true | false: PR findings go to the review inbox page (features/review-inbox.md);
-#                       Bitbucket or Forgejo (TODO: GitHub support)     default false
+#                       GitHub, Bitbucket or Forgejo                    default false
 #   features.remote     true | false: coordinators start with Remote Control, so the person's coordinators on their
 #                       other computers reach them (features/remote.md; person only)   default false
 #   features.notify     integer minutes, 0 = off: one local macOS notification when an ask has waited unseen this
@@ -538,8 +538,8 @@ config() {
           and (.value | type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing"))))))
       then . else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     features.review_inbox) case $v in false) ok=1 ;;
-      true) case $(config host 2>/dev/null) in bitbucket|forgejo) ok=1 ;; esac; [ -n "$ok" ] ||
-              { echo "warning: features.review_inbox needs host=bitbucket or forgejo (GitHub support is a TODO): off" >&2; echo false; return 0; } ;;
+      true) case $(config host 2>/dev/null) in github|bitbucket|forgejo) ok=1 ;; esac; [ -n "$ok" ] ||
+              { echo "warning: features.review_inbox needs host=github, bitbucket or forgejo: off" >&2; echo false; return 0; } ;;
     esac ;;
     terminal) [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module terminals "$v" >/dev/null && ok=1 ;;
     messages) [ "$v" = none ] && ok=1 || { [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module messages "$v" >/dev/null && ok=1; } ;;

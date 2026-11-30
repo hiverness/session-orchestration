@@ -2856,7 +2856,7 @@ grep -F 'host=none features.review_inbox=false features.accounts=false terminal=
   [ "$(cfg "$g" host 2>&1)" = "$(printf 'warning: a GitLab remote: host=none until GitLab support (a TODO)\nnone')" ] ||
   { echo "init gitlab: $(cfg "$g" host 2>&1)"; exit 1; }
 # features: a second account sharing the transcript store is named while accounts is off, and its doc once it's on;
-# setup turns it on in a new folder. A review inbox named in CLAUDE.md turns review_inbox on, on Bitbucket only.
+# setup turns it on in a new folder. A review inbox named in CLAUDE.md turns review_inbox on, on GitHub, Bitbucket or Forgejo.
 mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects"
 echo '{"features":{"accounts":false}}' > "$a/.claude/coordination.local.json"
 grep -F 'second account found, accounts off: set features.accounts to true' <<<"$(init "$a" --check)" >/dev/null || { echo "check second account: $(init "$a" --check)"; exit 1; }
@@ -2897,7 +2897,12 @@ one() { printf 'Review inbox (%s): https://claude.ai/artifact/one\n' "$1" > "$b/
 [ "$(one '`~/.claude-work`'):$(one '`~/cfg`')" = ":https://claude.ai/artifact/one" ] || { echo "check one inbox: $(one '`~/.claude-work`'):$(one '`~/cfg`') / $(init "$b" --check)"; exit 1; }
 mv "$b/CLAUDE.md.x" "$b/CLAUDE.md"; rm "$b/CLAUDE.local.md"
 echo 'Review inbox: https://claude.ai/artifact/abc' >> "$a/CLAUDE.local.md"; rm "$a/.claude/coordination/coordination.json"
-grep -F 'review inbox found: off, it needs host=bitbucket' <<<"$(init "$a")" >/dev/null || { echo "init inbox on github: $(init "$a")"; exit 1; }
+# On GitHub too: setup turns it on and it stays on; turned off with an inbox named, the m2 ask offers it.
+init "$a" --write >/dev/null && [ "$(jq -c '[.host, .features]' "$a/.claude/coordination/coordination.json")" = '["github",{"review_inbox":true}]' ] &&
+  [ "$(cfg "$a" features.review_inbox 2>&1)" = true ] || { echo "init inbox on github: $(jq -c . "$a/.claude/coordination/coordination.json") / $(cfg "$a" features.review_inbox 2>&1)"; exit 1; }
+jq '.features.review_inbox = false' "$a/.claude/coordination/coordination.json" > "$a/x" && mv "$a/x" "$a/.claude/coordination/coordination.json"
+grep -xF '[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)' <<<"$(init "$a" --check)" >/dev/null ||
+  { echo "check github inbox off: $(init "$a" --check)"; exit 1; }
 jq '.features.review_inbox = false' "$b/.claude/coordination/coordination.json" > "$b/x" && mv "$b/x" "$b/.claude/coordination/coordination.json"
 grep -F 'review inbox found, review_inbox off' <<<"$(init "$b" --check)" >/dev/null || { echo "check inbox off: $(init "$b" --check)"; exit 1; }
 fj=$(mkdir -p "$tmp/init/fj" && cd "$tmp/init/fj" && pwd -P); git -C "$fj" init -q && git -C "$fj" remote add origin ssh://git@forgejo.example.com:7999/x/y.git

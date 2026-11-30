@@ -6,7 +6,7 @@
 > **Read when**: its "Review inbox: new decisions" comment wakes you, or the user says "inbox".
 
 On when `features.review_inbox` is `true` in `.claude/coordination/coordination.json` (a repo key) and the host is
-Bitbucket or Forgejo (GitHub support is a TODO: on GitHub it reads as off, with a warning). Setup turns it on when the
+GitHub, Bitbucket or Forgejo (with no host it reads as off, with a warning). Setup turns it on when the
 project's `CLAUDE.md`, `CLAUDE.local.md`, memory index or coordinator doc names a review inbox URL. The inbox
 itself (rows, reviewers, posting, notes) is in the orchestrating-sessions skill's `review-inbox.md`; this file is
 the coordinator's part.

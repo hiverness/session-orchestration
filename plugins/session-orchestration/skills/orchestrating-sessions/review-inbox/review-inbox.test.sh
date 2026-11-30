@@ -108,15 +108,54 @@ rm -rf "$tmp/rows"; mkdir -p "$tmp/rows/findings"; : > "$tmp/calls"; echo 0 > "$
 row onfj '.prUrl = "https://forgejo.example.com/TEST/test/pulls/7" | .line = 9 | .lineType = "REMOVED" | del(.fileType)'
 row onbb '.prUrl = "https://bitbucket.example.com/projects/TEST/repos/test/pull-requests/7"'
 row nohost .
-out=$(REVIEW_INBOX_HOST=github FORGEJO=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger3 bash "$here/post-approved.sh" "$tmp/rows" | sort)
-grep -qx 'skipped nohost: the review inbox posts to bitbucket or forgejo, not host=github' <<<"$out" &&
+out=$(REVIEW_INBOX_HOST=none FORGEJO=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger3 bash "$here/post-approved.sh" "$tmp/rows" | sort)
+grep -qx 'skipped nohost: the review inbox posts to github, bitbucket or forgejo, not host=none' <<<"$out" &&
   [ "$(grep -c '^posted' <<<"$out")" = 2 ] || { echo "FAIL per-row host: $out"; exit 1; }
 grep -qF 'pr|comment|create|7|--repo|TEST/test|--body-file|-|--path|src/a.ts|--line|9|--line-type|REMOVED|--file-type|FROM|' "$tmp/calls" &&
   grep -qF 'pr|comment|create|7|--project|TEST|--repo|test|' "$tmp/calls" || { echo "FAIL per-row host args"; cat "$tmp/calls"; exit 1; }
 # No CLI set for the host: skipped with how to set it, nothing fetched or run, nothing ledgered.
 : > "$tmp/calls"
-out=$(env -u FORGEJO -u BITBUCKETDC REVIEW_INBOX_HOST=github REVIEW_INBOX_LEDGER=$tmp/ledger4 bash "$here/post-approved.sh" "$tmp/rows" | sort)
+out=$(env -u FORGEJO -u BITBUCKETDC REVIEW_INBOX_HOST=none REVIEW_INBOX_LEDGER=$tmp/ledger4 bash "$here/post-approved.sh" "$tmp/rows" | sort)
 grep -qx 'skipped onfj: set FORGEJO to your forgejo CLI command (no default)' <<<"$out" &&
   grep -qx 'skipped onbb: set BITBUCKETDC to your bitbucket CLI command (no default)' <<<"$out" &&
   [ ! -s "$tmp/calls" ] && [ ! -s "$tmp/ledger4" ] || { echo "FAIL unset CLI: $out"; exit 1; }
+
+# GitHub (a github.com prUrl, over REVIEW_INBOX_HOST): gh api calls per kind of row, through the GH stub.
+rm -rf "$tmp/rows"; mkdir -p "$tmp/rows/findings"; : > "$tmp/calls"; echo 0 > "$tmp/n"
+C=0123456789abcdef0123456789abcdef01234567
+gh_row() { row "$1" ".prUrl = \"https://github.com/TEST/test/pull/7\" | .commit = \"$C\" | $2"; }
+gh_row ghgen '.file = null | .line = null | del(.commit)'
+gh_row ghright .
+gh_row ghleft '.line = 9 | .lineType = "REMOVED"'
+gh_row ghfile '.line = null'
+gh_row ghreply '.replyTo = 555'
+gh_row ghnocommit 'del(.commit)'
+gh_row ghbadcommit '.commit = "abc123"'
+gh_row ghbadreply '.replyTo = "555"'
+gh_row ghedcommit .; jq '.commit = "f123456789abcdef0123456789abcdef01234567"' "$tmp/rows/findings/ghedcommit.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/ghedcommit.json"
+gh_row ghedreply '.replyTo = 555'; jq '.replyTo = 556' "$tmp/rows/findings/ghedreply.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/ghedreply.json"
+# A row decided before commit and replyTo existed: hashed the old way (13 fields), it still verifies.
+row oldrow . raw; jq --arg h "$(jq -cj '["oldrow", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/rows/findings/oldrow.json" | shasum -a 256 | cut -d' ' -f1)" \
+  '.decisionHash = $h' "$tmp/rows/findings/oldrow.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/oldrow.json"
+check oldrow verified
+check ghright verified
+check ghbadcommit "rejected: bad commit: not a 40-hex sha"
+check ghbadreply "rejected: bad replyTo: not a comment id"
+check ghedcommit "rejected: changed after the decision (hash mismatch)"
+check ghedreply "rejected: changed after the decision (hash mismatch)"
+gpost() { REVIEW_INBOX_HOST=bitbucket GH=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger5 AI_DISCLOSURE=$tmp/ai.on bash "$here/post-approved.sh" "$tmp/rows" | sort; }
+out=$(gpost)
+for id in ghgen ghright ghleft ghfile ghreply; do grep -qx "posted $id 10[0-9][0-9]" <<<"$out" || { echo "FAIL gh posted $id: $out"; exit 1; }; done
+grep -qx "skipped ghnocommit: no commit: a GitHub comment on a file needs the reviewed head's sha" <<<"$out" || { echo "FAIL gh no commit: $out"; exit 1; }
+grep -q '^posted oldrow ' <<<"$out" && [ "$(cat "$tmp/n")" = 6 ] || { echo "FAIL gh want 6 calls: $out"; exit 1; }
+for want in \
+  'api|-X|POST|repos/TEST/test/issues/7/comments|-F|body=@-|' \
+  "api|-X|POST|repos/TEST/test/pulls/7/comments|-f|commit_id=$C|-f|path=src/a.ts|-F|line=3|-f|side=RIGHT|-F|body=@-|" \
+  "api|-X|POST|repos/TEST/test/pulls/7/comments|-f|commit_id=$C|-f|path=src/a.ts|-F|line=9|-f|side=LEFT|-F|body=@-|" \
+  "api|-X|POST|repos/TEST/test/pulls/7/comments|-f|commit_id=$C|-f|path=src/a.ts|-f|subject_type=file|-F|body=@-|" \
+  'api|-X|POST|repos/TEST/test/pulls/7/comments/555/replies|-F|body=@-|'; do
+  grep -qxF "$want" "$tmp/calls" || { echo "FAIL gh call $want"; cat "$tmp/calls"; exit 1; }
+done
+grep -q 'ghright	[0-9a-f]*	10[0-9][0-9]$' "$tmp/ledger5" || { echo "FAIL gh id not ledgered"; cat "$tmp/ledger5"; exit 1; }
+out=$(gpost); [ "$(cat "$tmp/n")" = 6 ] && grep -q '^posted ghreply .*earlier run' <<<"$out" || { echo "FAIL gh re-run posted again: $out"; exit 1; }
 echo ok

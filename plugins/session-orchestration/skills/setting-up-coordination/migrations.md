@@ -9,7 +9,7 @@ their code, so `docs-lint.py` refuses the note there.
 | id | From | Class | Detector (the `--check` line, prefixed `[id class]`, e.g. `[m7 auto]`; m8 prints `auto` or `ask`) | Fix |
 |---|---|---|---|---|
 | m1 | the release after config files and `approvals.delegate` (0.46) | ask | `delegation found in CLAUDE.md` | sets `approvals.delegate=true` in the person file |
-| m2 | the release after the `features.accounts`, `features.review_inbox` and terminal opt-ins (0.47, 0.48) | ask | `second account found`, `review inbox found`, `detected <terminal>` | sets that one key (`features.review_inbox` in the repo file, the others in the person file); a tracked repo file: a team PR |
+| m2 | the release after the `features.accounts`, `features.review_inbox` and terminal opt-ins (0.47, 0.48); on GitHub, the release after the GitHub review inbox (layout 13) | ask | `second account found`, `review inbox found`, `detected <terminal>` | sets that one key (`features.review_inbox` in the repo file, the others in the person file); a tracked repo file: a team PR |
 | m3 | the release after `history.dirs` (0.94) | ask | `project Stop hook commits a folder` | the folder to `history.dirs`, the hook out of `.claude/settings*.json` (the ask shows the diff); a tracked settings file: a team PR |
 | m4 | the release after retro replaced rnd (0.98) | auto | `rnd-brief.md` exists | `--write`'s rename to `retro-brief.md` |
 | m5 | the release after retro replaced rnd (0.98) | ask | the crontab has the rnd-weekly line | the line's path swapped to `retro-run` |

@@ -453,7 +453,7 @@ if [ "$mode" = check ]; then
                 [ "$a" = true ] || [ "$accounts_n" -lt 2 ] || echo "[m2 ask] second account found, accounts off: set features.accounts to true in .claude/coordination.local.json (session-status --init --write adds it when unset)"
                 dh=$(detect_host . 2>/dev/null); [ "$dh" = none ] || [ "$dh" = "$h" ] ||
                   echo "host=$h, but the origin remote is on $dh (moved?): set host to $dh in .claude/coordination/coordination.json"
-                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
+                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
                 [ -z "$deleg_line" ] || [ -n "$deleg_set" ] || echo "[m1 ask] delegation found in CLAUDE.md: run setup to move it (session-status --init --write --delegate)"
                 # replies, memory and handoff belong in the state folder (a worktree-isolated session can't write
                 # into a checkout); --move takes them there and rewrites the lines. It runs in this folder: no cd.
@@ -1301,9 +1301,9 @@ tsec_missing() { ! git -C "$trepo" show "origin/$tdb:${srel}CLAUDE.md" 2>/dev/nu
 [ -z "$tsec_need" ] || tsec_missing || tsec_need=
 # key_pattern isn't written: the adapter answers it for session keys, and a tracker key's prefix would narrow the
 # default PROJ-123 pattern. It's the user's override only.
-# The features: the review inbox where the project names one (Bitbucket or Forgejo), accounts with a second one.
+# The features: the review inbox where the project names one (GitHub, Bitbucket or Forgejo), accounts with a second one.
 review_inbox=false
-[ -z "$inbox" ] || { case $cfg_host in bitbucket|forgejo) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=bitbucket or forgejo; GitHub support is a TODO)" ;; esac; }
+[ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket or forgejo)" ;; esac; }
 accounts=false; [ "$accounts_n" -lt 2 ] || accounts=true
 cfg_repo_json=$(jq -cn --arg t "$tracker" --arg h "$cfg_host" --argjson r "$review_inbox" '{tracker: $t, host: $h, features: {review_inbox: $r}}')
 # approvals.delegate: true with --delegate (over a value set too, below); false when unset, unless CLAUDE.md still

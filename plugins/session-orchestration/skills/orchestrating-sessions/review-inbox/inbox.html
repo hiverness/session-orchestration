@@ -75,7 +75,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 // below must match verify-row.sh: sha256 of JSON.stringify([docId, ...HASH_FIELDS]).
 const HASH_FIELDS = ['project', 'repo', 'pr', 'file', 'line', 'lineType', 'fileType', 'status', 'final', 'note', 'decidedBy', 'decidedAt', 'deciderIsOwner'];
 async function decisionHash(id, r) {
-  const s = JSON.stringify([id, ...HASH_FIELDS.map(k => r[k] ?? null)]);
+  // GitHub's commit and replyTo join the hash only when set, so a row decided before they existed still verifies.
+  const keys = (r.commit ?? r.replyTo) != null ? [...HASH_FIELDS, 'commit', 'replyTo'] : HASH_FIELDS;
+  const s = JSON.stringify([id, ...keys.map(k => r[k] ?? null)]);
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -132,7 +134,8 @@ function render() {
 
 function card(r) {
   const s = state(r), decided = s !== 'pending';
-  const loc = r.file ? `${r.file}${r.line ? ':' + r.line : ''}` : 'general comment';
+  const where = r.file ? `${r.file}${r.line ? ':' + r.line : ''}` : 'general comment';
+  const loc = r.replyTo != null ? `reply in thread${r.file ? ' on ' + where : ''}` : where;
   const final = el('textarea', { id: `final-${r.id}`, value: drafts[r.id]?.final ?? r.final ?? r.draft ?? '', disabled: decided || readOnly });
   const note = el('input', { type: 'text', id: `note-${r.id}`, value: drafts[r.id]?.note ?? r.note ?? '', disabled: decided || readOnly,
     placeholder: 'A question or an instruction for a new session' });
