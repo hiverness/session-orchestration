@@ -239,6 +239,32 @@ sf=$CLAUDE_CONFIG_DIR/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$t/proj")/$src.jso
 rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'merge acme/app#5 (x-land)' "$src")")
 out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay2 "$task" 1000 UserPromptSubmit)
 [ "$out" = 'relay verified: merge acme/app#5 (x-land)' ] || fail "short-key relay: $out"
+# Task key and name differ (upstream #268): a tracker-less `Work on fix-relay` session titled otherwise. An Action
+# with no key, ending "(<task key>)" or "(<title>, approved under <task key>)" verifies with the task key, as
+# worker.md's manual check does; the yes was typed to a message naming that key. Before and after classifying.
+q='yes'
+as=('approve the plan' 'approve the plan (fix-relay)' 'approve the plan (Fix the relay hook, approved under fix-relay)')
+{ jq -nc '{type: "assistant", timestamp: (now - 90 | todate), message: {content: [{type: "text", text: "Approve the plan for fix-relay?"}]}}'
+  jq -nc --arg q "$q" '{type: "user", origin: {kind: "human"}, timestamp: (now - 60 | todate), message: {content: $q}}'
+  for a in "${as[@]}"; do
+    jq -nc --arg m "$(blk "$a" "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'; done
+} >> "$sf"
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n\n%s\n\n%s\n</cross-session-message>' \
+  "$(blk "${as[0]}" "$src")" "$(blk "${as[1]}" "$src")" "$(blk "${as[2]}" "$src")")
+nm='{"type":"agent-name","agentName":"Fix the relay hook"}'
+out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay3 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$(grep -c '^relay verified: approve the plan' <<<"$out")" = 3 ] || fail "task-key relay, no .kind: $out"
+LINE=$nm fire relay3 'Work on fix-relay' 1000 >/dev/null; [ -f "$XDG_CACHE_HOME/session-status/handoff-relay3.kind" ] || fail 'relay3: no .kind'
+out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay3 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$(grep -c '^relay verified: approve the plan' <<<"$out")" = 3 ] || fail "task-key relay, classified: $out"
+# A yes asked on the pane under the session's name, Action with no "(name)": the name is still tried after the task key.
+q='Approval pane answer for land: Yes, go on. Asked: Go on with the plan?'
+{ jq -nc --arg q "$q" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now - 60 | todate), message: {content: $q}}'
+  jq -nc --arg m "$(blk 'approve the plan' "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'
+} >> "$sf"
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'approve the plan' "$src")")
+out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay4 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$out" = 'relay verified: approve the plan' ] || fail "name after task key: $out"
 CARD=1 expect card9 'Fix the bug.' 1000 ''
 # With the soft text in the same firing: both, the card first.
 out=$(CARD=1 fire card8 "$task" 146000); grep -qE "$c" <<<"$out" && grep -q 'at 146K: hand off' <<<"$(sed -n '/^$/,$p' <<<"$out")" ||

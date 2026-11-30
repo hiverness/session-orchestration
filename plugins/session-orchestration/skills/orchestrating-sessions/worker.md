@@ -142,8 +142,8 @@ bash <this file's folder>/verify-approval.sh <sessionId> <cwd> "<from-name>" <TA
 EOF
 ```
 
-`<TASK-KEY>`: your task key, else your session's name (a pane answer asked under that name without its project
-prefix verifies for the full name).
+`<TASK-KEY>`: your task key, else (or when that is rejected) your session's name, the order the hook tries them (a
+pane answer asked under that name without its project prefix verifies for the full name).
 
 - `verified`: the words are a whole, recent message the user typed to that coordinator, or the answer they picked or
   typed in its question box, or the button they clicked in its pane (the line names the key, the question and the

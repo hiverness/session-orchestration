@@ -43,22 +43,39 @@ here=$(cd "$(dirname "$0")" && pwd); input=$(cat)
 d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; s=$d/handoff-$sid
 [ -f "$tp" ] || [ -n "${CW_DETACHED:-}" ] || [ ! -f "$s.kind" ] || exit 0
 emit() { jq -nc --arg e "$ev" --arg m "$1" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $m}}'; }
-# A relayed approval (relaying.md's block) in a peer message: each block checked now as the approval hook will
-# (verify-approval.sh; the sender is the from-name of the tag it came in, the key as approved-action.sh takes it: a
-# tracker key in the Action, else its "(<this session's name>[, approved under KEY])", else REPO#N, else this session's
-# name), one line each: `relay verified: ACTION` (then what the script adds) or `relay rejected: REASON (ACTION)`.
+# A relayed approval (relaying.md's block) in a peer message: each block checked now (verify-approval.sh; the sender
+# is the from-name of the tag it came in). Keys tried in turn, the first that verifies wins: the Action's own, as
+# approved-action.sh takes it (a tracker key, else its "(<this session's name>[, approved under KEY])", else REPO#N),
+# then worker.md's manual-check key: the session's task key, then its name. One line each: `relay verified: ACTION`
+# (then what the script adds) or `relay rejected: REASON (ACTION)`, the first key's reason.
 # Inline: hooks.json gives UserPromptSubmit 60 s; any other prompt pays one string test. The reply card waits for the
 # next firing.
 if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && [[ $input == *'<cross-session-message from='*'APPROVAL relayed from the user'* ]]; then
   me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) out=
+  # The task key: a task's or chunk's in .kind; else (keyless there, or no .kind yet) the name a task's first line
+  # starts with `Work on X`, `Session task: X` or `Task X (KIND)`, in a tracker-less project too. Not another kind's
+  # (a sub-coordinator's KEY is its big task's, not its own).
+  tk=; ck=task; [ ! -f "$s.kind" ] || read -r ck tk _ < "$s.kind"
+  case $ck in task|chunk) ;; *) tk=- ;; esac
+  if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tk" = - ]; }; then
+    l=$(cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh" >/dev/null 2>&1 && first_prompt "$tp" 50 | grep -m1 .)
+    tk=; [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
+            ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}
+  fi
+  [ "$tk" != - ] || tk=
   while IFS= read -r b; do
     { read -r from; read -r bsid; read -r scwd; read -r a; } < <(jq -r '.from, .sid, .scwd, .action' <<<"$b")
     k=$(grep -oE '[A-Z][A-Z0-9]+-[0-9]+' <<<"$a" | head -1)
-    if [ -z "$k" ] && [[ $a =~ \(([A-Za-z0-9][A-Za-z0-9._-]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]] &&
+    if [ -z "$k" ] && [[ $a =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]] &&
        [ "${BASH_REMATCH[1]}" = "$me" ]; then k=${BASH_REMATCH[3]:-$me}; fi
     [ -n "$k" ] || [[ ! $a =~ ([A-Za-z0-9._-]+#[0-9]+) ]] || k=${BASH_REMATCH[1]}
-    v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$b" |
-        bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$bsid" "$scwd" "$from" "${k:-$me}" "$a")
+    v= seen=
+    for key in "$k" "$tk" "$me"; do
+      [ -n "$key" ] && [[ $seen != *$'\n'"$key"$'\n'* ]] || continue; seen+=$'\n'$key$'\n'
+      w=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$b" |
+          bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$bsid" "$scwd" "$from" "$key" "$a")
+      v=${v:-$w}; [[ $w != verified* ]] || { v=$w; break; }
+    done
     # what the script adds (answering:, the user's note, a handed command to withdraw) is the worker's to judge
     if [[ $v == verified* ]]; then out+="relay verified: $a${v#verified}"$'\n'
     else v=${v:-verify-approval.sh failed}; out+="relay rejected: ${v#rejected: } ($a)"$'\n'; fi

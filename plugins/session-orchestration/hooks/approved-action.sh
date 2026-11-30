@@ -938,8 +938,8 @@ while IFS= read -r r; do
     # "(<this session's name>)" is verified with that name, so the user's yes to the task itself verifies. A yes given
     # under another key whose answer started this session with its landing (a design task's pane ask): "(<this
     # session's name>, approved under <that key>)", verified with that key.
-    # (A sentence's closing . after the bracket is allowed: it claims nothing.)
-    if [ -z "$key" ] && { [ "$kind" = merge ] || [ "$kind" = create ]; } && [[ $act =~ \(([A-Za-z0-9][A-Za-z0-9._-]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]]; then
+    # (A sentence's closing . after the bracket is allowed: it claims nothing. The name may hold spaces: a title.)
+    if [ -z "$key" ] && { [ "$kind" = merge ] || [ "$kind" = create ]; } && [[ $act =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]]; then
       nm=${BASH_REMATCH[1]} under=${BASH_REMATCH[3]}
       [ "$nm" = "$me" ] || hint=" (its Action names the session $nm, but this session is ${me:-unnamed})"
       # Under another key, the yes itself must speak of the landing: a yes to start some task approves no merge.

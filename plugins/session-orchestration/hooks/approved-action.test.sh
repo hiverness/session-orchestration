@@ -408,6 +408,12 @@ got=$(run_reason "gh pr merge 53 -R acme/app --auto --rebase")
 grep -qF 'text after the closing bracket' <<<"$got" || { echo "FAIL: trailing text deny gives no form: $got"; exit 1; }
 got=$(run_reason "gh pr merge 44 -R acme/app --auto --rebase")
 grep -qF 'names the session claude-plugins-y, but this session is claude-plugins-x' <<<"$got" || { echo "FAIL: name mismatch not said: $got"; exit 1; }
+# A session titled with spaces (upstream #268): "(<its title>, approved under KEY)" verifies with KEY.
+{ echo '{"type":"agent-name","agentName":"Fix the relay hook"}'
+  relay "Approval pane answer for design-z: Start stage 1 now as its own PR; landing it is approved with it. Asked: How to go on?" "merge acme/app#54 (Fix the relay hook, approved under design-z)"
+} >> "$w"
+check "gh pr merge 54 -R acme/app --auto --rebase" allow "approved under, a session title with spaces"
+echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
 # An older relay used once and a newer one with text after the bracket: the deny gives the newer one's reason.
 relay "Approval pane answer for design-z: Start stage 1 now as its own PR; landing it is approved with it. Asked: How to go on?" "merge acme/app#54 (claude-plugins-x, approved under design-z)" >> "$w"
 check "gh pr merge 54 -R acme/app --auto --rebase" allow "approved under, used here once"
