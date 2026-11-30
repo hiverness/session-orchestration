@@ -294,10 +294,12 @@ CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 4500 'at 4K: hand off.*
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 5700 'Stop now'
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=0 expect w0 "$task" 146000 'at 146K: hand off'
 # A mark raised past the stop room's cap is lowered, and the first message says so with both values and the window
-# that lifts it (#271); a mark under the cap adds nothing.
+# that lifts it (#271); a mark under the cap, or one lowered by a hard_after under 10000 (no window lifts it), adds nothing.
 echo '{"handoff": {"at": {"coordinator": 200000}}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"
 expect capc "$coord" 161000 ''
-expect capc "$coord" 163000 'at 163K: hand off.*handoff.at.coordinator 200000 is lowered to 162000 here.*\(172000\).*window of 258000 or more lifts the cap'
+expect capc "$coord" 163000 'at 163K: hand off.*handoff.at.coordinator 200000 is lowered to 162000 here.*\(172000\).*window \(autoCompactWindow\) of 258000 or more lifts the cap'
+echo '{"handoff": {"hard_after": 5000}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"
+out=$(fire caph "$coord" 141000); grep -q 'at 141K: hand off' <<<"$out" && ! grep -q 'lowered' <<<"$out" || fail "hard_after cap noted: $out"
 echo {} > "$XDG_CONFIG_HOME/session-orchestration/config.json"
 out=$(fire capn "$coord" 146000); ! grep -q 'lowered' <<<"$out" || fail "uncapped mark noted: $out"
 # No prompt in a transcript past 50 lines: cached keyless after one call.

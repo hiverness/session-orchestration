@@ -260,10 +260,11 @@ watcher or opened the pane), `Session task: KEY review` a review (no messages), 
   turn. It doesn't hand over, and messages the coordinator `handoff ready: KEY[ cN]` instead, when the handoff makes no
   progress or a chunk is past 2× its est (the coordinator may escalate), and when `--self` fails. A coordinator is told to write its handover note and start its successor with
   `session-status --successor`, then follow what it prints ([handover.md](handover.md)): it hands itself over without the
-  user, and the coordinator inbox holds what workers send meanwhile. The mark stays 10000 under the hard line, so it
-  is capped at window − 33000 − `handoff.stop_room` − 10000 (162000 on a 220000 window): a higher `handoff.at.<kind>`
-  is lowered to that, and the first message says so, with both values and the window that lifts the cap (the mark +
-  10000 + `handoff.stop_room` + 33000).
+  user, and the coordinator inbox holds what workers send meanwhile. The mark stays 10000 under the hard line (below), so
+  the compaction caps it at window − 33000 − `handoff.stop_room` − 10000 (162000 on a 220000 window): a higher
+  `handoff.at.<kind>` is lowered to that, and the first message says so, with both values and the window that lifts
+  the cap (the mark + 10000 + `handoff.stop_room` + 33000). A `handoff.hard_after` under 10000 lowers it too, on any
+  window, without a message.
 - **Hard** (past `handoff.hard_after` further, never closer than `handoff.stop_room` to the compaction): once, "stop now",
   from what's on disk, and a task or chunk's decided edits as the soft line asks.
 - **Window mismatch**: the thresholds assume `compact.window`. The session's actual window is the host's compact-window setting, read from

@@ -136,15 +136,15 @@ thresholds() {   # at, hard and note for $kind, cached
   at=$(config "handoff.at.$k" 2>/dev/null); after=$(config handoff.hard_after 2>/dev/null)
   room=$(config handoff.stop_room 2>/dev/null); expect=$(config compact.window 2>/dev/null)
   read -r w from < <(compact_window "${CLAUDE_PROJECT_DIR:-$cwd}")   # project settings live at its root, not a subfolder
-  hard=$(( at + after )); small=
+  hard=$(( at + after )); small= byw=
   # a window <= 0 is unknown: config's at and hard; one too small for the stop room: 60% and 80% of the ceiling (of
   # the window when there's no ceiling: it compacts at once anyway)
   if (( w > 0 && w - 33000 - room < 20000 )); then
     small=$(( w > 33000 ? w - 33000 : w )); hard=$(( small * 8 / 10 )); (( at > 0 )) && at=$(( small * 6 / 10 ))
-  elif (( w > 0 && w - 33000 - room < hard )); then hard=$(( w - 33000 - room ))
+  elif (( w > 0 && w - 33000 - room < hard )); then hard=$(( w - 33000 - room )) byw=1
   fi
   local want=$at capped=
-  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 )) capped="handoff.at.$k $want is lowered to $at here: the hard stop is capped at window - 33000 - handoff.stop_room ($hard), the mark 10000 under it; a window of $(( want + 10000 + room + 33000 )) or more lifts the cap."
+  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 )) && [ -n "$byw" ] && (( after >= 10000 )) && capped="handoff.at.$k $want is lowered to $at here: the hard stop is capped at window - 33000 - handoff.stop_room ($hard), the mark 10000 under it; a window (autoCompactWindow) of $(( want + 10000 + room + 33000 )) or more lifts the cap."
   note=; [ "$w" = "$expect" ] || note="This session's window is $w from $from; expected $expect."
   # config = nothing set it: the real window is the model's own (1M on a 1M model), so the marks are a guess
   [ "$from" != config ] || note="No autoCompactWindow found in env, project or user settings: these marks assume compact.window $w, but this session compacts at its model's own window (a 1M model's is 1M). Set autoCompactWindow in Claude Code settings (setting-up-coordination)."
