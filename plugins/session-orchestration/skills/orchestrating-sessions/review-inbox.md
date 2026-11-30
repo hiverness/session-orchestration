@@ -22,7 +22,7 @@ One document per proposed comment in the collection `findings`, id `<project>-<r
 
 | Field | Written by | Meaning |
 |---|---|---|
-| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo, the owner on GitHub) |
+| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo, the owner on GitHub; a GitHub row's `prUrl` is required, `https://github.com/<project>/<repo>/pull/<pr>`) |
 | `report` | reviewer | The replies-folder file with the whole review |
 | `n` | reviewer | The finding's number in that report |
 | `file`, `line`, `lineType` (`ADDED`/`CONTEXT`/`REMOVED`), `fileType` (`TO`/`FROM`) | reviewer | Where it goes. No `file`: a general comment. `file` without `line`: a file-level one (Forgejo has none, so put it on the file's first changed line). On GitHub, `REMOVED` posts on the old side (LEFT), the rest on the new (RIGHT) |
@@ -83,8 +83,9 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
    `FORGEJO` (Forgejo rows), with no default: the user sets it once in the account's `settings.json` →
    `env` (e.g. `"BITBUCKETDC": "bitbucketdc-cli"`, or an `npx …` command), which every session inherits.
    Unset, each row prints `skipped <id>: set BITBUCKETDC …`: report that line, don't set it yourself. GitHub rows
-   (a `github.com` `prUrl`, or host github) post with `gh api` (`GH`, default `gh`): a general comment on the PR's
-   conversation, an inline or file-level one on the row's `commit`, or a reply in the `replyTo` thread.
+   post with `gh api` (`REVIEW_INBOX_GH`, default `gh`), and only when `prUrl` is exactly
+   `https://github.com/<project>/<repo>/pull/<pr>`: a general comment on the PR's conversation, an inline or
+   file-level one on the row's `commit`, or a reply in the `replyTo` thread (GitHub only: another host skips it).
 3. For each `posted` line, `ArtifactData` `update` that row with `commentId` and `postedAt`,
    `if_version` from step 1. A `failed` row stays in the ledger as `unknown`, since the CLI may have
    failed after the host took the comment: report it. To retry, the PR must have no such comment;

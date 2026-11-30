@@ -19,7 +19,8 @@ What you get:
 (`skills/orchestrating-sessions/status-reference.md`, the adapter contract): with tracker `jira`, the adapter setup
 writes knows task keys but not ticket status (the GitHub adapter when the code is on GitHub: PRs and CI; else a stub). CLI names in the docs, such as `jiradc-cli`,
 `bitbucketdc-cli` and `forgejo-cli`, are examples of what such a CLI is called, not packages this plugin ships or
-installs; the review inbox posts only through the command you set in `BITBUCKETDC` or `FORGEJO`.
+installs; the review inbox posts only through the command you set in `BITBUCKETDC` or `FORGEJO`, or on GitHub through
+`REVIEW_INBOX_GH` (default your installed `gh`).
 
 ## Requirements
 

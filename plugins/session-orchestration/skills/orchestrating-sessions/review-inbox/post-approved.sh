@@ -16,10 +16,11 @@
 # Mark each posted row in the inbox afterwards (review-inbox.md). Until then the ledger stops a re-run from
 # posting it twice.
 # The host is the row's: its prUrl is on github.com or names forgejo or bitbucket, else REVIEW_INBOX_HOST, else the
-# project's config host.
+# project's config host. A GitHub row posts only when its prUrl is exactly https://github.com/<project>/<repo>/pull/<pr>
+# (the hashed fields), so a row from another host never lands on a same-named public GitHub repo.
 # Env: REVIEW_INBOX_HOST (github | bitbucket | forgejo; default the project's config host, from the cwd), BITBUCKETDC /
-# FORGEJO (the CLI command, required for that host's rows: no default, so nothing is fetched and run unasked), GH
-# (default gh, a local binary),
+# FORGEJO (the CLI command, required for that host's rows: no default, so nothing is fetched and run unasked),
+# REVIEW_INBOX_GH (default gh, a local binary),
 # REVIEW_INBOX_LEDGER
 # (default review-inbox-posted.tsv in the account's ${CLAUDE_CONFIG_DIR:-~/.claude}: row ids are unique only
 # within one account's inbox), AI_DISCLOSURE (default ~/.claude/ai-disclosure.on).
@@ -30,7 +31,7 @@ dir=${1:-}; [ -d "$dir" ] || { echo "usage: post-approved.sh <dir>" >&2; exit 2;
 dhost=${REVIEW_INBOX_HOST:-$(. "$here/../../../lib.sh" && config host 2>/dev/null)}
 read -ra bbcli <<<"${BITBUCKETDC:-}"
 read -ra fjcli <<<"${FORGEJO:-}"
-read -ra ghcli <<<"${GH:-gh}"
+read -ra ghcli <<<"${REVIEW_INBOX_GH:-gh}"
 ledger=${REVIEW_INBOX_LEDGER:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/review-inbox-posted.tsv}
 switch=${AI_DISCLOSURE:-$HOME/.claude/ai-disclosure.on}
 touch "$ledger"
@@ -51,9 +52,13 @@ for f in "$dir"/*.json; do
     marker=$(head -c 200 "$switch" | tr -d '\n'); marker=${marker:-[AI-generated]}
     case "$body" in *"$marker"*) ;; *) body="$marker"$'\n\n'"$body" ;; esac
   fi
-  case $(jq -r '.prUrl // ""' "$f") in https://github.com/*) host=github ;; *forgejo*) host=forgejo ;; *bitbucket*) host=bitbucket ;; *) host=$dhost ;; esac
+  url=$(jq -r '.prUrl // ""' "$f")
+  case $url in https://github.com/*) host=github ;; *forgejo*) host=forgejo ;; *bitbucket*) host=bitbucket ;; *) host=$dhost ;; esac
+  want=$(jq -r '"https://github.com/" + .project + "/" + .repo + "/pull/" + (.pr | floor | tostring)' "$f")
+  [ "$host" != github ] || [ "$url" = "$want" ] || { echo "skipped $id: a GitHub row needs prUrl $want"; continue; }
+  [ "$host" = github ] || jq -e '.replyTo == null' "$f" >/dev/null || { echo "skipped $id: a thread reply (replyTo) posts on GitHub only"; continue; }
   case $host in
-    bitbucket) var=BITBUCKETDC n=${#bbcli[@]} ;; forgejo) var=FORGEJO n=${#fjcli[@]} ;; github) var=GH n=${#ghcli[@]} ;;
+    bitbucket) var=BITBUCKETDC n=${#bbcli[@]} ;; forgejo) var=FORGEJO n=${#fjcli[@]} ;; github) var=REVIEW_INBOX_GH n=${#ghcli[@]} ;;
     *) echo "skipped $id: the review inbox posts to github, bitbucket or forgejo, not host=${host:-(none)}"; continue ;;
   esac
   [ "$n" -gt 0 ] || { echo "skipped $id: set $var to your $host CLI command (no default)"; continue; }

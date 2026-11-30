@@ -138,12 +138,29 @@ gh_row ghedreply '.replyTo = 555'; jq '.replyTo = 556' "$tmp/rows/findings/ghedr
 row oldrow . raw; jq --arg h "$(jq -cj '["oldrow", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/rows/findings/oldrow.json" | shasum -a 256 | cut -d' ' -f1)" \
   '.decisionHash = $h' "$tmp/rows/findings/oldrow.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/oldrow.json"
 check oldrow verified
+# The same 13-field hash on a row with a commit: decided on a page published before this change.
+cp "$tmp/rows/findings/oldrow.json" "$tmp/oldpage.json"; jq --arg c "$C" '.commit = $c' "$tmp/oldpage.json" > "$tmp/rows/findings/oldpage.json"
+jq --arg h "$(jq -cj '["oldpage", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/oldpage.json" | shasum -a 256 | cut -d' ' -f1)" \
+  '.decisionHash = $h' "$tmp/rows/findings/oldpage.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/oldpage.json"
+check oldpage "rejected: decided on an older inbox page that doesn't cover commit and replyTo: republish inbox.html, then decide it again"
+# A GitHub row whose prUrl isn't its own PR's, a row from another host with the default host github, and a thread
+# reply off GitHub: all skipped, never posted.
+gh_row ghotherpr '.prUrl = "https://github.com/TEST/test/pull/8"'
+row corp '.prUrl = "https://git.corp.example/projects/TEST/repos/test/pull-requests/7"'
+row bbreply '.prUrl = "https://bitbucket.example.com/projects/TEST/repos/test/pull-requests/7" | .replyTo = 555'
 check ghright verified
 check ghbadcommit "rejected: bad commit: not a 40-hex sha"
 check ghbadreply "rejected: bad replyTo: not a comment id"
 check ghedcommit "rejected: changed after the decision (hash mismatch)"
 check ghedreply "rejected: changed after the decision (hash mismatch)"
-gpost() { REVIEW_INBOX_HOST=bitbucket GH=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger5 AI_DISCLOSURE=$tmp/ai.on bash "$here/post-approved.sh" "$tmp/rows" | sort; }
+gpost() { REVIEW_INBOX_HOST=bitbucket REVIEW_INBOX_GH=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger5 AI_DISCLOSURE=$tmp/ai.on bash "$here/post-approved.sh" "$tmp/rows" | sort; }
+out=$(gpost)
+grep -qx 'skipped ghotherpr: a GitHub row needs prUrl https://github.com/TEST/test/pull/7' <<<"$out" &&
+  grep -qx 'skipped bbreply: a thread reply (replyTo) posts on GitHub only' <<<"$out" || { echo "FAIL gh prUrl/replyTo guard: $out"; exit 1; }
+grep -q '^posted corp ' <<<"$out" || { echo "FAIL corp row with default bitbucket: $out"; exit 1; }
+out=$(REVIEW_INBOX_HOST=github REVIEW_INBOX_GH=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger6 bash "$here/post-approved.sh" "$tmp/rows" | sort)
+grep -qx 'skipped corp: a GitHub row needs prUrl https://github.com/TEST/test/pull/7' <<<"$out" || { echo "FAIL corp row went to GitHub: $out"; exit 1; }
+rm "$tmp/ledger5"; rm "$tmp/rows/findings/corp.json"; : > "$tmp/calls"; echo 0 > "$tmp/n"
 out=$(gpost)
 for id in ghgen ghright ghleft ghfile ghreply; do grep -qx "posted $id 10[0-9][0-9]" <<<"$out" || { echo "FAIL gh posted $id: $out"; exit 1; }; done
 grep -qx "skipped ghnocommit: no commit: a GitHub comment on a file needs the reviewed head's sha" <<<"$out" || { echo "FAIL gh no commit: $out"; exit 1; }

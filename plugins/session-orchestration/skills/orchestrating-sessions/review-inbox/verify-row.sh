@@ -35,6 +35,12 @@ r=$(jq -r --arg id "$id" --argjson maxage "$((max_age_h * 3600))" '
   else "ok" end' "$f")
 [ "$r" = ok ] || reject "$r"
 # Numbers through floor: jq keeps a stored 7.0 as written, JSON.stringify prints 7 (pr and line are integers).
-want=$(jq -cj --arg id "$id" '[$id, .project, .repo, (.pr | floor), .file, (.line | if type == "number" then floor else . end), .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner] + (if (.commit // .replyTo) != null then [.commit, (.replyTo | if type == "number" then floor else . end)] else [] end)' "$f" | shasum -a 256 | cut -d' ' -f1)
-[ "$(jq -r '.decisionHash // ""' "$f")" = "$want" ] || reject "changed after the decision (hash mismatch)"
+base='[$id, .project, .repo, (.pr | floor), .file, (.line | if type == "number" then floor else . end), .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]'
+hash() { jq -cj --arg id "$id" "$1" "$f" | shasum -a 256 | cut -d' ' -f1; }
+have=$(jq -r '.decisionHash // ""' "$f")
+[ "$have" = "$(hash "$base + (if (.commit // .replyTo) != null then [.commit, (.replyTo | if type == \"number\" then floor else . end)] else [] end)")" ] || {
+  # A page published before commit and replyTo were hashed: the decision is real but doesn't cover them.
+  jq -e '(.commit // .replyTo) != null' "$f" >/dev/null && [ "$have" = "$(hash "$base")" ] &&
+    reject "decided on an older inbox page that doesn't cover commit and replyTo: republish inbox.html, then decide it again"
+  reject "changed after the decision (hash mismatch)"; }
 echo verified
