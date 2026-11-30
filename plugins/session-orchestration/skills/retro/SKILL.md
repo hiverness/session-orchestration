@@ -149,7 +149,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
      coordinator` exits other than 2), it names them as that coordinator's instead, with no offer.
 
    Then `python3 -I retro.py html <R>/retro-<scope>-<N>.md <R>/retro-<scope>-<N>.html`; step 6's
-   message names the `.html` and goes with `done: report`, which opens it (once) and says `opened: yes|no`. When `session-status
+   message names the `.html` and goes with `done: report`; the coordinator opens it (never open it yourself). When `session-status
    --config features.report_artifacts` lists `retro`, publish the `.md` as a private page by
    [report-artifacts.md](../../features/report-artifacts.md) and pass its link in step 6's message (`reply`'s `artifact`).
    A published page always gets its own message, even when nobody would get it (`reply` then queues it) and under

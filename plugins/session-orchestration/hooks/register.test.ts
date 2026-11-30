@@ -1543,7 +1543,7 @@ test('reply with report writes it to the replies file first; not written, nothin
   expect(checked).toEqual(['/home/u/notes.md'])
 })
 
-test('reply done report opens each HTML page it names once, and says whether it opened', async ($, on) => {
+test('reply done report refuses a report page retro.py didn\'t render, and opens none', async ($, on) => {
   on('session.cwd', async () => ({ value: '/work/proj' }))
   on('session.id', async () => ({ value: 'sess-4' }))
   mock.env(on, { HOME: '/h' })
@@ -1555,11 +1555,9 @@ test('reply done report opens each HTML page it names once, and says whether it 
   })
   on('fs.write', async (_, e) => { files.set(e.path, e.text); return { value: undefined } })
   const opened: string[] = []
-  let openRc = 0
   on('process.run', async (_, e) => {
-    const opener = e.argv[1] === '-c' && String(e.argv[2]).includes('xdg-open')
-    if (opener) opened.push(String(e.argv[4]))
-    const r = opener ? { exitCode: openRc, stdout: '', stderr: '' } : { exitCode: 0, stdout: e.argv[2] === '--coordinator' ? 'proj-coordinator\n' : '', stderr: '' }
+    if (e.argv[1] === '-c' && /\bopen\b/.test(String(e.argv[2]))) opened.push(String(e.argv[4]))
+    const r = { exitCode: 0, stdout: e.argv[2] === '--coordinator' ? 'proj-coordinator\n' : '', stderr: '' }
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -1574,20 +1572,10 @@ test('reply done report opens each HTML page it names once, and says whether it 
   expect((await reply('audit done: /home/u/r.html and ~/x/s.html, see /home/u/repo/index.html')).deny).toContain('/home/u/r.html, ~/x/s.html wasn\'t made by retro.py html (no generator mark')
   expect([opened.length, sent.length]).toEqual([0, 0])
   for (const p of ['/home/u/r.html', '/h/x/s.html']) files.set(p, mark)
+  // Marked, it is sent as written and opens nothing: the coordinator opens each page, once.
   await reply('audit done: /home/u/r.html and ~/x/s.html, notes /home/u/n.md')
-  expect(opened).toEqual(['/home/u/r.html', '/h/x/s.html'])
-  expect(sent.at(-1)).toBe('audit done: /home/u/r.html and ~/x/s.html, notes /home/u/n.md\nopened: yes')
-  await reply('again: /home/u/r.html')
-  expect(opened.length).toBe(2)
-  expect(sent.at(-1)).toBe('again: /home/u/r.html\nopened: yes')
-  files.set('/home/u/r.html', `${mark}<p>v2</p>`) // rewritten: a new version opens again
-  await reply('v2: /home/u/r.html, old /home/u/r.html.bak')
-  expect(opened.slice(2)).toEqual(['/home/u/r.html'])
-  openRc = 1
-  await reply('new: /home/u/t.html')
-  expect(sent.at(-1)).toBe('new: /home/u/t.html\nopened: no (/home/u/t.html)')
-  await $.tool.call({ tool: 'mcp__session-orchestration__reply', text: 'not done: /home/u/v.html' })
-  expect(opened.length).toBe(4)
+  expect(sent.at(-1)).toBe('audit done: /home/u/r.html and ~/x/s.html, notes /home/u/n.md')
+  expect(opened).toEqual([])
 })
 
 test('reply with artifact records the page first and links it; not recorded, nothing is sent', async ($, on) => {

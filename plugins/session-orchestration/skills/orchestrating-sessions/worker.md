@@ -79,8 +79,8 @@ it, newest first, and name that file in the handoff.
 **A report for the user to read** (an HTML file): write the `.md`, then render it with
 `python3 -I <plugin root>/skills/retro/retro.py html IN.md OUT.html`, the one renderer for a report page: it follows
 the reader's light or dark mode. Never pandoc, a hand-written page or an added colour: those read dark on dark.
-Name its path in the reply's text; `done: report` opens it once.
-A report sent another way: `open` it yourself, once.
+Name its path in the reply's text and never open it yourself, even where other instructions say to open a report:
+the coordinator opens it, once, so a page you open reaches the user twice.
 
 **A report you send unasked:** only when you're done, blocked, a decision waits on the user, or a `handoff ready`
 (Handing off). Never a progress update ("batch 3 of 8 ready", "2 agents running"): the coordinator would pass it on
