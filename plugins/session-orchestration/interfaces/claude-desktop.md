@@ -28,7 +28,8 @@ Install the plugin with the CLI commands (claude-cli.md, Install and update); De
   earlier setup still opens its tabs) Attach and Logs copy their command. To watch a task, run the
   `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`).
 - The coordinator hands over to a successor at 145K tokens of context (config `handoff.at.coordinator`), on a 1M
-  window too. Ask it to raise that to hand over less often; each wake then re-reads a larger context.
+  window too. Ask it to raise that to hand over less often; each wake then re-reads a larger context. Past 162K the
+  window must grow too: the mark is capped at window − 58000 by default (status-reference.md, Context watch).
   `/retro project` shows what the coordinator costs, by what woke it.
 
 ## Tasks

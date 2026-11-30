@@ -293,6 +293,13 @@ done
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 4500 'at 4K: hand off.*too small for handoff.stop_room'
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 5700 'Stop now'
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=0 expect w0 "$task" 146000 'at 146K: hand off'
+# A mark raised past the stop room's cap is lowered, and the first message says so with both values and the window
+# that lifts it (#271); a mark under the cap adds nothing.
+echo '{"handoff": {"at": {"coordinator": 200000}}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"
+expect capc "$coord" 161000 ''
+expect capc "$coord" 163000 'at 163K: hand off.*handoff.at.coordinator 200000 is lowered to 162000 here.*\(172000\).*window of 258000 or more lifts the cap'
+echo {} > "$XDG_CONFIG_HOME/session-orchestration/config.json"
+out=$(fire capn "$coord" 146000); ! grep -q 'lowered' <<<"$out" || fail "uncapped mark noted: $out"
 # No prompt in a transcript past 50 lines: cached keyless after one call.
 for i in $(seq 60); do echo '{"type":"user","isMeta":true,"message":{"content":"x"}}'; done > "$t/meta.jsonl"
 jq -nc --arg f "$t/meta.jsonl" --arg c "$t/proj" '{session_id: "meta", transcript_path: $f, hook_event_name: "PostToolUse", cwd: $c}' |

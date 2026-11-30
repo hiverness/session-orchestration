@@ -20,7 +20,7 @@
 #   ceiling - stop_room < 20000 gets at = 60% and hard = 80% of the ceiling (of the window when ceiling <= 0).
 # - Past at: one additionalContext (reach the stop point, write the handoff, hand over by itself (a coordinator: start its successor));
 #   past hard: one more (stop now). A window other than compact.window, or one no setting gives (config), adds one
-#   line to the first one.
+#   line to the first one; so does a handoff.at.KIND lowered by the hard - 10000 cap (both values, the window that lifts it).
 # - SessionStart after a compaction, chunk sessions only: write the handoff from what's on disk and stop. A
 #   compaction or resume also clears the stamps (a resume may bring another window: the thresholds too, and the
 #   compacted-mid-chunk stamp).
@@ -143,11 +143,13 @@ thresholds() {   # at, hard and note for $kind, cached
     small=$(( w > 33000 ? w - 33000 : w )); hard=$(( small * 8 / 10 )); (( at > 0 )) && at=$(( small * 6 / 10 ))
   elif (( w > 0 && w - 33000 - room < hard )); then hard=$(( w - 33000 - room ))
   fi
-  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 ))
+  local want=$at capped=
+  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 )) capped="handoff.at.$k $want is lowered to $at here: the hard stop is capped at window - 33000 - handoff.stop_room ($hard), the mark 10000 under it; a window of $(( want + 10000 + room + 33000 )) or more lifts the cap."
   note=; [ "$w" = "$expect" ] || note="This session's window is $w from $from; expected $expect."
   # config = nothing set it: the real window is the model's own (1M on a 1M model), so the marks are a guess
   [ "$from" != config ] || note="No autoCompactWindow found in env, project or user settings: these marks assume compact.window $w, but this session compacts at its model's own window (a 1M model's is 1M). Set autoCompactWindow in Claude Code settings (setting-up-coordination)."
   [ -z "$small" ] || note="${note:+$note }It is too small for handoff.stop_room: hand off at 60% of the $small before compaction, stop at 80%."
+  [ -z "$capped" ] || note="${note:+$note }$capped"
   mkdir -p "$d" && printf '%s %s %s %s %s %s\n%s' "$kind" "$key" "${n:--}" "$at" "$hard" "$note" "${re:+$re
 }" > "$s.kind.$$" && mv -f "$s.kind.$$" "$s.kind"   # whole or not at all: a writer may be killed
 }
