@@ -4,7 +4,7 @@
 # NAME/SLUG.history.md (append-only: `- YYYY-MM-DD HH:MM (ID8) LINE` per wording, `… resolved: REASON` when it
 # leaves); resolved entries' two files in NAME-archive/, one line each in the index NAME-archive.md:
 #   - ADDED → YYYY-MM-DD HH:MM TEXT · reason: REASON → NAME-archive/SLUG.history.md
-# Entries: the `- ` lines up to the first heading or other text after them (the pane's rule); an indented line
+# Entries: the `- ` lines up to the first heading after them, a plain line between them skipped (the pane's rule); an indented line
 # continues the entry above, and `done` drops it with it. LABEL: the entry after
 # its date, up to the first ` (` or `:`; SLUG: LABEL with each run of anything but A-Za-z0-9._- as one `-`, at most
 # 60 characters (pending-diff.jq has the same rules).
@@ -62,7 +62,7 @@ entries() {
       i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1)
       s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); print l "\t" substr(s, 1, 60) "\t" line; next }
     e && /^[[:space:]]+[^[:space:]]/ { next }   # an indented continuation of the entry above (the pane folds it in)
-    e && (/^#/ || /[^[:space:]]/) { exit }' "$1" 2>/dev/null
+    e && /^#/ { exit }' "$1" 2>/dev/null   # a plain line (the template's Rules: under a new entry) is skipped, as parsePending does
 }
 # The lock FILE's writers share (this hook in every session, done, seed). ponytail: one lock per FILE, stale after a minute.
 lock() {
@@ -119,10 +119,11 @@ archive() {
 }
 # FILE without LINE (exact text): its first copy among the entries, not one in a log below them; swapped in
 drop_lines() {
-  # An indented line continues the entry above: it goes with it, and ends nothing.
+  # An indented line continues the entry above: it goes with it, and ends nothing; a plain or blank line ends the
+  # entry, a heading the entries (as entries and parsePending read them).
   awk -v d="- $1" 'b != 2 && /^- / { b = 1; s = 0; if ($0 == d && !x) { x = 1; s = 1; next } }
     b == 1 && /^[[:space:]]+[^[:space:]]/ { if (s) next; print; next }
-    b == 1 && !/^- / && (/^#/ || /[^[:space:]]/) { b = 2 } { print }' "$P" > "$P.$$" && mv "$P.$$" "$P"
+    b == 1 && /^#/ { b = 2 } b == 1 && !/^- / { s = 0 } { print }' "$P" > "$P.$$" && mv "$P.$$" "$P"
 }
 
 # merged LABEL EVENTS HISTORY: a history file from pending-diff.jq's EVENTS (one slug) and HISTORY's lines, by time,

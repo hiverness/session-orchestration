@@ -52,7 +52,7 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   days; with telemetry=full (the default) also one row per fault the log holds
                                   (block, refuse, relay, wake, error: what [at] [n], counted, first_seen `-`)
   chunks [days=7] [--session PREFIX]  one row per chunk (first prompt `Chunk: KEY/N`, successors joined through
-                                  Supersedes: and summed) or per matching session: kind/model/effort, est, act growth
+                                  Supersedes: and summed) or per session whose id or a name starts with PREFIX: kind/model/effort, est, act growth
                                   (K), peak, cache read, out, USD, turns, compactions, handoff (none|before|after a
                                   compaction), minutes; then a `ratio` line per kind (median act/est, last 20) and
                                   an `escalations` line (chunk handovers with --escalate in the window, when any)
@@ -367,6 +367,20 @@ def said(o, txt):
         and not o.get("isCompactSummary") else ""
 
 
+CMD_ROW = re.compile(r"<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))>")
+
+
+def first_of(first, txt):
+    """The first prompt once TXT arrives (lib.sh first_prompt): a slash or `!` command row holds only until another
+    prompt follows (a `/model` before the brief), except a /retro or /rnd one, which kind_of reads."""
+    if txt.startswith("This session is being continued"):
+        return first
+    if not first or CMD_ROW.match(first) and not CMD_ROW.match(txt) \
+            and not re.search(r"<command-name>/?(session-orchestration:)?(rnd|retro)<", first):
+        return txt
+    return first
+
+
 def headless(f):
     """A test session: a `-p` run (entrypoint sdk-cli) or one in dontAsk mode (permission tests); '' otherwise."""
     s = open(f, errors="replace").read()
@@ -445,7 +459,8 @@ UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"(\d+)|" + LAND
 
 def units(days=7, *opts):
     """Units of work whose command ran (its result is neither an error nor a denial): `merge`, `done` (a ticket
-    finished) and `post` (a review comment posted from a review session: name or first prompt says review; a --parent-id reply left out), one
+    finished) and `post` (a review comment posted from a review session: its start line's kind is review, or with no start line its name or first prompt says
+    review; a --parent-id reply left out), one
     row per unit id, first time. --merge/--done/--post RX override the regexes (one capture group: the id);
     --project (a global option) keeps one project's transcripts. The totals line on stderr gives USD per merge and per
     finished ticket over those sessions, and per post over the review sessions among them."""
@@ -453,12 +468,16 @@ def units(days=7, *opts):
     o_ = dict(zip(opts[::2], opts[1::2]))
     rx = {k: re.compile(o_.get(f"--{k}", v)) for k, v in UNITS.items()}
     found, total, review, keys = {}, 0.0, 0.0, set()
+    starts = {}   # sess hash: [(t, kind)] in time order (a reused name has several)
+    for o in log_lines("start"):
+        if o.get("sess"):
+            starts.setdefault(o["sess"], []).append((o["t"], o.get("what")))
     print("kind\tid\tsession\tts\tcommand")
     for f in transcripts():
         sid = os.path.basename(f)[:8]
         cost = sum(c for _, _, c in requests(f))
         total += cost
-        hits, is_review, first = unit_hits(f, rx)
+        hits, is_review, first = unit_hits(f, rx, starts)
         if k := task().search(first):
             keys.add(k.group(1))
         for key, ts, cmd in hits:
@@ -507,13 +526,17 @@ def host_merges(path, keys):
     return out
 
 
-def unit_hits(f, rx):
+def unit_hits(f, rx, starts=None):
     """A transcript's units whose command ran: ([(key, ts, command)], whether it's a review session). key is
-    (kind, id), or (kind, id, session) for a post."""
-    sid, uses, name, first, hits = os.path.basename(f)[:8], {}, "", "", []
+    (kind, id), or (kind, id, session) for a post. A review session: the kind of the start line (STARTS: sess hash to
+    [(t, kind)]) one of its names hashes to, the latest before it began as kinds() joins them, else (no start line)
+    its name or first prompt says review."""
+    sid, uses, name, first, hits, names, ts0 = os.path.basename(f)[:8], {}, "", "", [], set(), ""
     for _, o in lines(f):
         ts = o.get("timestamp") or ""
+        ts0 = ts0 or ts
         name = o.get("agentName") or name
+        names.update(n for n in (o.get("agentName"), o.get("customTitle")) if n)
         c = (o.get("message") or {}).get("content")
         if not first and o.get("type") == "user" and isinstance(c, str) and not c.startswith("<"):
             first = c[:200]
@@ -531,8 +554,6 @@ def unit_hits(f, rx):
             cmd = heredoc_text_dropped(cmd)
             repo = re.search(r"(?:--repo|-R)[ =](\S+)", cmd)
             for k, r in rx.items():
-                if k == "post" and not re.search("review", name + first, re.I):
-                    continue
                 for mt in r.finditer(cmd):
                     # a --parent-id reply answers a thread (often a reviewer on one's own PR): not a review posted
                     if k == "post" and re.match(r"[^;&|\n]*\s--parent-id\b", cmd[mt.end():]):
@@ -540,7 +561,12 @@ def unit_hits(f, rx):
                     uid = next(g for g in mt.groups() if g)   # merge: a CLI's number or --land's ref
                     uid = f"{repo.group(1)}#{uid}" if repo and k != "done" and "#" not in uid else uid  # PR numbers repeat across repos
                     hits.append(((k, uid, sid) if k == "post" else (k, uid), ts, cmd))  # a later review round is another post
-    return hits, bool(re.search("review", name + first, re.I)), first
+    t0 = P(ts0).timestamp() if ts0 else float("inf")
+    ks = [next((k for t, k in reversed(starts[h]) if t - 60 <= t0), None) for h in
+          (hashlib.sha256(n.encode()).hexdigest()[:12] for n in names) if h in (starts or {})]
+    ks = [k for k in ks if k]
+    review = "review" in ks if ks else bool(re.search("review", name + first, re.I))
+    return [x for x in hits if review or x[0][0] != "post"], review, first
 
 
 # The approved-action hook's heredoc rule (hooks/approved-action.sh, lex, safe with CAT), so units counts what the
@@ -817,7 +843,7 @@ def kinds(days=7):
 
 def chunks(days=7, *opts):
     """One row per chunk (sessions whose first prompt has `Chunk: KEY/N`, successors joined through Supersedes: and
-    summed), or per session matching --session PREFIX. Kind, effort and est come from the usage log's chunk line
+    summed), or per session whose id or one of its names starts with --session PREFIX. Kind, effort and est come from the usage log's chunk line
     when one matches, else `?`. Then a `ratio` line per kind: the median act/est over its last 20 chunk lines."""
     if str(days).startswith("--"):
         days, opts = 7, (days,) + opts
@@ -828,8 +854,8 @@ def chunks(days=7, *opts):
     if "--session" in o_:   # the session and the predecessors its Supersedes: chain reaches (a handed-over chunk)
         groups, files = {}, {os.path.basename(f)[:8]: f for f in transcripts()}
         for f in files.values():
-            s = os.path.basename(f).startswith(o_["--session"]) and stat(f)
-            if s:
+            p, s = o_["--session"], stat(f)
+            if s and (os.path.basename(f).startswith(p) or any(n.startswith(p) for n in s["names"])):
                 g = [s]
                 while g[0]["sup"] in files and len(g) < 50:
                     p = stat(files[g[0]["sup"]])
@@ -837,6 +863,9 @@ def chunks(days=7, *opts):
                         break
                     g.insert(0, p)
                 groups[s["sid"]] = g
+        # a predecessor keeps its name beside NAME-prev-K: it's counted in its successor's chain, not twice
+        inner = {p["sid"] for g in groups.values() for p in g[:-1]}
+        groups = {k: g for k, g in groups.items() if k not in inner}
     else:
         groups = {}
         for s in stats().values():
@@ -1237,7 +1266,7 @@ def handoff(days=28):
             if x.startswith("- "):
                 on = True
                 ents.append(x[2:])
-            elif on and (x.startswith("#") or (x.strip() and not x[:1].isspace())):
+            elif on and x.startswith("#"):   # a plain line between entries is skipped, as parsePending does
                 break
         for e in ents:
             m = re.match(r"(\d{4}-\d\d-\d\d) (.*)", e)
@@ -1430,7 +1459,7 @@ def scan(f):
                 msg = c.startswith("Another Claude session sent a message")
                 count("msgs", msg)
                 add("rest", len(c), "msg" if msg else "notification" if "<task-notification>" in c else "prompt")
-            if not first and txt.strip() and not results and not o.get("isMeta"):
+            if txt.strip() and not results and not o.get("isMeta") and first_of(first, txt) != first:
                 first = txt
             elif first and typed is None and txt != first and said(o, txt) == "human" \
                     and not txt.startswith(("Coordinator pane", "Approval pane")):  # the pane's prompts
@@ -1645,9 +1674,9 @@ def reads(days=7):
                 fc = a.get("content")
                 fc = (fc.get("file") or {}).get("content", "") if isinstance(fc, dict) else str(fc or "")
                 events.append(("file", early, doc_key(a["filename"]), len(str(fc)) / 2.6))
-            if t == "user" and not first and not o.get("isMeta"):
+            if t == "user" and not o.get("isMeta"):
                 txt = c if isinstance(c, str) else "".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
-                first = txt if txt.strip() else first
+                first = first_of(first, txt) if txt.strip() else first
             if t == "assistant" and o.get("requestId") and o["requestId"] not in seen and m.get("model") != "<synthetic>":
                 seen.add(o["requestId"])
                 tot["cache_read"] += 0 if early else (m.get("usage") or {}).get("cache_read_input_tokens", 0)

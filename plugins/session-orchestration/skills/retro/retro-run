@@ -128,8 +128,9 @@ task() { echo "Session task: retro run, scope $1, $2, run $3. Use the session-or
 number() {
   local x v hi=0 fs=("$R"/retro-"$1"-[0-9]*.md); BASE=
   [ "$1" != project ] || fs+=("$R"/rnd-run-[0-9]*.md)
-  for x in "${fs[@]}"; do v=${x##*-}; v=${v%.md}; [ -e "$x" ] && [[ $v =~ ^[0-9]+$ ]] && (( v > hi )) && { hi=$v; BASE=${x##*/}; }; done
-  for x in "$R"/retro/"$1"-[0-9]*; do v=${x##*-}; [ -d "$x" ] && [[ $v =~ ^[0-9]+$ ]] && (( v > hi )) && hi=$v; done
+  # the number is all of what follows SCOPE- (a hand-named project-3-partial-2136 is no run number)
+  for x in "${fs[@]}"; do v=${x##*/}; v=${v#retro-"$1"-}; v=${v#rnd-run-}; v=${v%.md}; [ -e "$x" ] && [[ $v =~ ^[0-9]+$ ]] && (( v > hi )) && { hi=$v; BASE=${x##*/}; }; done
+  for x in "$R"/retro/"$1"-[0-9]*; do v=${x#"$R"/retro/"$1"-}; [ -d "$x" ] && [[ $v =~ ^[0-9]+$ ]] && (( v > hi )) && hi=$v; done
   N=$(( hi + 1 ))
 }
 # states DIR: GROUP<TAB>STATE per group of DIR's run.json: its status file's first line, else `running (ID8)` while
@@ -178,7 +179,7 @@ joined() {
   fi
 }
 # open SCOPE: the scope's run folders whose report isn't written yet, in R
-open() { local x; for x in "$R"/retro/"$1"-[0-9]*/run.json; do [ -f "$x" ] && [ ! -e "$R/retro-$1-$(jq -r .n "$x").md" ] && echo "${x%/run.json}"; done; return 0; }
+open() { local x; for x in "$R"/retro/"$1"-[0-9]*/run.json; do [[ ${x#"$R"/retro/"$1"-} =~ ^[0-9]+/run\.json$ ]] && [ -f "$x" ] && [ ! -e "$R/retro-$1-$(jq -r .n "$x").md" ] && echo "${x%/run.json}"; done; return 0; }
 
 case $mode in
 run)
