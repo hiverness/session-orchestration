@@ -7,7 +7,9 @@
 # --description-file; bitbucketdc-cli pr create, whose flags aren't read, can't be relayed: asked, when attended; a
 # pr create passes when approvals.pr_create is
 # true, and an apply session's gh pr|issue create on the plugin's own repo when feedback.send is auto, its flags are
-# on the allow-list and feedback scrub finds nothing in them and its body file; a hit or another flag is denied), run only on a relayed approval that names it: a coordinator's "APPROVAL relayed from the user" block, received by this session, whose quote
+# on the allow-list and feedback scrub finds nothing in them and its body file; a hit or another flag is denied; an
+# apply session's gh pr create there whose body doesn't close each of its cases' issues, or with no case sent to an
+# issue, asks however it's configured), run only on a relayed approval that names it: a coordinator's "APPROVAL relayed from the user" block, received by this session, whose quote
 # verify-approval.sh verifies and whose Action line names the target (REPO#ID for a PR, the issue key for Jira),
 # plus the body file's sha256 for a post (and, for a gh review, its kind), or "merge"/"approve" (and no sha256) for a
 # merge or a bodiless approval. A forgejo-cli REPO is its --repo OWNER/REPO. A gh REPO is OWNER/REPO (HOST/OWNER/REPO off github.com), from -R/--repo or the PR's
@@ -722,7 +724,7 @@ if [ "$kind" = create ]; then
   # An apply session (first prompt from feedback brief): its create on the plugin's repo is scrubbed below first.
   # (-R as given, a URL or HOST/ form too, any case as GitHub's: a wider match only scrubs more)
   fb="$here/../skills/orchestrating-sessions/feedback" fbr=$("$here/../skills/orchestrating-sessions/feedback" repo 2>/dev/null | tr A-Z a-z)
-  apply= fbkey=; [ -n "$fbr" ] && [ -f "$tp" ] && fbkey=$(first_prompt "$tp" | head -n 1 | sed -nE 's/^Work on ([^ :]+): Apply plugin feedback: .*/\1/p') &&
+  apply= fbkey= fp1=; [ -n "$fbr" ] && [ -f "$tp" ] && fp1=$(first_prompt "$tp" | head -n 1) && fbkey=$(sed -nE 's/^Work on ([^ :]+): Apply plugin feedback: .*/\1/p' <<<"$fp1") &&
     [ -n "$fbkey" ] && [[ -z $repo || $(tr A-Z a-z <<<"$repo") == *"$fbr"* ]] && apply=1
   # approvals.pr_create: the session opens its own task's PR without an ask (an issue still asks).
   prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
@@ -791,8 +793,21 @@ else
   # Cheapest test first: feedback repo and config each source lib.sh, and the scrub is slow (up to a minute on a busy
   # machine: hooks.json gives this hook 180 s).
   if [ "$kind" = create ] && [ -n "$apply" ] && [ "$host" = gh ] && [ "$(tr A-Z a-z <<<"$repo")" = "$fbr" ]; then
+    # Issue first (feedback.md, Applying step 4): the PR closes the issue of each case its first prompt names that is
+    # sent to one on this repo, and at least one is. Else it asks, however configured: the user may want it without.
+    if [ "$crk" = pr ]; then
+      ns= miss=
+      for c in $(sed -nE 's/^Work on [^ :]+: Apply plugin feedback: (.*)\. Follow feedback\.md.*/\1/p' <<<"$fp1"); do
+        n=$(grep -m 1 '^- status: sent ' "$c" 2>/dev/null | tr A-Z a-z | sed -nE "s#^- status: sent https://github\\.com/$fbr/issues/([0-9]+)([^0-9].*)?\$#\\1#p")
+        [ -n "$n" ] || continue; ns+=" #$n"
+        grep -qiE "(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+($fbr#|https://github\\.com/$fbr/issues/|#)$n([^0-9]|\$)" "$bodyfile" || miss+=" #$n"
+      done
+      if [ -z "$ns" ]; then miss="no case of this batch is marked sent <its issue url> yet"
+      elif [ -n "$miss" ]; then miss="its body has no Fixes line for$miss"; fi
+      [ -z "$miss" ] || hit="this PR doesn't close its cases' issues: $miss. Issue first (feedback.md, Applying step 4): open one issue per case, mark the case sent <its url>, give the body a Fixes #N line per issue, and run it again. Only if the user wants this PR without them, ask:"
+    fi
     auto=; [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config feedback.send 2>/dev/null)" != auto ] || auto=1
-    if [ -n "$auto$prc" ]; then
+    if [ -z "$hit" ] && [ -n "$auto$prc" ]; then
       # (a glued -F/path among them: gh reads it as the body file, which the scrub below wouldn't see)
       [ -z "$cro" ] || decide deny "Blocked: under feedback.send auto (or approvals.pr_create in an apply session), gh $crk create takes only -R, -t/--title, -F/--body-file <absolute path> (space-separated), -l/--label, -B/--base, -H/--head and -d/--draft; not:$cro. Drop it and run it again."
       # The scrubbed flags: all, but -H only its branch, and not when it is the session's own (its name, which matches

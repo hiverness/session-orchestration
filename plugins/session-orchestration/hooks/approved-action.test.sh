@@ -311,8 +311,10 @@ check "gh issue create -R acme/app --title Crash2 --body-file $tmp/body.txt" den
 # scrub finds nothing personal in its flags and body; a hit denies with the scrub's lines. Another repo, another
 # session, a merge, or the default (ask) still asks; a flag outside the allow-list (a glued -F/path too) is refused.
 fbrepo=$("$here/../skills/orchestrating-sessions/feedback" repo) me=$(id -un)
-printf 'A relay from a desktop session is rejected.\n' > "$tmp/fb-clean.txt"; printf 'seen at %s/x\n' "$home" > "$tmp/fb-hit.txt"
-printf 'The landing turns on auto-merge.\n' > "$tmp/fb-auto.txt"
+printf 'A relay from a desktop session is rejected.\nFixes #7\n' > "$tmp/fb-clean.txt"; printf 'seen at %s/x\nFixes #7\n' "$home" > "$tmp/fb-hit.txt"
+printf 'The landing turns on auto-merge.\nFixes #7\n' > "$tmp/fb-auto.txt"
+# The batch's case, sent to issue #7 (issue first): the PR's body must close it.
+printf '# Relay bug\n- status: sent https://github.com/%s/issues/7\n' "$fbrepo" > "$tmp/c.md"
 fbc="gh pr create -R $fbrepo --title 'Fix relay'"
 echo '{"feedback":{"send":"auto"}}' > "$root/.claude/coordination.local.json"
 check "$fbc --body-file $tmp/fb-clean.txt" deny "feedback.send auto outside an apply session"
@@ -348,6 +350,28 @@ for c in "$fbc --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" "gh issue create
   grep -qF 'under feedback.send auto' <<<"$(run_reason "$c")" || { echo "FAIL (feedback.send auto names the refused flag): $c"; exit 1; }
 done
 check "gh pr merge 5 -R $fbrepo" deny "feedback.send auto never covers a merge"
+# Issue first: an apply session's PR closes each of its cases' issues, and at least one case has one; else it asks
+# (however configured), naming what is missing, and a relayed yes passes it. Its issue create isn't checked.
+printf 'A relay from a desktop session is rejected.\n' > "$tmp/fb-nofix.txt"; printf 'Fixes #70\nSee #7.\n' > "$tmp/fb-near.txt"
+printf 'Closes https://github.com/%s/issues/7.\n' "$fbrepo" > "$tmp/fb-url.txt"
+check "$fbc --body-file $tmp/fb-nofix.txt" deny "issue first: no Fixes #7 in the body"
+r=$(run_reason "$fbc --body-file $tmp/fb-nofix.txt")
+[[ $r == *"doesn't close its cases' issues: its body has no Fixes line for #7. Issue first"*"needs the user's approval"* ]] || { echo "FAIL (issue first names the missing issue and asks): $r"; exit 1; }
+check "$fbc --body-file $tmp/fb-near.txt" deny "issue first: Fixes #70 and a bare #7 don't close #7"
+check "$fbc --body-file $tmp/fb-url.txt" pass "issue first: Closes with the issue's URL"
+check "gh issue create -R $fbrepo --title 'Relay bug' --body-file $tmp/fb-nofix.txt" pass "issue first: an issue create isn't checked"
+printf '# Other\n- status: open\n' > "$tmp/c-open.md"; printf '# Third\n- status: sent https://github.com/%s/issues/8\n' "$fbrepo" > "$tmp/c-8.md"
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md $tmp/c-open.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
+check "$fbc --body-file $tmp/fb-clean.txt" pass "issue first: an open case beside one with its issue"
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md $tmp/c-8.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
+grep -qF 'no Fixes line for #8.' <<<"$(run_reason "$fbc --body-file $tmp/fb-clean.txt")" || { echo "FAIL (issue first: the second case's issue)"; exit 1; }
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c-open.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
+grep -qF 'no case of this batch is marked sent <its issue url> yet' <<<"$(run_reason "$fbc --body-file $tmp/fb-clean.txt")" || { echo "FAIL (issue first: no case has an issue)"; exit 1; }
+nsha=$(shasum -a 256 "$tmp/fb-clean.txt" | cut -d' ' -f1)
+typed "yes, open the PROJ-33 PR" "$now" >> "$proj/$cid.jsonl"
+relay "yes, open the PROJ-33 PR" "create pr on $fbrepo from $tmp/fb-clean.txt (sha256 $nsha) --title Fix relay for PROJ-33" >> "$w"
+check "$fbc --body-file $tmp/fb-clean.txt" allow "issue first: no issue, with a relayed approval"
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
 echo '{"feedback":{"send":"ask"}}' > "$root/.claude/coordination.local.json"
 check "$fbc --body-file $tmp/fb-clean.txt" deny "feedback.send ask"
 # approvals.pr_create doesn't skip an apply session's scrub on the plugin's repo; another repo it still passes.

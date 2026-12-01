@@ -51,10 +51,12 @@ feature `design`), never one kind for all.
 **Apply sessions.** Start one per batch the user names (with `at_once`, per batch), from this root:
 `feedback apply --kind <its kind> <name> '<what the cases say goes wrong>' <case files…>` (`<name>`: a task name the
 project's key pattern matches; exit 2 names a wrong one). Its brief is `feedback brief`'s, which starts with the name
-so the status shows its owner. Its PR line follows `feedback.send`, then `approvals.pr_create`: with `feedback.send` `auto`, they open their PR or
+so the status shows its owner and, in the `pr` and `fork-pr` modes, carries issue first (one issue per case, then a PR
+that closes them: feedback.md, Applying step 4), so don't add that step by hand. Its PR line follows `feedback.send`, then `approvals.pr_create`: with `feedback.send` `auto`, they open their PR or
 issue themselves once `feedback scrub` passes ([feedback.md](../skills/orchestrating-sessions/feedback.md), Applying
-step 4); else with `approvals.pr_create` on (the default in this project), they open their PR without asking; off, it
-reaches you as an ask like any other (the approval hook refuses it without your relay).
+step 4); else with `approvals.pr_create` on (the default in this project), they open their PR without asking, but
+each issue reaches you as an ask; off, each create does, like any other (the approval hook refuses it without your
+relay).
 Because they work in your project, relayed approvals verify for them ([relaying.md](../skills/orchestrating-sessions/relaying.md)).
 
 **Releases.** A batch's PR lands the way the repo's `CLAUDE.md` says (or the landing doc it points to). Once the release is on the repo's main (check it

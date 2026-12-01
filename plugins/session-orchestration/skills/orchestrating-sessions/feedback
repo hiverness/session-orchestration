@@ -33,7 +33,8 @@
 #                                on any hit. The deny list covers every project root your sessions ran in
 #        feedback mark FILE sent URL | fixed WHAT | dropped
 #        feedback brief NAME WHY CASE…   an apply session's brief for these case files, its PR line from config
-#                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first)
+#                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first);
+#                                in the pr and fork-pr modes, issue first: one issue per case, then a PR that closes them
 #        feedback apply [--kind KIND] NAME WHY CASE…   starts that apply session: session-status --launch NAME
 #                                --kind KIND (default build) --brief-file <the brief>; its output and exit code
 #        feedback mode           how cases are applied here: pr | fork-pr | issue | local (config feedback.mode, else
@@ -123,11 +124,15 @@ mark) [ -f "${2:-}" ] || die "usage: feedback mark FILE sent URL | fixed WHAT | 
 brief)
   [ $# -ge 4 ] || die "usage: feedback brief NAME WHY CASE…"
   n=$2 why=$3; shift 3; case $why in *[.?!]) ;; *) why=$why. ;; esac
-  for f in "$@"; do [ -f "$f" ] || die "no case file $f"; done
+  # absolute: the approval hook reads these cases from the session's first prompt, wherever its cwd is
+  cs=(); for f in "$@"; do [ -f "$f" ] || die "no case file $f"; case $f in /*) ;; *) f=$PWD/$f ;; esac; cs+=("$f"); done
   if [ "$(config feedback.send 2>/dev/null)" = auto ]; then pl="Open your PR or issue yourself once feedback scrub passes its title and body (feedback.send is auto: no approval; tell the coordinator the URL afterwards)."
   elif [ "$(config approvals.pr_create 2>/dev/null)" = true ]; then pl="Open your PR yourself (approvals.pr_create is on)."
   else pl="Ask before gh pr create."; fi
-  echo "Work on $n: Apply plugin feedback: $*. Follow feedback.md, Applying, for these cases only, and this repo's CLAUDE.md release checks. $pl Why: $why Done when: the change is implemented with the repo's checks passing, a PR is open, and each case is marked sent <url>. When finished: reply with done and the check that proves it." ;;
+  is= dw="a PR is open, and each case is marked sent <url>"
+  case $("$0" mode) in pr|fork-pr) is=" Issue first: before any code change, open one issue per case (feedback.md, Applying step 4; unless feedback.send is auto, each gh issue create asks) and mark the case sent <its issue url>; then one PR whose body has a Fixes #N line per issue."
+    dw="a PR is open whose body has a Fixes #N line for each case's issue, and each case is marked sent <its issue url>" ;; esac
+  echo "Work on $n: Apply plugin feedback: ${cs[*]}. Follow feedback.md, Applying, for these cases only, and this repo's CLAUDE.md release checks.$is $pl Why: $why Done when: the change is implemented with the repo's checks passing, $dw. When finished: reply with done and the check that proves it." ;;
 apply)
   k=build; [ "${2:-}" != --kind ] || { k=${3:-}; set -- "$1" "${@:4}"; }
   [ $# -ge 4 ] && [ -n "$k" ] || die "usage: feedback apply [--kind KIND] NAME WHY CASE…"

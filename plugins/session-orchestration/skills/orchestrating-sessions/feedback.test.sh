@@ -81,6 +81,16 @@ echo '{"approvals": {"pr_create": true}, "feedback": {"send": "auto"}}' > .claud
 [[ $("$FB" brief fix-x why "$a") == *" Open your PR or issue yourself once feedback scrub passes"*"(feedback.send is auto: "*" Why: why."* ]] || fail "brief, feedback.send auto"
 "$FB" brief fix-x why "$T/none.md" 2>/dev/null && fail "brief with a missing case file"
 [[ $("$FB" brief fix-x 'does it hang?' "$a") == *" Why: does it hang? Done when:"* ]] || fail "brief, a WHY ending in ?"
+# Issue first in the pr and fork-pr modes only; a relative case path becomes absolute (the approval hook reads it).
+[[ $("$FB" brief fix-x why "$a") != *"Issue first"* ]] || fail "brief, issue first in the issue mode"
+for m in pr fork-pr; do
+  echo "{\"feedback\": {\"mode\": \"$m\"}}" > .claude/coordination.local.json; out=$("$FB" brief fix-x why "$a")
+  [[ $out == *" release checks. Issue first: before any code change, open one issue per case"*" Done when: the change is implemented with the repo's checks passing, a PR is open whose body has a Fixes #N line for each case's issue, and each case is marked sent <its issue url>. When"* ]] || fail "brief, issue first in the $m mode: $out"
+done
+echo '{"feedback": {"mode": "local"}}' > .claude/coordination.local.json
+[[ $("$FB" brief fix-x why "$a") != *"Issue first"* ]] || fail "brief, issue first in the local mode"
+[[ $(cd "${a%/*}" && "$FB" brief fix-x why "${a##*/}") == *"Apply plugin feedback: $a. Follow"* ]] || fail "brief, a relative case path"
+echo '{"approvals": {"pr_create": true}, "feedback": {"send": "auto"}}' > .claude/coordination.local.json
 
 # apply: the brief goes to session-status --launch as its --brief-file (a copy beside a stub); bad args start nothing.
 mkdir -p "$T/plug/skills/o"; cp "$FB" "$T/plug/skills/o/"; cp "${FB%/*}/../../lib.sh" "$T/plug/"
