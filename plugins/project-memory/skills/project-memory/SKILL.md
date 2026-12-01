@@ -21,8 +21,10 @@ file, one line per entry:
 ```
 
 - Worth an entry: a decision the user made that outlives the task ("feature flags go in config, not env"), a pitfall
-  that cost time ("the dev DB resets at 02:00 UTC"), a convention found the hard way. Not: your task's progress, or
-  what a `CLAUDE.md` or doc already says.
+  that cost time ("the dev DB resets at 02:00 UTC"), a convention found the hard way, an approach the user rejected,
+  or a correction they made, with why. Not: your task's progress, or what a `CLAUDE.md` or doc already says.
+- An entry is a prior session's claim, not the repo's state: check it against the code before acting. When it
+  conflicts with the repo or the user, they win, and you append a line naming the stale entry so the prune drops it.
 - No topic fits: the catch-all topic the index names (`misc.md`), never the index itself.
 - Append only, with `>>` or an edit at the end; never rewrite or delete other lines. Other sessions write it too.
   Deleting, merging and moving entries is the prune's and the [graduate](../graduate/SKILL.md) pass's.
