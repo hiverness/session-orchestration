@@ -1685,15 +1685,21 @@ test('reply with report writes it to the replies file first; not written, nothin
   // done with key and no report: the text is the report, so a new coordinator finds <KEY>.md
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })).result)
     .toBe('Sent to proj-coordinator. Report written to /work/docs/replies/PROJ-1-fix.md.')
-  expect(filed.at(-1)).toEqual([['--report-file', 'sess-3', 'PROJ-1'], '/work/proj', 'PROJ-1 · b · done'])
-  // no replies folder: the text isn't sent twice
+  expect(filed.at(-1)).toEqual([['--report-file', '--if-none', 'sess-3', 'PROJ-1'], '/work/proj', 'PROJ-1 · b · done'])
+  // a report already there is kept (exit 4); no replies folder: the text isn't sent twice; a failed filing still sends
+  file = { exitCode: 4, stdout: '/work/docs/replies/PROJ-1.md\n', stderr: '' }
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })).result).toBe('Sent to proj-coordinator.')
   file = { exitCode: 3, stdout: '', stderr: 'no replies folder' }
   await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })
   expect(sent.at(-1)).toBe('PROJ-1 · b · done')
-  // no key, or not done: nothing filed
+  file = { exitCode: 2, stdout: '', stderr: 'key "a#3": letters only' }
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'a#3' })).result)
+    .toBe('Sent to proj-coordinator. Your done text wasn\'t filed as the report (key "a#3": letters only).')
+  // no key, not done, or to a peer: nothing filed
   const n = filed.length
   await reply({ text: 'PROJ-1 · b · done', done: 'report' })
   await reply({ text: 'PROJ-1 · b · coding', key: 'PROJ-1' })
+  await reply({ text: 'use branch X', done: 'report', key: 'PROJ-1', to: 'PROJ-2-other' })
   expect(filed.length).toBe(n)
 })
 

@@ -751,7 +751,9 @@ fi
 # so a report never drops the handoff; a report with its own `## Handoff` replaces it. A chunk files under KEY-cN-report;
 # a report without a plan heading over a file whose top has one (`## Plan`, `## Build plan`) goes to NAME-report.md.
 # A file with a `# Title` line (a design written to KEY.md) keeps it and what follows (up to a new report's own `## Handoff`; none when the report has a `# ` line). A `# ` section the write drops is first appended, with the whole old file, to NAME-archive.md. Exit 3: no replies folder.
+# --report-file --if-none …: a done reply's text filed as its report: a file whose top already has a report is kept (exit 4, its path).
 if [ "${1:-}" = --report-file ]; then
+  ifnone=; [ "${2:-}" != --if-none ] || { ifnone=1; set -- "$1" "${@:3}"; }
   rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT/CLAUDE.md names no replies folder" >&2; exit 3; }
   body=$(cat); [ -n "${body//[[:space:]]/}" ] && [ -n "${2:-}" ] || { echo "usage: session-status --report-file SESSION_ID < REPORT" >&2; exit 2; }
   ok='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -772,6 +774,7 @@ if [ "${1:-}" = --report-file ]; then
   # a plan (a `## Plan` or `## Build plan` above its handoff) is never replaced by a report that has none: NAME-report.md
   if [ -f "$f" ] && ! grep -qE '^## (Build )?[Pp]lan([[:space:]]|$)' <<<"$body" &&
     awk '/^## Handoff/ { exit } /^## (Build )?[Pp]lan([[:space:]]|$)/ { p = 1; exit } END { exit !p }' "$f"; then n=$n-report; f=$rd/$n.md; fi
+  if [ -n "$ifnone" ] && [ -f "$f" ] && awk '/^## Handoff/ { exit } NF { p = 1; exit } END { exit !p }' "$f"; then echo "$f"; exit 4; fi
   # kept: from the first `# Title` (a deliverable written to KEY.md, e.g. a design), else from `## Handoff` unless the report has its own
   kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" '/^## Handoff/ && h { on = 0; done = 1 } !done && ((!t && /^# /) || (!h && /^## Handoff/)) { on = 1 } on' "$f")
   # a `# ` section the write would drop (a deliverable, or an older report's own title) moves to NAME-archive.md first

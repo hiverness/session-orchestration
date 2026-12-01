@@ -2408,7 +2408,10 @@ rf=$root/replies/p-fix-thing.md
   printf '# Done 2\n\n## Handoff\nh2' | as "$z" --report-file "$z" >/dev/null && [ "$(head -1 "$rf")" = '# Done 2' ] &&
   [ "$(grep -c '^# ' "$ra")" = 2 ] && printf 'plain' | as "$z" --report-file "$z" >/dev/null && [ "$(grep -c '^# ' "$ra")" = 2 ] &&
   rm "$ra" &&
-  [ "$(printf 'keyed' | as "$z" --report-file "$z" PROJ-9)" = "$root/replies/PROJ-9.md" ] && rm "$root/replies/PROJ-9.md" &&
+  [ "$(printf 'keyed' | as "$z" --report-file "$z" PROJ-9)" = "$root/replies/PROJ-9.md" ] &&
+  { printf 'done text' | as "$z" --report-file --if-none "$z" PROJ-9 >/dev/null; [ $? = 4 ]; } && [ "$(cat "$root/replies/PROJ-9.md")" = keyed ] &&
+  printf '\n## Handoff\nh' > "$root/replies/PROJ-9.md" && printf 'done text' | as "$z" --report-file --if-none "$z" PROJ-9 >/dev/null &&
+  [ "$(cat "$root/replies/PROJ-9.md")" = "$(printf 'done text\n\n## Handoff\nh')" ] && rm "$root/replies/PROJ-9.md" &&
   mkdir -p "$tmp/.cache/session-status" && printf 'task PROJ-8 - 0 0\nre\n' > "$tmp/.cache/session-status/handoff-$z.kind" &&
   [ "$(printf 'cached key' | as "$z" --report-file "$z")" = "$root/replies/PROJ-8.md" ] && rm "$root/replies/PROJ-8.md" &&
   printf 'chunk PROJ-7 2 0 0\n' > "$tmp/.cache/session-status/handoff-$z.kind" &&

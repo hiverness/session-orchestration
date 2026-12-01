@@ -1145,7 +1145,7 @@ const REPLY_SCHEMA = {
   properties: {
     text: { type: 'string', minLength: 1, description: 'The message: your report, answer or question' },
     to: { type: 'string', description: 'A received message\'s `from`, or a session name. Left out: this project\'s coordinator' },
-    report: { type: 'string', description: 'Your status report in full (markdown). Written first to <KEY>.md in the replies folder (key, else this session\'s name), replacing the report at its top and keeping its `## Handoff` (a `# ` section it drops, such as a deliverable, moves to <KEY>-archive.md), so you never write that file by hand; text can then be the short message. Left out on a done reply with key (and no artifact): text is written as the report. Not written: nothing is sent' },
+    report: { type: 'string', description: 'Your status report in full (markdown). Written first to <KEY>.md in the replies folder (key, else this session\'s name), replacing the report at its top and keeping its `## Handoff` (a `# ` section it drops, such as a deliverable, moves to <KEY>-archive.md), so you never write that file by hand; text can then be the short message. Left out on a done reply with key to the coordinator (and no artifact): text is written as the report when the file has none at its top. Not written: nothing is sent' },
     done: { type: 'string', enum: DONE_KINDS, description: 'Only on the report that says the task is done; the reply is sent once what this kind needs holds, else it comes back with what is missing. pr: the worktree is clean, its commits are on the remote, the board shows a PR for key with no failing checks or conflict. pushed: clean and pushed, no PR (a branch someone else releases). report: no code; every file path the text names exists, and each .html it names, made by retro.py html (its generator mark) when a same-name .md is beside it. Never open a page yourself: the coordinator opens it' },
     hold: { type: 'boolean', description: 'true on an unasked report that needs nothing from the coordinator now (a done with no decision for the user): while its watcher runs it waits in the coordinator inbox and reaches it within ~3 min in one wake with the others held meanwhile; else it is sent now. Never on blocked, an approval or decision for the user, or handoff ready. Not with to' },
     key: { type: 'string', description: 'Your task key: with done pr, the key whose PR the board shows; with report, the file is <key>.md' },
@@ -2173,16 +2173,19 @@ export const register: Register = on => {
       filed = ' Page recorded.'
     }
     let body = msg
-    // A done reply with key and no report: its text is the report, or the next coordinator finds no <KEY>.md.
-    // Not with artifact: the published page is the report.
-    const filing = report || (done !== undefined && typeof key === 'string' && key.trim() && artifact === undefined ? text : '')
-    if (filing) {
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--report-file', id, ...(typeof key === 'string' && key.trim() ? [key.trim()] : [])],
-        { cwd, stdin: filing, timeoutMs: 60_000 }).catch(() => undefined)
-      // No replies folder: the report has nowhere to live, so it goes with the message (already in it when it is the text).
-      if (r?.exitCode === 3) { if (report) { body = `${msg}\n\n${report}`; filed += ' No replies folder, so the report went with the message.' } }
-      else if (r?.exitCode === 0) filed += ` Report written to ${r.stdout.trim()}.`
-      else return { deny: `reply: not sent, the report wasn't written (${oneLine(r?.stderr ?? '') || (r ? `exit ${r.exitCode}` : 'no run')}). Fix that and reply again.` }
+    // A done reply to the coordinator with key and no report: its text is filed, or the next coordinator finds no
+    // <KEY>.md. Only when no report is there (--if-none), and best-effort: the done reply is sent either way. Not with
+    // artifact: the published page is the report.
+    const implicit = !report && done !== undefined && typeof key === 'string' && !!key.trim() && artifact === undefined && (!toName || /-coordinator(-next)?$/.test(toName))
+    if (report || implicit) {
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--report-file', ...(implicit ? ['--if-none'] : []), id, ...(typeof key === 'string' && key.trim() ? [key.trim()] : [])],
+        { cwd, stdin: report || text, timeoutMs: 60_000 }).catch(() => undefined)
+      const why = oneLine(r?.stderr ?? '') || (r ? `exit ${r.exitCode}` : 'no run')
+      if (r?.exitCode === 0) filed += ` Report written to ${r.stdout.trim()}.`
+      else if (implicit) { if (r?.exitCode !== 3 && r?.exitCode !== 4) filed += ` Your done text wasn't filed as the report (${why}).` }
+      // No replies folder: the report has nowhere to live, so it goes with the message.
+      else if (r?.exitCode === 3) { body = `${msg}\n\n${report}`; filed += ' No replies folder, so the report went with the message.' }
+      else return { deny: `reply: not sent, the report wasn't written (${why}). Fix that and reply again.` }
     }
     // Held (the sender's call: nothing needed now): into the inbox, which the coordinator's running watcher delivers
     // with the others held meanwhile, as one wake. No watcher (exit 4) or a failed add: sent now, as unheld.
