@@ -268,6 +268,9 @@ test('a pane in a session not holding the coordinator name sends no answer: the 
   await ui.press({ key: 'ask-1-0' })
   expect(submitted).toEqual([])
   expect(toasts).toContain('The answer wasn\'t sent (another session (0c0c0c0c) holds "myproj-coordinator": answer in its pane); the ask is back in the pane.')
+  held = '' // a failed check sends nothing either
+  await ui.press({ key: 'ask-1-0' })
+  expect(submitted).toEqual([])
   held = 'free other\n' // this session holds it
   await ui.press({ key: 'ask-1-0' })
   await clock.advance(HOLD_MS)
@@ -1290,7 +1293,7 @@ test('queued asks live in a store per project root: a new coordinator finds them
     store = e.text
     return { value: undefined }
   })
-  on('process.run', async (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('--root') ? '/work' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', async (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('--root') ? '/work' : e.argv.includes('--name-check') ? 'free other' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   const submitted: string[] = []
   const toasts: string[] = []

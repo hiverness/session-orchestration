@@ -1704,13 +1704,16 @@ const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLow
 // A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of
 // the session holding its name: from a task session's pane (/coordinator run there), or an old or next coordinator's
 // while the other holds the name, it would land in the wrong session. Why not, or undefined when this one may answer.
+// A failed check refuses too, as nameCoordinator keeps its name then.
 // shortcut: with no live holder (the coordinator died) any pane may answer; refuse then too if a worker's pane answers that way.
 async function answerElsewhere($: EngineInterface) {
   const r = await projectRoot($)
   if (!r) return undefined
   const name = coordinatorName(r)
-  const [held, , holder = ''] = (await nameCheck($, name)).split(' ')
-  return held === 'held' ? `another session (${holder.slice(0, 8)}) holds "${name}": answer in its pane` : undefined
+  const check = await nameCheck($, name).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`)
+  const [held, , holder = ''] = check.split(' ')
+  if (held === 'held') return `another session (${holder.slice(0, 8)}) holds "${name}": answer in its pane`
+  return !check || check.startsWith('failed: ') ? `couldn't check which session holds "${name}" (${check || 'no answer'}): try again` : undefined
 }
 // session-status --name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
 async function nameCheck($: EngineInterface, name: string) {
@@ -1823,6 +1826,10 @@ async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
   await update($, setting, l => ((taken = !l.includes(id)) ? [...l, id] : l))
   if (!taken) return $.ui.toast(`Settings "${name}" is already changing`)
   try {
+    // Its ask names this session as the one that runs the change: queued from a pane that isn't the coordinator's, it
+    // could never be applied.
+    const elsewhere = await answerElsewhere($)
+    if (elsewhere) return $.ui.toast(`Settings "${name}": not queued (${elsewhere})`)
     const me = await $.session.id()
     const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--set', id, `--${dir}`, '--dry-run'],
       { timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: me } })
@@ -2548,11 +2555,11 @@ export const register: Register = on => {
     // one write, so no second press or click sends one twice.
     const approveAll = (merges: [Ask, string][]) => async () => {
       const yes = `Yes, approve all ${merges.length} merges`
+      const elsewhere = await answerElsewhere($)
+      if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
       const said = await $.ui.ask(`Approve ${merges.map(([a]) => `${a.key} (${oneLine(a.question)})`).join(', ')}?`,
         { options: [yes, 'No'], header: 'Approval' }).catch(() => '')
       if (said !== yes) return
-      const elsewhere = await answerElsewhere($)
-      if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
       const now = await $.clock.now()
       const bNow = await read($, board)
       const staleNow = staleOf(bNow ? parseStatus(bNow.status) : undefined).asks
@@ -2947,6 +2954,9 @@ export const register: Register = on => {
     // pane answer for ": nothing takes it as the user's answer.
     const cancelStale = (a: Ask, why: string) => async () => {
       logPress($, 'Cancel stale')
+      // The cancel prompt tells the coordinator, so only its pane drops the ask.
+      const elsewhere = await answerElsewhere($)
+      if (elsewhere) return $.ui.toast(`Not cancelled (${elsewhere})`)
       const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
       if (!(await dropAsks($, same)).length) return $.ui.toast('That ask is gone: withdrawn or answered.')
       await paneSubmit($, cancelText(a, why))
