@@ -30,7 +30,8 @@
 # key, and edits only <replies>/KEY.md, KEY-*.md and the project memory. Its open_pane is refused
 # in register.tsx. A parent's start_session of a `Coordinate` prompt is refused even under start.sidebar.
 # Every session and subagent: no tool call writes a pane grant (blocked.sh request, approved-action.sh; only the
-# coordinator pane's Allow this call press or Yes click does): a Bash command naming both session-status and grants, or a file tool's path into
+# coordinator pane's Allow this call press or Yes click does): a Bash command naming both session-status and grants
+# (unless it only reads or passes them as text, below), or a file tool's path into
 # session-status/grants, is refused. So is a Bash command naming session-status/settings, or a file tool's path into it
 # (a pane's settings override, which the turn.step hook applies to every request: a session that wrote it could raise
 # its own model), the same for the session kind cache (session-status/handoff-ID.*, or a handoff-ID.kind name in any
@@ -134,10 +135,34 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
     deny "$r" person-config
   fi
 fi
+# grant_text_only: whether a Bash command naming both session-status and grants only reads them or passes them as
+# text (a launch brief, a commit message, a feedback add): with quoted strings taken out, no command substitution,
+# no redirection into a path naming grants or a variable, and every command a reader or messenger. Anything else is
+# refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`, `curl -o`, `tar -C` …).
+grant_text_only() {
+  local s t r w a b gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
+  s=$(jq -r --arg q "'" '.tool_input.command // "" | gsub($q + "[^" + $q + "]*" + $q + "|\"(\\\\.|[^\"\\\\])*\""; "")' <<<"$input") || return 1
+  [[ $s =~ $sub ]] && return 1
+  while IFS= read -r r; do
+    r=${r##*>}; r=${r#"${r%%[![:space:]]*}"}
+    [[ $r == '&'* || $r == /dev/null ]] && continue
+    [[ $r == *grants* || $r == *'$'* || -z $r ]] && return 1
+  done < <(grep -oE '[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
+  t=$(sed -E 's/[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
+  while read -r w a b; do
+    case ${w##*/} in
+      ''|ls|cat|head|tail|grep|rg|jq|wc|stat|echo|printf|true|test|'['|claude|session-status|feedback) ;;
+      git) [[ $a =~ $gitro ]] || return 1 ;;
+      gh) [[ $a =~ $ghro ]] || return 1 ;;
+      *) return 1 ;;
+    esac
+  done <<<"$t"
+}
 # shortcut: text only, so code that builds the path evades it; resuming.md "Permission prompts and trust" says why
 # that is accepted
 if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ session-status && $input =~ grants ]] &&
-     jq -e '.tool_input.command // "" | test("session-status") and test("grants")' <<<"$input" >/dev/null 2>&1 ||
+     jq -e '.tool_input.command // "" | test("session-status") and test("grants")' <<<"$input" >/dev/null 2>&1 &&
+     ! grant_text_only ||
    [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*session-status/grants ]]; then
   deny "A pane grant (~/.cache/session-status/grants) is written only by the coordinator pane's Allow this call press or Yes click, never by a tool call." pane-grant
 fi

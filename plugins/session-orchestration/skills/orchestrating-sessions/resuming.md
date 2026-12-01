@@ -131,8 +131,11 @@ dialog shows alongside it. It takes the grant within a second when it names that
 written during this wait and in the last 2 minutes, deletes it and allows the call: one grant, one call. The hook
 stops waiting once the transcript gets a new user entry (the prompt answered in the tab). Only the pane's press
 writes a grant: no tool, flag or prompt does, and `coordinator-guard.sh` refuses, in every session and subagent, a
-Bash command naming both `session-status` and `grants` (so a commit message naming both is refused too) and a file
-tool's path into `session-status/grants`. Its limits: that check matches text, so code that builds the path evades
+Bash command naming both `session-status` and `grants` unless it only reads them or passes them as text (with quoted
+strings taken out: no command substitution, no redirection into a path naming `grants` or a variable, and every
+command one of `ls`, `cat`, `head`, `tail`, `grep`, `rg`, `jq`, `wc`, `stat`, `echo`, `printf`, `test`, `git
+commit|log|status|diff|grep`, `gh pr|issue|search`, the host's session launcher, `session-status` or `feedback`), and a file tool's path
+into `session-status/grants`. Its limits: that check matches text, so code that builds the path evades
 it (a model that can run such code can already do what the call does), and any process running as the user could
 write a grant, as with the approval files.
 
