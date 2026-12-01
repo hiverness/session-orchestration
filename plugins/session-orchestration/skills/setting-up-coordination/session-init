@@ -495,7 +495,7 @@ if [ "$mode" = check ]; then
                 # the scheduled retro's old entry point in this account's crontab, for this root
                 # A crontab that can't be read (permission denied) isn't one without the line: say so. No crontab
                 # command: there's no crontab to hold it.
-                ct=$(command -v crontab >/dev/null && crontab -l 2>&1) || { ! command -v crontab >/dev/null || grep -qi 'no crontab' <<<"$ct" || echo "unmeasured: m5, crontab -l failed: $(head -1 <<<"${ct:-no output}" | cut -c1-80)"; ct=; }
+                ct=$(command -v crontab >/dev/null && crontab -l 2>&1) || { ! command -v crontab >/dev/null || grep -qi 'no crontab' <<<"$ct" || echo "unmeasured: m5, crontab -l failed: $(head -1 <<<"${ct:-no output}" | jq -Rr '.[:80]')"; ct=; }
                 grep -F rnd-weekly <<<"$ct" | tr -d "\"'" | awk -v r="$root" '{ for (i = 1; i <= NF; i++) if ($i == r) f = 1 } END { exit !f }' &&
                   echo "[m5 ask] the crontab still runs rnd-weekly for this folder: replace that line with the one session-status's retro-run --install prints"
                 # a start mode kept in memory from before the start.mode key (0.99)

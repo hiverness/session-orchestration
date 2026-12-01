@@ -7,6 +7,7 @@
 # - Bash holding a relay block (`APPROVAL relayed from the user`) with `--resume`, `-r` or `--send-when-idle`: refused
 #   (relaying.md: a relay is a SendMessage once the session is reachable; the worker's hook can't verify it otherwise).
 # - Bash that is only this plugin's `session-status --relay KEY [ACTION]` by its full path: allowed, past the classifier.
+#   So is a task, chunk, review or sub-coordinator's `session-status --handover --self [-- 'NEXT STEP']` (its context mark).
 # - Claude Code Desktop's start_session, hand_off_to_session or spawn_task (a sidebar session; spawn_task's on the user's
 #   click on its chip): refused, in a subagent too, unless it is the start_session call
 #   `--successor` prints (title NAME-next, its prompt running `--successor --started NAME`). A task goes to
@@ -189,6 +190,17 @@ esac
 
 { read -r tool; read -r cwd; read -r path; } < <(jq -r '.tool_name // "", .cwd // "", (.tool_input.file_path // .tool_input.notebook_path // "")' <<<"$input")
 cmd=; [ "$tool" != Bash ] || cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
+# The self-handover at the context mark (context-watch.sh prints it to a task, chunk or sub-coordinator): this plugin's
+# session-status by its full path, --handover --self [-- 'NEXT STEP'], one line, no chain or substitution. Past the
+# classifier, which reads it as a session start and refuses it in auto mode.
+# shortcut: a path given quoted, with ~ or through a symlink isn't matched; it falls through to the classifier
+if [ "$tool" = Bash ] && [ -z "$sa" ] && ss=$(cd "${0%/*}/../skills/orchestrating-sessions" 2>/dev/null && pwd); then
+  q=$'\'[^\'\n]*\'|"[^"$`\\\n]*"'
+  re="^[[:blank:]]+--handover[[:blank:]]+--self([[:blank:]]+--[[:blank:]]+($q))?[[:blank:]]*\$"
+  r=${cmd#"${cmd%%[![:blank:]]*}"}
+  [[ $r == "$ss/session-status "* ]] && r=${r#"$ss/session-status"} && [[ $r =~ $re ]] &&
+    jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "the self-handover at the context mark (session-status --handover --self)"}}' && exit 0
+fi
 # starts CMD: each `claude … --bg` command word in CMD as NAME\x1fRESUME\x1fPROMPT\x1e; `!` for one the guard can't
 # read (an unclosed quote, or one inside sh -c / eval). Its -n NAME, its --resume ID, its prompt (the last plain
 # argument, past redirections and option values). Wrapper words (env, nohup, …) are looked through.

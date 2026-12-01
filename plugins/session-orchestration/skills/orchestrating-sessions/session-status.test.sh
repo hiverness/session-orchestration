@@ -1729,6 +1729,9 @@ rm "$root/replies/coordinator-handover.md"; printf '## Handoff\nx\n## Log 11-03:
 grep -qx "## Replies written in the last day ($root/replies), newest first" <<<"$out" && ! grep -q 'ABC-48' <<<"$out" &&
   grep -qx '[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done · last section: Log 11-03: merged' <<<"$out" ||
   { echo "--start, no handover: $out"; exit 1; }
+# cut by characters, not bytes (GNU cut -c counts bytes and would split the ·)
+a76=$(printf 'a%.0s' $(seq 76)); printf '## %s·x\n' "$a76" >> "$root/replies/ABC-49.md"; out=$(run --start)
+grep -qx "[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done · last section: $a76·" <<<"$out" || { echo "--start, a multibyte heading: $out"; exit 1; }
 # --start keeps 5 lines of Other sessions and counts the rest; the plain status lists all 7.
 setacct cfg "$(for i in 1 2 3 4 5 6 7; do printf '%s,' "$(sess "c$i$i$i$i$i$i$i-2222-3333-4444-555555555555" "ABC-9$i-review" '' 1)"; done | sed 's/,$//')"
 out=$(run --start); o=$(sed -n '/^Other sessions:/,/^$/p' <<<"$out")
@@ -2402,6 +2405,9 @@ rf=$root/replies/p-fix-thing.md
   [ "$(cat "$rf")" = "$(printf 'new report\n\n# Design\nbody\n## Handoff\nh')" ] &&
   printf 'new\n\n## Handoff\nx' | as "$z" --report-file "$z" >/dev/null &&
   [ "$(cat "$rf")" = "$(printf 'new\n\n## Handoff\nx\n\n# Design\nbody')" ] &&
+  printf 'r1\nr2' > "$rf" && printf 'r1\nr2' | as "$z" --report-file "$z" >/dev/null && printf '\n## Result\nby hand\n\n## Handoff\nh' >> "$rf" &&
+  printf 'r3' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r3\n\n## Result\nby hand\n\n## Handoff\nh')" ] &&
+  printf 'r4\n\n## Handoff\nh4' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r4\n\n## Handoff\nh4\n\n## Result\nby hand')" ] &&
   printf '# Design\nbody' > "$rf" && printf 'r' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r\n\n# Design\nbody')" ] &&
   ra=${rf%.md}-archive.md && printf '# Report\nlong' > "$rf" && printf '# Done\nshort' | as "$z" --report-file "$z" >/dev/null &&
   [ "$(cat "$rf")" = "$(printf '# Done\nshort')" ] && [ "$(tail -2 "$ra")" = "$(printf '# Report\nlong')" ] &&

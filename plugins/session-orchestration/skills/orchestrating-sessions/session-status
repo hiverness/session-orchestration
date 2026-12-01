@@ -750,6 +750,7 @@ fi
 # session, else its name less a -prev-K; a sub-coordinator's (`Coordinate KEY`), always KEY-coordinator. It replaces what precedes the first `## Handoff` and keeps that section on,
 # so a report never drops the handoff; a report with its own `## Handoff` replaces it. A chunk files under KEY-cN-report;
 # a report without a plan heading over a file whose top has one (`## Plan`, `## Build plan`) goes to NAME-report.md.
+# A file that still starts with the last report written here keeps what was added below it by hand (a `## Result`).
 # A file with a `# Title` line (a design written to KEY.md) keeps it and what follows (up to a new report's own `## Handoff`; none when the report has a `# ` line). A `# ` section the write drops is first appended, with the whole old file, to NAME-archive.md. Exit 3: no replies folder.
 # --report-file --if-none …: a done reply's text filed as its report: a file whose top already has a report is kept (exit 4, its path).
 if [ "${1:-}" = --report-file ]; then
@@ -775,13 +776,18 @@ if [ "${1:-}" = --report-file ]; then
   if [ -f "$f" ] && ! grep -qE '^## (Build )?[Pp]lan([[:space:]]|$)' <<<"$body" &&
     awk '/^## Handoff/ { exit } /^## (Build )?[Pp]lan([[:space:]]|$)/ { p = 1; exit } END { exit !p }' "$f"; then n=$n-report; f=$rd/$n.md; fi
   if [ -n "$ifnone" ] && [ -f "$f" ] && awk '/^## Handoff/ { exit } NF { p = 1; exit } END { exit !p }' "$f"; then echo "$f"; exit 4; fi
-  # kept: from the first `# Title` (a deliverable written to KEY.md, e.g. a design), else from `## Handoff` unless the report has its own
-  kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" '/^## Handoff/ && h { on = 0; done = 1 } !done && ((!t && /^# /) || (!h && /^## Handoff/)) { on = 1 } on' "$f")
+  # kept: from the first `# Title` (a deliverable written to KEY.md, e.g. a design), else from `## Handoff` unless the report has its own;
+  # when the file still starts with the last report written here, also whatever was added by hand below it (a `## Result`)
+  last=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/reports/$(sha256_of <(printf %s "$f") | cut -c1-32)
+  ln=0; [ -f "$f" ] && [ -s "$last" ] && ln=$(($(wc -l < "$last"))) && [ "$(head -n "$ln" "$f")" = "$(cat "$last")" ] || ln=0
+  kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" -v n="$ln" '/^## Handoff/ && h { on = 0; done = 1 }
+    !done && ((!t && /^# /) || (!h && /^## Handoff/) || (n && NR > n)) { on = 1 } on && !any && /^[[:space:]]*$/ { next } on { any = 1; print }' "$f")
   # a `# ` section the write would drop (a deliverable, or an older report's own title) moves to NAME-archive.md first
   if [ -f "$f" ] && [ "$(grep -c '^# ' "$f")" -gt "$(grep -c '^# ' <<<"$kept")" ]; then
     { printf '\n<!-- replaced by a report, %s -->\n' "$(date -u +%Y-%m-%dT%H:%MZ)"; cat "$f"; } >> "$rd/$n-archive.md" || { echo "couldn't archive $f" >&2; exit 1; }
   fi
   { printf '%s\n' "$body"; [ -z "$kept" ] || printf '\n%s\n' "$kept"; } > "$f.$$" && mv "$f.$$" "$f" && echo "$f" || { rm -f "$f.$$"; echo "couldn't write $f" >&2; exit 1; }
+  mkdir -p "${last%/*}" && printf '%s\n' "$body" > "$last" || true
   exit
 fi
 if [ "${1:-}" = --inbox ] && [ "${2:-}" = --sent ]; then
@@ -1619,8 +1625,8 @@ if [ "${1:-}" = --start ]; then
     [ ${#r[@]} != 0 ] || echo '(none)'
     [ ${#r[@]} = 0 ] || mtime_named "${r[@]}" | sort -rn | head -20 | while read -r m f; do
       # The last `## ` section too: a log or handoff under the header may be newer than its status line.
-      s=$(grep '^## ' "$f" | tail -1 | cut -c4-80)
-      printf '%s  %s: %s%s\n' "$(epochfmt "$m" '%m-%d %H:%M')" "${f##*/}" "$(grep -m1 . "$f" | cut -c1-160)" "${s:+ · last section: $s}"; done
+      s=$(grep '^## ' "$f" | tail -1 | jq -Rr '.[3:80]')
+      printf '%s  %s: %s%s\n' "$(epochfmt "$m" '%m-%d %H:%M')" "${f##*/}" "$(grep -m1 . "$f" | jq -Rr '.[:160]')" "${s:+ · last section: $s}"; done
     [ ${#r[@]} -le 20 ] || echo "(and $(( ${#r[@]} - 20 )) older: ls -t $rd)"
   fi
   printf '\n## Coordination config\n'; c=$("$SELF" --init --check 2>&1) && sed 1d <<<"$c" || echo "$c"
@@ -1871,7 +1877,7 @@ if [ "${1:-}" = --watch ]; then
       fails=$((fails + 1)) wait=$every out=${out:-"(no output, exit $rc; see stderr)"}; [ -z "$seen" ] || wait=$confirm
       [ "$fails" -lt "$tries" ] || { usage gave-up wake "$rc"; echo "session-status --watch: gave up after $fails failed polls in a row; last error:"; echo "$out"; exit "$rc"; }
       usage poll-failed wake "$rc"
-      echo "session-status --watch: poll failed ($fails/$tries), retrying in ${wait}s: $(paste -sd' ' - <<<"$out" | tr -s ' ' | cut -c1-200)" >&2
+      echo "session-status --watch: poll failed ($fails/$tries), retrying in ${wait}s: $(paste -sd' ' - <<<"$out" | tr -s ' ' | jq -Rr '.[:200]')" >&2
       nap "$wait"; continue
     fi
     fails=0
@@ -3560,7 +3566,7 @@ if [ -n "$OWNER" ]; then
       st=$(awk -F'\t' -v id="$id" '$1==id {print "\"" $2 "\" " $3}' "$TMP/agents.all")
       [ -n "$st" ] || st="closed $(( (NOW - $(mtime "$f")) / 3600 ))h"
       marks=$(marks_of "$first" "$f" | sed 's/^Session task: //' | paste -sd, -)
-      first=$(grep -m 1 . <<<"$first" | cut -c1-120)
+      first=$(grep -m 1 . <<<"$first" | jq -Rr '.[:120]')
       printf '  %s %s · %s · first: %s · marks: %s\n' "${id:0:8}" "$rule" "$st" "${first:-—}" "${marks:-—}"
     done
   done
