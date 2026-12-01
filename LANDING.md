@@ -21,8 +21,8 @@ Read this before your first commit on a plugin change, and before you install or
    `claude plugin validate plugins/<plugin>` and `./scrub-check.sh` (no personal or company names: examples use
    `PROJ-123`, paths `/home/u/…`), `./docs-lint.py` on a docs change (a rule in one doc only, flags the scripts have,
    links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`), and only the shell suites
-   (`*.test.sh`) beside the files you changed (`session-status.test.sh`: only the sections your change touches,
-   `.claude/rules/shell-tests.md`). The full suite is CI's (`test.yml`, macOS and Ubuntu), not a local step.
+   (`*.test.sh`) beside the files you changed (`session-status.test.sh` and `approved-action.test.sh`: only the
+   sections your change touches, `.claude/rules/shell-tests.md`). The full suite is CI's (`test.yml`, macOS and Ubuntu), not a local step.
 
 3. Land it through a PR: push the branch, open the PR and, once the task is approved, `gh pr merge <N> -R OWNER/REPO --auto --rebase`
    (`mergeStateStatus` already `CLEAN`: `gh pr merge <N> -R OWNER/REPO --rebase`, no `--auto`, which gh refuses there;

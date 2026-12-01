@@ -8,7 +8,8 @@ home (change both); when and why, release numbering, landing, install and reload
 Rules that load when you read or edit a matching file (read them first when you write one before reading any):
 - `.claude/rules/instructions.md`: each always-on line carries its action, the doc keeps details (plugin docs,
   `SKILL.md`, `CLAUDE*.md`, `LANDING.md`, the rules, the reply card and brief).
-- `.claude/rules/shell-tests.md`: which `session-status.test.sh` sections to run (`*.test.sh`, the scripts it tests).
+- `.claude/rules/shell-tests.md`: which `session-status.test.sh` and `approved-action.test.sh` sections to run
+  (`*.test.sh`, the scripts they test).
 - `.claude/rules/typescript.md`: what `tsc` needs in a new worktree (`*.ts`, `tsconfig.json`).
 - `.claude/rules/setup-migrations.md`: a change to what setup writes, or to where a project's files live, ships its migration (setting-up-coordination's
   `templates/**` and `SKILL.md`).

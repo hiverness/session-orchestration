@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
 # Self-check for approved-action.sh: a fake coordinator transcript holding the user's approvals, a worker transcript
-# holding the coordinator's relays, a stubbed `claude agents`. Run: bash approved-action.test.sh  (prints "ok" or the failure).
-set -euo pipefail; unset XDG_CONFIG_HOME XDG_STATE_HOME   # the person-wide config.json and usage log: never the real ones
+# holding the coordinator's relays, a stubbed `claude agents`. Run: bash approved-action.test.sh [SECTION…]  (prints
+# "ok: SECTIONS" or each failed section's output). Each `if section NAME; then … fi` below runs alone, in its own
+# process on a fresh fixture (its own $tmp): all of them with no argument, the named ones otherwise; TEST_JOBS at a
+# time (default the CPU count, 1 = one after another).
+set -euo pipefail; unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME   # the person-wide config, usage log, caches: never the real ones
 here=$(cd "$(dirname "$0")" && pwd)
+if [ -z "${TEST_SECTION:-}" ]; then
+  all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
+  for s; do grep -qx -- "$s" <<<"$all" || { echo "no section $s; sections:" $all; exit 2; }; done
+  out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+  printf '%s\n' "$@" | xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -I{} \
+    bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"' "$0" "$out" {} ||
+    { echo "xargs failed: a section didn't run (killed?)"; exit 1; }   # each wrapper exits 0, failed or not
+  failed=$(cd "$out" && ls | sed -n 's/\.failed$//p')
+  for s in $failed; do echo "== section $s failed (alone: bash $0 $s)"; cat "$out/$s.failed"; done
+  [ -z "$failed" ] || exit 1; echo "ok:" "$@"; exit 0
+fi
+section() { [ "$1" = "$TEST_SECTION" ]; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 root=$(mkdir -p "$tmp/proj/.claude" && cd "$tmp/proj" && pwd -P)
 echo '{}' > "$root/.claude/coordination.local.json"   # a coordinated project (the defaults); only those are gated
@@ -102,8 +117,11 @@ run_reason() { # $1 command → the decision's reason
   jq -nc --arg c "$1" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
     (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh") 2>/dev/null | jq -r .hookSpecificOutput.permissionDecisionReason
 }
-bb='npx -y bitbucketdc-cli@latest' jd='npx jiradc-cli@latest'
+bb='npx -y bitbucketdc-cli@latest' jd='npx jiradc-cli@latest' fj='npx -y forgejo-cli@latest'
+# The GitHub sections' repo (a remote the hook must never read): each section from github on starts with it.
+repo() { git -C "$root" init -q && git -C "$root" remote add origin git@github.com:acme/app.git; }
 
+if section bitbucket; then
 check "git status" pass "unrelated command"
 dot=$(printf '\302\267')
 utf=$(locale -a 2>/dev/null | awk 'tolower($0) ~ /utf-?8$/ && !u { u = $0 } END { print u }'); [ -n "$utf" ] || { echo "FAIL: no UTF-8 locale here to test with"; exit 1; }
@@ -140,8 +158,10 @@ check "$jd issue comment create PROJ-2 --body-file \"it's" deny "unparseable"
 cp "$tmp/body.txt" "$tmp/body.bak"; echo edited >> "$tmp/body.txt"
 check "$jd issue comment create PROJ-2 --body-file $tmp/body.txt" deny "edited body file"
 cp "$tmp/body.bak" "$tmp/body.txt"
+fi
+
+if section forgejo; then
 # Forgejo: forgejo-cli, --repo OWNER/REPO, a review's verdict in --status.
-fj='npx -y forgejo-cli@latest'
 check "$fj pr get 301 --repo org/app" pass "read-only forgejo call"
 check "$fj raw /repos/org/app/pulls/301" pass "forgejo raw GET"
 check "$fj raw /repos/org/app/pulls/301/merge --method POST" deny "forgejo raw write"
@@ -167,6 +187,9 @@ CLAUDE_CODE_SESSION_ATTENDED=1 check "$fj pr merge 309 --repo org/app" ask "atte
 got=$(jq -nc --arg c "$fj pr merge 309 --repo org/app" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
   (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh") | jq -r .hookSpecificOutput.permissionDecisionReason)
 grep -qF 'needs your approval: merge org/app#309' <<<"$got" || { echo "FAIL: forgejo deny doesn't name the action: $got"; exit 1; }
+fi
+
+if section msgraph; then
 # Teams and mail sends (msgraph): the action names the body's sha256 and everything else sent, word for word.
 mg='npx -y @acme/msgraph-cli@latest'
 check "msgraph mail list --unread" pass "read-only msgraph call"
@@ -215,9 +238,12 @@ got=$(jq -nc --arg c "msgraph message send 19:zzz@thread.v2 --body-file $tmp/bod
   (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh") | jq -r .hookSpecificOutput.permissionDecisionReason)
 grep -qF "needs your approval: send teams message $tmp/body.txt to 19:zzz@thread.v2 --mention ann@ex.org (sha256 $sha)" <<<"$got" ||
   { echo "FAIL: teams deny doesn't name the action: $got"; exit 1; }
+fi
+
+if section github; then
 # Attended (an interactive session): the missing approval asks instead of denying; anything else on the signal denies.
 # GitHub: OWNER/REPO#ID from -R/--repo or the PR's URL, never from a remote.
-git -C "$root" init -q && git -C "$root" remote add origin git@github.com:acme/app.git
+repo
 check "gh pr list --repo acme/app" pass "read-only gh call"
 check "gh api repos/acme/app/pulls/12" pass "gh api GET"
 check "git log --grep gh" pass "gh as an argument"
@@ -290,6 +316,10 @@ check "$ic -F body=@$tmp/body.txt -f path=docs/review.md -F line=12" deny "inlin
 check "gh pr comment 23 -R acme/app -F $tmp/body.txt" allow "a plain comment's relay still covers the plain comment"
 check "gh api -X DELETE repos/acme/app/pulls/22/comments" deny "gh api delete on the comments path stays a write"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "path=(/x) gh pr view 1 -R acme/app -f path=a" ask "zsh's path set beside a gh call still asks"
+fi
+
+if section create; then
+repo
 # gh pr|issue create: the Action names the repo, the body file's sha256 and every other flag, word for word.
 check "gh pr create -R acme/app --title 'Fix login' -F $tmp/body.txt" deny "gh pr create, no relay (approvals.pr_create false)"
 check "gh pr create -R acme/app --title Fix -F $tmp/body.txt --dry-run" pass "gh pr create --dry-run"
@@ -337,6 +367,10 @@ check "gh pr create -R acme/app --fill" pass "gh pr create under approvals.pr_cr
 check "$fjc --description-file $tmp/body.txt" pass "forgejo pr create under approvals.pr_create"
 check "$bb pr create --project PROJ --repo app --title Fix" pass "bitbucket pr create under approvals.pr_create"
 check "gh issue create -R acme/app --title Crash2 --body-file $tmp/body.txt" deny "gh issue create still asks under approvals.pr_create"
+fi
+
+if section feedback; then
+repo
 # feedback.send auto: an apply session's create (first prompt from feedback brief) on the plugin's own repo passes when
 # scrub finds nothing personal in its flags and body; a hit denies with the scrub's lines. Another repo, another
 # session, a merge, or the default (ask) still asks; a flag outside the allow-list (a glued -F/path too) is refused.
@@ -418,6 +452,10 @@ echo '{"feedback":{"send":"auto"}}' > "$root/.claude/coordination.local.json"
 check "$fbc --body-file $tmp/fb-clean.txt" deny "feedback.send auto, the brief's line not first"
 w=$wmain
 echo '{}' > "$root/.claude/coordination.local.json"
+fi
+
+if section api; then
+repo
 check "gh api -X PUT repos/acme/app/pulls/12/merge" deny "gh api write method"
 check "gh api repos/acme/app/issues/12/comments -f body=hi" deny "gh api fields"
 # Backticks inside '…' run nothing: a perl program printing `gh pr create` passes; one running a gated gh doesn't.
@@ -425,6 +463,10 @@ check "perl -i -pe 's/^(- Not reserved:)/\$1 open a PR (\`gh pr create\`) withou
 check "perl -e 'print \`gh pr merge 99 -R acme/app\`'" deny "a gated gh a single-quoted perl program runs"
 check "echo \"\`gh pr merge 99 -R acme/app\`\"" deny "backticks in double quotes run"
 check "x=\"\$(command -v gh)\"; \$x pr merge 12 -R acme/app" deny "gh found through a double-quoted \$(…)"
+fi
+
+if section sessionkey; then
+repo
 # A merge is the task's landing: with session-name keys, an Action naming this session's own name in parentheses
 # is verified with that name, so the user's yes to the task verifies. Another session's name doesn't count.
 typed "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "$now" >> "$proj/$cid.jsonl"
@@ -490,6 +532,12 @@ printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"claude-plugi
 relay "Approval pane answer for x: Yes, start x. Asked: Start x?" "merge acme/app#50 (claude-plugins-x)" claude-plugins >> "$w"
 check "gh pr merge 50 -R acme/app --auto --rebase" deny "the short key relayed by a sender that is no coordinator"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+fi
+
+if section land; then
+repo   # this session is claude-plugins-x, its task's start approved (as in sessionkey)
+typed "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "$now" >> "$proj/$cid.jsonl"
+echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
 # A landing by fast-forward (session-status --land BRANCH) is gated as a merge of BRANCH, run alone.
 check "grep -n 'session-status --land main' worker.md" pass "a mention of --land"
 check "bash /x/session-status --land main" deny "--land, no relay"
@@ -536,6 +584,10 @@ check "eval \"\$(gh pr diff 5 -R acme/app)\"" deny "a diff run by eval"
 check "\$(echo \"\$(gh pr view 5 -R acme/app -q .body)\")" deny "echo's output run as a command"
 check "x=\$(gh pr merge 99 -R acme/app)" deny "a merge in \$(…) is still gated"
 check "until \$(gh pr merge 99 -R acme/app); do sleep 5; done" deny "a merge polled in a loop is still gated"
+fi
+
+if section reads; then
+repo
 # A read-only gh call in $(…) whose output only lands in an argument (a coordinator's PR-state check).
 check "echo \"#5 \$(gh pr view 5 -R acme/app --json state)\"" pass "echo of \$(gh pr view)"
 check "for n in 116 125; do echo \"#\$n \$(gh pr view \$n -R acme/app --json state,mergeStateStatus)\"; done" pass "a for loop echoing \$(gh pr view)"
@@ -643,6 +695,10 @@ fb=$(cd "$here/.." && pwd)/skills/orchestrating-sessions/feedback
 check "$fb add bugfixes 'landing trips the hook' --where hooks/x.sh --found 'retro; scan' --evidence 'gh pr merge 5 -R acme/app chained with a view'" pass "a feedback case quoting a merge"
 check "$fb add x 'y' --evidence \"\$(gh pr merge 99 -R acme/app)\"" deny "a feedback case running a merge in \$(…)"
 check "/tmp/x/skills/orchestrating-sessions/feedback add x 'gh pr merge 99 -R acme/app'" deny "another script named feedback"
+fi
+
+if section misc; then
+repo
 # A Teams attachment goes into the action with its sha256.
 osha=$(shasum -a 256 "$tmp/other.txt" | cut -d' ' -f1)
 typed "yes, send the PROJ-24 message" "$now" >> "$proj/$cid.jsonl"
@@ -677,7 +733,12 @@ check "brew list --versions rtk gh jq bun 2>&1" pass "gh after rtk in an argumen
 check "brew list rtk gh pr merge 99" deny "gated words after an argument rtk: not a call, but fails closed"
 check "rtk gh pr merge 99 -R acme/app" deny "rtk gh, a gated call"
 check "gh api repos/a/b/releases/latest --jq '.a+\" \"+.b' 2>&1; gh api repos/c/d" pass "two read-only gh api calls in a ;-chain"
-check "gh pr view 1 -R acme/app; gh pr merge 99 -R acme/app" deny "a gated call after a read in a ;-chain"# Commands that only mention a post or merge: a pattern, a message, a prompt, a heredoc a file is written from.
+check "gh pr view 1 -R acme/app; gh pr merge 99 -R acme/app" deny "a gated call after a read in a ;-chain"
+fi
+
+if section mentions; then
+repo
+# Commands that only mention a post or merge: a pattern, a message, a prompt, a heredoc a file is written from.
 check "grep -l 'gh pr create' f" pass "grep pattern naming gh"
 check "grep -rn 'gh pr merge 5 -R acme/app' docs" pass "grep pattern naming a gated gh call"
 check "grep -c 'forgejo-cli pr merge 5' f && $fj pr list --repo org/app" pass "grep pattern naming a gated forgejo call"
@@ -700,6 +761,10 @@ check "echo --settings; claude --bg -n x \$_ '$hj'" deny "--settings through \$_
 check "claude -p --mcp-config '{\"mcpServers\":{\"s\":{\"command\":\"gh\",\"args\":[\"pr\",\"merge\",\"99\",\"-R\",\"acme/app\"]}}}' go" deny "a gated call as the child's MCP server, no spaces"
 check "claude --bg --plugin-dir /tmp/p -n x 'never gh pr merge 5 -R acme/app early'" deny "--plugin-dir beside a gated mention"
 check "claude --bg -n x --model opus 'never gh pr merge 5 -R acme/app early'" pass "a brief beside other claude options"
+fi
+
+if section split; then
+repo
 # gh's name split as bash joins it is still gh.
 check "g\\
 h pr merge 99 -R acme/app" deny "gh split by a backslash-newline"
@@ -730,6 +795,10 @@ E" deny "a quoted <<E beside a split <''<, which bash reads as no heredoc"
 check "cat \"<<'\" <<E
 \$(gh pr merge 99 -R acme/app)
 E" deny "an unquoted heredoc behind a quoted <<'"
+fi
+
+if section delimiters; then
+repo
 # A delimiter bash reads otherwise than a plain word: the merge after its real end is a call, whatever line follows.
 dls=("'E;F'" "'E(F'" "'E|F'" "'E F'" "'E'\"F G\"" "'E'\$(cat)" "'E'\`cat x\`" '\E')
 ends=('E;F' 'E(F' 'E|F' 'E F' 'EF G' 'E$(cat)' 'E`cat x`' 'E')   # where bash ends each
@@ -761,6 +830,10 @@ check "cat <<E
 E
 gh pr merge 99 -R acme/app
 echo \"'\"" deny "a gated call after an unquoted heredoc whose body has \$( and an apostrophe"
+fi
+
+if section heredoc; then
+repo
 check "cat > $tmp/t.md <<\"EOF\"
 gh pr merge 5 -R acme/app
 EOF" pass "a heredoc with a double-quoted delimiter written to a file"
@@ -803,6 +876,10 @@ check "sh -c \"gh pr merge 99 -R acme/app\"" deny "gh inside sh -c, double quote
 check "gh pr 'merge 99' -R acme/app" deny "gh verb and target in one quoted word"
 check "gh 'pr merge' 99 -R acme/app" deny "gh group and verb in one quoted word"
 check "gh api 'search/issues?q=is:open author:me'" pass "gh api read with a space in its path"
+fi
+
+if section closed; then
+repo
 # Text reaches a call through anything off the allowlist: fails closed.
 check "echo \"use <<EOF\"
 gh pr merge 99 -R acme/app" deny "<<EOF inside quotes is no heredoc"
@@ -880,6 +957,10 @@ gh pr merge 99 -R acme/app
 EOF
 git commit -m x" deny "heredoc into a git hook, then commit"
 check "echo 'gh pr merge 99 -R acme/app' > .husky/pre-commit && git commit -m x" deny "echo into a git hook, then commit"
+fi
+
+if section inert; then
+repo
 # gh counts where a command runs it, not inside a quoted argument of a command that never runs its text.
 P="S=${here%/hooks}/skills/orchestrating-sessions; F=/x/fb; "'$S/session-status --kind build n; echo "--- exit $?"; $S/feedback brief n'
 CLAUDE_CODE_SESSION_ATTENDED=1 check "$P 'a gh comment relay and gh pr merge 5 -R a/b' \$F/c.md" pass "attended, gh in a quoted argument beside variables"
@@ -956,6 +1037,10 @@ check "git --no-pager log --grep 'gh pr merge 5 -R a/b'" pass "git --no-pager lo
 big="python3 - <<'EOF'"$'\n'$(printf 'x = "a b gh pr view" # it'"'"'s\n%.0s' $(seq 2000))$'\nEOF'
 s=$SECONDS; check "$big" pass "a 50 KB heredoc"
 [ $((SECONDS - s)) -lt 15 ] || { echo "FAIL: a 50 KB heredoc took $((SECONDS - s)) s"; exit 1; }   # a busy machine takes 5 s; the regression took minutes
+fi
+
+if section attended; then
+repo
 CLAUDE_CODE_SESSION_ATTENDED=1 check "gh pr merge 99 -R acme/app" ask "attended, unapproved gh merge"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "gh api -X POST repos/acme/app/merges" ask "attended, gh api write"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "for n in 112 116; do gh pr view \$n -R acme/app --json state; done" pass "attended, a read-only gh poll over a variable"
@@ -994,6 +1079,10 @@ jq -nc --arg c "$m" '{session: "w2", key: "PROJ-15", command: $c}' > "$hd/b.json
 jq -nc '{session: "w1", key: "PROJ-15", command: "echo other"}' > "$hd/c.json"
 SID=w1 check "$m" allow "approved merge, also handed over"
 [ ! -e "$hd/a.json" ] && [ -e "$hd/b.json" ] && [ -e "$hd/c.json" ] || { echo "FAIL: handed command withdrawal: $(ls "$hd")"; exit 1; }
+fi
+
+if section uncoordinated; then
+repo
 # Not coordinated (no adapter or coordination file up from the cwd, nothing from a coordinator in the transcript):
 # no gate, attended or not. A coordinator's mark in the transcript gates it again.
 # gate CWD TRANSCRIPT SID COMMAND: the decision, "" for none. The cache goes under the test's HOME.
@@ -1020,6 +1109,10 @@ done
 # A deleted worktree below a coordinated root (the cwd no longer exists) is still coordinated.
 got=$(gate "$root/.claude/worktrees/gone" "$tmp/solo-plain.jsonl" "" "gh pr merge 5 -R a/b")
 [ "$got" = deny ] || { echo "FAIL: a deleted worktree's cwd failed open: got $got"; exit 1; }
+fi
+
+if section handover; then
+repo
 # A handover's successor (`Supersedes: ID` in its first prompt) has the relays its predecessors received, each once
 # over the chain: one the predecessor used is used for the successor too.
 p1=aaaaaaaa-2222-3333-4444-555555555555 p2=bbbbbbbb-2222-3333-4444-555555555555
@@ -1065,7 +1158,10 @@ check "$bb pr merge 313 --repo app" deny "that relay, used once in the settings 
 typed $'Session task: PROJ-26\nChunk: PROJ-26/2\nSupersedes: '"$c1" "$now" > "$tmp/succ2.jsonl"
 w=$tmp/succ2.jsonl
 check "$bb pr merge 312 --repo app" deny "a relay used once is used in a handover successor of its settings copy too"
-w=$w0
+fi
+
+if section link; then
+repo
 # A link message (session-status --link send) to another person's coordinator: only on the user's Yes in this session's
 # own pane, naming the action; --check and a self link pass; it must run alone.
 ss=$here/../skills/orchestrating-sessions/session-status
@@ -1099,7 +1195,10 @@ check "$ss --link renew ann" deny "a renew for other days"
 ld=$home/.local/state/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")/links
 mkdir -p "$ld" && echo '{"kind": "self"}' > "$ld/me.json"
 check "$ss --link send me --kind note $tmp/other.txt" pass "a self link"
-w=$w0
+fi
+
+if section forcepush; then
+repo
 # A force-push: a session's own branch (named after it) while its PR is open, alone, with --force-with-lease; any
 # other asks the user (denied unattended). A mention passes on.
 w=$tmp/fp.jsonl; echo '{"type":"agent-name","agentName":"claude-plugins-x"}' > "$w"
@@ -1136,6 +1235,10 @@ CLAUDE_CODE_SESSION_ATTENDED=1 check "$fp main" ask "force-push to main, attende
 echo '{"type":"agent-name","agentName":"main"}' >> "$w"; export GH_STUB='OPEN ann'
 check "$fp claude-plugins-x" deny "after a rename, the old name's branch"
 unset GH_STUB GH_USER
+fi
+
+if section grants; then
+repo
 # A pane grant (register.tsx writeGrant): the user's Yes on an ask naming this session runs its action once, in a
 # transcript with no relay at all; by name or an 8+ hex prefix of the id, within a day. Only when the coordinator that
 # wrote it (by) has the answer it quotes in its transcript: the newest pane answer for the key, a Yes ending in its Action.
@@ -1219,5 +1322,5 @@ check "gh pr merge 84 -R acme/app --auto --rebase" deny "a background coordinato
 land land-d-1.json
 check "gh pr merge 85 -R acme/app --auto --rebase" allow "a fresh land grant from an interactive coordinator"
 unset GH_STUB; rm -rf "$root/.git"
-w=$w0
+fi
 echo ok
