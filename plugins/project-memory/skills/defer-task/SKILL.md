@@ -1,6 +1,6 @@
 ---
 name: defer-task
-description: Use BEFORE you write a reply that names something you noticed OUT OF SCOPE of the current task (a latent bug or crash case, a missing feature, a refactor, a version or config value in docs/config/CI that disagrees with another), coding or not, even when the user said "only X" and you just mean to mention it. A mention alone gets lost; writing it as a task file in the project's tasks folder IS the action, not fixing it now or offering a ticket later. Fires on "latent bug", "out of scope", "I noticed", "note that", "separately", "worth a follow-up", "leave that for now". A gap that already cost you is a friction case instead (project-memory).
+description: Use BEFORE you write a reply that names something you noticed OUT OF SCOPE of the current task, or the moment you notice it: a latent bug or crash case, a missing feature, a refactor, a docs/config/setup gap (e.g. a version in docs, config or CI that disagrees with another), coding or not, even when the user said "only X". A mention alone gets lost; writing it as a task file in the project's tasks folder IS the action, not fixing it now or offering a ticket later. Not for a review, audit or research reply whose findings are the deliverable. Fires on "latent bug", "out of scope", "I noticed", "worth a follow-up", "leave that for now". A gap that already cost you is a friction case instead (project-memory).
 ---
 
 # Defer Out-of-Scope Task
