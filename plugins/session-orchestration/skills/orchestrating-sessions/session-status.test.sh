@@ -2400,7 +2400,9 @@ rf=$root/replies/p-fix-thing.md
 [ "$(printf 'first report' | as "$z" --report-file "$z")" = "$rf" ] && [ "$(cat "$rf")" = 'first report' ] &&
   printf 'old\n\n## Handoff\nnext: do X\n## Older\nkept' > "$rf" && printf 'new report\nline 2' | as "$z" --report-file "$z" >/dev/null &&
   [ "$(cat "$rf")" = "$(printf 'new report\nline 2\n\n## Handoff\nnext: do X\n## Older\nkept')" ] &&
-  printf 'newest\n\n## Handoff\nnext: do Y' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'newest\n\n## Handoff\nnext: do Y')" ] &&
+  printf 'newest\n\n## Handoff\nnext: do Y' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'newest\n\n## Handoff\nnext: do Y\n\n## Older\nkept')" ] &&
+  printf 'old\n\n## Handoff\nnext: do X\n## Older\ngone' > "$rf" && printf 'newer\n\n## Handoff\nnext: do Z' | as "$z" --report-file "$z" >/dev/null &&
+  [ "$(cat "$rf")" = "$(printf 'newer\n\n## Handoff\nnext: do Z')" ] &&
   printf 'old report\n\n# Design\nbody\n## Handoff\nh' > "$rf" && printf 'new report' | as "$z" --report-file "$z" >/dev/null &&
   [ "$(cat "$rf")" = "$(printf 'new report\n\n# Design\nbody\n## Handoff\nh')" ] &&
   printf 'new\n\n## Handoff\nx' | as "$z" --report-file "$z" >/dev/null &&
@@ -2408,6 +2410,11 @@ rf=$root/replies/p-fix-thing.md
   printf 'r1\nr2' > "$rf" && printf 'r1\nr2' | as "$z" --report-file "$z" >/dev/null && printf '\n## Result\nby hand\n\n## Handoff\nh' >> "$rf" &&
   printf 'r3' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r3\n\n## Result\nby hand\n\n## Handoff\nh')" ] &&
   printf 'r4\n\n## Handoff\nh4' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r4\n\n## Handoff\nh4\n\n## Result\nby hand')" ] &&
+  printf '\n## Log\nl' >> "$rf" && printf 'r5\n\n## Handoff\nh5' | as "$z" --report-file "$z" >/dev/null &&
+  [ "$(cat "$rf")" = "$(printf 'r5\n\n## Handoff\nh5\n\n## Result\nby hand\n\n## Log\nl')" ] &&
+  printf 'r6' | as "$z" --report-file "$z" >/dev/null && printf '\n# Design\nd' >> "$rf" && printf 'r7' | as "$z" --report-file "$z" >/dev/null &&
+  [ "$(cat "$rf")" = "$(printf 'r7\n\n## Handoff\nh5\n\n## Result\nby hand\n\n## Log\nl\n\n# Design\nd')" ] &&
+  printf '# T\nr8' | as "$z" --report-file "$z" >/dev/null && ! grep -q '^# Design' "$rf" && tail -1 "${rf%.md}-archive.md" | grep -qx d && rm "${rf%.md}-archive.md" &&
   printf '# Design\nbody' > "$rf" && printf 'r' | as "$z" --report-file "$z" >/dev/null && [ "$(cat "$rf")" = "$(printf 'r\n\n# Design\nbody')" ] &&
   ra=${rf%.md}-archive.md && printf '# Report\nlong' > "$rf" && printf '# Done\nshort' | as "$z" --report-file "$z" >/dev/null &&
   [ "$(cat "$rf")" = "$(printf '# Done\nshort')" ] && [ "$(tail -2 "$ra")" = "$(printf '# Report\nlong')" ] &&

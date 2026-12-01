@@ -748,7 +748,8 @@ fi
 # --report-file SESSION_ID [KEY] < REPORT: the reply tool's `report`, the status report at the top of <replies>/<KEY>.md
 # (the file --handover reads; worker.md, The replies file). No KEY: the task key context-watch.sh cached for that
 # session, else its name less a -prev-K; a sub-coordinator's (`Coordinate KEY`), always KEY-coordinator. It replaces what precedes the first `## Handoff` and keeps that section on,
-# so a report never drops the handoff; a report with its own `## Handoff` replaces it. A chunk files under KEY-cN-report;
+# so a report never drops the handoff; a report with its own `## Handoff` replaces it (and, unless the file starts with
+# the last report written here, what follows it). A chunk files under KEY-cN-report;
 # a report without a plan heading over a file whose top has one (`## Plan`, `## Build plan`) goes to NAME-report.md.
 # A file that still starts with the last report written here keeps what was added below it by hand (a `## Result`).
 # A file with a `# Title` line (a design written to KEY.md) keeps it and what follows (up to a new report's own `## Handoff`; none when the report has a `# ` line). A `# ` section the write drops is first appended, with the whole old file, to NAME-archive.md. Exit 3: no replies folder.
@@ -777,17 +778,23 @@ if [ "${1:-}" = --report-file ]; then
     awk '/^## Handoff/ { exit } /^## (Build )?[Pp]lan([[:space:]]|$)/ { p = 1; exit } END { exit !p }' "$f"; then n=$n-report; f=$rd/$n.md; fi
   if [ -n "$ifnone" ] && [ -f "$f" ] && awk '/^## Handoff/ { exit } NF { p = 1; exit } END { exit !p }' "$f"; then echo "$f"; exit 4; fi
   # kept: from the first `# Title` (a deliverable written to KEY.md, e.g. a design), else from `## Handoff` unless the report has its own;
-  # when the file still starts with the last report written here, also whatever was added by hand below it (a `## Result`)
+  # when the file still starts with the last report written here (n lines), everything below it but what the report
+  # replaces: the old `## Handoff` section (to the next heading) when it has its own, a `# ` section when it has a title
   last=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/reports/$(sha256_of <(printf %s "$f") | cut -c1-32)
   ln=0; [ -f "$f" ] && [ -s "$last" ] && ln=$(($(wc -l < "$last"))) && [ "$(head -n "$ln" "$f")" = "$(cat "$last")" ] || ln=0
-  kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" -v n="$ln" '/^## Handoff/ && h { on = 0; done = 1 }
-    !done && ((!t && /^# /) || (!h && /^## Handoff/) || (n && NR > n)) { on = 1 } on && !any && /^[[:space:]]*$/ { next } on { any = 1; print }' "$f")
+  kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" -v n="$ln" '
+    /^# / { sec = "t" } /^## Handoff/ { sec = "h" } /^## / && !/^## Handoff/ && sec == "h" { sec = "" }
+    /^## Handoff/ && h { on = 0; done = 1 }
+    !done && ((!t && /^# /) || (!h && /^## Handoff/)) { on = 1 }
+    { keep = on } n && NR > n { keep = !((sec == "h" && h) || (sec == "t" && t)) }
+    keep && !any && /^[[:space:]]*$/ { next } keep { any = 1; print }' "$f")
   # a `# ` section the write would drop (a deliverable, or an older report's own title) moves to NAME-archive.md first
   if [ -f "$f" ] && [ "$(grep -c '^# ' "$f")" -gt "$(grep -c '^# ' <<<"$kept")" ]; then
     { printf '\n<!-- replaced by a report, %s -->\n' "$(date -u +%Y-%m-%dT%H:%MZ)"; cat "$f"; } >> "$rd/$n-archive.md" || { echo "couldn't archive $f" >&2; exit 1; }
   fi
   { printf '%s\n' "$body"; [ -z "$kept" ] || printf '\n%s\n' "$kept"; } > "$f.$$" && mv "$f.$$" "$f" && echo "$f" || { rm -f "$f.$$"; echo "couldn't write $f" >&2; exit 1; }
-  mkdir -p "${last%/*}" && printf '%s\n' "$body" > "$last" || true
+  # a month unwritten: the file's next report keeps only its handoff and deliverable, as before this cache
+  mkdir -p "${last%/*}" && printf '%s\n' "$body" > "$last" && find "${last%/*}" -type f -mtime +30 -delete 2>/dev/null || true
   exit
 fi
 if [ "${1:-}" = --inbox ] && [ "${2:-}" = --sent ]; then
