@@ -383,8 +383,12 @@ mkdir -p "$tmp/.config/session-orchestration" "$fbd"; echo "{\"feedback\": {\"re
 : > "$tmp/issues"
 repo=$(bash "$here/feedback" repo); run --changes >/dev/null
 printf '5\tsomeone\n' > "$tmp/issues"; rm -f "${fbd%/*}"/.issues-*
-[ "$(run --changes)" = "now:   * #5 by someone (https://github.com/$repo/issues/5)" ] &&
-  printf '# U\n- status: dropped\nevidence: upstream: https://github.com/%s/issues/5\n' "$repo" > "$fbd/u.md" &&
+[ "$(run --changes)" = "now:   * #5 by someone (https://github.com/$repo/issues/5)" ] || { echo "plugin coordinator's Issues lines failed"; exit 1; }
+# --start lists both, so Start runs neither (features/plugin-coordinator.md): no case, then the issue.
+o=$(run --start 2>&1)
+[[ $o == *$'\n## Feedback (feedback list --plugin)\n(none)\n\n## Issues (feedback issues)\n#5 by someone (https://github.com/'"$repo"$'/issues/5)\n\n## Coordination config\n'* ]] ||
+  { echo "--start, plugin coordinator's Feedback and Issues: $o"; exit 1; }
+printf '# U\n- status: dropped\nevidence: upstream: https://github.com/%s/issues/5\n' "$repo" > "$fbd/u.md" &&
   [ "$(run --changes)" = "no changes" ] && rm -r "$tmp/state" "$tmp/.config" "$tmp/bin/gh" || { echo "plugin coordinator's Issues lines failed"; exit 1; }
 # A messages module (the person's config) runs beside the adapter's notices, its lines first; each source keeps its
 # own last good lines. Its NOTICE_MINE defaults to the last sweep's keys.
@@ -672,6 +676,10 @@ run --changes >/dev/null
   [ "$(SESSION_STATUS_RESOLVE_DAYS=0 run | sed -n '/^Resolved/,$p')" = "$(printf 'Resolved (idle a week):\n%s' "$left")" ] &&
   [ "$(SESSION_STATUS_RESOLVE_DAYS=0 run | grep -c Leftovers)" = 0 ] &&
   [ "$(SESSION_STATUS_RESOLVE_DAYS=0 run --changes)" = "no changes" ] || { echo "resolved failed"; exit 1; }
+# --start's Leftovers header carries the note that the watcher clears them (uncounted), then the lines.
+l=$(run --start 2>&1 | grep -A2 -x 'Leftovers (task finished):')
+[[ $(sed -n 2p <<<"$l") == '  (the watcher stops the finished background sessions '*"is the user's call)" ]] && [ "$(sed -n 3p <<<"$l")" = "$left" ] &&
+  [ "$(run | grep -c 'the watcher stops')" = 0 ] || { echo "--start, Leftovers note: $l"; exit 1; }
 # A worktree on branch ABC-34-2 (the task's next PR) that `done` doesn't call finished keeps ABC-34 open: no leftover.
 git -C "$root" worktree add -q -b ABC-34-2 "$root/wt3" && echo 2 > "$root/wt3/part2" && git -C "$root/wt3" add part2 && gc "$root/wt3" -m 'ABC-34: part 2'
 out=$(run); ! grep -q 'ABC-34 Done' <<<"$out" || { echo "ABC-34 finished while ABC-34-2 runs: $out"; exit 1; }

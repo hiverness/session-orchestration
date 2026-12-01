@@ -20,21 +20,24 @@ files here are read when their event comes up: the index at the end.
 
 Every coordinator session, first, unasked.
 
-1. One batch: load `mcp__session-orchestration__open_pane` by tool search (that schema only: load others when first
-   called) and a Read of the project's coordinator doc if its `CLAUDE.md` names one. A hook has already put `--start`'s
-   output and the memory files in your context ("Start context, part N of M"): do what its parts say. No Start
-   context: add the status command with `--start` as a background Bash command and a Read each of the memory
-   files. Read files with Read, not `cat`: Bash truncates long output.
-2. Call `open_pane`. If it says the folder isn't set up, follow the `setting-up-coordination` skill (it ends with
-   `open_pane` again), then run `--start` again. If it says the pane waits for width, tell the user to run
-   `/coordinator` now, and still queue every decision with `ask_approval`; where no pane shows at all, ask in plain
-   text ([asking.md](asking.md)).
-3. With `--start`'s output (don't poll it), do what each section and feature line names, plus what the project's
-   coordinator doc adds. Then prune the handoff file against the status, recheck each ask `open_pane` lists as OLD
-   ([asking.md](asking.md)), and read a reply whole only as status-reference.md's `--start` row says.
-4. Queue each open decision not on the pane yet ([asking.md](asking.md)), then summarize what needs the
-   user, including open handoff entries (rechecked: memory-rules.md, Handoff file). Then arm the watcher (Watching). A successor (first prompt
-   `You succeed "NAME"`) then does the successor's step ([successor.md](successor.md)).
+1. One batch: one tool search for `mcp__session-orchestration__open_pane` (a successor, first prompt `You succeed
+   "NAME"`: open_pane and `name_session` in one `select:`; no other schema) and a Read of the project's coordinator doc
+   if its `CLAUDE.md` names one. A hook has already put `--start`'s output and the memory files in your context
+   ("Start context, part N of M"): do what its parts say. No Start context: add the status command with `--start` as a
+   background Bash command, a Read each of the memory files and, a successor, [successor.md](successor.md). Read files
+   with Read, not `cat`: Bash truncates long output.
+2. Call `open_pane`; in the same batch, when the Start context shows a decision waiting on the user, Read
+   [asking.md](asking.md) (once per context) and load `ask_approval`, and each read that decides an action (a reply
+   whole only as status-reference.md's `--start` row says). If `open_pane` says the folder isn't set up, follow the
+   `setting-up-coordination` skill (it ends with `open_pane` again), then run `--start` again. If it says the pane
+   waits for width, tell the user to run `/coordinator` now, and still queue every decision with `ask_approval`; where
+   no pane shows at all, ask in plain text ([asking.md](asking.md)).
+3. One batch, with `--start`'s output (don't poll it): every command its sections and feature lines name, plus what
+   the project's coordinator doc adds; each open decision not on the pane yet; the handoff-file prune against the
+   status; the recheck of each ask `open_pane` lists as OLD ([asking.md](asking.md)); last, the watcher (Watching)
+   and a successor's `--await name` ([successor.md](successor.md)). Leftovers are the watcher's: run none of theirs.
+4. Summarize what needs the user, including open handoff entries (rechecked: memory-rules.md, Handoff file), then end
+   the turn.
 
 ## Status: tools first, sessions last
 

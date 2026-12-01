@@ -5,13 +5,15 @@ its side). Each step's `session-status` prints the next; flags: [status-referenc
 
 Your name is `NAME-next`. A first prompt that says to run `session-status --successor --started NAME` first (a host
 with app sessions, [interfaces/](../../interfaces/README.md)): run it first, so you count as `NAME-next` whatever the
-host named you. Run Start as usual (your first
-prompt brings its Start context as any coordinator's does; `open_pane` keeps your name while the old one holds `NAME`), then
-arm `--await name` (Bash, background), your one wait. It wakes you when `NAME` is free and the old coordinator is idle and done forwarding,
-having closed its tab (only its split, when the tab has others, as when you opened as a split of its tab; when it runs in the background, the tab it was moved
-out of, or an attach to it). Then call `name_session` with `NAME`, as its last line says, and tell the user
-what was left open, if anything. On a host with app sessions it closes nothing and prints the steps to finish the old
-one instead: do them in its order (your host's doc, Succeeding).
+host named you. Run Start as usual (its first tool search loads `name_session` beside `open_pane`, and the hook's Start
+context carries this file; `open_pane` keeps your name while the old one holds `NAME`): its last batch arms `--await
+name` (Bash, background), your one wait, beside the watcher. It wakes you when `NAME` is free and the old coordinator
+is idle and done forwarding, having closed its tab (only its split, when the tab has others, as when you opened as a
+split of its tab; when it runs in the background, the tab it was moved out of, or an attach to it). On its wake with
+exit 0, call `name_session` with `NAME` and Read its output in one batch, then tell the user what was left open, if
+anything. Any other exit (1 timeout, 2 the done stamp names you): Read the output first. On a host with app sessions
+it closes nothing and prints the steps to finish the old one instead: do them in its order (your host's doc,
+Succeeding).
 
 - Your wait ends only on its step (or a refusal or timeout); coordinator inbox entries that came meanwhile print after
   its outcome: act on each, then mark it read (`session-status --inbox --read N`).

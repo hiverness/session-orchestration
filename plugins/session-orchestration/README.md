@@ -102,7 +102,7 @@ Installing the plugin adds these to every session, in every project:
   a session that isn't coordinated gets nothing.
 - **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (`Act as a coordinator`), runs
   `session-status --start` and puts its output and the project memory in the session's context, so its Start doesn't
-  run and wait for them itself. The first prompt waits for it (up to 2 minutes; a slower run goes on, and the
+  run and wait for them itself; a successor's carries successor.md too. It is injected in four parts. The first prompt waits for it (up to 2 minutes; a slower run goes on, and the
   coordinator waits for it). A sub-coordinator's first prompt (`Coordinate KEY: …`) gets a one-line pointer.
 - **Coordinator guard** (`hooks/coordinator-guard.sh`): in a coordinator session only, refuses a Bash command that
   starts with `cd`, and an edit of a project file outside `.claude/`, the replies folder, the handoff file and the
