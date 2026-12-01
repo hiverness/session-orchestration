@@ -2038,7 +2038,8 @@ if [ "${1:-}" = --launch ]; then
     [ $# = 0 ] && lbrief=$(cat "$bfile" 2>/dev/null) && [ -n "$lbrief" ] || { echo "--launch: --brief-file takes a readable, non-empty FILE and no texts" >&2; exit 2; }
     set -- '' '' ''
   fi
-  [ $# = 3 ] && { [ -n "$lbrief" ] || { [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ]; }; } && config "plan.models.${kind%:[SML]}" >/dev/null 2>&1 || { echo "$u" >&2; exit 2; }
+  config "plan.models.${kind%:[SML]}" >/dev/null 2>&1 || { echo "--launch: unknown kind \"$kind\": one of design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L]" >&2; echo "$u" >&2; exit 2; }
+  [ $# = 3 ] && { [ -n "$lbrief" ] || { [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ]; }; } || { echo "$u" >&2; exit 2; }
   # A review named KEY-<more> reviews KEY's task: its brief's "Work on KEY" would make it KEY's owner. One whose
   # name has no key, or is a key whole (a project whose keys are session names), owns its own task (a docs audit).
   # With --brief-file the brief is the caller's own: a sub-coordinator's (KEY-coordinator) or a review's goes through.

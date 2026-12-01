@@ -4479,6 +4479,7 @@ out=$(run --launch ABC-94-later --kind build --at "$(date -v+1d +%F 2>/dev/null 
 for a in 'ABC-77-fix --kind review' 'ABC-77-fix --kind coordinator''bad/name --kind build' 'ABC-77-fix --kind nokind' 'ABC-77-fix --kind build --at 25:00' 'ABC-77-fix --kind build --at 2020-01-01'; do
   rc=0; run --launch $a -- a b c >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "--launch $a exited $rc"; exit 1; }
 done
+out=$(run --launch ABC-77-fix --kind docs -- a b c 2>&1) || :; [[ $out == *'unknown kind "docs"'*'research'* ]] || { echo "an unknown --launch kind doesn't name the valid kinds: $out"; exit 1; }
 rc=0; run --launch ABC-77-fix --kind build --at '2020-01-01 10:00' -- a b c >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "a past --at exited $rc"; exit 1; }
 rc=0; run --launch ABC-77-fix --kind build -- a b >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] && [ -z "$(calls)" ] && [ ! -s "$lf" ] || { echo "a refused --launch started or queued something ($rc)"; exit 1; }
 # --at: queued, in --list and the plain sweep's footer, no news to --changes; a bare HH:MM that is past is tomorrow's
