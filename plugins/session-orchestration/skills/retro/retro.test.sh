@@ -519,7 +519,9 @@ sed -i.bak '1s/"type":"user",/"type":"user","entrypoint":"claude-desktop",/' "$a
 out=$(retro start 7)
 [ "$(grep '^target' <<<"$out" | cut -f3- | tr '\t\n' ' ;')" = 'increment 13900 23000 ok 60%;reqs 6 6 ok 100%;skill+coord_docs 8925 6500 over 137%;feature_docs 0 500 ok 0%;project_docs 2000 6000 ok 33%;schemas 1000 2600 ok 38%;status+rest 1975 7000 ok 28%;' ] ||
   fail "start: each median against its target" "$out"
-[ "$(grep -v -e '^session' -e '^target' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500' ] ||
+[ "$(grep -E '^(rest|calls)' <<<"$out" | tr '\t\n' ' ;')" = 'rest output 500;rest prompt 0;rest Skill 0;rest unrecorded 0;calls (none) 1.0 1.0;calls Bash session-status --start 1.0 1.0;calls Bash session-status --watch 1.0 1.0;calls Read approvals.md 1.0 1.0;calls Read coordinator.md 1.0 1.0;calls Skill 1.0 1.0;calls ToolSearch 1.0 1.0;' ] ||
+  fail "start: rest by tool call and the calls each request made" "$out"
+[ "$(grep -v -e '^session' -e '^target' -e '^rest' -e '^calls' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500' ] ||
   fail "start: the coordinator's Start by part, ended by the watcher" "$out"
 # A cli coordinator (base 10K lower): medians per entrypoint too.
 sed 's/"claude-desktop"/"cli"/; s/"input_tokens":\([0-9]*\)/"input_tokens":\1-10000/' "$a/ssssssss-1111.jsonl" |

@@ -9,4 +9,6 @@
 
 Against its targets: `start.tsv`'s median and `target` rows (per entrypoint when there are several: the app's harness
 base runs ~30K above the CLI's; the base itself is the harness's, no target) and `loads.tsv`'s workers' skill loads (0
-to reply: the card replaces them) and `reply_target`. Name the part furthest over.
+to reply: the card replaces them) and `reply_target`. Name the part furthest over. Over on `reqs` or `status+rest`:
+name what fills them from `start.tsv`'s `calls` rows (the tool calls that took a request of their own) and `rest`
+rows (rest by tool call, hook text and model output).

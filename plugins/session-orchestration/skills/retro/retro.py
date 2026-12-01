@@ -74,7 +74,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   start [days=7]                  one row per coordinator started in the window: its entrypoint, Start's requests, context
                                   at the first request (base) and after Start, Start's increment, and its tokens by
                                   part (skill, coord_docs, feature_docs, project_docs, schemas, status, rest); then the
-                                  medians, per entrypoint too
+                                  medians, per entrypoint too, the targets, and means per Start: `rest LABEL tokens` by
+                                  tool call, hook text, messages and model output; `calls LABEL calls requests`
   loads [days=7]                  one row per session kind (sessions started in the window): messages (mid-turn too),
                                   skill loads and re-injects, worker.md reads, reply cards, SendMessage and reply
                                   schema loads and calls, median tokens of a skill load, a card and a reply schema
@@ -1364,12 +1365,26 @@ def kind_of(first, name, coord):
     return "coordinator" if coord else "other"
 
 
+def call_label(nm, cmd, path):
+    """A tool call's name in Start's split: Bash by its program (a status command with its first flag), Read by the
+    file's name (`output`: a background command's), any other tool by its own (an MCP tool's last part)."""
+    if nm == "Bash":
+        w = re.split(r"[\s;&|()]+", re.sub(r"^\s*(\w+=\S*\s+)*", "", cmd).strip())  # env assignments before the program dropped
+        prog = os.path.basename(w[0]) if w else ""
+        flag = next((x for x in w[1:] if x.startswith("--")), "") if STATUS_CMD.search(prog) else ""
+        return f"Bash {prog} {flag}".strip()
+    if nm == "Read":
+        return "Read " + ("output" if OUTPUT.search(path) else os.path.basename(path))
+    return nm.split("__")[-1]
+
+
 def scan(f):
     """A main transcript: its requests ([context, output, ts]), what reached the context ([part, chars, what, the
     request it first reached, tokens]: each request's growth less the previous output, split by characters over what
-    arrived since), counts per kind of load, the request before the first typed prompt after the first one, the
-    request after the status watcher was armed, and whether it's a `-p` run."""
-    reqs, items, pending, calls, bg, seen, n = [], [], [], {}, set(), set(), {}
+    arrived since; a rest item's what names its tool call or hook, card, msg, notification, prompt or text), the tool
+    calls each request made (call_label), counts per kind of load, the request before the first typed prompt after
+    the first one, the request after the status watcher was armed, and whether it's a `-p` run."""
+    reqs, items, pending, calls, bg, seen, n, made = [], [], [], {}, set(), set(), {}, {}
     first = name = ""
     coord, typed, watch, test, entry = False, None, None, False, ""
     add = lambda part, chars, what="": pending.append([part, chars, what])
@@ -1395,28 +1410,29 @@ def scan(f):
                 for s in a.get("skills") or []:
                     ours = "orchestrating-sessions" in s.get("name", "")
                     count("skill_reinject", ours)
-                    add("skill" if ours else "rest", len(s.get("content", "")))
+                    add("skill" if ours else "rest", len(s.get("content", "")), "" if ours else "text")
             elif at == "hook_additional_context":
                 body = json.dumps(a.get("content", ""))
                 count("card", CARD in body)
-                add("rest", len(body), "card" if CARD in body else "")
+                add("rest", len(body), "card" if CARD in body else "hook")
             elif at == "queued_command" and "<cross-session-message" in str(a.get("prompt", "")):
                 count("msgs"); count("mid_turn")
-                add("rest", len(str(a.get("prompt", ""))))
+                add("rest", len(str(a.get("prompt", ""))), "msg")
         elif t == "user":
             blocks = [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
             txt = c if isinstance(c, str) else "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
             results = [b for b in blocks if b.get("type") == "tool_result"]
             if isinstance(c, str):
-                count("msgs", c.startswith("Another Claude session sent a message"))
-                add("rest", len(c))
+                msg = c.startswith("Another Claude session sent a message")
+                count("msgs", msg)
+                add("rest", len(c), "msg" if msg else "notification" if "<task-notification>" in c else "prompt")
             if not first and txt.strip() and not results and not o.get("isMeta"):
                 first = txt
             elif first and typed is None and txt != first and said(o, txt) == "human" \
                     and not txt.startswith(("Coordinator pane", "Approval pane")):  # the pane's prompts
                 typed = len(reqs) - 1
             for b in results:
-                part, what = calls.get(b.get("tool_use_id"), ("rest", ""))
+                part, what = calls.get(b.get("tool_use_id"), ("rest", "result"))
                 rt = b.get("content")
                 rt = rt if isinstance(rt, str) else "".join(x.get("text", "") for x in rt or [] if isinstance(x, dict))
                 mm = re.search(r"with ID: (\w+)", rt) if part == "status" else None
@@ -1428,7 +1444,7 @@ def scan(f):
                     tx = b.get("text", "")
                     ours = tx.startswith("Base directory for this skill:") and "orchestrating-sessions" in tx.split("\n", 1)[0]
                     count("skill_load", ours)
-                    add("skill" if ours else "rest", len(tx), "load" if ours else "")
+                    add("skill" if ours else "rest", len(tx), "load" if ours else "text")
         elif t == "assistant":
             rid = o.get("requestId")
             if rid and rid not in seen and m.get("model") != "<synthetic>":  # a synthetic one (an API error) has no usage
@@ -1459,7 +1475,9 @@ def scan(f):
                 count("worker_md", part == "coord_docs" and what == "worker.md")
                 count("sendmessage_call", nm == "SendMessage")
                 count("reply_call", nm == "mcp__session-orchestration__reply")
-                calls[b.get("id")] = (part, what)
+                label = call_label(nm, cmd, p)
+                made.setdefault(len(reqs) - 1, []).append(label)
+                calls[b.get("id")] = (part, label if part == "rest" else what)
     tot = {}
     for it in items:
         tot[it[3]] = tot.get(it[3], 0) + it[1]
@@ -1470,7 +1488,7 @@ def scan(f):
         # The card rides on a task's early tool call, whose growth carries context no line records (reminders,
         # attachments): its share took that too (3.6K for a ~0.7K card). Capped at its size (≥ 3 chars a token).
         it.append(min(share, it[1] // 3) if it[2] == "card" else share)
-    return dict(kind=kind_of(first, name, coord), reqs=reqs, items=items, n=n, typed=typed, watch=watch, test=test, entry=entry or "-")
+    return dict(kind=kind_of(first, name, coord), reqs=reqs, items=items, made=made, n=n, typed=typed, watch=watch, test=test, entry=entry or "-")
 
 
 def started(days):
@@ -1490,9 +1508,13 @@ def start(days=7):
     differs), its Start's requests, the context at the first request (base) and after Start, Start's own increment
     (after_start - base), and what Start added by part (tokens; rest: model output, small reads, hook text); then the medians.
     Start ends at the request after the status watcher was armed, or the one before the first typed prompt after the
-    first if that comes sooner; with neither, at request 15. Medians: over all, then per entrypoint when several."""
+    first if that comes sooner; with neither, at request 15. Medians: over all, then per entrypoint when several.
+    Then the targets, then what fills rest and reqs, as means per Start (so the rest rows add up to the mean rest):
+    `rest LABEL tokens` by tool call (call_label), hook text, card, msg, notification, prompt, text, the model's
+    output and `unrecorded` (growth no line names), most first; `calls LABEL calls requests` for every tool call
+    Start made and `(none)` for a request with none (a turn's end: the next request is a wake)."""
     print("session\tstarted\tentry\treqs\tbase\tafter_start\tincrement\t" + "\t".join(START_PARTS) + "\trest")
-    rows = []
+    rows, rest, made = [], {}, {}
     for sid, s in started(days):
         if s["kind"] != "coordinator":
             continue
@@ -1503,6 +1525,19 @@ def start(days=7):
         row = [end + 1, reqs[0][0], reqs[end][0], reqs[end][0] - reqs[0][0]] + parts + [reqs[end][0] - reqs[0][0] - sum(parts)]
         rows.append((s["entry"], row))
         print("\t".join(map(str, [sid, reqs[0][2][:16], s["entry"]] + row)))
+        mine = {"output": sum(r[1] for r in reqs[:end])}
+        for x in s["items"]:
+            if x[0] == "rest" and x[3] <= end:
+                mine[x[2]] = mine.get(x[2], 0) + x[4]
+        mine["unrecorded"] = row[-1] - sum(mine.values())
+        for k, v in mine.items():
+            rest[k] = rest.get(k, 0) + v
+        for i in range(end + 1):
+            ls = s["made"].get(i) or ["(none)"]
+            for k in set(ls):
+                c = made.setdefault(k, [0, 0])
+                c[0] += ls.count(k)
+                c[1] += 1
     med = lambda xs: sorted(xs)[len(xs) // 2] if xs else 0
     entries = sorted({e for e, _ in rows})
     groups = ["all"] + (entries if len(entries) > 1 else [])
@@ -1515,6 +1550,11 @@ def start(days=7):
         for name, part, limit in START_TARGETS:
             v = med([part(r) for r in rs])
             print("\t".join(map(str, ["target", e, name, v, limit, f"{'over' if v > limit else 'ok'} {round(100 * v / limit)}%"])))
+    k = len(rows) or 1
+    for name, v in sorted(rest.items(), key=lambda kv: -kv[1]):
+        print(f"rest\t{name}\t{round(v / k)}")
+    for name, (c, r) in sorted(made.items(), key=lambda kv: (-kv[1][1], -kv[1][0], kv[0])):
+        print(f"calls\t{name}\t{c / k:.1f}\t{r / k:.1f}")
 
 
 # Start's targets: (name, the row's value, at most). Row: reqs base after_start increment, START_PARTS, rest.
