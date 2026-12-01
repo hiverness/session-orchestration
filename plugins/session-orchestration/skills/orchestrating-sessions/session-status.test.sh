@@ -388,6 +388,12 @@ printf '5\tsomeone\n' > "$tmp/issues"; rm -f "${fbd%/*}"/.issues-*
 o=$(run --start 2>&1)
 [[ $o == *$'\n## Feedback (feedback list --plugin)\n(none)\n\n## Issues (feedback issues)\n#5 by someone (https://github.com/'"$repo"$'/issues/5)\n\n## Coordination config\n'* ]] ||
   { echo "--start, plugin coordinator's Feedback and Issues: $o"; exit 1; }
+# --start runs feedback sync first: a case whose issue closed as completed is listed under Synced, now fixed.
+printf '# S\n- status: sent https://github.com/%s/issues/6\n' "$repo" > "$fbd/s.md"; cp "$tmp/bin/gh" "$tmp/gh.issues"
+printf '#!/bin/sh\n[ "$1 $2" != "issue view" ] || { echo "CLOSED COMPLETED"; exit 0; }\n[ "$1" != issue ] || cat "%s"\n' "$tmp/issues" > "$tmp/bin/gh"
+o=$(run --start 2>&1); mv "$tmp/gh.issues" "$tmp/bin/gh"
+[[ $o == *$'\n## Synced (feedback sync)\n'"$fbd/s.md: fixed https://github.com/$repo/issues/6 closed"$'\n\n## Feedback (feedback list --plugin)\n'* ]] ||
+  { echo "--start, plugin coordinator's Synced: $o"; exit 1; }
 printf '# U\n- status: dropped\nevidence: upstream: https://github.com/%s/issues/5\n' "$repo" > "$fbd/u.md" &&
   [ "$(run --changes)" = "no changes" ] && rm -r "$tmp/state" "$tmp/.config" "$tmp/bin/gh" || { echo "plugin coordinator's Issues lines failed"; exit 1; }
 # A messages module (the person's config) runs beside the adapter's notices, its lines first; each source keeps its
