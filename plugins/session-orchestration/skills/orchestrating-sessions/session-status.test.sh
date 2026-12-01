@@ -666,7 +666,7 @@ git -C "$root" update-ref refs/remotes/origin/main HEAD && git -C "$root" symbol
 git -C "$root" worktree add -q -b feature/ABC-34-old "$root/wt2" && touch -t 202001010000 "$root/wt2"
 sed -i.bak 's/^  \*) exit 2 ;;/  done) shift; for k; do [ "$k" = ABC-34 ] \&\& printf "ABC-34\\tDone\\n"; done ;;\n  *) exit 2 ;;/' "$root/.claude/session-status-adapter"
 rm -f "$root/.claude/session-status-adapter.bak"
-left='  ABC-34 Done — worktree clean+merged: git -C . worktree remove wt2 && git -C . branch -d feature/ABC-34-old'
+left='  ABC-34 Done — worktree clean+merged: '"$here"'/session-status --remove-worktree wt2'
 run --changes >/dev/null
 [ "$(run | sed -n '/^Leftovers/,$p')" = "$(printf 'Leftovers (task finished):\n%s' "$left")" ] &&
   [ "$(SESSION_STATUS_RESOLVE_DAYS=0 run | sed -n '/^Resolved/,$p')" = "$(printf 'Resolved (idle a week):\n%s' "$left")" ] &&
@@ -765,7 +765,7 @@ SESSION_STATUS_FINISHED_OUT=$tmp/fo run >/dev/null; [ "$(cut -f3 "$tmp/fo.wt")" 
   SESSION_STATUS_FINISHED_OUT=$tmp/fo run >/dev/null && [ "$(cut -f3 "$tmp/fo.wt")" = feature/ABC-34-old ] ||
   { echo "the same-folder stamp: $(ls "$tmp/.cache/session-status/same") / $(cat "$tmp/fo.wt")"; exit 1; }
 # its Leftovers line says it landed, not "unmerged commit(s) all on origin"
-[[ $(cut -f7 "$tmp/fo.wt") == 'ABC-34 Done — worktree clean+merged (rebased): '*'branch -D feature/ABC-34-old' ]] || { echo "rebased line: $(cut -f7 "$tmp/fo.wt")"; exit 1; }
+[[ $(cut -f7 "$tmp/fo.wt") == 'ABC-34 Done — worktree clean+merged (rebased): '"$here"'/session-status --remove-worktree wt2' ]] || { echo "rebased line: $(cut -f7 "$tmp/fo.wt")"; exit 1; }
 run --changes >/dev/null
 out=$(SESSION_STATUS_PEEK=1 SESSION_STATUS_FORWARD=1 run --changes) && [ -d "$root/wt2" ] &&
   [ "$(grep -c 'would remove' <<<"$out")" = 1 ] && grep -qxF '  * would remove: ABC-34 Done — worktree wt2, branch feature/ABC-34-old' <<<"$out" &&
@@ -774,7 +774,7 @@ out=$(SESSION_STATUS_PEEK=1 SESSION_STATUS_FORWARD=1 run --changes) && [ -d "$ro
   [ "$(grep -c '"k":"auto","what":"remove"}$' "$tmp/state/session-orchestration/usage.jsonl")" = 1 ] &&
   [ "$(grep -c wt2 <<<"$out")" = 1 ] && b=$(run | sed -n '/^Leftovers/,/^$/p') &&
   grep -qF 'worktree wt4 has 1 uncommitted file(s)' <<<"$b" && grep -qF 'worktree wt5 has 1 commit(s) not pushed' <<<"$b" &&
-  grep -qF 'worktree wt6 has 1 commit(s) not pushed' <<<"$b" && grep -qF 'worktree remove wt8 &&' <<<"$b" && grep -qF 'worktree remove wt11 &&' <<<"$b" &&
+  grep -qF 'worktree wt6 has 1 commit(s) not pushed' <<<"$b" && grep -qF -- '--remove-worktree wt8' <<<"$b" && grep -qF -- '--remove-worktree wt11' <<<"$b" &&
   [ "$(grep -cE 'worktree wt(7|9|10|12|16) has ignored or hidden files the main checkout lacks — check before removing' <<<"$b")" = 5 ] &&
   [ -d "$root/wt11" ] &&
   [ -d "$root/wt4" ] && [ -d "$root/wt5" ] && [ -d "$root/wt6" ] && [ -f "$root/wt7/local.env" ] && [ -d "$root/wt8" ] &&
@@ -791,7 +791,7 @@ c=$(GIT_COMMITTER_DATE=2020-01-01T00:00:00 git -C "$root" -c user.name=u -c user
 git -C "$root" update-ref refs/remotes/origin/main "$c"
 git -C "$root" worktree add -q -b side-old "$root/wt15" "$c" && touch -t 202001010000 "$root/wt15"
 git -C "$root" worktree add -q -b side-fresh "$root/wt14" "$c"
-out=$(run); grep -qF 'ABC-34 Done — worktree clean+merged: rm ./wt13/nm && git -C . worktree remove wt13 && ' <<<"$out" ||
+out=$(run); grep -qF 'ABC-34 Done — worktree clean+merged: '"$here"'/session-status --remove-worktree wt13' <<<"$out" ||
   { echo "a waived link's Leftovers line doesn't remove the link first: $(grep wt13 <<<"$out")"; exit 1; }
 run --changes >/dev/null
 out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ ! -e "$root/wt13" ] && [ ! -e "$root/wt15" ] && [ -d "$root/wt14" ] && [ -f "$root/nm/keep" ] &&
@@ -814,7 +814,7 @@ git -C "$root" worktree add -q -b side-done "$root/wt20" origin/main && touch -t
 s3=12121212-0000-0000-0000-000000000007
 printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-34"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"The design task is still finished, and stage 1 waits on your approval."}]}}' > "$proj/$s3.jsonl"
 cp "$tmp/agents.json" "$tmp/agents.keep"; jq --argjson a "[$(fs $s3 'ABC-34 design' blocked idle)]" '. + $a' "$tmp/agents.keep" > "$tmp/agents.json"
-b=$(run); grep -qxF '  "ABC-34 design" (claude attach 12121212)' <<<"$b" && grep -qF 'no task — worktree clean+merged: git -C . worktree remove wt20' <<<"$(sed -n '/^Resolved/,/^$/p' <<<"$b")" ||
+b=$(run); grep -qxF '  "ABC-34 design" (claude attach 12121212)' <<<"$b" && grep -qF 'no task — worktree clean+merged: '"$here"'/session-status --remove-worktree wt20' <<<"$(sed -n '/^Resolved/,/^$/p' <<<"$b")" ||
   { echo "the three leftovers' setup: $b"; exit 1; }
 run --changes >/dev/null; : > "$tmp/stops"
 out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ "$(cat "$tmp/stops")" = 12121212 ] && [ ! -e "$root/wt17" ] && [ ! -e "$root/wt20" ] &&
@@ -825,6 +825,19 @@ out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ "$(cat "$tmp/stops")" = 12121
   grep -qF 'worktree wt21 has 1 commit(s) not pushed' <<<"$b" && grep -qF 'no task — worktree clean, 1 unmerged commit(s) all on origin/side-pushed' <<<"$b" &&
   [ -d "$root/wt18" ] && [ -f "$root/wt19/notes" ] && [ -d "$root/wt21" ] && [ -d "$root/wt22" ] &&
   [ "$(SESSION_STATUS_FORWARD=1 run --changes)" = "no changes" ] || { echo "the three leftovers not cleared, or work lost: $out / ${b:-}"; exit 1; }
+# --remove-worktree, the Leftovers line's one command, checks again: it keeps a local-only commit (wt18), an
+# uncommitted file (wt19), a folder inside a worktree, the main checkout and a no-task branch pushed but not landed
+# (wt22: its PR may be under review), and removes a task's branch whose commits are all on origin (wt23).
+nw wt23 feature/ABC-34-again
+rc=0; out=$(run --remove-worktree wt18) || rc=$?; [ $rc = 3 ] || { echo "--remove-worktree wt18: not exit 3: $out"; exit 1; }
+nl='commits not landed on origin/main (or, for a task'"'"'s branch, on no origin branch)'
+[ "$out" = "kept wt18: $nl" ] && [ -d "$root/wt18" ] &&
+  [ "$(run --remove-worktree wt19)" = 'kept wt19: uncommitted, untracked, hidden, or ignored files the main checkout lacks' ] && [ -f "$root/wt19/notes" ] &&
+  [ "$(run --remove-worktree .)" = 'kept .: the main checkout' ] && mkdir "$root/wt23/sub" &&
+  [ "$(run --remove-worktree wt23/sub)" = "kept wt23/sub: not a git worktree's top folder" ] && rmdir "$root/wt23/sub" &&
+  [ "$(run --remove-worktree wt22)" = "kept wt22: $nl" ] && [ -d "$root/wt22" ] &&
+  [ "$(run --remove-worktree wt23)" = 'removed wt23 and branch feature/ABC-34-again' ] && [ ! -e "$root/wt23" ] &&
+  ! git -C "$root" rev-parse -q --verify feature/ABC-34-again >/dev/null || { echo "--remove-worktree: $out"; exit 1; }
 for w in wt18 wt19 wt21 wt22; do git -C "$root" worktree remove --force "$root/$w"; done
 git -C "$root" remote remove origin   # it takes origin/main and origin/HEAD with it: put them back
 git -C "$root" update-ref refs/remotes/origin/main "$c" && git -C "$root" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main

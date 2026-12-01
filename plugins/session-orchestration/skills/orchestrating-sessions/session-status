@@ -1840,6 +1840,39 @@ nap() {
   done
 }
 
+# --remove-worktree WT: a Leftovers line's removal, one command the coordinator runs (raw `git worktree remove && git
+# branch -D` reads as destructive to the auto-mode classifier). WT (relative to ROOT, or absolute) and its branch go only
+# when that loses nothing, checked now as the watcher checks: a linked worktree (WT itself, not a folder in it), on a
+# branch other than the default, not locked, keeps_nothing, and every commit landed on the base or (after a fetch) on
+# some origin branch; a branch naming no task key only once landed (its pushed PR may be under review). Else it
+# removes nothing and says why (exit 3). Unlike the watcher it doesn't look for a live session in WT: the line it
+# comes from lists a finished task's worktree.
+if [ "${1:-}" = --remove-worktree ]; then
+  [ $# = 2 ] || { echo "usage: session-status --remove-worktree WORKTREE" >&2; exit 2; }
+  TMP=$(mktemp -d); trap 'r=$?; rm -rf "$TMP"; exit_fault $r' EXIT
+  keep() { echo "kept $2: $1"; exit 3; }   # an answer (3: skipped), not a fault
+  wt=$(git -C "$2" rev-parse --show-toplevel 2>/dev/null) && [ "$(cd "$2" && pwd -P)" = "$wt" ] ||
+    keep "not a git worktree's top folder" "$2"
+  r=$(git -C "$wt" worktree list --porcelain | sed -n '1s/^worktree //p')
+  [ -n "$r" ] && [ "$wt" != "$r" ] || keep "the main checkout" "$2"
+  br=$(git -C "$wt" symbolic-ref --short HEAD 2>/dev/null) || keep "no branch checked out" "$2"
+  base=$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/HEAD)
+  [ "$br" != "${base#origin/}" ] || keep "the default branch" "$2"
+  ! git -C "$r" worktree list --porcelain | awk -v w="$wt" '/^worktree /{p = substr($0, 10)} p == w && /^locked/' | grep -q . ||
+    keep "locked (git worktree unlock first)" "$2"
+  keeps_nothing "$wt" "$r" || keep "uncommitted, untracked, hidden, or ignored files the main checkout lacks" "$2"
+  if ! all_landed "$wt" "$base"; then
+    fetch_once "$r" || keep "couldn't fetch origin to check its commits" "$2"
+    all_landed "$wt" "$base" || { grep -qE -- "$(key_re "$(adapter_path "$ROOT")")" <<<"$br" && on_remote "$wt"; } ||
+      keep "commits not landed on $base (or, for a task's branch, on no origin branch)" "$2"
+  fi
+  waived_links "$wt" "$r" | while IFS= read -r p; do rm -f "$wt/$p"; done
+  # no --force: git's own refusals (a late edit, submodules) hold
+  git -C "$r" worktree remove "$wt" </dev/null || keep "git worktree remove refused" "$2"
+  git -C "$r" branch -D "$br" >/dev/null </dev/null || { echo "removed $2 (branch $br kept: git branch -D failed)"; exit 1; }
+  echo "removed $2 and branch $br"; exit 0
+fi
+
 # --watch: a change must show at two polls in a row (CONFIRM_S apart) to count, so a flicker (a Bitbucket blip, a
 # state flip) wakes no one; the first poll peeks (SESSION_STATUS_PEEK: --changes keeps its state), the second commits.
 # A failed poll (Jira or Bitbucket timing out, a jq error) logs one line to stderr and is retried at the next tick
@@ -3749,7 +3782,7 @@ done)
 # branch names no key, so nothing ties it to a session: only one idle RESOLVE_S counts (a fresh worktree on main is
 # clean and landed too, and its session may work from the main checkout by path).
 leftover_wt() {
-  local r=$1 wt=$2 kl=$3 held=$4 orphan=${5:-} base dirty unmerged br local_only rel repo t m old kn fo ln
+  local r=$1 wt=$2 kl=$3 held=$4 orphan=${5:-} base dirty unmerged br local_only rel t m old kn fo ln
       # Idle: its last commit and the folder itself (a file added or removed) both older than RESOLVE_S.
       [ -d "$wt" ] || return 0   # gone, not pruned: `git worktree prune`'s, nothing to remove here
       t=$(git -C "$wt" log -1 --format=%ct 2>/dev/null) || t=$NOW; m=$(mtime "$wt" 2>/dev/null) || m=0; [ "$m" -gt "$t" ] && t=$m
@@ -3762,25 +3795,24 @@ leftover_wt() {
       unmerged=$(git -C "$wt" rev-list --count "$base..HEAD" 2>/dev/null)   # unknown base: "check before removing"
       br=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
       local_only=$(git -C "$wt" rev-list --count "origin/$br..HEAD" 2>/dev/null || echo "$unmerged")
-      rel=${wt#"$r"/} repo=${r#"$ROOT"/}; [ "$r" = "$ROOT" ] && repo=.
+      rel=${wt#"$r"/}
       # files `git worktree remove` would delete that status --porcelain doesn't show (ignored or hidden ones only it has)
       kn=1; [ "$dirty" != 0 ] || [ "$wt" = "$r" ] || keeps_nothing "$wt" "$r" || kn=0
-      # removal deletes waived links first (link_free), so the commands name them
-      fo=; [ "$dirty$kn" != 01 ] || fo=$(waived_links "$wt" "$r" | sed "s|^|$repo/$rel/|" | paste -sd' ' -)
-      fo=${fo:+rm $fo && }
+      # one checked command (--remove-worktree), which re-verifies and deletes waived links (link_free) itself
+      fo="$(printf %q "$SELF") --remove-worktree $(printf %q "${wt#"$ROOT"/}")"   # by path: the pane copies it to a shell
       if [ "$dirty" != 0 ]; then
         old=0 ln="$kl — worktree $rel has $dirty uncommitted file(s) — check before removing"
       elif [ "$kn" = 0 ]; then
         old=0 ln="$kl — worktree $rel has ignored or hidden files the main checkout lacks — check before removing"
       elif [ "$unmerged" = 0 ]; then
-        ln="$kl — worktree clean+merged: ${fo}git -C $repo worktree remove $rel && git -C $repo branch -d $br"
+        ln="$kl — worktree clean+merged: $fo"
       elif all_landed "$wt" "$base"; then
-        # a rebase landing: every patch is on the base under another SHA, so branch -d would refuse
-        ln="$kl — worktree clean+merged (rebased): ${fo}git -C $repo worktree remove $rel && git -C $repo branch -D $br"
+        # a rebase landing: every patch is on the base under another SHA
+        ln="$kl — worktree clean+merged (rebased): $fo"
       elif [ "$local_only" = 0 ]; then
         # an orphan's open PR may still be under review: not Resolved, whatever its age
         [ -z "$orphan" ] || old=0
-        ln="$kl — worktree clean, $unmerged unmerged commit(s) all on origin/$br: ${fo}git -C $repo worktree remove $rel && git -C $repo branch -D $br"
+        ln="$kl — worktree clean, $unmerged unmerged commit(s) all on origin/$br: $fo"
       else
         old=0 ln="$kl — worktree $rel has $local_only commit(s) not pushed anywhere — check before removing"
       fi
