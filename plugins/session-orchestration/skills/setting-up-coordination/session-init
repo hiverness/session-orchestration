@@ -273,6 +273,13 @@ drift_files() {
     [ -f "$f" ] || continue; [ "${f##*/}" != session-status-adapter ] || ! tracked "$f" 2>/dev/null || continue; echo "$f"
   done
 }
+# m11: an untracked GitHub adapter written before ownership on start lacks the owner and claim arms (--write never
+# overwrites an adapter); ga_arms: those arms from the template (no placeholders in them), added above its `*)` line
+ga_old() {
+  local f=$root/.claude/session-status-adapter
+  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" && ! grep -qE '^  (owner|claim)\)' "$f"
+}
+ga_arms() { sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/templates/github-adapter" | sed '$d'; }
 # stays SRC: why SRC can't move (empty: it can)
 stays() {
   local s=$1 d t
@@ -482,6 +489,7 @@ if [ "$mode" = check ]; then
                   [ -z "$f" ] || ! drift "$f" check | grep -q '^+ ' ||
                     echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
                 done <<<"$(drift_files)"
+                ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
                 # a hand-made Stop hook that git-commits a folder: history-git does that (config history.dirs)
                 for f in "$root"/.claude/settings.json "$root"/.claude/settings.local.json; do
                   jq -r '.hooks.Stop[]?.hooks[]?.command? // empty' "$f" 2>/dev/null
@@ -810,6 +818,15 @@ if [ "$mode" = migrate ]; then
             [ -n "$pv" ] || { { [ "$g" != "$f" ] || backup "$f"; } && cp -p "$g" "$g.tmp" && drift "$g" > "$g.tmp" && mv "$g.tmp" "$g"; } || { rm -f "$g.tmp"; rc=1; }
           done <<<"$(drift_files)"
           [ -n "$out" ] || out="nothing left to bring current" ;;
+      m11) f=$root/.claude/session-status-adapter
+          if ! ga_old; then out="nothing left to add"
+          elif ! grep -q '^  claim)$' <<<"$(ga_arms)"; then out="refused: templates/github-adapter has no owner and claim arms before its key-pattern line"; return 1
+          elif ! grep -qxF '  *) exit 2 ;;' "$f"; then
+            out="refused: .claude/session-status-adapter has no '  *) exit 2 ;;' line to add them above (edited by hand): copy the owner and claim arms from templates/github-adapter"; return 1
+          else
+            out=".claude/session-status-adapter: + the template's owner and claim arms, above its '*)' line"
+            [ -n "$pv" ] || { backup "$f" && cp -p "$f" "$f.tmp" && A=$(ga_arms) awk '!d && $0 == "  *) exit 2 ;;" { print ENVIRON["A"]; d = 1 } 1' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || { rm -f "$f.tmp"; rc=1; }
+          fi ;;
       *) out="no fix for $i in this plugin (a session does it by hand)"; return 1 ;;
     esac
     return "$rc"
@@ -850,8 +867,8 @@ if [ "$mode" = migrate ]; then
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
   failed= open= dec= waiting= tfd=
-  # every id, in run order: m8 before m7 (m9, m10 last), so the move sees (and rewrites) the pending.file m8 brings over
-  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 h1 h2; do
+  # every id, in run order: m8 before m7 (m9, m10, m11 last), so the move sees (and rewrites) the pending.file m8 brings over
+  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 h1 h2; do
     lines=$(grep "^\[$i " <<<"$chk") || continue
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
     if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
