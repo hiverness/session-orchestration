@@ -395,6 +395,7 @@ if [ "$mode" = check ]; then
                 [ "$pc" = true ] && pc=on || pc=off
                 [ "$sa" = "$st" ] || st=$st,feedback_apply:$sa   # the per-kind override, only where it differs
                 [ "$sb" != true ] || st=$st,sidebar   # start.sidebar on: tasks may start as Desktop sidebar sessions
+                [ "$(config start.handover 2>>"$wf")" != at_once ] || st=$st,handover:at_once   # a handover starts its successor without a click
                 f= docs=()
                 # The host's doc (interfaces/README.md): every session runs on Claude Code; Desktop's extends the CLI's.
                 docs+=("interface claude-cli" "$LIB_DIR/interfaces/claude-cli.md")

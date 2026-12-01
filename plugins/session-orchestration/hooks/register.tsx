@@ -1698,7 +1698,14 @@ async function nameCoordinator($: EngineInterface) {
   if (held === 'held') return `Another live session (${holder.slice(0, 8)}) holds "${name}": a coordinator already runs. Stop here and ask the user which session coordinates; don't coordinate beside it.`
   if (held !== 'free') return `Couldn't check whether another session holds "${name}" (${held || 'no answer'}), so this session keeps its name: call open_pane again.`
   await update($, naming, () => name) // a command can't run inside the tool call: turn.complete runs it
-  return `This session becomes "${name}" when this turn ends: put that name in briefs.`
+  return `This session becomes "${name}" when this turn ends: put that name in briefs.${await desktopTitle($, name)}`
+}
+// Desktop's sidebar row keeps its own title through /rename: a handover left rows with the same coordinator title.
+// Only a coordinator's names (NAME, NAME-prev-K): a task session has no sidebar row.
+async function desktopTitle($: EngineInterface, name: string) {
+  const desktop = /-coordinator(-prev-\d+)?$/.test(name) &&
+    (await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined))?.startsWith('claude-desktop')
+  return desktop ? ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".` : ''
 }
 const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
 // A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of
@@ -2081,11 +2088,7 @@ export const register: Register = on => {
       return { deny: `name_session: a "-coordinator" name is the coordinator's (open_pane gives it); a successor takes it only as "${name}-next" once no other live session holds it.` }
     }
     await update($, naming, () => name)
-    // Desktop's sidebar row keeps its own title through /rename: a handover left rows with the same coordinator title.
-    // Only a coordinator's names (NAME, NAME-prev-K): a task session has no sidebar row.
-    const desktop = /-coordinator(-prev-\d+)?$/.test(name) &&
-      (await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined))?.startsWith('claude-desktop')
-    return { result: `This session becomes "${name}" when this turn ends.${desktop ? ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".` : ''}` }
+    return { result: `This session becomes "${name}" when this turn ends.${await desktopTitle($, name)}` }
   })
 
   // A worker's message without SendMessage's 2K schema: to a received `from`, else to this project's live

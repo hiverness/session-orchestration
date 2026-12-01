@@ -59,7 +59,7 @@ questions in the app rather than through the coordinator. There:
   under a sonnet coordinator) silently starts at yours. `claude --bg` (`--launch`) has no such cap: start a task
   that needs the bigger model that way.
 - The status doesn't list a sidebar session: follow it through the user and its replies, and name each in your
-  handoff file.
+  handoff file with its `local_…` id (`list_sessions {"linked": true}` lists them).
 
 ## `local_…` ids
 
@@ -73,7 +73,9 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 - `session-status --successor` without `--account` opens nothing and prints (exit 2) a
   `mcp__ccd_session__start_session` call: title `NAME-next`, a fresh context in this checkout, no worktree, the same
   model and effort, `initiation` `user_asked` when the user asked for this handover in this turn, else
-  `own_initiative` (a New task card the user starts), and a prompt whose first step is
+  `own_initiative` (a New task card the user starts; config `start.handover` `at_once`, a person key, makes it
+  `user_asked` for a context-mark handover too, and says to retry with `own_initiative` if the app refuses that
+  start), and a prompt whose first step is
   `session-status --successor --started NAME`. Make it: the successor is an app session in the sidebar. Leave your
   pin and your archiving to it: archiving yourself takes it with you.
 - With `--account DIR` (another account) it opens a terminal successor as the CLI does; where nothing opens, the
@@ -82,7 +84,7 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
   (`mcp__ccd_session_mgmt__list_sessions {"linked": true}`, then `mcp__ccd_session_mgmt__detach_session`): the app
   archives a session's idle side sessions with it, and only you can detach yours. One that refuses: name it in an
   inbox entry for the user.
-- `name_session`'s result names the call that sets your sidebar title too
+- `name_session`'s result (and `open_pane`'s, when it names you) names the call that sets your sidebar title too
   (`mcp__ccd_session_mgmt__set_session_title`): make it, since the sidebar keeps its own title through a rename.
 - No terminal closes when you are idle: your successor archives you, or tells the user to.
 - An approval you relay in the handover note may not verify for the successor (its prompt isn't typed by the user):
@@ -100,6 +102,11 @@ The successor's side ([successor.md](../skills/orchestrating-sessions/successor.
   (`archive_session`; `stop_session` only interrupts a turn). Another side session it still holds keeps it
   unarchived, for the user; a refused detach (you share its worktree) means never archive it. Tell the user once when
   it stays.
+- The sidebar tasks the handoff file names (`start.sidebar`) were detached from the old coordinator, and a detached
+  session no longer tells anyone when its turns end. Check each by its `local_…` id
+  (`mcp__ccd_session_mgmt__get_session`); follow a live one as any session the watcher doesn't cover
+  (`notify_when_idle: true`, the coordinator skill's Rules). Where that doesn't take, or the handoff gives no id, name
+  it to the user as theirs to watch. A task's own reports still reach you by the reply tool.
 - The app asks the user before an archive, except in auto and bypass permissions modes.
 
 ## Remote Control

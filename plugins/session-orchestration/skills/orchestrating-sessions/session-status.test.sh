@@ -2252,6 +2252,13 @@ out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p as "$o" --successor) && rc=0 || r
   grep -qF "First run \`$here/session-status --successor --started p-coordinator\`" <<<"$out" && grep -qF -- '--await ready` (Bash' <<<"$out" &&
   grep -qF 'the successor moves the pin and archives this one once it holds "p-coordinator"' <<<"$out" &&
   ! grep -q 'claude --model' <<<"$out" || { echo "--successor from Desktop: $rc $out"; exit 1; }
+grep -qF 'else "own_initiative" (a card the user starts; config start.handover at_once' <<<"$out" || { echo "--successor from Desktop, start.handover propose: $out"; exit 1; }
+# start.handover at_once: the person's standing yes, so user_asked whoever started the handover.
+rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"; echo '{"start": {"handover": "at_once"}}' > "$cf"
+out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$o" --successor) && rc=0 || rc=$?
+[ "$rc" = 2 ] && grep -qF 'initiation "user_asked" (start.handover is at_once' <<<"$out" && ! grep -qF 'else "own_initiative"' <<<"$out" ||
+  { echo "--successor from Desktop, start.handover at_once: $rc $out"; exit 1; }
+rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
 out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p as "$o" --successor --account "$tmp/cfg") && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -q "^This is Claude Code Desktop: tell the user to run it in the session's Terminal" <<<"$out" || { echo "--successor --account from Desktop: $rc $out"; exit 1; }
 # features.remote: the terminal successor starts with Remote Control; a Desktop one is told to turn it on there.
@@ -2274,7 +2281,7 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New sess
   out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$x" --await done --timeout 2) &&
   grep -qF 'handover done: the old coordinator (0a0a0a0a, "p-coordinator-prev-1") keeps its row in the app'"'"'s sidebar' <<<"$out" &&
   grep -qF 'detach_session "self", since archiving it takes you too' <<<"$out" &&
-  grep -qF '(2) Not detached: mcp__ccd_session_mgmt__list_sessions {"linked": true}' <<<"$out" && grep -qF 'Detached already: you can'"'"'t see what it holds' <<<"$out" && grep -qF 'archive_session, reason "handed over to p-coordinator")' <<<"$out" &&
+  grep -qF '(2) Not detached: mcp__ccd_session_mgmt__list_sessions {"linked": true}' <<<"$out" && grep -qF 'Detached already: you can'"'"'t see what it holds' <<<"$out" && grep -qF 'archive_session, reason "handed over to p-coordinator")' <<<"$out" && grep -qF '(6) The sidebar tasks your handoff file names' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] || { echo "--successor --started, a Desktop successor by id"; exit 1; }
 # The old one no longer listed (exited): its sidebar row stays, pinned and unarchived, so the same Desktop steps.
 setacct cfg "$(sess "$x" p-coordinator idle 1 interactive)"; echo "$o" > "$tmp/.cache/session-status/handover/p-coordinator.done"
@@ -3023,6 +3030,13 @@ echo '{"start":{"mode":"at_once"}}' > "$b/.claude/coordination/coordination.json
   { echo "config start: $(cfg "$a" start.mode) $(cfg "$a" start.kinds.feedback_apply) $(cfg "$b" start.mode) $(init "$a" --check)"; exit 1; }
 echo '{"start":{"mode":"soon"}}' > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a" start.kinds.feedback_apply 2>/dev/null)" = read_only ] || { echo "config start bad value"; exit 1; }
+# start.handover: a person key, propose unless the person's file says at_once (read_only isn't one of its values)
+echo '{"start":{"handover":"at_once"}}' > "$a/.claude/coordination.local.json"
+echo '{"start":{"handover":"at_once"}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$a" start.handover)" = at_once ] && [ "$(cfg "$b" start.handover)" = propose ] &&
+  grep -qx 'active: .* start=read_only,handover:at_once terminal=.*' <<<"$(init "$a" --check)" &&
+  echo '{"start":{"handover":"read_only"}}' > "$a/.claude/coordination.local.json" && [ "$(cfg "$a" start.handover 2>/dev/null)" = propose ] ||
+  { echo "config start.handover: $(cfg "$a" start.handover) $(cfg "$b" start.handover)"; exit 1; }
 # start.sidebar: a person key, off unless the person's file turns it on
 echo '{"start":{"sidebar":true}}' > "$a/.claude/coordination.local.json"
 echo '{"start":{"sidebar":true}}' > "$b/.claude/coordination/coordination.json"

@@ -69,6 +69,8 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
     return { text: 'renamed' }
   })
   on('session.id', async () => ({ value: 'sess-c' }))
+  let entry: string | undefined // CLAUDE_CODE_ENTRYPOINT
+  on('env.get', async (_, e) => ({ value: e.name === 'CLAUDE_CODE_ENTRYPOINT' ? entry : undefined }))
   // the name check runs from the project root as this session
   let held = 'held other 0c0c0c0c-0000\n'
   const checked: unknown[] = []
@@ -98,6 +100,9 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
   await $.turn.complete({ ...end, turnId: 't1' })
   await $.turn.complete({ ...end, turnId: 't2' })
   expect(renamed).toEqual(['myproj-coordinator']) // once
+  // Desktop: the sidebar keeps its title through /rename, so the result names the app's retitle as name_session's does
+  entry = 'claude-desktop'
+  expect(await open()).toContain('put that name in briefs. That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "myproj-coordinator".')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'refresh' }) // joins the sweep the open started
   await ui.unmount()

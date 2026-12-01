@@ -105,7 +105,7 @@ if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ $cmdre ]]; then
 fi
 # Every session, a subagent too: the person config files (a project's .claude/coordination.local.json, the person-wide
 # ${XDG_CONFIG_HOME:-~/.config}/session-orchestration/config.json) hold the approvals (approvals.*, feedback.send,
-# start.sidebar), so a session that wrote them could grant itself one. An Edit/Write of either, or a Bash command that
+# start.sidebar, start.handover), so a session that wrote them could grant itself one. An Edit/Write of either, or a Bash command that
 # writes one, asks the user in an attended session and is refused in a background one. A write is a redirection to it,
 # or a command word (at the start or after ; & | ( ) tee, rm, truncate, sed -i (-i.bak, -Ei, --in-place) naming it, or
 # mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate` or `--trust`
@@ -124,7 +124,7 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
       [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*--(delegate|trust)" <<<"$c0" || hit="setup's --delegate/--trust (.claude/coordination.local.json)" ;;
   esac
   if [ -n "$hit" ]; then
-    r="Person config: ${hit/#"$HOME"/\~} holds the user's own settings, approvals among them (approvals.*, feedback.send, start.sidebar), so only the user changes it; a session never does, or it could grant itself an approval. Don't route the change another way: give the user the exact change and why (in your report, or hand_command with the command), and go on without it."
+    r="Person config: ${hit/#"$HOME"/\~} holds the user's own settings, approvals among them (approvals.*, feedback.send, start.sidebar, start.handover), so only the user changes it; a session never does, or it could grant itself an approval. Don't route the change another way: give the user the exact change and why (in your report, or hand_command with the command), and go on without it."
     if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ]; then
       jq -nc --arg r "$r" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
       exit 0
