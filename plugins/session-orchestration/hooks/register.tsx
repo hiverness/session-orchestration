@@ -815,16 +815,33 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
 // one by one (answerText keeps each to one line). Resolves as the submit does, for every answer in the prompt.
 export const HOLD_MS = 30_000
 export const WITHDRAWN = 'withdrawn'
-type Held = { text: string; ask: Ask; done: (r: { drop?: string }) => void; fail: (err: unknown) => void }
+// `gate`: what must pass before the answer may go (claimAndSubmit's name check and grant), the drop reason when it
+// doesn't. The answer is held at once, in click order, so a withdraw or an earlier send still finds it while its gate runs.
+type Held = { text: string; ask: Ask; done: (r: { drop?: string }) => void; fail: (err: unknown) => void; gate: Promise<void>; ready: boolean }
 let held: Held[] = []
 let holdTimer: { cancel: () => void } | undefined
-export function holdAnswer($: EngineInterface, text: string, ask: Ask): Promise<{ drop?: string }> {
+export function holdAnswer($: EngineInterface, text: string, ask: Ask, gate: Promise<string | undefined> = Promise.resolve(undefined)): Promise<{ drop?: string }> {
   return new Promise((done, fail) => {
-    held.push({ text, ask, done, fail })
+    const h: Held = { text, ask, done, fail, gate: Promise.resolve(), ready: false }
+    // Refused: out of the hold at once, so the ask is back in the pane now (a withdraw may have taken it already).
+    h.gate = gate.then(why => why, (err: unknown) => err instanceof Error ? err.message : String(err)).then(why => {
+      h.ready = true
+      if (why === undefined || !held.includes(h)) return
+      held = held.filter(x => x !== h)
+      if (!held.length) { holdTimer?.cancel(); holdTimer = undefined }
+      void update($, heldAnswers, () => held.length)
+      done({ drop: why })
+    })
+    held.push(h)
     void update($, heldAnswers, () => held.length)
     holdTimer?.cancel()
     holdTimer = $.clock.after(HOLD_MS, () => void sendHeld($))
   })
+}
+const cancelling = new Set<string>() // asks whose Cancel stale press is still running
+// Resolves once every held answer's gate has passed or refused (gates of answers held meanwhile too).
+async function heldReady() {
+  while (held.some(h => !h.ready)) await Promise.all(held.map(h => h.gate))
 }
 // Takes back the held answers to asks cancel_approval removed: they resolve dropped (WITHDRAWN), so their grants go.
 export function withdrawHeld($: EngineInterface, hit: (a: Ask) => boolean): string[] {
@@ -836,11 +853,14 @@ export function withdrawHeld($: EngineInterface, hit: (a: Ask) => boolean): stri
   for (const h of gone) h.done({ drop: WITHDRAWN })
   return gone.map(h => h.ask.id)
 }
-// Submits the held answers now, as one prompt. Resolves once it is delivered or dropped. The submit starts before
-// the first await, so a caller that doesn't await it (a reload at turn end, another pane prompt) still goes after it.
+// Submits the held answers now, as one prompt, once their gates are through (a refused one has left the hold).
+// Resolves once it is delivered or dropped. With every gate through, the submit starts before the first
+// await, so a caller that doesn't await it (a reload at turn end, another pane prompt) still goes after it: such a
+// caller awaits heldReady first.
 export async function sendHeld($: EngineInterface) {
   holdTimer?.cancel()
   holdTimer = undefined
+  await heldReady()
   const batch = held
   held = []
   if (!batch.length) return
@@ -854,7 +874,8 @@ export async function sendHeld($: EngineInterface) {
   }
 }
 // Another pane prompt (Chat about this, Ask, a fix, Explain, Cancel): the answers clicked before it go first.
-function paneSubmit($: EngineInterface, text: string) {
+async function paneSubmit($: EngineInterface, text: string) {
+  await heldReady()
   void sendHeld($)
   return $.prompt.submit({ text })
 }
@@ -867,14 +888,14 @@ function paneSubmit($: EngineInterface, text: string) {
 // Any answer for the key (a No or typed words too) removes the grants earlier answers for it wrote, except a Yes option
 // to an ask with an action, which removes only those for that action (voidGrants). `grant`: a pane click's, whose Yes
 // on an ask with action and session writes its grant first (writeGrant); a phone answer writes none, so its relay
-// carries it (relaying.md, Grants).
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+// carries it (relaying.md, Grants). The answer is held at once; the coordinator-name check (answerElsewhere: seconds,
+// it lists every account's sessions), then the grants, run as its gate, so the click returns without waiting for
+// them and nothing is voided, granted or sent before the check passes. `checked`: the caller has just run that check.
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean, checked?: boolean } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key and question too: an id
   // freed by a cancel can be given to another coordinator's next ask. Action and session too: a re-queue keeps the id
   // but may change them, and an answer for the old action must not take the new ask.
-  const elsewhere = await answerElsewhere($)
-  if (elsewhere) return { sent: Promise.resolve(elsewhere) }
   const now = await $.clock.now()
   const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question &&
     (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
@@ -885,18 +906,27 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   })
   if (!claimed) return null
   logPress($, label)
+  let grant: Awaited<ReturnType<typeof writeGrant>> | undefined
+  const gate = (async () => {
+    const why = opts.checked ? undefined : await answerElsewhere($)
+    if (why) return why
+    await voidGrants($, a, option)
+    if (opts.grant) grant = await writeGrant($, a, option)
+    return undefined
+  })()
+  const hold = holdAnswer($, answerText(a, option), a, gate)
   await syncStatus($)
-  // Not delivered (a throw, or a hook's drop): answerable again in its place, unless cancel_approval took it meanwhile.
-  await voidGrants($, a, option)
-  const grant = opts.grant ? await writeGrant($, a, option) : undefined
+  // Not delivered (refused by the check, a throw, a withdraw or a hook's drop): answerable again in its place, unless
+  // cancel_approval took it meanwhile. After the gate, so a grant it was still writing goes too.
   const putBack = async () => {
+    await gate.catch(() => undefined)
     await dropGrant($, grant)
     await setAsks($, l => l.map(x => (same(x) ? unsent(x) : x)))
     await syncStatus($)
   }
   const sent = (async () => {
     try {
-      const r = await holdAnswer($, answerText(a, option), a)
+      const r = await hold
       if (r.drop !== undefined) {
         await putBack()
         return r.drop
@@ -1834,12 +1864,14 @@ async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
   if (!taken) return $.ui.toast(`Settings "${name}" is already changing`)
   try {
     // Its ask names this session as the one that runs the change: queued from a pane that isn't the coordinator's, it
-    // could never be applied.
-    const elsewhere = await answerElsewhere($)
-    if (elsewhere) return $.ui.toast(`Settings "${name}": not queued (${elsewhere})`)
+    // could never be applied. It runs beside the dry run (both take seconds) and is awaited before anything is queued.
+    const check = answerElsewhere($)
+    void check.catch(() => undefined)
     const me = await $.session.id()
     const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--set', id, `--${dir}`, '--dry-run'],
       { timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: me } })
+    const elsewhere = await check
+    if (elsewhere) return $.ui.toast(`Settings "${name}": not queued (${elsewhere})`)
     const action = (r.exitCode === 0 || r.exitCode === 5) ? /^action: (set [0-9a-f]{8} to .+)$/.exec(r.stdout.trimEnd().split('\n').pop() ?? '')?.[1] : undefined
     if (!action) return $.ui.toast(`Settings "${name}": ${oneLine(r.stdout.split('\n')[0] || r.stderr) || `exit ${r.exitCode}`}`)
     const ask = rungAsk(name, id, dir, action, me)
@@ -1847,7 +1879,7 @@ async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
     await syncStatus($)
     if (dir === 'up') return $.ui.toast(`Up a rung for "${name}" waits for your Yes in APPROVE`)
     const queued = (await liveAsks($)).find(x => x.id === askId)
-    const c = queued && await claimAndSubmit($, queued, ask.options[0] ?? '', 'Down a rung', { grant: true })
+    const c = queued && await claimAndSubmit($, queued, ask.options[0] ?? '', 'Down a rung', { grant: true, checked: true })
     if (c) void sendHeld($) // the press is the answer: no other click to wait for
     const why = c ? await c.sent : 'the ask went before it could be answered'
     $.ui.toast(`Down a rung for "${name}": ${why === undefined && c ? 'sent to the coordinator to apply' : `not sent (${why})`}`)
@@ -2291,7 +2323,8 @@ export const register: Register = on => {
     if (await read($, reloading)) {
       await update($, reloading, () => false)
       // Held answers live in this module, which the reload drops: send them first (not awaited: the submit queues
-      // until this turn has ended).
+      // until this turn has ended), once a click's name check is through.
+      await heldReady()
       void sendHeld($)
       await run('reload-plugins', '', 'Reloading plugins')
     }
@@ -2558,11 +2591,14 @@ export const register: Register = on => {
     // one write, so no second press or click sends one twice.
     const approveAll = (merges: [Ask, string][]) => async () => {
       const yes = `Yes, approve all ${merges.length} merges`
-      const elsewhere = await answerElsewhere($)
-      if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
+      // The name check (seconds) runs while the confirm is up, so the press opens it at once; nothing is claimed before it.
+      const check = answerElsewhere($)
+      void check.catch(() => undefined)
       const said = await $.ui.ask(`Approve ${merges.map(([a]) => `${a.key} (${oneLine(a.question)})`).join(', ')}?`,
         { options: [yes, 'No'], header: 'Approval' }).catch(() => '')
       if (said !== yes) return
+      const elsewhere = await check
+      if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
       const now = await $.clock.now()
       const bNow = await read($, board)
       const staleNow = staleOf(bNow ? parseStatus(bNow.status) : undefined).asks
@@ -2955,15 +2991,21 @@ export const register: Register = on => {
     }
     // A press drops the ask and tells the coordinator, which tells a session waiting on it. Never starts "Approval
     // pane answer for ": nothing takes it as the user's answer.
+    // Not awaited: the name check takes seconds and the press shouldn't hold the pane; a second press finds the ask gone.
     const cancelStale = (a: Ask, why: string) => async () => {
+      if (cancelling.has(a.id)) return // a second press while its check runs
+      cancelling.add(a.id)
       logPress($, 'Cancel stale')
-      // The cancel prompt tells the coordinator, so only its pane drops the ask.
-      const elsewhere = await answerElsewhere($)
-      if (elsewhere) return $.ui.toast(`Not cancelled (${elsewhere})`)
-      const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
-      if (!(await dropAsks($, same)).length) return $.ui.toast('That ask is gone: withdrawn or answered.')
-      await paneSubmit($, cancelText(a, why))
-      $.ui.toast(`Cancelled ask ${a.id} (${a.key})`)
+      void (async () => {
+        // The cancel prompt tells the coordinator, so only its pane drops the ask.
+        const elsewhere = await answerElsewhere($)
+        if (elsewhere) return $.ui.toast(`Not cancelled (${elsewhere})`)
+        const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
+        if (!(await dropAsks($, same)).length) return $.ui.toast('That ask is gone: withdrawn or answered.')
+        await paneSubmit($, cancelText(a, why))
+        $.ui.toast(`Cancelled ask ${a.id} (${a.key})`)
+      })().catch((err: unknown) => $.ui.toast(`Not cancelled (${err instanceof Error ? err.message : String(err)})`))
+        .finally(() => cancelling.delete(a.id))
     }
     // WAITING ON YOU lists everything the header counts but the approvals: the sessions, then the pending items
     // on the user whose key no session there carries (one per key).

@@ -283,6 +283,49 @@ test('a pane in a session not holding the coordinator name sends no answer: the 
   await ui.unmount()
 })
 
+test('a click returns before the coordinator-name check ends; the answer is held at once and goes only once it passes', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('session.id', async () => ({ value: 'sess-c' }))
+  let release = (_: string) => undefined as void
+  let check = Promise.resolve('')
+  const hold = () => { check = new Promise<string>(r => { release = r }) } // the name check waits until the test lets it answer
+  hold()
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--name-check') ? await check : '', stderr: '',
+    isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const toasts: string[] = []
+  on('ui.toast', async (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-1', question: 'Merge ABC-1?', options: ['Yes, merge ABC-1', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'ask-1-0' }) // returns with the check still running
+  expect(submitted).toEqual([])
+  // Send now during the check sends the answer once the check passes, not 30 s later
+  const send = ui.press({ key: 'held-send' })
+  release('free other\n')
+  await send
+  await clock.settle()
+  expect([toasts, submitted]).toEqual([[], ['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1?']])
+  // cancel_approval during the check withdraws the held answer: nothing goes once the check passes
+  hold()
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-2', question: 'Merge ABC-2?', options: ['Yes, merge ABC-2', 'No'] })
+  await ui.press({ key: 'ask-2-0' })
+  await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'ABC-2' })
+  release('free other\n')
+  await clock.advance(HOLD_MS)
+  expect(submitted).toHaveLength(1)
+  await ui.unmount()
+})
+
 test('Approve all merges answers each waiting merge ask with its own answer line, after a confirm', async ($, on) => {
   mock.clock(on)
   const submitted: string[] = []
