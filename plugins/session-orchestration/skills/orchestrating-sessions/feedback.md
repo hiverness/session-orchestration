@@ -50,7 +50,8 @@ suggested: treat empty output as "none done"
 
 `status` is `open`, `sent <url>`, `fixed <what changed>` or `dropped` (`feedback mark FILE …`). `feedback sync`
 asks GitHub once per sent link on the plugin's repo and marks each case whose PR merged or whose issue closed as
-completed `fixed #N merged` or `fixed #N closed`; run it before reading `feedback list --all`.
+completed `fixed <url> merged` or `fixed <url> closed`; run it before reading `feedback list --all`. A link closed
+unfixed (not planned, unmerged) stays `sent` and is named on stderr: triage it.
 
 ## Project cases
 

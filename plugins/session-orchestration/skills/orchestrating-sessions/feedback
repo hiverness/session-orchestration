@@ -33,9 +33,9 @@
 #                                on any hit. The deny list covers every project root your sessions ran in
 #        feedback mark FILE sent URL | fixed WHAT | dropped
 #        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
-#                                a merged PR or an issue closed as completed marks it `fixed #N merged|closed`
-#                                (prints FILE: fixed …); an open, unmerged or not-planned link, or a failed call,
-#                                leaves it sent
+#                                a merged PR or an issue closed as completed marks it `fixed URL merged|closed`
+#                                (prints FILE: fixed …); an open link or a failed call leaves it sent, and one closed
+#                                unfixed (not planned, unmerged) or a failed call is named on stderr
 #        feedback brief NAME WHY CASE…   an apply session's brief for these case files, its PR line from config
 #                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first);
 #                                in the pr and fork-pr modes, issue first: one issue per case, then a PR that closes them
@@ -127,20 +127,29 @@ footer)
 mark) [ -f "${2:-}" ] || die "usage: feedback mark FILE sent URL | fixed WHAT | dropped"; shift; cases mark "$@" ;;
 sync)
   r=$(repo) || die "plugin.json names no GitHub repository"
-  # URL<TAB>FILE per sent case; one gh call per distinct link (cases sent to one issue share its answer).
-  sent=$(cases --store "$DIR" list --all | awk -F'\t' '$2 == "sent" { print $3 }' | while IFS= read -r f; do
-    u=$(sed -n 's/^- status: sent //p' "$f" | head -1); printf '%s\t%s\n' "${u%%#*}" "$f"; done)
-  cut -f1 <<<"$sent" | sort -u | while IFS= read -r u; do
-    n=${u##*/}; [[ $n =~ ^[0-9]+$ ]] || continue
-    case $u in
-      "https://github.com/$r/pull/$n") s=$(gh pr view "$n" -R "$r" --json state -q .state 2>/dev/null) && [ "$s" = MERGED ] && w="#$n merged" ;;
-      "https://github.com/$r/issues/$n") s=$(gh issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null) &&
-        [ "$s" = "CLOSED COMPLETED" ] && w="#$n closed" ;;
-      *) false ;;
-    esac || continue
-    awk -F'\t' -v u="$u" '$1 == u { print $2 }' <<<"$sent" | while IFS= read -r f; do
-      cases mark "$f" fixed "$w" && echo "$f: fixed $w"; done
-  done
+  cases store >/dev/null || exit 2   # resolves CASES once, for the subshells below
+  sent=$(cases --store "$DIR" list --all) || exit 2
+  # KIND N<TAB>FILE per case sent to a PR or issue on the plugin's repo, read as the approval hook reads it (any case,
+  # any suffix); one gh call per distinct link, so cases sent to one issue share its answer.
+  lr=$(tr A-Z a-z <<<"$r")
+  sent=$(awk -F'\t' '$2 == "sent" { print $3 }' <<<"$sent" | while IFS= read -r f; do
+    k=$(grep -m 1 '^- status: sent ' "$f" | tr A-Z a-z | sed -nE "s#^- status: sent https?://github\\.com/$lr/(issues|pull)/([0-9]+)([^0-9].*)?\$#\\1 \\2#p")
+    [ -z "$k" ] || printf '%s\t%s\n' "$k" "$f"; done)
+  failed=0
+  while read -r kind n; do
+    [ -n "$n" ] || continue
+    if [ "$kind" = pull ]; then s=$(gh pr view "$n" -R "$r" --json state -q .state 2>/dev/null)
+    else s=$(gh issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null); fi ||
+      { failed=$((failed + 1)); continue; }
+    case $s in MERGED) w=merged ;; "CLOSED COMPLETED") w=closed ;; CLOSED*) w= ;; *) continue ;; esac
+    u=https://github.com/$r/$kind/$n
+    # The status keeps the URL: feedback issues and the approval hook find a case by it.
+    awk -F'\t' -v k="$kind $n" '$1 == k { print $2 }' <<<"$sent" | while IFS= read -r f; do
+      if [ -n "$w" ]; then cases mark "$f" fixed "$u $w" && echo "$f: fixed $u $w"
+      else echo "$f: $u is $s, unfixed: it stays sent" >&2; fi
+    done
+  done < <(cut -f1 <<<"$sent" | sort -u)
+  [ "$failed" = 0 ] || echo "feedback sync: $failed links not checked (gh failed: signed in?)" >&2
   exit 0 ;;
 brief)
   [ $# -ge 4 ] || die "usage: feedback brief NAME WHY CASE…"

@@ -62,7 +62,8 @@ Because they work in your project, relayed approvals verify for them ([relaying.
 **Releases.** A batch's PR lands the way the repo's `CLAUDE.md` says (or the landing doc it points to). Once the release is on the repo's main (check it
 yourself, and take the version from it):
 1. Install it as that doc says (its install step, if it has one): a reload without the install loads the old version.
-2. Mark each of its cases `fixed <version>` (`feedback mark FILE fixed …`).
+2. Mark each of its cases `fixed <version>` (`feedback mark FILE fixed …`), also one `feedback sync` already marked
+   `fixed <url> merged` or `closed`.
 3. Call `reload_plugins`.
 4. Tell the user that other running coordinators keep the old version until they call `reload_plugins` themselves.
 

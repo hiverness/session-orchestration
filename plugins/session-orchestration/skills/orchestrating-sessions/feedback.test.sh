@@ -295,17 +295,21 @@ touch -t 202601010000 "$D/.issues-${r//\//_}"
 
 # sync: a merged PR or a completed issue marks its sent cases fixed, one gh call per link; anything else stays sent.
 s1=$("$FB" add features 'Sync one' --where a.sh --found f --evidence e --new); "$FB" mark "$s1" sent "https://github.com/$r/issues/40"
-s2=$("$FB" add features 'Sync two' --where b.sh --found f --evidence e --new); "$FB" mark "$s2" sent "https://github.com/$r/issues/40#c-1"
+s2=$("$FB" add features 'Sync two' --where b.sh --found f --evidence e --new); "$FB" mark "$s2" sent "https://github.com/$(tr a-z A-Z <<<"$r")/issues/40/#c-1"
 s3=$("$FB" add features 'Sync three' --where c.sh --found f --evidence e --new); "$FB" mark "$s3" sent "https://github.com/$r/pull/41"
 s4=$("$FB" add features 'Sync four' --where d.sh --found f --evidence e --new); "$FB" mark "$s4" sent https://github.com/o/r/issues/40
 : > "$T/gh.log"
 o=$(GH_RC=0 GH_VIEW='CLOSED COMPLETED' GH_PR=OPEN "$FB" sync)
-[ "$o" = "$s1: fixed #40 closed"$'\n'"$s2: fixed #40 closed" ] && grep -qxF -- '- status: fixed #40 closed' "$s2" || fail "sync issue: $o"
+u40=https://github.com/$r/issues/40
+[ "$o" = "$s1: fixed $u40 closed"$'\n'"$s2: fixed $u40 closed" ] && grep -qxF -- "- status: fixed $u40 closed" "$s2" || fail "sync issue: $o"
 grep -qxF -- "- status: sent https://github.com/$r/pull/41" "$s3" && grep -qx -- '- status: sent https://github.com/o/r/issues/40' "$s4" || fail "sync marked an open PR or another repo"
-[ "$(grep -c '^issue view 40 ' "$T/gh.log")" = 1 ] && ! grep -q 'o/r' "$T/gh.log" || fail "sync calls: $(cat "$T/gh.log")"
-[ "$(GH_RC=0 GH_PR=MERGED "$FB" sync)" = "$s3: fixed #41 merged" ] || fail "sync merged PR"
+[ "$(grep -c '^issue view 40 ' "$T/gh.log")" = 1 ] && ! grep -q -- '-R o/r' "$T/gh.log" || fail "sync calls: $(cat "$T/gh.log")"
+o=$(GH_RC=0 GH_PR=CLOSED "$FB" sync 2>&1)
+[ "$o" = "$s3: https://github.com/$r/pull/41 is CLOSED, unfixed: it stays sent" ] && grep -q -- '- status: sent' "$s3" || fail "sync unmerged PR: $o"
+[ "$(GH_RC=0 GH_PR=MERGED "$FB" sync)" = "$s3: fixed https://github.com/$r/pull/41 merged" ] || fail "sync merged PR"
 "$FB" mark "$s3" sent "https://github.com/$r/pull/41"
-[ -z "$(GH_RC=1 GH_PR=MERGED "$FB" sync)" ] && grep -q -- '- status: sent' "$s3" || fail "sync on a failed call"
+o=$(GH_RC=1 GH_PR=MERGED "$FB" sync 2>&1)
+[[ $o == "feedback sync: 1 links not checked"* ]] && grep -q -- '- status: sent' "$s3" || fail "sync on a failed call: $o"
 
 # A messages module named only in the person-wide file still has its block dropped from the repo file.
 mkdir -p "$HOME/.config/session-orchestration" "$T/other-proj/.claude/coordination"
