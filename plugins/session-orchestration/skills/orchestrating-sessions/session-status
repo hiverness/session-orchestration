@@ -1640,6 +1640,8 @@ if [ "${1:-}" = --start ]; then
   fi
   # The plugin coordinator's queue (features/plugin-coordinator.md, Start): no run of its own at Start
   if [ "$(plugin_root)" = "$ROOT" ]; then
+    # sent cases whose PR merged or issue closed become fixed first, so the lists below read current
+    u=$(bash "$(dirname "$SELF")/feedback" sync 2>&1); [ -z "$u" ] || printf '\n## Synced (feedback sync)\n%s\n' "$u"
     printf '\n## Feedback (feedback list --plugin)\n'; u=$(bash "$(dirname "$SELF")/feedback" list --plugin 2>/dev/null) || u="(failed, exit $?: run feedback list --plugin yourself)"; echo "${u:-(none)}"
     printf '\n## Issues (feedback issues)\n'; u=$(bash "$(dirname "$SELF")/feedback" issues 2>/dev/null) || u="(failed, exit $?: run feedback issues yourself)"; echo "${u:-(none)}"
   fi

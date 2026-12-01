@@ -32,6 +32,10 @@
 #        feedback scrub FILE…    lines that could name the person or their projects (FILE:LINE: why: text); exit 1
 #                                on any hit. The deny list covers every project root your sessions ran in
 #        feedback mark FILE sent URL | fixed WHAT | dropped
+#        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
+#                                a merged PR or an issue closed as completed marks it `fixed #N merged|closed`
+#                                (prints FILE: fixed …); an open, unmerged or not-planned link, or a failed call,
+#                                leaves it sent
 #        feedback brief NAME WHY CASE…   an apply session's brief for these case files, its PR line from config
 #                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first);
 #                                in the pr and fork-pr modes, issue first: one issue per case, then a PR that closes them
@@ -121,6 +125,23 @@ footer)
   [ -z "$q" ] || l="${l:+$l · }project feedback: $q, for the next retro"
   echo "$l" ;;
 mark) [ -f "${2:-}" ] || die "usage: feedback mark FILE sent URL | fixed WHAT | dropped"; shift; cases mark "$@" ;;
+sync)
+  r=$(repo) || die "plugin.json names no GitHub repository"
+  # URL<TAB>FILE per sent case; one gh call per distinct link (cases sent to one issue share its answer).
+  sent=$(cases --store "$DIR" list --all | awk -F'\t' '$2 == "sent" { print $3 }' | while IFS= read -r f; do
+    u=$(sed -n 's/^- status: sent //p' "$f" | head -1); printf '%s\t%s\n' "${u%%#*}" "$f"; done)
+  cut -f1 <<<"$sent" | sort -u | while IFS= read -r u; do
+    n=${u##*/}; [[ $n =~ ^[0-9]+$ ]] || continue
+    case $u in
+      "https://github.com/$r/pull/$n") s=$(gh pr view "$n" -R "$r" --json state -q .state 2>/dev/null) && [ "$s" = MERGED ] && w="#$n merged" ;;
+      "https://github.com/$r/issues/$n") s=$(gh issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null) &&
+        [ "$s" = "CLOSED COMPLETED" ] && w="#$n closed" ;;
+      *) false ;;
+    esac || continue
+    awk -F'\t' -v u="$u" '$1 == u { print $2 }' <<<"$sent" | while IFS= read -r f; do
+      cases mark "$f" fixed "$w" && echo "$f: fixed $w"; done
+  done
+  exit 0 ;;
 brief)
   [ $# -ge 4 ] || die "usage: feedback brief NAME WHY CASE…"
   n=$2 why=$3; shift 3; case $why in *[.?!]) ;; *) why=$why. ;; esac

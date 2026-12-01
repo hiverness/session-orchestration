@@ -1,7 +1,7 @@
 # Feature: plugin coordinator
 
 > **Start**: triage the open cases and issues `--start` lists under Feedback and Issues, group them into batches, and
-> propose one apply session per batch (below).
+> propose one apply session per batch (below). Triage too a link it lists under Synced (`feedback sync`) as closed unfixed.
 > **Read when**: the watcher prints a `Feedback (feedback list --plugin)` or `Issues (feedback issues)` line; the user gives you plugin feedback or
 > asks about a case; an apply session or a release reports.
 

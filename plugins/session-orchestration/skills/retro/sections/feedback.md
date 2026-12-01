@@ -2,8 +2,8 @@
 
 ## Gather
 
-Project scope, `../orchestrating-sessions/feedback list --project` from the project root; plugin scope, `feedback list
---plugin` and `feedback list --all --plugin` (the cases last run filed or named, and whether they are `fixed` now).
+Project scope, `../orchestrating-sessions/feedback list --project` from the project root; plugin scope, `feedback sync`
+(sent cases whose PR merged or issue closed become `fixed`), then `feedback list --plugin` and `feedback list --all --plugin` (the cases last run filed or named, and whether they are `fixed` now).
 
 ## Measure
 

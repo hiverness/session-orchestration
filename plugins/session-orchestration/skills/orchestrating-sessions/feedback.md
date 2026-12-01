@@ -48,7 +48,9 @@ suggested: treat empty output as "none done"
 - status: open
 ```
 
-`status` is `open`, `sent <url>`, `fixed <what changed>` or `dropped` (`feedback mark FILE …`).
+`status` is `open`, `sent <url>`, `fixed <what changed>` or `dropped` (`feedback mark FILE …`). `feedback sync`
+asks GitHub once per sent link on the plugin's repo and marks each case whose PR merged or whose issue closed as
+completed `fixed #N merged` or `fixed #N closed`; run it before reading `feedback list --all`.
 
 ## Project cases
 

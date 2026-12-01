@@ -5,7 +5,7 @@ FB=$(cd "$(dirname "$0")" && pwd)/feedback
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home" "$T/bin" "$T/acme-widgets/.claude" "$T/plugin-clone"
 printf '#!/bin/sh\n[ "$1" != agents ] || echo "${AGENTS_JSON:-[]}"\n' > "$T/bin/claude"
-printf '#!/bin/sh\n[ "$1" != issue ] || printf "%%b" "${GH_OUT:-}"\nexit "${GH_RC:-1}"\n' > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
+printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\ncase "$1 $2" in "pr view") printf "%%b" "${GH_PR:-}" ;; "issue view") printf "%%b" "${GH_VIEW:-}" ;; issue*) printf "%%b" "${GH_OUT:-}" ;; esac\nexit "${GH_RC:-1}"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
 export HOME=$T/home XDG_STATE_HOME=$T/state PATH=$T/bin:$PATH
 export GIT_CONFIG_GLOBAL=$T/home/.gitconfig   # it outranks HOME: never touch the real one
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR
@@ -292,6 +292,20 @@ touch -t 202601010000 "$D/.issues-${r//\//_}"
 [ "$(GH_RC=0 GH_OUT='70\tz\n' "$FB" issues)" = "#8 by evilrm (https://github.com/$r/issues/8)" ] || fail "a failed call wasn't cached"
 touch -t 202601010000 "$D/.issues-${r//\//_}"
 [ "$(GH_RC=0 GH_OUT='70\tz\n' "$FB" issues)" = "#70 by z (https://github.com/$r/issues/70)" ] || fail "issue 70 matched by #7's case"
+
+# sync: a merged PR or a completed issue marks its sent cases fixed, one gh call per link; anything else stays sent.
+s1=$("$FB" add features 'Sync one' --where a.sh --found f --evidence e --new); "$FB" mark "$s1" sent "https://github.com/$r/issues/40"
+s2=$("$FB" add features 'Sync two' --where b.sh --found f --evidence e --new); "$FB" mark "$s2" sent "https://github.com/$r/issues/40#c-1"
+s3=$("$FB" add features 'Sync three' --where c.sh --found f --evidence e --new); "$FB" mark "$s3" sent "https://github.com/$r/pull/41"
+s4=$("$FB" add features 'Sync four' --where d.sh --found f --evidence e --new); "$FB" mark "$s4" sent https://github.com/o/r/issues/40
+: > "$T/gh.log"
+o=$(GH_RC=0 GH_VIEW='CLOSED COMPLETED' GH_PR=OPEN "$FB" sync)
+[ "$o" = "$s1: fixed #40 closed"$'\n'"$s2: fixed #40 closed" ] && grep -qxF -- '- status: fixed #40 closed' "$s2" || fail "sync issue: $o"
+grep -qxF -- "- status: sent https://github.com/$r/pull/41" "$s3" && grep -qx -- '- status: sent https://github.com/o/r/issues/40' "$s4" || fail "sync marked an open PR or another repo"
+[ "$(grep -c '^issue view 40 ' "$T/gh.log")" = 1 ] && ! grep -q 'o/r' "$T/gh.log" || fail "sync calls: $(cat "$T/gh.log")"
+[ "$(GH_RC=0 GH_PR=MERGED "$FB" sync)" = "$s3: fixed #41 merged" ] || fail "sync merged PR"
+"$FB" mark "$s3" sent "https://github.com/$r/pull/41"
+[ -z "$(GH_RC=1 GH_PR=MERGED "$FB" sync)" ] && grep -q -- '- status: sent' "$s3" || fail "sync on a failed call"
 
 # A messages module named only in the person-wide file still has its block dropped from the repo file.
 mkdir -p "$HOME/.config/session-orchestration" "$T/other-proj/.claude/coordination"
