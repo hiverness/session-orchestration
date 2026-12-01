@@ -40,7 +40,8 @@
 # $(…) or a loop too: a landing's status poll. A read-only gh call in $(…) passes alone too as echo's argument,
 # on a line of plain echo calls (echo "#$n $(gh pr view $n …)", in a for loop too). A read-only call that could still
 # run code is denied (asked, when attended): --web, gh browse, gh config set, a variable set in its command, an
-# integer or -v test on its $(…), and its output piped into anything but a filter (jq, grep, head, …).
+# integer or -v test on its $(…), its output piped into anything but a filter (jq, grep, head, …), and a git -c or
+# --config-env beside it (an alias or pager that runs gh).
 # ponytail: a text check, not a sandbox: a file one call writes (a script, a git hook) can run its text in a later
 # call this hook never links to it. Gate at execution (a wrapper for gh and the CLIs on PATH) if that matters.
 # ponytail: gh subcommands outside pr/issue/api (release, repo, workflow) aren't gated; add them when a project
@@ -439,6 +440,14 @@ grep -qE "$msind" <<<"$uq" && grep -qiE "(^|[[:space:]])($msv|raw[[:space:]].*--
 grep -qE '(^|[^A-Za-z0-9_.-])claude[[:space:]](.*[[:space:]])?--(s(e(t(t(i(n(gs?)?)?)?)?)?)?|m(c(p(-(c(o(n(f(ig?)?)?)?)?)?)?)?)?|p(l(u(g(i(n(-(d(ir?)?)?)?)?)?)?)?)?|a(g(e(n(ts)?)?)?)?)([=[:space:]]|$)' <<<"$uq" &&
   grep -qE "$ghw|bitbucketdc-cli|forgejo-cli|jiradc-cli|$msw" <<<"$uq" &&
   attended "Blocked: claude with --settings, --mcp-config, --plugin-dir or --agents in a command that names gh or a gated CLI gives the new session hooks or servers that run commands the approval hook never sees. Start it without them, or hand the user the command with hand_command."
+# git config set for the call (git -c KEY=VALUE, --config-env, git config, a GIT_* variable) can run code (alias.*='!…',
+# core.pager, core.sshCommand) whose value the scan drops or reads as words, so beside a gh it fails closed: a gh word
+# (ghn) or a quoted one a command may run (ghcall). Found in the scan with quoted text and escapes made `_`, so a
+# message or pattern only mentioning git -c passes, and a quoted | or ; can't hide the -c.
+gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
+{ [ "$ghn" -gt 0 ] || [ "$ghcall" = 1 ]; } &&
+  grep -qE '(^|[^A-Za-z0-9_.-])git[[:space:]]([^;&|]*[[:space:]])?(-c[[:space:]]*[^-[:space:]=][^[:space:]=]*=|--config-env[=[:space:]]|config([[:space:]]|$))|(^|[^A-Za-z0-9_])GIT_[A-Z0-9_]*=' <<<"$gq" &&
+  attended "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
 [ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
 # A read-only gh call can still run code: the browser --web or gh browse opens (gh config set picks it), another gh
 # or config a variable picks (PATH=/x gh, HOME=…; gh, export, zsh's path, a function named gh), and a program its
