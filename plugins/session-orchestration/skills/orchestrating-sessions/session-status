@@ -1528,7 +1528,7 @@ if [ "${1:-}" = --start ]; then
   coord_memo=$(coord_json 2>/dev/null) coord_memo_pwd=$PWD
   # Bounded: every task row and actionable footer, but at most 5 lines of Leftovers (the watcher stops those) and of
   # Other sessions; the plain status prints them whole. Leftovers' note (uncounted) keeps Start from clearing them.
-  note="  (the watcher stops the finished background sessions and removes the worktrees that lose nothing at a later poll, and says so under Stopped: run none of these commands; a line it leaves, check before removing or an interactive session, is the user's call)"
+  note="  (the watcher stops the finished background sessions and removes the worktrees that lose nothing at a later poll, and says so under Stopped: run none of these commands. It leaves a line that says check before removing, and an interactive session's: those are the user's call)"
   echo '## Status';"$SELF" "$@" | tee "$TMP/rows" | awk -v cmd="$SELF${*:+ $*}" -v note="$note" '
     function more() { if (k > 5) printf "  (and %d more: %s prints them all)\n", k - 5, cmd; k = 0; cap = 0 }
     cap && /^  / { if (++k <= 5) print; next } { more() }
@@ -1624,8 +1624,8 @@ if [ "${1:-}" = --start ]; then
   fi
   # The plugin coordinator's queue (features/plugin-coordinator.md, Start): no run of its own at Start
   if [ "$(plugin_root)" = "$ROOT" ]; then
-    printf '\n## Feedback (feedback list --plugin)\n'; u=$(bash "$(dirname "$SELF")/feedback" list --plugin 2>/dev/null); echo "${u:-(none)}"
-    printf '\n## Issues (feedback issues)\n'; u=$(bash "$(dirname "$SELF")/feedback" issues 2>/dev/null); echo "${u:-(none)}"
+    printf '\n## Feedback (feedback list --plugin)\n'; u=$(bash "$(dirname "$SELF")/feedback" list --plugin 2>/dev/null) || u="(failed, exit $?: run feedback list --plugin yourself)"; echo "${u:-(none)}"
+    printf '\n## Issues (feedback issues)\n'; u=$(bash "$(dirname "$SELF")/feedback" issues 2>/dev/null) || u="(failed, exit $?: run feedback issues yourself)"; echo "${u:-(none)}"
   fi
   printf '\n## Coordination config\n'; c=$("$SELF" --init --check 2>&1) && sed 1d <<<"$c" || echo "$c"
   exit "$rc"

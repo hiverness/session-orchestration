@@ -678,7 +678,7 @@ run --changes >/dev/null
   [ "$(SESSION_STATUS_RESOLVE_DAYS=0 run --changes)" = "no changes" ] || { echo "resolved failed"; exit 1; }
 # --start's Leftovers header carries the note that the watcher clears them (uncounted), then the lines.
 l=$(run --start 2>&1 | grep -A2 -x 'Leftovers (task finished):')
-[[ $(sed -n 2p <<<"$l") == '  (the watcher stops the finished background sessions '*"is the user's call)" ]] && [ "$(sed -n 3p <<<"$l")" = "$left" ] &&
+[[ $(sed -n 2p <<<"$l") == '  (the watcher stops the finished background sessions '*"are the user's call)" ]] && [ "$(sed -n 3p <<<"$l")" = "$left" ] &&
   [ "$(run | grep -c 'the watcher stops')" = 0 ] || { echo "--start, Leftovers note: $l"; exit 1; }
 # A worktree on branch ABC-34-2 (the task's next PR) that `done` doesn't call finished keeps ABC-34 open: no leftover.
 git -C "$root" worktree add -q -b ABC-34-2 "$root/wt3" && echo 2 > "$root/wt3/part2" && git -C "$root/wt3" add part2 && gc "$root/wt3" -m 'ABC-34: part 2'
@@ -3020,7 +3020,7 @@ rc=0; pss "$pc" --pane-section idle line 2>/dev/null || rc=$?
 # plugin coordinator: on in the root feedback.repo_dir names, with its doc line; off in any other root.
 echo "{\"feedback\":{\"repo_dir\":\"$a\"}}" > "$a/.claude/coordination.local.json"
 c=$(init "$a" --check); grep -x 'active: .* pr_create=on .* features=.*plugin_coordinator' <<<"$c" >/dev/null &&
-  grep -x "  plugin_coordinator: run \`feedback list --plugin\`.* Read $(cd "$here/../.." && pwd)/features/plugin-coordinator.md when .*" <<<"$c" >/dev/null &&
+  grep -x "  plugin_coordinator: triage the open cases and issues \`--start\` lists under Feedback and Issues,.* Read $(cd "$here/../.." && pwd)/features/plugin-coordinator.md when .*" <<<"$c" >/dev/null &&
   echo "{\"feedback\":{\"repo_dir\":\"$b\"}}" > "$a/.claude/coordination.local.json" && c=$(init "$a" --check) &&
   ! grep -q plugin_coordinator <<<"$c" && grep -q ' pr_create=off ' <<<"$c" ||
   { echo "check plugin coordinator: $c"; exit 1; }

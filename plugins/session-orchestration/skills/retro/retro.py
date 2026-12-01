@@ -1581,7 +1581,8 @@ def loads(days=7):
         for k in LOADS:
             a[k] = a.get(k, 0) + s["n"].get(k, 0)
         for x in s["items"]:
-            if x[2] in a["tok"] and x[3] > 0:
+            # by part too: a rest item's what is its call's label, and the reply tool's is `reply`
+            if {"load": "skill", "card": "rest", "reply": "schemas"}.get(x[2]) == x[0] and x[3] > 0:
                 a["tok"][x[2]].append(x[4])
     med = lambda xs: sorted(xs)[len(xs) // 2] if xs else "-"
     # reply: card_tok + reply_tok, against its 1K target (SKILL.md, protocol); `-` with neither measured
