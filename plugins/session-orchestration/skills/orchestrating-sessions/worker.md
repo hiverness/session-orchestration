@@ -161,6 +161,10 @@ pane answer asked under that name without its project prefix verifies for the fu
 - A go note (`Approved on the pane, granted to <you>: <action>. Run the same command again: …`) is no approval by
   itself: the user's Yes on the coordinator pane wrote a grant your approval hook takes when you run exactly that gated
   command, once, within 24h. Run it again as is; denied, report `blocked` with the reason.
+- A relay doesn't satisfy the auto-mode classifier for an MCP tool call that sends under the user's name (a chat,
+  mail or tracker post): it denies the call as unsanctioned communication, whatever the hook said. Route such a send
+  from the start to a permission prompt on the coordinator pane card (Allow this call) or to the user in this session;
+  don't first try it on a relay.
 - A review-inbox decision isn't relayed: the user's click on the page is their approval to post that row, and
   `post-approved.sh` checks each row itself ([review-inbox.md](review-inbox.md)). Reviewer, posting and note
   sessions follow that file.
