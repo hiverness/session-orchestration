@@ -17,7 +17,10 @@
 # verified with KEY (a yes under another task's key that started this session with its landing). Then: allow, once per relay
 # (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge). The command must be that one CLI call alone (a gh one: beside
 # read-only gh calls only, see ghro below). Anything else on
-# those commands: deny, with the exact action to report. A `gh api` call with a write method or fields, a
+# those commands: deny, with the exact action to report. A GitHub inline PR comment, gh api -X POST
+# repos/OWNER/REPO/pulls/N/comments, is gated like a post: its body only as -F body=@ABSOLUTE_PATH, its other fields
+# (path, line, side, commit_id, start_line, start_side) plain literals, sides RIGHT only, and its Action names "inline
+# comment", OWNER/REPO#N, "at PATH:LINE" (PATH:START-LINE for a range), the commit and the body's sha256. Any other `gh api` call with a write method or fields, a
 # `forgejo-cli raw` call with a write method, or gh reached through a variable or $(…), is denied (asked, when
 # attended): it can't be named as an action.
 # A missing or unverified approval asks instead (the
@@ -418,7 +421,9 @@ mq=$(printf '%s' "$scan" | awk -v Q="'" '{ s = s $0 } END { n = length(s); iq = 
     printf "%s", (iq != "" && c ~ /[|;&<>()]/ || iq == Q && c ~ /[`$]/ ? "_" : c) }
   }') || exit 1
 ghcp='(^|[;&|({`]|\$\(|[[:space:]](then|do|else|!))[[:space:]]*'
-grep -qE '(^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+([^;&|()]*[[:space:]])?([^[:space:];&|()]*/)?gh([^A-Za-z0-9_.-]|$)|([A-Z_][A-Z0-9_]*|path)(\[[^]]*\])?\+?=|[A-Za-z_][A-Za-z0-9_]*\[[^]]*\]\+?=)|'"$ghcp"'((export|declare|typeset|readonly|alias|hash|function|unset)([[:space:]]|$)|for[[:space:]]+([A-Z_][A-Z0-9_]*|path)[[:space:]]|printf[[:space:]]+-v[[:space:]]*([A-Z_]|path)|read[[:space:]][^;&|]*[[:space:]]([A-Z_][A-Z0-9_]*|path)([[:space:];]|$)|gh[[:space:]]*\(\))' <<<"$mq" &&
+# (a gh api field, -f path=x/gh/y, is an argument, never an assignment: its value is dropped here)
+mqp=$(sed -E 's/(^|[[:space:]])(-[fF]|--field|--raw-field)([[:space:]]+|=)[^[:space:];&|()]+/\1\2\3_/g' <<<"$mq") || exit 1
+grep -qE '(^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+([^;&|()]*[[:space:]])?([^[:space:];&|()]*/)?gh([^A-Za-z0-9_.-]|$)|([A-Z_][A-Z0-9_]*|path)(\[[^]]*\])?\+?=|[A-Za-z_][A-Za-z0-9_]*\[[^]]*\]\+?=)|'"$ghcp"'((export|declare|typeset|readonly|alias|hash|function|unset)([[:space:]]|$)|for[[:space:]]+([A-Z_][A-Z0-9_]*|path)[[:space:]]|printf[[:space:]]+-v[[:space:]]*([A-Z_]|path)|read[[:space:]][^;&|]*[[:space:]]([A-Z_][A-Z0-9_]*|path)([[:space:];]|$)|gh[[:space:]]*\(\))' <<<"$mqp" &&
   attended "Blocked: a variable set in a command with gh (PATH=, HOME=, export, a function named gh) can pick another gh or config, so the approval hook can't check it. Run the gh call alone, as one plain command."
 grep -qE "$ghcp([^[:space:]]*/)?gh([[:space:]]|$)" <<<"$mq" && grep -qE "$ghcp"'(eval|source|\.|sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|xargs|awk|exec|coproc)([[:space:]]|$)' <<<"$mq" &&
   attended "Blocked: a command that runs or sources text (eval, ., bash, exec) can't share a command with gh: it could run gh's output. Run the gh call alone, as one plain command."
@@ -504,7 +509,7 @@ while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
 # starts) as GROUP VERB TARGET with its flags anywhere.
 groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key status variable version workflow '
-calls=0 ghcalls=0 apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl=
+calls=0 ghcalls=0 apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
@@ -629,7 +634,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   fi
   # gh: flags anywhere; the first two other words are GROUP VERB, the third the target.
   ghcalls=$((ghcalls + 1))
-  pos=() r= bf= bd= hp= md= mc=0 meth= fields=
+  pos=() r= bf= bd= hp= md= mc=0 meth= fields= il=
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -700,13 +705,51 @@ while [ "$i" -lt "${#toks[@]}" ]; do
           exit 1 }'
       # (exit 1 only: an awk error counts as a write)
       [ $? = 1 ] && [ -z "$meth" ] && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input' || apiw=1; continue ;;
-    api*) m=$(tr a-z A-Z <<<"$meth"); [ "${m:-${fields:+POST}}" = "" ] || [ "$m" = GET ] || apiw=1; continue ;;
+    api*) m=$(tr a-z A-Z <<<"$meth")
+      # An inline PR comment (a POST to pulls/N/comments) is a post; any other write can't be named.
+      # shortcut: a path (or body file) under a folder named gh counts as another gh word and is refused, as for every
+      # gated call; drop field values from the scan's gh count if comments on such files are needed.
+      if [[ ${#pos[@]} = 2 && ${pos[1]} =~ ^/?repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/comments/?$ && ${m:-${fields:+POST}} = POST ]]; then
+        k=prpost il=1 ilr=${BASH_REMATCH[1]} ilt=${BASH_REMATCH[2]} bf= ilo= ilk=' ' ilp= iln= ils= ilc= ilsd=
+        set -- ${args[@]+"${args[@]}"}
+        while [ $# -gt 0 ]; do
+          case "$1" in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; -[XFfq]?*) set -- "${1:0:2}" "${1:2}" "${@:2}" ;; esac
+          case "$1" in
+            api|"${pos[1]}") ;;
+            -X|--method|-q|--jq) shift ;;
+            --silent) ;;
+            -F|--field|-f|--raw-field) x=${2:-}; f=${x%%=*}
+              # each field once; the body only from a file (-F body=@PATH), the others plain (-F k=@x reads a file)
+              if [[ $x != *=* || $ilk == *" $f "* ]]; then ilo+=" $1 $x"
+              elif [ "$f" = body ]; then [[ $1 == -F || $1 == --field ]] && [[ ${x#body=} == @* ]] && bf=${x#body=@} || ilo+=" $1 $x"
+              elif [[ $f =~ ^(path|line|side|commit_id|start_line|start_side)$ ]] && [[ $1 == -f || $1 == --raw-field || ${x#*=} != @* ]]; then
+                case $f in path) ilp=${x#*=} ;; line) iln=${x#*=} ;; start_line) ils=${x#*=} ;; commit_id) ilc=${x#*=} ;; *side) ilsd+=" ${x#*=}" ;; esac
+              else ilo+=" $1 $x"; fi
+              ilk+="$f "; shift ;;
+            *) ilo+=" $1" ;;
+          esac
+          shift
+        done
+        [ -z "$ilo" ] || decide deny "Blocked: an inline PR comment (gh api -X POST repos/OWNER/REPO/pulls/N/comments) takes only -F body=@<absolute path> and the plain fields path, line, side, commit_id, start_line, start_side (each once), and -q/--jq; not:$ilo. Drop it and run it again."
+        [ -n "$ilp" ] && [[ $iln =~ ^[0-9]+$ ]] && [[ -z $ils || $ils =~ ^[0-9]+$ ]] ||
+          decide deny "Blocked: give the inline comment its path and line (and start_line, for a range) as plain fields, so the approval can name PATH:LINE."
+        [[ "$ilp$bf" != *[\$\`]* ]] || attended "Blocked: an inline PR comment with a \$ or backtick in its path or body file: the approval names them as written. Write the values out."
+        # gh -F fills in {owner}, {repo}, {branch}: the action would name the placeholder, not what is sent.
+        [[ $ilp != *[{}]* ]] || decide deny "Blocked: write the inline comment's path out, with no {placeholder}, so the approval names what is sent."
+        # The action names PATH:LINE and the commit; a LEFT side (the old file's line) would be another line than it says.
+        [[ -z $ilc || $ilc =~ ^[0-9a-f]{7,40}$ ]] && [[ -z ${ilsd// RIGHT/} ]] ||
+          decide deny "Blocked: an inline comment's commit_id is a commit sha (hex) and its side and start_side only RIGHT (the new file's line), so the approval's PATH:LINE is the line it lands on."
+        loc="$ilp:${ils:+$ils-}$iln"
+      else
+        [ "${m:-${fields:+POST}}" = "" ] || [ "$m" = GET ] || apiw=1; continue
+      fi ;;
     *) continue ;;
   esac
   calls=$((calls + 1)); host=$h kind=$k target=${pos[2]:-} repo=$r bodyfile=$bf body=$bd mode=$md modes=$mc
+  [ -z "$il" ] || target=$ilt repo=$ilr body=
   [ -z "$hp" ] || help=1
 done
-[ -z "$apiw" ] || attended "Blocked: a gh api call that writes (a method other than GET, or fields) can't be named as an approved action. Use gh pr merge|comment|review, or hand the user the command with hand_command."
+[ -z "$apiw" ] || attended "Blocked: a gh api call that writes (a method other than GET, or fields) can't be named as an approved action. Use gh pr merge|comment|review (an inline comment: gh api -X POST repos/OWNER/REPO/pulls/N/comments -F body=@<absolute path> -f path=P -F line=L …), or hand the user the command with hand_command."
 if [ "$calls" = 0 ]; then
   # Only read-only gh calls (pr list, issue view, api GET) or gh as a word: nothing to gate. A post or merge the walk
   # couldn't find as a call (quoted, glued, inside bash -c) fails closed.
@@ -816,6 +859,7 @@ Reword it and run it again. Only if every line is a false positive (a commit SHA
   if [ "$kind" = review ]; then action="post $mode review $bodyfile on $what (sha256 $sha)"
   elif [ "$kind" = send ]; then action="$mv $bodyfile to $what (sha256 $sha)"
   elif [ "$kind" = create ]; then x=${crx[*]:-}; action="create $crk on $what from $bodyfile (sha256 $sha)${x:+ $x}"
+  elif [ -n "$loc" ]; then action="post inline comment $bodyfile on $what at $loc${ilc:+ on commit $ilc} (sha256 $sha)"
   else action="post comment $bodyfile on $what (sha256 $sha)"; fi
 fi
 
@@ -924,6 +968,17 @@ while IFS= read -r r; do
     # A gh comment's relay isn't a review's, and a review's names its kind: the word review counts outside the body
     # file's path and outside a name joined by - _ or . (…-review-pr-12-comment.md, a session x-review-y).
     nb=${act//"$bodyfile"/} rv='(^|[^A-Za-z0-9_.-])review([^A-Za-z0-9_.-]|$)'
+    # An inline comment's relay says so and names "at PATH:LINE" as a whole word (a.md:12 isn't a.md:123 or x/a.md:12)
+    # and its commit; a plain comment's relay never says inline: one approval, one post.
+    iw='(^|[^A-Za-z0-9_.-])inline[[:space:]]+comment'
+    if [ -n "$loc" ]; then
+      [[ " $nb " =~ [[:space:]]at[[:space:]]+"$loc"[^A-Za-z0-9_./:-] ]] && grep -qiE "$iw" <<<"$nb" &&
+        { [ -z "$ilc" ] || grep -qE "(^|[^A-Za-z0-9])$ilc([^A-Za-z0-9]|$)" <<<"$nb"; } ||
+        { tried=${tried:-"the relay naming this target and sha256 doesn't name an inline comment at $loc${ilc:+ on commit $ilc}"}; continue; }
+      nb=${nb//"$loc"/}
+    elif [ "$kind" = prpost ] && grep -qiE "$iw" <<<"$nb"; then
+      tried=${tried:-"the relay naming this target and sha256 is an inline comment's, not a comment's"}; continue
+    fi
     [ "$kind" != prpost ] || [ -z "$host$fj" ] || ! grep -qiE "$rv" <<<"$nb" ||
       { tried=${tried:-"the relay naming this target and sha256 is a review's, not a comment's"}; continue; }
     [ "$kind" != review ] || { grep -qiE "(^|[^a-z-])$mode([^a-z-]|$)" <<<"$nb" && grep -qiE "$rv" <<<"$nb"; } || continue

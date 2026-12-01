@@ -91,7 +91,7 @@ Installing the plugin adds these to every session, in every project:
   Bitbucket, Forgejo and Jira CLIs named above), a Teams or mail send, and a
   `--link send` to another person's coordinator need your approval, relayed by the coordinator or granted to that
   session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. So is a call it can't
-  name as one action (a writing `gh api` call; msgraph calendar, mail rule and file grant writes), and a read-only gh call
+  name as one action (a writing `gh api` call, but an inline PR comment, which is a post; msgraph calendar, mail rule and file grant writes), and a read-only gh call
   that could run code: `--web` or `gh browse`, `gh config set`, a variable set in its command (`PATH=…`, `export`),
   or its output piped into anything but a plain filter (`jq`, `grep`, `head`, …; a command where gh is only a word,
   such as a grep pattern, may pipe into xargs and one of those). It acts only on

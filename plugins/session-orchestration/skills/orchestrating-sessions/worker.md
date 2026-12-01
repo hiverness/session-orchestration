@@ -189,6 +189,9 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `forgejo-cli pr comment create|update`, `jiradc-cli issue comment create|update`: `post comment FILE on TARGET
   (sha256 X)`. An edit is named like a new post. TARGET is `OWNER/REPO#ID` for gh and forgejo-cli, `REPO#ID` for
   bitbucketdc-cli, the issue key for jiradc-cli.
+- A GitHub inline (line-anchored) PR comment, one approval each: `gh api -X POST repos/OWNER/REPO/pulls/ID/comments
+  -F body=@FILE -f path=P -F line=L -f commit_id=SHA` (optional `start_line`, `side`/`start_side` only `RIGHT`; nothing
+  else but `-q`): `post inline comment FILE on OWNER/REPO#ID at P:L on commit SHA (sha256 X)` (`P:START-L` for a range).
 - A review: `post <mode> review FILE on TARGET (sha256 X)`; a bare approval `approve TARGET`.
 - A merge: `merge TARGET`, e.g. `merge OWNER/REPO#ID`. Your task's approval covers landing your own PR: the
   coordinator relays it with the Action ending in your session's name, `merge OWNER/REPO#ID (<session name>)` (within 24h of that approval; later, ask for the merge).
