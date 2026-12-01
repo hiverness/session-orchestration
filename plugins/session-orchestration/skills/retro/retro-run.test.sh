@@ -86,7 +86,8 @@ out=$(RETRO_NOW=$(at '2026-12-03 10:00') run "$root" --status)
 grep -qE '^  project: retro overdue: newest report [89] days old$' <<<"$out" || fail "--status: an overdue run" "$out"
 
 # A split run, no schedule (always due): one session per group, the run's folder and run.json, the writer once every
-# group has ended.
+# group has ended. A hand-named folder ending in digits (project-3-partial-2136) numbers nothing and is no open run.
+mkdir -p "$replies/replies/retro/project-3-partial-2136"; echo '{"n":2136}' > "$replies/replies/retro/project-3-partial-2136/run.json"
 echo '{"features":{"retro":true},"retro":{"scope":"project"}}' > "$root/.claude/coordination.local.json"
 out=$(RETRO_NOW=$(at '2026-12-01 10:00') run "$root")
 [ "$(calls)" = 27 ] && [ "$(grep -c '^started "retro-project-....-..-..-[a-z]*" (1234abcd) · retro opus/xhigh$' <<<"$out")" = 3 ] &&
@@ -96,8 +97,8 @@ d=$(tail -1 "$tmp/claude.calls" | sed -n 's/.*, run \(.*\)\. Use the .*/\1/p')
   [ "$(jq -c '[(.groups | map(.id)), .until, .baseline]' "$d/run.json")" = '[["1234abcd","1234abcd","1234abcd"],"2026-12-01T10:00:00Z","retro-project-4.md"]' ] ||
   fail "split: run.json" "$d $(cat "$d/run.json" 2>/dev/null)"
 out=$(run "$root" --status)
-grep -qF "  run project-7: units running (1234abcd) · waste running (1234abcd) · feedback running (1234abcd) · writer not started (retro-run --join $d)" <<<"$out" ||
-  fail "split: --status lists the open run" "$out"
+grep -qF "  run project-7: units running (1234abcd) · waste running (1234abcd) · feedback running (1234abcd) · writer not started (retro-run --join $d)" <<<"$out" &&
+  ! grep -q 'partial' <<<"$out" || fail "split: --status lists the open run" "$out"
 # A group's join while others run: says which, starts nothing.
 echo done > "$d/sections/units.status"
 out=$(run --join "$d"); [ "$(calls)" = 27 ] && grep -q '^writer waits for: waste running (1234abcd), feedback running (1234abcd)$' <<<"$out" || fail "split: join waits" "$out"

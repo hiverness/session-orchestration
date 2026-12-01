@@ -254,6 +254,18 @@ EOF
 out=$(retro units 7 2>&1); rm "$a"/pppppppp-000[12].jsonl
 grep -q 'app#3[02]' <<<"$out" && fail "units: a --parent-id reply isn't a review post" "$out"
 grep -q $'^post\tapp#31\tpppppppp' <<<"$out" && grep -q ' post=3 ' <<<"$out" || fail "units: post count with --parent-id replies" "$out"
+# A start line's kind decides: a task named for a review feature posts nothing; a review start named plainly posts.
+us=$tmp/ustate/session-orchestration; mkdir -p "$us"
+printf '{"t":1791800000,"k":"start","what":"%s","model":"opus","effort":"high","sess":"%s"}\n' \
+  task "$(printf %s fb-review-word | shasum -a 256 | cut -c1-12)" review "$(printf %s scan-2 | shasum -a 256 | cut -c1-12)" > "$us/usage.jsonl"
+for x in q:fb-review-word:40 r:scan-2:41; do IFS=: read -r c n p <<<"$x"
+  printf '%s\n' "{\"type\":\"agent-name\",\"agentName\":\"$n\"}" \
+    '{"type":"user","timestamp":"2026-10-12T12:40:00.000Z","message":{"content":"Session task: PROJ-3"}}' \
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-10-12T12:40:01.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$c\",\"name\":\"Bash\",\"input\":{\"command\":\"gh pr comment $p -R acme/app --body-file /p/c.md\"}}]}}" \
+    "{\"type\":\"user\",\"timestamp\":\"2026-10-12T12:40:02.000Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$c\",\"content\":\"ok\"}]}}" \
+    > "$a/${c}${c}${c}${c}${c}${c}${c}${c}-0003.jsonl"; done
+out=$(XDG_STATE_HOME=$tmp/ustate retro units 7 2>&1); rm "$a"/qqqqqqqq-0003.jsonl "$a"/rrrrrrrr-0003.jsonl
+grep -q $'^post\tacme/app#41\trrrrrrrr' <<<"$out" && ! grep -q 'app#40' <<<"$out" || fail "units: review sessions by their start line's kind" "$out"
 python3 -I -B - "$here" <<'PY' || fail "units: heredoc_text_dropped follows the hook" ""
 import sys; sys.path.insert(0, sys.argv[1]); from retro import heredoc_text_dropped as d
 assert d("cat > f <<'X'\nmerge\nX\ncat f") == "cat > f <<'X'\ncat f"
@@ -261,6 +273,11 @@ for c in ("cat <<<X\nmerge\nX", "cat <<X |\nmerge\nX\nbash", "npx -p x sh <<X\nm
           "/t/cat <<X\nmerge\nX", "cat > f <<X # c\nmerge\nX", "cat > f <<X\nmerge\nX\nrg --pre sh . f",
           "cat > .git/hooks/pre-commit <<X\nmerge\nX\ngit commit -m m", "A=1 cat <<X\nmerge\nX"):
     assert "merge" in d(c), c
+from retro import first_of as f
+m, r = "<command-name>/model</command-name>", "<command-name>/retro</command-name>"
+assert f(f(f("", m), "Act as a coordinator"), "later") == "Act as a coordinator"   # lib.sh first_prompt's skip
+assert f(m, "<bash-input>ls</bash-input>") == m and f(r, "go on") == r and f("", m) == m
+assert f(m, "This session is being continued from a previous conversation") == m
 PY
 [ "$(retro units 7 --project nomatch 2>&1 >/dev/null)" = 'usd=0 review_usd=0.0 merge=0 done=0 post=0 merge_ran=0' ] || fail "units: --project filters" "$(retro units 7 --project nomatch 2>&1)"
 out=$(retro context 7 2026-10-12T10:30 other)
@@ -323,6 +340,7 @@ cat > "$a/abcdef01-1111/subagents/agent-s.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-12T13:06:00.000Z","message":{"content":[{"type":"text","text":"One finding.\n\n```json\n[{\"file\":\"c\",\"failure_scenario\":\"x\"}]\n```"}]}}
 EOF
 cat > "$a/nnnnnnnn-2222.jsonl" <<'EOF'
+{"type":"agent-name","agentName":"retro-cont"}
 {"type":"user","timestamp":"2026-10-12T13:30:00.000Z","message":{"content":"Work on PROJ-1: continue. Supersedes: abcdef01 (transcript x)"}}
 {"type":"assistant","timestamp":"2026-10-12T13:30:01.000Z","requestId":"n1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":20000}}}
 {"type":"assistant","timestamp":"2026-10-12T14:00:00.000Z","requestId":"n2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":25000}}}
@@ -339,6 +357,10 @@ out=$(XDG_STATE_HOME=$tmp/state retro chunks 7)
   || fail "chunks: two sessions summed, the log line matched, handoff after a compaction, ratio" "$out"
 out=$(retro chunks 7 --session nnnnnnnn)
 grep -q $'^-\tnnnnnnnn\t?/opus/?\t?\t35\t60000\t' <<<"$out" || fail "chunks --session: summed over its Supersedes: chain, no log" "$out"
+# A name prefix; the predecessor, renamed NAME-prev-1 beside NAME, is counted once, in its successor's chain.
+cp "$a/abcdef01-1111.jsonl" "$tmp/abcdef01.bak"; echo '{"type":"agent-name","agentName":"retro-cont-prev-1"}' >> "$a/abcdef01-1111.jsonl"
+out=$(retro chunks 7 --session retro-); mv "$tmp/abcdef01.bak" "$a/abcdef01-1111.jsonl"
+grep -q $'^-\tnnnnnnnn\t?/opus/?\t?\t35\t60000\t' <<<"$out" && [ "$(grep -vc -e '^key' -e '^ratio' <<<"$out")" = 1 ] || fail "chunks --session: a name prefix" "$out"
 out=$(retro trial 7)
 # The off arm also has the `Work on ABC-n` sessions above (ABC-1, ABC-9 with merge 11; kkkkkkkk has no requests).
 for m in $'tasks\t1\t3' $'units\t1\t2' $'usd_per_unit_median\t0.93\t3.12' $'usd_per_unit_total\t0.93\t' $'compacts_per_session\t0.5\t' \
@@ -465,10 +487,11 @@ grep -q $'^hroot\topen\tOPEN-1\t2026-10-10\t\t3.1\tuser decision\t1\t1\t\t8\t[0-
   grep -q $'^hroot\tresolved\tGONE-2\t2026-10-01\t2026-10-07 10:00\t3.0\trelease\t0\t2\tunknown\t0\t' <<<"$out" ||
   fail "handoff rows" "$out"
 grep -q "'recurring': 2" "$tmp/handoff.err" && grep -q $'^history read\t2 entries' "$tmp/handoff.err" || fail "handoff totals" "$(cat "$tmp/handoff.err")"
-# pending.file unset: the state folder's pending.md, its entries read from their lines (no history files).
+# pending.file unset: the state folder's pending.md, its entries read from their lines (no history files); the
+# template's Rules: line under a newer entry ends nothing.
 sr=$tmp/sroot; mkdir -p "$sr/.claude" "$home/.claude/projects/-x-sroot"; echo '{}' > "$sr/.claude/coordination.local.json"
 sp=$home/.local/state/session-orchestration/projects/$(cd "$sr" && pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$sp"
-printf '# Pending\n\nRules.\n\n- 2026-10-11 SR-1 (PR 4): waits on your approval\n  continued\n- 2026-10-14 SR-2: after the window\n\n## Notes\n- 2026-10-01 NOTE-3: not an entry\n' > "$sp/pending.md"
+printf '# Pending\n\n- 2026-10-14 SR-2: after the window\nRules.\n\n- 2026-10-11 SR-1 (PR 4): waits on your approval\n  continued\n\n## Notes\n- 2026-10-01 NOTE-3: not an entry\n' > "$sp/pending.md"
 mkdir -p "$sp/pending"; printf 'Detail.\n' > "$sp/pending/SR-1.md"
 jq -nc --arg c "$sr" '{type: "user", cwd: $c, timestamp: "2026-10-12T09:00:00.000Z", message: {content: "go"}}' > "$home/.claude/projects/-x-sroot/ssssssss-1.jsonl"
 jq -nc --arg p "$sp/pending/SR-1.md" '{type: "assistant", timestamp: "2026-10-12T09:00:01.000Z", message: {content: [{type: "tool_use", id: "s1", name: "Read", input: {file_path: $p}}]}}' >> "$home/.claude/projects/-x-sroot/ssssssss-1.jsonl"

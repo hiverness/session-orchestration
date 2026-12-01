@@ -2702,6 +2702,12 @@ out=$(yd 2030-01-02)
   yd --json 2030-01-02 | jq -r '.items[].text' | grep -qF '(Wed 10:00–Thu 10:30): Pushed the fix.' &&
   [ "$(run --yesterday 2030-13-01; echo "rc $?")" = "$(printf 'usage: session-status --yesterday [YYYY-MM-DD] [--json]\nrc 2')" ] ||
   { echo "yesterday picked day failed: $out"; exit 1; }
+# session-day.jq's key: a /model row and a meta row before the brief don't hide it (lib.sh first_prompt's skip).
+{ printf '{"type":"user","timestamp":"2030-01-03T09:00:00Z","message":{"content":"<command-name>/model</command-name>"}}\n'
+  printf '{"type":"user","isMeta":true,"timestamp":"2030-01-03T09:00:00Z","message":{"content":"ABC-1 meta"}}\n'
+  hu 2030-01-03T09:01:00Z 'Work on ABC-62'; as 2030-01-03T09:02:00Z 'Done.'; } > "$tmp/sday.jsonl"
+[ "$(jq -rRn --argjson from 0 --arg keyre '[A-Z]+-[0-9]+' --arg status 'session-status' -f "$here/session-day.jq" "$tmp/sday.jsonl" | cut -f2)" = ABC-62 ] ||
+  { echo "yesterday: session-day.jq skips a slash command row"; exit 1; }
 fi
 
 if section on-you; then

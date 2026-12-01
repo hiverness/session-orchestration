@@ -83,7 +83,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   is read once) and all projects. **In project scope every call carries `--project <root>`** (the project root's
   absolute path: its transcripts and its worktrees', nothing else); in plugin scope none does. `--until <UTC time>`
   reruns an old window.
-- Two commands read the planner's work: `chunks [days] [--session PREFIX]` gives one row per chunk (growth,
+- Two commands read the planner's work: `chunks [days] [--session PREFIX]` (an id or name prefix) gives one row per chunk (growth,
   peak, cost, compactions, handoff before or after one) and a per-kind `ratio` line; `trial [days=28]` gives the
   planner arm against the off arm.
 - `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
