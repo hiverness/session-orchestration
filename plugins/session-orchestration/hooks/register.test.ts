@@ -1682,6 +1682,19 @@ test('reply with report writes it to the replies file first; not written, nothin
   file = { exitCode: 0, stdout: '/work/docs/replies/PROJ-1-fix.md\n', stderr: '' }
   await reply({ text: 'spike done', report: 'see /home/u/notes.md', done: 'report' })
   expect(checked).toEqual(['/home/u/notes.md'])
+  // done with key and no report: the text is the report, so a new coordinator finds <KEY>.md
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })).result)
+    .toBe('Sent to proj-coordinator. Report written to /work/docs/replies/PROJ-1-fix.md.')
+  expect(filed.at(-1)).toEqual([['--report-file', 'sess-3', 'PROJ-1'], '/work/proj', 'PROJ-1 · b · done'])
+  // no replies folder: the text isn't sent twice
+  file = { exitCode: 3, stdout: '', stderr: 'no replies folder' }
+  await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })
+  expect(sent.at(-1)).toBe('PROJ-1 · b · done')
+  // no key, or not done: nothing filed
+  const n = filed.length
+  await reply({ text: 'PROJ-1 · b · done', done: 'report' })
+  await reply({ text: 'PROJ-1 · b · coding', key: 'PROJ-1' })
+  expect(filed.length).toBe(n)
 })
 
 test('reply done report refuses a report page retro.py didn\'t render, and opens none', async ($, on) => {
@@ -1801,7 +1814,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   // The words count only in EXTRA (not the title), a merged PR's are past, and a board without an adapter shows no PR.
   for (const b of [row('app#3 OPEN no-human-approval', 'Fix CONFLICT and CI-FAILED words'), row('app#3 MERGED CI-FAILED'), row('', 'Fix', '-')]) {
     board = b
-    expect((await reply({ text: 'PROJ-1 · b · PR #3 open', done: 'pr', key: 'PROJ-1' })).result).toBe('Sent to proj-coordinator.')
+    expect((await reply({ text: 'PROJ-1 · b · PR #3 open', done: 'pr', key: 'PROJ-1' })).result).toStartWith('Sent to proj-coordinator. Report written to')
   }
   // A report: no git, only the files it names (with an extension; a :LINE dropped), checked from the project root.
   porcelain = { exitCode: 128, stdout: '' }
