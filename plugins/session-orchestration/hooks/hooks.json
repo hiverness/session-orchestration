@@ -25,6 +25,11 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/start-inject.sh\" 3",
             "timeout": 150
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/start-inject.sh\" 4",
+            "timeout": 150
           }
         ]
       }

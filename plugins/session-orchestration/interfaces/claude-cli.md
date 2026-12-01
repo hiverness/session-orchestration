@@ -47,7 +47,7 @@ All of [README.md](README.md#capabilities)'s but app sessions:
 
 | Event of the contract | Hook event (`hooks/hooks.json`) |
 |-----------------------|---------------------------------|
-| A session's first prompt; each prompt | `UserPromptSubmit` (`start-inject.sh` in three parts, `context-watch.sh`) |
+| A session's first prompt; each prompt | `UserPromptSubmit` (`start-inject.sh` in four parts, `context-watch.sh`) |
 | Each tool call | `PostToolUse` on every tool (`context-watch.sh`) |
 | Before a Bash command | `PreToolUse` on Bash (`approved-action.sh`) |
 | Before a session start, an edit or a message | `PreToolUse` on Bash, the edit tools, `SendMessage`, `reply` and the app's session starts (`coordinator-guard.sh`) |

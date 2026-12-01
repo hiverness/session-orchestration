@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# UserPromptSubmit, part N of 3 (hooks.json runs one entry per part, in parallel): a coordinator's Start context in its
+# UserPromptSubmit, part N of 4 (hooks.json runs one entry per part, in parallel): a coordinator's Start context in its
 # first prompt, as gastown's `gt prime` does, so Start needs no --start in the background, no wait for it and no
-# memory reads (orchestrating-sessions SKILL.md, Start).
+# memory reads (orchestrating-sessions SKILL.md, Start). A successor's (`You succeed "NAME"` in the prompt) carries
+# successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
 # - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is `Act as a
 #   coordinator` (a successor's too), or `Coordinate KEY: …` (a sub-coordinator: the header alone, no --start). Not
 #   in a project with its own status command (adapter status-names): its Start runs that, as before.
 # - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds, 120; past it the run goes on, never killed
 #   mid-migration, and the text says how to wait for it) and writes the whole text to start-<sid>.md in the cache
-#   folder (files there over 3 days old are deleted); parts 2 and 3 wait for that file. Text: a header, --start's
-#   output, then the project memory index and its coordinator.md topic (CLAUDE.md's `Project memory` line).
+#   folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file. Text: a header, a successor's
+#   successor.md, --start's output, then the project memory index and its coordinator.md topic (CLAUDE.md's `Project
+#   memory` line).
 # - Claude Code saves an additionalContext over 10,000 characters to a file and shows a preview, so each part carries
-#   one piece of at most 9,500 bytes, cut at line ends; part 3 points to the file when the text needs more pieces.
+#   one piece of at most 9,500 bytes, cut at line ends; part 4 points to the file when the text needs more pieces.
 # Self-test: bash start-inject.test.sh
 part=${1:-1} input=$(cat)
 # cheap gate first: this runs on every prompt of every session
@@ -23,7 +25,7 @@ part=${1:-1} input=$(cat)
 prompt=$(jq -r '.prompt // ""' <<<"$input"); first=$(grep -m1 . <<<"$prompt")
 here=$(cd "$(dirname "$0")" && pwd); skill=${here%/hooks}/skills/orchestrating-sessions
 ss=${START_INJECT_SS:-$skill/session-status}
-d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 parts=3
+d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 parts=4
 cd "${cwd:-.}" 2>/dev/null || exit 0
 if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
   . "$here/../lib.sh"; KEYRE=$(key_re "$(adapter_path . 2>/dev/null)"); key=$(sub_key "$prompt") || exit 0
@@ -45,9 +47,13 @@ if [ "$part" = 1 ]; then
   root=$(find_root)
   mem=$(sed -nE 's/.*Project memory[^`]*`([^`]+)`.*/\1/p' "$root/CLAUDE.md" "$root/CLAUDE.local.md" "$root/.claude/CLAUDE.md" 2>/dev/null | head -1)
   mem=${mem/#\~/$HOME}; case $mem in ''|/*) ;; *) mem=$root/$mem ;; esac
+  succ=; [[ $prompt =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
   {
     echo "# Start context (session-orchestration hook)"
-    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, ToolSearch mcp__session-orchestration__open_pane, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below."
+    if [ -z "$succ" ]; then ts='ToolSearch mcp__session-orchestration__open_pane'
+    else ts='one ToolSearch select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session (your name wake calls name_session)'; fi
+    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below.${succ:+ You succeed \"$succ\": successor.md is below, no Read of it.}"
+    [ -z "$succ" ] || printf '\n## %s\n%s\n' "$skill/successor.md" "$(cat "$skill/successor.md")"
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
       printf '\n## session-status --start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
     else
