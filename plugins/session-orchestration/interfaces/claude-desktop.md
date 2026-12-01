@@ -39,10 +39,11 @@ Task sessions are background sessions, so they show in the pane and in `claude a
 Start tasks that way, not as sidebar sessions: a sidebar session gets no status row, idle notice or resume after a
 restart, and the watcher doesn't stop it when its task is done.
 
-The coordinator guard (`hooks/coordinator-guard.sh`) refuses `start_session` from the coordinator or any of its
-subagents for anything but the successor, so a task starts with `claude --bg` like every task. In a task session it
-refuses every `start_session` that would start one (a card the user starts goes through) and every
-`hand_off_to_session`.
+The coordinator guard (`hooks/coordinator-guard.sh`) refuses `start_session`, `hand_off_to_session` and
+`spawn_task` (a chip that starts a sidebar session on the user's click) from the coordinator or any of its
+subagents (only the successor's `start_session` goes through), so a task starts with `claude --bg` like every task.
+In a task session it refuses every `start_session` that would start one (a card the user starts goes through, and so
+does a `spawn_task` chip) and every `hand_off_to_session`.
 
 **`start.sidebar`.** To watch and answer tasks in the app instead, the user sets `"start": {"sidebar": true}` in
 `.claude/coordination.local.json` (a person key, never yours to set): the guard then lets tasks start as sidebar

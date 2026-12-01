@@ -83,12 +83,12 @@ ask_for() {
   attended "Blocked: ${hit:+$hit }$1 needs the user's approval, relayed by the coordinator and naming exactly this. Don't retry it, and don't route it another way. Send the coordinator your blocked status report with the line: needs your approval: $2. Then end your turn. When the relay arrives (Action naming $3), run the same command again; this hook verifies it."
 }
 # first_prompt TRANSCRIPT: its first prompt as lib.sh first_prompt reads it (not sourced here), and only when it isn't a
-# peer's message.
+# peer's message. A slash or `!` command's rows are skipped outright: no prompt read here is one.
 first_prompt() {
   { head -n 50 "$1" || :; } | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not))
     | [.origin.kind?, (.message.content
       | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end)]
-    | select((.[1] | length > 0) and (.[1] | startswith("This session is being continued") | not)))
+    | select((.[1] | length > 0) and (.[1] | startswith("This session is being continued") or test("^<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))>") | not)))
     | select(.[0] != "peer") | .[1]' 2>/dev/null
 }
 

@@ -305,6 +305,11 @@ expect rs2 "$sec" 999000 'past the hard stop. Stop now: your retro section ends 
 fire ck "$coord" 1000 >/dev/null; fire ck2 'Coordinate the release.' 1000 >/dev/null
 read -r kd k _ < "$t/cache/session-status/handoff-ck.kind"; [ "$kd $k" = 'coordinator -' ] || fail "coordinator .kind: $kd $k"
 read -r kd k _ < "$t/cache/session-status/handoff-ck2.kind"; [ "$kd $k" = 'task -' ] || fail "keyless Coordinate .kind: $kd $k"
+# A slash command typed first isn't the first prompt (upstream #254); one with no prompt after it still is.
+LINE=$(jq -nc --arg p "$coord" '{type: "user", message: {role: "user", content: $p}}') fire ck3 '<command-name>/model</command-name> <command-args></command-args>' 1000 >/dev/null
+fire ck4 '<command-name>/retro</command-name>' 1000 >/dev/null
+read -r kd k _ < "$t/cache/session-status/handoff-ck3.kind"; [ "$kd $k" = 'coordinator -' ] || fail "slash command, then coordinator .kind: $kd $k"
+read -r kd k _ < "$t/cache/session-status/handoff-ck4.kind"; [ "$kd $k" = 'task -' ] || fail "a slash command alone .kind: $kd $k"
 # A new session's first prompt: no transcript file yet (Claude Code writes it after UserPromptSubmit), classified from
 # the transcript once it appears (a second later here), its agent-name line too.
 for c in "nofile|$coord|coordinator -" "nofile2|Work on fix-login|task fix-login"; do

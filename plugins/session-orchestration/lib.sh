@@ -769,13 +769,18 @@ sub_key() {
 }
 # first_prompt TRANSCRIPT [N]: its first prompt (within its first N lines: the hook passes 50), a string or text
 # blocks, skipping isMeta lines and a compaction summary; "" when none. The hook and session-status.
+# The rows a slash command or a `!` command typed first leaves count only when no other prompt follows them (a session
+# started as `/skill …`): `/model` before `Act as a coordinator` had kept it a task (upstream #254).
 # jq stops at the first prompt, so head or cat fails once the lines pass the pipe buffer (a successor's Start
 # context): SIGPIPE, or EPIPE (exit 1) where SIGPIPE is ignored, as in CI. jq's status decides, or pipefail callers
 # drop the session (`--coordinator` lost a live coordinator).
 first_prompt() {
-  { if [ -n "${2:-}" ]; then head -n "$2" "$1"; else cat "$1"; fi || :; } 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "user" and (.isMeta | not)) | .message.content
+  { if [ -n "${2:-}" ]; then head -n "$2" "$1"; else cat "$1"; fi || :; } 2>/dev/null | jq -Rrn 'def cmd: type == "string" and test("^<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))>");
+    first(foreach ((inputs | fromjson? | select(.type == "user" and (.isMeta | not)) | .message.content
     | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end
-    | select(length > 0 and (startswith("This session is being continued") | not))) // ""'
+    | select(length > 0 and (startswith("This session is being continued") | not))), null) as $p (null;
+      if . == null and ($p | cmd) then $p else . end;
+      if $p == null then . // "" elif $p | cmd then empty else $p end))'
 }
 # copy_of TRANSCRIPT: the full id of the session it is a settings copy of (session-status --set's resume tier), else
 # nothing and exit 1. Both must be there: Claude Code's derived-from row for the transcript's own id, naming OLD as a

@@ -67,6 +67,12 @@ check "$(t w1 'Act as a coordinator')" allow 'a cached task kind wins over the t
 { for i in $(seq 60); do echo '{"type":"attachment"}'; done; jq -nc '{type: "user", message: {content: "Act as a coordinator"}}'; } > "$tmp/nk5.jsonl"
 check "$(jq -nc --arg tp "$tmp/nk5.jsonl" --arg c "$root/src" '{session_id: "nk5", transcript_path: $tp, tool_name: "Bash", tool_input: {command: "cd /x"}, cwd: $c}' |
   HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r .hookSpecificOutput.permissionDecision)" deny 'no kind cached, the first prompt past line 50'
+# a slash command (or a `!` command) typed before the coordinator prompt isn't the first prompt (upstream #254)
+for c in '<local-command-caveat>Caveat</local-command-caveat>' '<command-name>/model</command-name> <command-message>model</command-message> <command-args></command-args>' \
+  '<local-command-stdout>Set model</local-command-stdout>' '<bash-input>ls</bash-input>' '<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>' 'Act as a coordinator'; do
+  jq -nc --arg p "$c" '{type: "user", message: {content: $p}} | if ($p | startswith("<local-command-caveat>")) then .isMeta = true else . end'; done > "$tmp/nk6.jsonl"
+check "$(jq -nc --arg tp "$tmp/nk6.jsonl" --arg c "$root/src" '{session_id: "nk6", transcript_path: $tp, tool_name: "Bash", tool_input: {command: "cd /x"}, cwd: $c}' |
+  HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r .hookSpecificOutput.permissionDecision)" deny 'no kind cached, a slash command before the coordinator prompt'
 [ ! -e "$tmp/.cache/session-status/handoff-nk1.kind" ] || { echo 'FAIL the guard wrote .kind'; exit 1; }
 ss=mcp__ccd_session__start_session
 check "$(g c1 $ss '{"title":"PROJ-1-fix","prompt":"Work on PROJ-1: fix it."}')" deny 'a task as a Desktop sidebar session'
@@ -81,6 +87,9 @@ check "$(g w1 $ss '{"prompt":"x","initiation":"own_initiative"}')" allow 'a card
 check "$(g w1 $ss '{"prompt":"x","initiation":"own_initiative","proposal_id":"p1"}')" deny 'a task session starting its own proposal'
 check "$(g w1 mcp__ccd_session__hand_off_to_session '{"title":"x"}')" deny 'hand_off_to_session from a task session'
 check "$(g c1 mcp__ccd_session__hand_off_to_session '{"title":"p-next","remaining_plan":"`--successor --started p`"}')" deny 'hand_off_to_session from the coordinator'
+st=mcp__ccd_session__spawn_task
+check "$(g c1 $st '{"title":"PROJ-1-fix","prompt":"Work on PROJ-1: fix it."}')" deny 'spawn_task from the coordinator (its chip starts a sidebar session)'
+check "$(g w1 $st '{"title":"x","prompt":"x"}')" allow 'spawn_task from a task session (a chip the user starts)'
 printf 'review - - 0 0\nre\n' > "$tmp/.cache/session-status/handoff-r1.kind"
 check "$(g r1 $ss '{"prompt":"x","initiation":"user_asked"}')" deny 'a review session with no marker (after a compaction)'
 printf 'task - - 0 0\nre\n' > "$tmp/.cache/session-status/handoff-u1.kind"
@@ -89,6 +98,7 @@ check "$(g u1 $ss '{"prompt":"x"}')" allow 'a session no coordinator started or 
 check "$(g u1 $ss '{"prompt":"x"}')" deny 'a keyless session once it was messaged'
 printf 'subcoordinator K-2 - 0 0\n' > "$tmp/.cache/session-status/handoff-s1.kind"
 check "$(g s1 $ss '{"prompt":"x"}')" deny 'a sub-coordinator (starts with claude --bg only)'
+check "$(g s1 mcp__ccd_session__spawn_task '{"prompt":"x"}')" deny 'spawn_task from a sub-coordinator'
 check "$(jq -nc --arg c "$root/src" '{session_id: "c1", agent_id: "a1", tool_name: "mcp__ccd_session__start_session", tool_input: {title: "PROJ-1-fix", prompt: "x"}, cwd: $c}' |
   HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r .hookSpecificOutput.permissionDecision)" deny 'start_session from a subagent of the coordinator'
 echo '{"pending":{"file":"docs/pending.md"},"start":{"sidebar":true}}' > "$root/.claude/coordination.local.json"

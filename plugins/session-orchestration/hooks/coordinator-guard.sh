@@ -7,10 +7,11 @@
 # - Bash holding a relay block (`APPROVAL relayed from the user`) with `--resume`, `-r` or `--send-when-idle`: refused
 #   (relaying.md: a relay is a SendMessage once the session is reachable; the worker's hook can't verify it otherwise).
 # - Bash that is only this plugin's `session-status --relay KEY [ACTION]` by its full path: allowed, past the classifier.
-# - Claude Code Desktop's start_session or hand_off_to_session (a sidebar session): refused, in a subagent too, unless it is the call
+# - Claude Code Desktop's start_session, hand_off_to_session or spawn_task (a sidebar session; spawn_task's on the user's
+#   click on its chip): refused, in a subagent too, unless it is the start_session call
 #   `--successor` prints (title NAME-next, its prompt running `--successor --started NAME`). A task goes to
 #   `claude --bg`: a sidebar session is in no listing the status reads. Config start.sidebar true (a person key,
-#   default false) lets every start_session through: the user chose sidebar tasks over the status's view of them.
+#   default false) lets all three through: the user chose sidebar tasks over the status's view of them.
 #   Only the user turns it on: the person config files are guarded in every session (below).
 # - Edit/Write/MultiEdit/NotebookEdit of a file inside the project root: allowed only in .claude/ (not its settings*.json
 #   or hooks/), the replies folder, the handoff file (pending.file), the project memory CLAUDE.md names (the file and its memory/ folder)
@@ -19,7 +20,7 @@
 #   Outside the root (scratch, ~/.claude) is not the rule's business.
 # - In a task, chunk or review session that answers to a coordinator (keyed, or messaged): start_session and
 #   hand_off_to_session refused (worker.md: a task session starts no session), but a start_session that only shows the
-#   user a card (initiation own_initiative or offer, no proposal_id). start.sidebar doesn't change this. So is a Bash
+#   user a card (initiation own_initiative or offer, no proposal_id), and spawn_task (a chip). start.sidebar doesn't change this. So is a Bash
 #   `claude … --bg` (a start or a resume); `session-status --handover --self` runs its own, unseen here.
 #   shortcut: only a cached kind is tested, so a session's first call isn't; upgrade if one starts sessions that early
 # A sub-coordinator (cached kind `subcoordinator KEY`; uncached, a first line `Coordinate KEY`) gets the cd rule and
@@ -160,7 +161,7 @@ if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ plugins/store && $input =
 fi
 # a subagent: its cd and edits aren't the coordinator's, but a sidebar session it starts is just as unseen; a
 # sub-coordinator's subagent keeps the sub's limits (its starts and edits), all but the cd rule
-sa=; [[ $input =~ \"agent_id\":\ *\"[^\"]+\" ]] && ! [[ $input =~ \"tool_name\":\ *\"mcp__ccd_session__(start_session|hand_off_to_session)\" ]] && sa=1
+sa=; [[ $input =~ \"agent_id\":\ *\"[^\"]+\" ]] && ! [[ $input =~ \"tool_name\":\ *\"mcp__ccd_session__(start_session|hand_off_to_session|spawn_task)\" ]] && sa=1
 [[ $input =~ \"session_id\":\ *\"([A-Za-z0-9_-]+)\" ]] || exit 0
 k=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-${BASH_REMATCH[1]}.kind
 kind= skey=
@@ -256,7 +257,7 @@ if [ -n "$task" ]; then
     deny "Worker rule: a task session starts no session (worker.md, Work a message gives you), by claude --bg (a start or a resume) either. Say in your report what needs one (what, why, whether it only reads): your coordinator starts it by the user's start mode. Your own handover at your context mark runs the command the hook prints." task-start
   fi
   # a card the user starts themselves: Desktop starts nothing for these two without a proposal_id (hand_off_to_session
-  # always starts one; spawn_task only shows a chip, so it isn't matched)
+  # always starts one; spawn_task only shows a chip, so a task's exits at the case above)
   [ "$tool" = mcp__ccd_session__start_session ] &&
     jq -e '.tool_input | (.initiation == "own_initiative" or .initiation == "offer") and (.proposal_id // "" | tostring | test("^\\s*$"))' <<<"$input" >/dev/null && exit 0
   deny "Worker rule: a task session starts no session (worker.md, Work a message gives you), by start_session or hand_off_to_session. Say in your report what needs one (what, why, whether it only reads): your coordinator starts it by the user's start mode. If the user asked you for it here, show them a card to start themselves: start_session with initiation \"own_initiative\" and no proposal_id." task-start
@@ -311,7 +312,7 @@ if [ "$tool" = SendMessage ] || [ "$tool" = mcp__session-orchestration__reply ];
     deny "Sub-coordinator rule: you message only $skey's sessions and your parent; $o's sessions are your parent's: report what they need to your parent (reply with no to)." sub-message
   exit 0
 fi
-if [ "$tool" = mcp__ccd_session__start_session ] || [ "$tool" = mcp__ccd_session__hand_off_to_session ]; then
+if [[ $tool =~ ^mcp__ccd_session__(start_session|hand_off_to_session|spawn_task)$ ]]; then
   [ -z "$skey" ] || deny "Sub-coordinator rule: start $skey's sessions with claude --bg, never as Desktop sidebar sessions (archiving a Desktop session archives the side sessions it started)." sub-sidebar
   # a sub always runs as a background session: a sidebar one would take its chunks with it when archived
   jq -e '.tool_input.prompt // "" | strings | test("^\\s*Coordinate ")' <<<"$input" >/dev/null &&
@@ -321,7 +322,7 @@ if [ "$tool" = mcp__ccd_session__start_session ] || [ "$tool" = mcp__ccd_session
   [ "$tool" = mcp__ccd_session__start_session ] && jq -e '.tool_input | (.title // "" | strings) as $t | ($t | endswith("-next") and length > 5) and
     (.prompt // "" | strings | split("--successor --started " + ($t | rtrimstr("-next")))[1:] | any(test("^([^A-Za-z0-9._-]|$)")))' <<<"$input" >/dev/null && exit 0
   ( l=$(cd "${0%/*}/.." 2>/dev/null && pwd)/lib.sh; cd "${cwd:-.}" 2>/dev/null && . "$l" && [ "$(config start.sidebar 2>/dev/null)" = true ] ) && exit 0
-  deny "Coordinator rule: start a task with claude --bg (SKILL.md, Rules), never as a Desktop sidebar session: a sidebar session gets no status row, no idle notice, no resume after a restart and no stop, so you would lose sight of it. start_session is only for your successor: if this was your handover, run session-status --successor again and pass the call it prints unchanged. If claude isn't on PATH, hand the user its install: curl -fsSL https://claude.ai/install.sh | bash. Only the user can allow sidebar tasks." sidebar
+  deny "Coordinator rule: start a task with claude --bg (SKILL.md, Rules), never as a Desktop sidebar session: a sidebar session gets no status row, no idle notice, no resume after a restart and no stop, so you would lose sight of it (start_session, hand_off_to_session and a spawn_task chip all start one). Only start_session, and only for your successor: if this was your handover, run session-status --successor again and pass the call it prints unchanged. If claude isn't on PATH, hand the user its install: curl -fsSL https://claude.ai/install.sh | bash. Only the user can allow sidebar tasks." sidebar
 fi
 [ -n "$path" ] || exit 0
 here=$(cd "$(dirname "$0")" && pwd)
