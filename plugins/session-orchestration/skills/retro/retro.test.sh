@@ -591,7 +591,8 @@ printf '%s\n' '{"type":"user","timestamp":"2026-10-12T08:00:00.000Z","message":{
 out=$(retro search llama 7)
 [ "${out%, *}" = "searcher (eeeeeeee) · 2026-10-12 09:06 · claude: llama: aws <masked> gcp <masked>, Bearer <masked>; kept: basic configuration, the bearer of news, author: Bob, context tokens: 45000" ] && [[ ${out##*, } == *home2/y && ${out##*, } != '~'* ]] ||
   fail "search: keys masked, plain words kept" "$out"
-[[ $(retro search '~/x/docs' 7) == "searcher (eeeeeeee) · 2026-10-12 09:00 "* ]] || fail "search: ~ finds the home path" ""
+out=$(retro search '~/x/docs' 7)
+[[ $out == "searcher (eeeeeeee) · 2026-10-12 09:00 "* && $out != *$'\n'* ]] || fail "search: ~ finds the home path" ""
 out=$(CLAUDE_CODE_SESSION_ID=ffffffff-6666 retro search 'Zebra  PLAN' 7)
 exp="searcher (eeeeeeee) · 2026-10-12 09:05 · claude: zebra plan again
 searcher (eeeeeeee) · 2026-10-12 09:04 · claude: …$(printf 'x%.0s' {1..79}) zebra plan done, sha <masked> $(printf 'y%.0s' {1..110})
