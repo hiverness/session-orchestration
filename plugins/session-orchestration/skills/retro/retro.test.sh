@@ -191,11 +191,11 @@ cat > "$a/hhhhhhhh-8888.jsonl" <<'EOF'
 {"type":"api-request-blob","message":{"role":"assistant","content":[{"type":"tool_use","id":"h5","name":"Bash","input":{"command":"npx jiradc-cli@latest issue transition ABC-9 --to \"Ready for Test\""}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"h5","content":"ok"}]}}
 EOF
-# Other hosts: a gh merge with -R before the number, a glab merge, and a gh review posted from a review session.
+# Other hosts: a gh merge with -R before the number, a glab merge, a session-status --land (a grep naming one isn't), and a gh review posted from a review session.
 cat > "$a/kkkkkkkk-1111.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T12:00:00.000Z","message":{"content":"Work on ABC-10"}}
-{"type":"assistant","timestamp":"2026-10-12T12:00:01.000Z","message":{"content":[{"type":"tool_use","id":"k1","name":"Bash","input":{"command":"gh pr merge -R acme/app 21 --squash"}},{"type":"tool_use","id":"k2","name":"Bash","input":{"command":"glab mr merge 22"}}]}}
-{"type":"user","timestamp":"2026-10-12T12:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"k1","content":"merged"},{"type":"tool_result","tool_use_id":"k2","content":"merged"}]}}
+{"type":"assistant","timestamp":"2026-10-12T12:00:01.000Z","message":{"content":[{"type":"tool_use","id":"k1","name":"Bash","input":{"command":"gh pr merge -R acme/app 21 --squash"}},{"type":"tool_use","id":"k2","name":"Bash","input":{"command":"glab mr merge 22"}},{"type":"tool_use","id":"k3","name":"Bash","input":{"command":"bash /x/skills/orchestrating-sessions/session-status --land \"acme/app#24\""}},{"type":"tool_use","id":"k5","name":"Bash","input":{"command":"bash /x/skills/orchestrating-sessions/session-status --land main"}},{"type":"tool_use","id":"k4","name":"Bash","input":{"command":"grep -n 'session-status --land acme/app#25' notes.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T12:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"k1","content":"merged"},{"type":"tool_result","tool_use_id":"k2","content":"merged"},{"type":"tool_result","tool_use_id":"k3","content":"merged"},{"type":"tool_result","tool_use_id":"k4","content":""},{"type":"tool_result","tool_use_id":"k5","content":""}]}}
 EOF
 cat > "$a/llllllll-2222.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T12:10:00.000Z","message":{"content":"Review acme/app#23"}}
@@ -228,14 +228,16 @@ grep -q $'^done\t' <<<"$out" && fail "units: an api-request-blob's call isn't a 
 grep -q $'^post\tapp#9\tgggggggg' <<<"$out" || fail "units: a review session's post" "$out"
 grep -q $'^merge\tacme/app#21\tkkkkkkkk' <<<"$out" && grep -q $'^merge\t22\tkkkkkkkk' <<<"$out" &&
   grep -q $'^post\tacme/app#23\tllllllll' <<<"$out" || fail "units: gh -R, glab, gh pr review" "$out"
-grep -q 'merge=3 .*post=2 per_post=2.5' <<<"$out" || fail "units: totals, per post over review sessions" "$out"
+grep -q $'^merge\tacme/app#24\tkkkkkkkk' <<<"$out" && ! grep -qE 'app#25|^merge\tmain' <<<"$out" ||
+  fail "units: session-status --land OWNER/REPO#N counts (quoted too), a grep naming one or a branch landing doesn't" "$out"
+grep -q 'merge=4 .*post=2 per_post=2.5' <<<"$out" || fail "units: totals, per post over review sessions" "$out"
 # --merged: the adapter's `yesterday` merges of a session's key count, whoever merged; one a session ran isn't
 # counted twice (app#22 was run as a bare `merge 22`); another key's, or one before the window, isn't counted; another repo's same number (lib#21 beside acme/app#21) is.
 printf 'ABC-9\tIn Review\tt\n  1791804600\tapp#30 merged by Rev\n  1791804600\tapp#11 merged\n  1791804600\tapp#22 merged\n  1791804600\tlib#21 merged\n  1000\tapp#31 merged\nZZZ-1\tOpen\tt\n  1791804600\tapp#32 merged\n' > "$tmp/merged.txt"
 out=$(retro units 7 --merged "$tmp/merged.txt" --keys "$tmp/keys.txt" 2>&1)
 grep -qw 'ABC-9' "$tmp/keys.txt" && [ "$(wc -l < "$tmp/keys.txt")" -eq 1 ] || fail "units: --keys writes the sessions' keys on one line" "$(cat "$tmp/keys.txt")"
 grep -q $'^merge\tapp#30\thost\t2026-10-12T11:30\tABC-9' <<<"$out" && grep -q $'^merge\tlib#21\thost' <<<"$out" && ! grep -qE $'^merge\tapp#(11|22|31|32)\thost' <<<"$out" &&
-  grep -q 'merge=5 .* merge_ran=3$' <<<"$out" || fail "units: --merged counts reviewer merges once" "$out"
+  grep -q 'merge=6 .* merge_ran=4$' <<<"$out" || fail "units: --merged counts reviewer merges once" "$out"
 # The hook's heredoc rule: a body is dropped only after a safe line that ends there.
 # A task session whose prompt says review, answering a reviewer on its own PR (--parent-id): no review posted.
 cat > "$a/pppppppp-0001.jsonl" <<'EOF'

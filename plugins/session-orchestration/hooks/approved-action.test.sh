@@ -674,6 +674,39 @@ check "gh pr checks 5 -R acme/app | grep -c fail" pass "a read piped into grep"
 check "gh pr view 5 -R acme/app || echo gone" pass "|| after a read is no pipe"
 check "git commit -m \"deny PATH=x gh pr view --web | xargs env\"" pass "a commit message naming the forms"
 check "grep -n 'gh pr view 5 --web | sh' hooks/approved-action.sh" pass "a grep naming the forms"
+# The variable-set and pipe rules want gh where it can run: a gh only in text passes, a real call beside it doesn't.
+check "cat > /tmp/n.md <<'EOF'
+PATH=/x gh pr view 5 | xargs env
+EOF
+wc -l /tmp/n.md" pass "gh only in a heredoc body, beside another command"
+check "cat > /tmp/n.md <<'EOF'
+note
+EOF
+X=1 gh pr view 5 -R acme/app" deny "a variable before a real gh, beside a heredoc"
+check "cat > /tmp/n.md <<'EOF'
+note
+EOF
+gh pr view 5 -R acme/app -q .body | sort" deny "a real gh piped into sort, beside a heredoc"
+check "grep -rn 'gh pr view' docs | sort" pass "gh only in a grep pattern, piped into sort"
+check "grep -rn 'gh pr view' docs; gh pr view 5 -R acme/app -q .body | sort" deny "a real gh piped into sort, beside a grep pattern"
+check "printf 'X=1 gh pr list\n' >> /tmp/notes.md; sort /tmp/notes.md" pass "gh only in a printf line"
+check "printf 'x\n' >> /tmp/notes.md; export X=1; gh pr view 5 -R acme/app" deny "export before a real gh, beside a printf line"
+check "ls ~/T/gh | sort" pass "gh only as a path ls reads"
+check "X=1 ls /tmp/T/gh" pass "a variable before a command reading a gh path"
+check "ls ~/T/gh; /opt/bin/gh pr view 5 -R acme/app -q .body | xargs env" deny "gh run by its path, piped into xargs env"
+check "g''h pr view 5 -R acme/app -q .body | xargs env" deny "a quote-split gh piped into xargs env"
+check "env -i /opt/bin/gh pr view 5 -R acme/app -q .body | sort" deny "gh behind env -i piped into sort"
+check "watch \"gh pr view 5 -R acme/app --web\"" deny "a quoted gh run by watch"
+check "env -S \"PATH=/x gh pr view 5 -R acme/app\"" deny "a quoted gh run by env -S"
+check "gh>/dev/null pr view 5 -R acme/app --web" deny "gh with a redirect glued on"
+check "export PATH=/x; echo \"\$(case x in x) gh pr view 5 -R acme/app;; esac)\"" deny "a case pattern's ) inside echo's \$(…)"
+check "osascript <<'EOF'
+do shell script \"gh pr view 5 -R acme/app --web\"
+EOF" deny "a heredoc body osascript runs"
+check "cat <<'EOF' > /tmp/x.sh
+gh pr view 5 -R acme/app --web
+EOF
+chmod +x /tmp/x.sh; /tmp/x.sh" deny "a heredoc written to a script, then run"
 check "echo \"\$( \$(gh pr view 5 -R acme/app -q .body) )\"" deny "a PR body run inside an outer \$(…)"
 check "echo \"\$(gh pr view 1 -R acme/app; gh pr merge 99 -R acme/app)\"" deny "a merge after a read inside echo's \$(…)"
 check "echo \"\$(gh pr view 1 -R acme/app && gh pr comment 99 -R acme/app -b hi)\"" deny "a comment after a read inside echo's \$(…)"

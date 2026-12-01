@@ -434,7 +434,11 @@ def context(days=7, split="", project=""):
 CLI = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|sudo|rtk proxy|npx(?:\s+-y)?)\s+)*"
        r"(?:\S*-cli(?:@\S+)?|(?:\S*/)?gh|(?:\S*/)?glab)\s+")
 REPO = r"(?:(?:-R|--repo)[ =]\S+\s+)?"
-UNITS = {"merge": CLI + r"(?:pr|mr) merge\s+" + REPO + r"(\d+)",
+# A GitHub merge through the plugin: session-status --land OWNER/REPO#N. (Its BRANCH form names the target branch,
+# the same for every landing, so it can't key a unit.)
+LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy)\s+)*\S*session-status\s+--land\s+"
+         r"[\"']?([\w.-]+/[\w.-]+#\d+)")
+UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"(\d+)|" + LANDS + ")",
          "done": CLI + r"issue transition (\S+) --to \"?Ready for Test",
          "post": CLI + r"(?:pr comment create|pr comment|pr review|mr note)\s+" + REPO + r"(\d+)"}
 
@@ -533,8 +537,8 @@ def unit_hits(f, rx):
                     # a --parent-id reply answers a thread (often a reviewer on one's own PR): not a review posted
                     if k == "post" and re.match(r"[^;&|\n]*\s--parent-id\b", cmd[mt.end():]):
                         continue
-                    uid = mt.group(1)
-                    uid = f"{repo.group(1)}#{uid}" if repo and k != "done" else uid  # PR numbers repeat across repos
+                    uid = next(g for g in mt.groups() if g)   # merge: a CLI's number or --land's ref
+                    uid = f"{repo.group(1)}#{uid}" if repo and k != "done" and "#" not in uid else uid  # PR numbers repeat across repos
                     hits.append(((k, uid, sid) if k == "post" else (k, uid), ts, cmd))  # a later review round is another post
     return hits, bool(re.search("review", name + first, re.I)), first
 
@@ -2019,7 +2023,7 @@ def tsv(d, name):
 med = lambda xs: statistics.median(xs) if xs else 0
 ep = lambda s: calendar.timegm(time.strptime(s[:16], "%Y-%m-%dT%H:%M")) + (int(s[17:19]) if s[17:19].isdigit() else 0)
 UTC = lambda s: datetime.fromisoformat(s.replace("Z", "")[:19]).replace(tzinfo=timezone.utc)
-LAND = re.compile(r"gh pr (merge|view|checks)|gh run (watch|list|view)")
+LAND = re.compile(r"gh pr (merge|view|checks)|gh run (watch|list|view)|session-status --land")
 
 
 def deny_class(d2):

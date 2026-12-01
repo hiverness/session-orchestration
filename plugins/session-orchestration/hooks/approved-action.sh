@@ -276,12 +276,47 @@ function safe(u, cat,   n, seg, x, m, w, y, t, z, M) {
       # git takes any unique prefix: --rec(eive-pack), --exe(c), --upl(oad-pack) run a command
       if ((w[y] == "push" || w[y] == "fetch") && seg[x] ~ /(^|[ \t])--[reu]/) return 0 }
     if (!index(SAFE, " " t " ")) return 0 }
-  return 1 }'
+  return 1 }
+# ghcall(S): 1 when S (a command, heredoc bodies dropped) may run gh, for the variable-set and pipe rules: a gh word
+# (or a path ending /gh) in a command that is not one only reading its words (READ: grep, printf, ls, …), a command
+# that re-reads text (a shell, eval, xargs, a $variable as the command), or quoting it cannot read ($'"'"'…'"'"', a comment,
+# an open quote, a "…" inside "$(…)", a case inside "$(…)" whose ) ends no $(…)). A quoted run of words is text to a
+# READ command; to any other (watch "gh …", env -S "gh …") one naming gh counts. A quoted single word stays ("gh",
+# g'"''"'h), and so does the code of a $(…) or `…` inside "…", which runs.
+function ghcall(s,   n, j, c, o, iq, ret, w, dq, bt, ds, seg, x, m, wd, y, z, t) {
+  o = ""; iq = ""; ret = ""; n = length(s)
+  for (j = 1; j <= n; j++) { c = substr(s, j, 1)
+    # code: outside quotes ("") or a $(…)/`…` inside "…" ("$")
+    if (iq == "" || iq == "$") {
+      if (c == "\\") { c = substr(s, ++j, 1); o = o (c == "\n" ? "" : c); continue }
+      if (c == Q || c == "\"") { if (c == Q && substr(s, j - 1, 1) == "$") return 1; ret = iq; iq = c; w = ""; continue }
+      if (c == "#" && (j == 1 || substr(s, j - 1, 1) ~ /[ \t\n;|&()]/)) return 1
+      if (iq == "$" && (bt ? c == "`" : (c == ")" && !--dq) || (c == "(" && !++dq))) { o = o c " "; iq = "\""; ret = ""; continue }
+      o = o (c == "\n" ? " ; " : c); continue }
+    if (iq == Q) { if (c == Q) { o = o (w !~ /[ \t\n]/ ? w : w ~ /(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)/ ? "_GHQ_" : "_"); iq = ret } else w = w c; continue }
+    # in "…"
+    if (c == "\\") { w = w substr(s, ++j, 1); continue }
+    if (c == "\"") { o = o (w !~ /[ \t\n]/ ? w : w ~ /(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)/ ? "_GHQ_" : "_"); iq = ret; continue }
+    if (c == "$" && substr(s, j + 1, 1) == "(" || c == "`") { if (ret != "") return 1
+      bt = c == "`"; if (!bt) j++; dq = 1; ds = 1; o = o " " (bt ? "`" : "$("); iq = "$"; w = w " "; continue }
+    w = w c }
+  if (iq != "" || ds && s ~ /(^|[^A-Za-z0-9_])case[ \t]/) return 1
+  gsub(/\$\(/, ";", o); n = split(o, seg, /[;|&(){}`]/)
+  for (x = 1; x <= n; x++) { m = split(seg[x], wd, /[ \t]+/); t = ""
+    for (y = 1; y <= m; y++) { if (wd[y] == "" || index(PRE, " " wd[y] " ") || wd[y] ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=/) continue
+      t = wd[y]; break }
+    if (t == "") continue
+    if (t ~ /^(\$|\.$)/) return 1
+    for (z = y; z <= m; z++) if (wd[z] ~ /^(eval|source|sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|xargs|awk|exec|coproc)$/) return 1
+    if (index(READ, " " t " ")) continue
+    if (index(seg[x], "_GHQ_")) return 1
+    for (z = y; z <= m; z++) if (wd[z] ~ /(^|\/)gh([<>]|$)/) return 1 }
+  return 0 }'
 # PROOT: this plugin's own folder, so only its feedback script counts, not one a session wrote under that name.
-awkv=(-v "PROOT=${here%/hooks}" -v "SAFE=$SAFE" -v "PRE= env command time nohup rtk proxy then do else ! { } if elif while until done fi esac " -v "Q='" -v "ID=[A-Za-z_][A-Za-z0-9_]*")
+awkv=(-v "PROOT=${here%/hooks}" -v "SAFE=$SAFE" -v "PRE= env command time nohup rtk proxy then do else ! { } if elif while until done fi esac " -v "READ= echo printf grep egrep fgrep cat head tail wc ls cd mkdir touch test [ [[ cut tr diff jq " -v "Q='" -v "ID=[A-Za-z_][A-Za-z0-9_]*")
 # Heredoc bodies (cat > f <<EOF … EOF) are text, not commands: dropped when nothing but cat (or session-status --inbox-add) runs in the command
 # without them; else the command is printed whole, its bodies unlexed, and the first line says 1 (opaque: the scan below
-# reads it all). A << inside quotes, in (( )) arithmetic, in a <<< here-string or on a line going on with \, or with
+# reads it all), then ghcall of the command without its bodies (1 too when they can't be read, or something beside them could run one). A << inside quotes, in (( )) arithmetic, in a <<< here-string or on a line going on with \, or with
 # no terminator isn't taken as a heredoc. One whose delimiter isn't a plain word, beside a second << on its line, or
 # with an unquoted delimiter and a $( or ` in its body, isn't either, and makes the command opaque.
 cmd=$(printf '%s\n' "$cmd" | awk "${awkv[@]}" "$awklib"'
@@ -303,10 +338,13 @@ cmd=$(printf '%s\n' "$cmd" | awk "${awkv[@]}" "$awklib"'
       if (!quoted) { for (x = i; x < k && L[x] !~ /\$\(/ && !index(L[x], sprintf("%c", 96)); x++); if (x < k) { bad = 1; continue } }
       for (; i <= k; i++) { O[++n] = L[i]; B[n] = 1 }
       cut = 1 }
-    d = ""; if (cut) for (x = 1; x <= n; x++) if (!B[x]) d = d O[x] "\n"
-    op = bad || cut && !safe(lex(d), 1); print op
+    d = ""; for (x = 1; x <= n; x++) if (!B[x]) d = d O[x] "\n"
+    # for ghcall, the bodies are text only when every command beside them is safe() (a file redirect allowed): else
+    # one could run a body (osascript <<E, a script cat writes and the next command runs)
+    hd = lex(d); gsub(/[0-9]*>>?[ \t]*[^ \t;|&()<>]+/, " ", hd)
+    op = bad || cut && !safe(lex(d), 1); print op " " (bad || op && !safe(hd) || ghcall(d))
     for (x = 1; x <= n; x++) if (op || !B[x]) print O[x] }') || exit 1
-opaque=${cmd:0:1} cmd=${cmd:2}
+opaque=${cmd:0:1} ghcall=${cmd:2:1} cmd=${cmd:4}
 # The msgraph CLI by name: msgraph, a path to it, or its npx package; not a file named after it (msgraph-body.md).
 msw='(^|[^A-Za-z0-9_.-])msgraph(-cli)?(@[^[:space:]]*)?'
 # Its commands that send or forward under the user's name (a mail rule can forward, a file grant mails an invite).
@@ -408,9 +446,10 @@ grep -qE '(^|[^A-Za-z0-9_.-])claude[[:space:]](.*[[:space:]])?--(s(e(t(t(i(n(gs?
 # in a tested or echoed $(…). Any pipe in the command goes only into a filter that never runs its input, and a
 # command word that runs or sources text (eval, ., bash, exec, coproc) shares no command with gh.
 # Read from the scan with quote marks dropped and separators inside quotes made `_` (jq '.a|b' is no pipe), but
-# a "$(…)" kept as code.
+# a "$(…)" kept as code. Only when gh may run (ghcall, above): a gh only in a heredoc body, a quoted pattern or
+# message, a printf line or a path another command reads passes.
 # shortcut: a denylist of the setters and openers seen so far; add one when it shows up.
-if [ "$ghn" -gt 0 ]; then
+if [ "$ghn" -gt 0 ] && [ "$ghcall" = 1 ]; then
 mq=$(printf '%s' "$scan" | awk -v Q="'" '{ s = s $0 } END { n = length(s); iq = ""; d = 0
   for (j = 1; j <= n; j++) { c = substr(s, j, 1)
     # an escape: the char alone, as bash joins it (g\h is gh)
