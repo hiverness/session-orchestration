@@ -179,8 +179,8 @@ case ${1:-} in
     . "$here/../../lib.sh" && cd "$(dirname "$2")" || exit 1; ROOT=$(find_root)
     IFS=$'\t' read -r gd t < <(owner "$2") && [ -n "${gd:-}" ] || exit 1
     rel=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2"); rel=${rel#"$t"/}
-    # the commits that leave FILE there, then all their versions in one cat-file, each after a `@@V` line
-    list=$(g "$gd" "$t" log --reverse --diff-filter=d --format='%H %ct %(trailers:key=Session,valueonly,separator=)%x09%s' -- "$rel" 2>/dev/null); [ -n "$list" ] || exit 1
+    # the commits that leave FILE there (ACMRT, not d: git 2.43 lists nothing for a lowercase-only filter), then all their versions in one cat-file, each after a `@@V` line
+    list=$(g "$gd" "$t" log --reverse --diff-filter=ACMRT --format='%H %ct %(trailers:key=Session,valueonly,separator=)%x09%s' -- "$rel" 2>/dev/null); [ -n "$list" ] || exit 1
     cut -d' ' -f1 <<<"$list" | sed "s#\$#:$rel#" | g "$gd" "$t" cat-file --batch='@@V %(objecttype)' |
       jq -cRn --arg list "$list" '[$list | split("\n")[] | capture("^(?<h>\\S+) (?<t>\\d+) (?<id>[^\t]*)\t(?<s>.*)$")] as $c
         | reduce inputs as $l ({v: [], cur: null}; if $l | startswith("@@V ") then .v += [.cur // empty] | .cur = ""
