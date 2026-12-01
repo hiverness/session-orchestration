@@ -1,0 +1,36 @@
+---
+name: diagnosing-a-red-ci-run
+description: Use when a PR's or main's test.yml run is red and you must tell your break from a flake or someone else's break before rerunning, fixing or reporting.
+---
+
+# Diagnosing a red CI run
+
+LANDING.md says what to do once you know whose red it is (rerun a runner-less job, fix forward, tell the
+coordinator). This is how sessions found out. Run each `gh` command alone in its own call.
+
+1. **Which job and step.** `gh pr checks <N> -R OWNER/REPO` names the failing check; `gh run view <RUN> -R OWNER/REPO`
+   lists its jobs (macOS, Ubuntu) with their ids. A job with no failed-step log (cancelled, timed out):
+   `gh api repos/OWNER/REPO/actions/jobs/<JOB> --jq '.steps[] | "\(.name)\t\(.conclusion)"'`.
+2. **Save the log once, then read the file.** `gh run view <RUN> -R OWNER/REPO --job <JOB> --log-failed >
+   "$CLAUDE_JOB_DIR/tmp/fail.log" 2>&1`. Find the failure:
+   `grep -n -e 'section .* failed' -e FAIL -e 'not ok' -e '##\[error\]' "$CLAUDE_JOB_DIR/tmp/fail.log"`. Each line
+   starts with a job/step/timestamp prefix: `cut -f3- | cut -d' ' -f2-` strips it (the job and
+   step names vary in length, so no fixed column does).
+3. **Is it yours?**
+   - `gh run list -R OWNER/REPO -w test -b main -L 6`: main red on the same section before your change landed: not
+     yours (LANDING.md, "Red before yours too").
+   - The failing suite is in no file your change touched (`git diff --name-only origin/main...HEAD`), it passes
+     locally, and `git log --oneline -3 origin/main -- <that test file>` shows nothing new: a flake candidate. Check it
+     failed the same way elsewhere: `gh run list -R OWNER/REPO -w test --status failure -L 10`, then
+     `gh run view <OTHER> -R OWNER/REPO --log-failed | grep -m3 FAIL` for each.
+   - Fails on Ubuntu only: a BSD/GNU or bash 3.2/5 difference (the ones already hit: `tail -r`, `sed -i ''`,
+     `date -v`, main vs master, `VAR=x` before an outer `$(…)`).
+4. **Act.**
+   - A flake or a runner-less cancel: `gh run rerun <RUN> -R OWNER/REPO --failed`, then
+     `gh run watch <RUN> -R OWNER/REPO --exit-status --interval 60`. A flake seen a second time is a bug: file it as a
+     feedback case (`feedback add bugfixes …`, the section and the failing line) rather than rerunning again.
+   - Yours: reproduce with only that section (`bash <suite>.test.sh SECTION`), fix, commit, `git fetch -q origin &&
+     git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone, and watch
+     the checks again.
+5. Say in your report which it was and the line that showed it (the FAIL line, or the earlier run that failed the
+   same way).

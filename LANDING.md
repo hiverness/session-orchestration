@@ -37,8 +37,8 @@ Read this before your first commit on a plugin change, and before you install or
    `main` takes only rebase merges of a branch green in CI; nothing pushes `main` by hand. A branch need not be up to
    date with `main`: each landing adds a release commit, so `BEHIND` is normal and GitHub rebases the branch as it
    merges. Until yours shows merged, after each `gh pr checks <N> -R OWNER/REPO --watch` check
-   `gh pr view <N> -R OWNER/REPO --json state,mergeStateStatus` (they may share the merge's command, and a wait loop may
-   test them: `[ "$(gh pr view …)" = MERGED ]`); `BEHIND` needs nothing, only a conflict (`DIRTY`) does:
+   `gh pr view <N> -R OWNER/REPO --json state,mergeStateStatus` (each `gh` call alone in its own call: the approval
+   hook refuses a loop, `$(…)` or a variable around it); `BEHIND` needs nothing, only a conflict (`DIRTY`) does:
    `git fetch origin && git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone (the approval
    hook lets a session force-push its own open PR's branch in that one form; worker.md, "A PR event on your PR"). Auto-merge stays on and merges once CI
    is green. No merge queue: GitHub offers it only to organization repos.
