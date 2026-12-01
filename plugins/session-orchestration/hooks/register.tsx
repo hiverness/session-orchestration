@@ -873,6 +873,8 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key and question too: an id
   // freed by a cancel can be given to another coordinator's next ask. Action and session too: a re-queue keeps the id
   // but may change them, and an answer for the old action must not take the new ask.
+  const elsewhere = await answerElsewhere($)
+  if (elsewhere) return { sent: Promise.resolve(elsewhere) }
   const now = await $.clock.now()
   const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question &&
     (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
@@ -1689,7 +1691,7 @@ async function runHanded($: EngineInterface, h: Handed) {
 async function nameCoordinator($: EngineInterface) {
   const r = await projectRoot($)
   if (!r) return rootFailed ? `Couldn't find the project root, so this session keeps its name: ${rootFailed}.` : 'No project root, so this session keeps its name.'
-  const name = `${(r.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
+  const name = coordinatorName(r)
   // Two live sessions under one name would split the workers' messages: a successor waits for the old one's rename.
   const [held, role, holder = ''] = (await nameCheck($, name)).split(' ')
   if (held === 'held' && role === 'next') return `"${name}" is still held by ${holder.slice(0, 8)}, the coordinator you succeed: keep your name until it renames itself (successor.md next to the coordinator skill).`
@@ -1697,6 +1699,18 @@ async function nameCoordinator($: EngineInterface) {
   if (held !== 'free') return `Couldn't check whether another session holds "${name}" (${held || 'no answer'}), so this session keeps its name: call open_pane again.`
   await update($, naming, () => name) // a command can't run inside the tool call: turn.complete runs it
   return `This session becomes "${name}" when this turn ends: put that name in briefs.`
+}
+const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
+// A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of
+// the session holding its name: from a task session's pane (/coordinator run there), or an old or next coordinator's
+// while the other holds the name, it would land in the wrong session. Why not, or undefined when this one may answer.
+// shortcut: with no live holder (the coordinator died) any pane may answer; refuse then too if a worker's pane answers that way.
+async function answerElsewhere($: EngineInterface) {
+  const r = await projectRoot($)
+  if (!r) return undefined
+  const name = coordinatorName(r)
+  const [held, , holder = ''] = (await nameCheck($, name)).split(' ')
+  return held === 'held' ? `another session (${holder.slice(0, 8)}) holds "${name}": answer in its pane` : undefined
 }
 // session-status --name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
 async function nameCheck($: EngineInterface, name: string) {
@@ -2537,6 +2551,8 @@ export const register: Register = on => {
       const said = await $.ui.ask(`Approve ${merges.map(([a]) => `${a.key} (${oneLine(a.question)})`).join(', ')}?`,
         { options: [yes, 'No'], header: 'Approval' }).catch(() => '')
       if (said !== yes) return
+      const elsewhere = await answerElsewhere($)
+      if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
       const now = await $.clock.now()
       const bNow = await read($, board)
       const staleNow = staleOf(bNow ? parseStatus(bNow.status) : undefined).asks

@@ -244,6 +244,37 @@ test('clicks within the hold go out as one prompt, one answer line each; Send no
   await ui.unmount()
 })
 
+test('a pane in a session not holding the coordinator name sends no answer: the ask stays', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('session.id', async () => ({ value: 'sess-t' }))
+  let held = 'held other 0c0c0c0c-0000\n' // /coordinator run in a task session, its coordinator live elsewhere
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--name-check') ? held : '', stderr: '',
+    isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const toasts: string[] = []
+  on('ui.toast', async (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-1', question: 'Merge ABC-1?', options: ['Yes, merge ABC-1', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'ask-1-0' })
+  expect(submitted).toEqual([])
+  expect(toasts).toContain('The answer wasn\'t sent (another session (0c0c0c0c) holds "myproj-coordinator": answer in its pane); the ask is back in the pane.')
+  held = 'free other\n' // this session holds it
+  await ui.press({ key: 'ask-1-0' })
+  await clock.advance(HOLD_MS)
+  expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1?'])
+  await ui.unmount()
+})
+
 test('Approve all merges answers each waiting merge ask with its own answer line, after a confirm', async ($, on) => {
   mock.clock(on)
   const submitted: string[] = []
@@ -1239,6 +1270,7 @@ test('queued asks live in a store per project root: a new coordinator finds them
   const t0 = 100 * 3600_000
   const clock = mock.clock(on, { now: t0 })
   mock.env(on, { HOME: '/h' })
+  on('session.id', async () => ({ value: 'sess-c' })) // the coordinator-name check before an answer
   const H = 3600_000
   // What the last coordinator left: an ask queued 30h ago, one whose click never finished sending (11 min ago), and an
   // entry the store's check drops (a control character).
