@@ -3760,6 +3760,26 @@ grep -qxF '[m10 apply] done' <<<"$out" && grep -q '^  waits for m1 (approvals.de
   grep -qF -- "${dl%%$'\n'*}" "$c" && grep -qxF 'stamp: not yet (open: m1)' <<<"$out" || { echo "migrate (g8) waits: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m1); grep -q '^\[m10 ask\]' <<<"$out" || { echo "migrate (g8) after m1: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m10); grep -q '^stamp: layout ' <<<"$out" && [ "$(sort "$c")" = "$(sort "$tmp/g8.md")" ] || { echo "migrate (g8) m1 then m10: $out / $(cat "$c")"; exit 1; }
+# migration fixture: m11
+# (g10) a GitHub adapter written before ownership on start (no owner or claim arm): --check names [m11 ask],
+# --apply=m11 adds the template's arms above its `*)` line (backed up, still executable, valid bash) and stamps; a
+# second --migrate changes nothing. One with no `*) exit 2 ;;` line (edited by hand) refuses and stays as it was.
+m=$(mkdir -p "$tmp/init/g10" && cd "$tmp/init/g10" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write >/dev/null
+a=$m/.claude/session-status-adapter
+old11=$'#!/usr/bin/env bash\n# session-status adapter for g10 (interface: session-orchestration status-reference.md). Written by\n# `session-status --init` for a GitHub repo; edit freely.\ncase ${1:-} in\n  pending) cat p.md ;;\n  *) exit 2 ;;\nesac'
+printf '%s\n' "$old11" > "$a"; chmod +x "$a"
+grep -q '^\[m11 ask\] .claude/session-status-adapter has no owner or claim' <<<"$(init "$m" --check)" || { echo "migrate (g10) check: $(init "$m" --check)"; exit 1; }
+arms=$(sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/../setting-up-coordination/templates/github-adapter" | sed '$d')
+[ "$(grep -c '^  \(owner\|claim\))$' <<<"$arms")" = 2 ] || { echo "migrate (g10): the template's arms: $arms"; exit 1; }
+out=$(init "$m" --migrate --apply=m11); d=$pm/migrate-backup/$(date +%F)
+grep -qxF '[m11 apply] done' <<<"$out" && grep -q '^stamp: layout ' <<<"$out" && [ "$(sed -n '/^  owner)$/,/^  \*)/p' "$a" | sed '$d')" = "$arms" ] &&
+  [ -x "$a" ] && bash -n "$a" && [ "$(cat "$d/.claude/session-status-adapter")" = "$old11" ] && ! grep -q '^\[m11 ' <<<"$(init "$m" --check)" ||
+  { echo "migrate (g10) apply: $out / $(cat "$a")"; exit 1; }
+before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
+grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g10) again: $out"; exit 1; }
+rm -f "$pm/setup.json"; printf '%s\n' "${old11/exit 2 ;;/exit 3 ;;}" > "$a"
+rc=0; out=$(init "$m" --migrate --apply=m11) || rc=$?
+[ "$rc" = 1 ] && grep -q '^\[m11 apply\] failed: refused: ' <<<"$out" && [ "$(cat "$a")" = "${old11/exit 2 ;;/exit 3 ;;}" ] || { echo "migrate (g10) hand-edited: $out"; exit 1; }
 # migration fixture: team files (m8 on a committed repo file, m10 on a committed CLAUDE.md)
 # (g9) a team repo (a local bare origin behind the GitHub URL): a fix to a file git tracks goes to a team PR, never the
 # checkout. A's --apply=m8 moves history.dirs into its own file and commits the repo file's change (history.dirs out,
