@@ -332,6 +332,15 @@ for c in "nofile|$coord|coordinator -" "nofile2|Work on fix-login|task fix-login
   sleep 1; { echo '{"type":"agent-name","agentName":"fix-login"}'; jq -nc --arg p "$p" '{type: "user", message: {role: "user", content: $p}}'; } > "$t/$sid.jsonl"
   waitkind "$sid"; read -r kd k _ < "$t/cache/session-status/handoff-$sid.kind"; [ "$kd $k" = "$want" ] || fail "$sid, no transcript yet: $kd $k"
 done
+# A /model typed first: its rows are in the transcript, the coordinator prompt's row lands a second after its
+# UserPromptSubmit; the wait skips the command rows (upstream #353). A kind classified from command rows alone (ck4: a
+# skill's tool calls) is redone at the next prompt.
+ui() { jq -nc --arg s "$1" --arg f "$t/$1.jsonl" --arg c "$t/proj" --arg p "$2" '{session_id: $s, transcript_path: $f, hook_event_name: "UserPromptSubmit", cwd: $c, prompt: $p}' |
+  bash "$here/context-watch.sh" >/dev/null; }
+row() { jq -nc --arg p "$2" '{type: "user", message: {role: "user", content: $p}}' >> "$t/$1.jsonl"; }
+row slashlate '<command-name>/model</command-name> <command-args></command-args>'; row slashlate '<local-command-stdout>Set model</local-command-stdout>'
+for sid in slashlate ck4; do ui $sid "$coord"; sleep 1; row $sid "$coord"
+  waitkind $sid; read -r kd k _ < "$t/cache/session-status/handoff-$sid.kind"; [ "$kd $k" = 'coordinator -' ] || fail "$sid: slash command, then a late coordinator row: $kd $k"; done
 # A window too small for the stop room: 60% and 80% of it; a window of 0 is unknown: config's at and hard.
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 4500 'at 4K: hand off.*too small for handoff.stop_room'
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=40000 expect w40 "$task" 5700 'Stop now'

@@ -95,12 +95,18 @@ detach() {
   mkdir -p "$d"; rm -f "$s.classifying"; claim "$s.classifying" || return 0
   (set -m; CW_DETACHED=1 bash "$0" <<<"$input" >/dev/null 2>&1 &)
 }
+# prompted: the transcript holds a user row that is no meta row and no slash or `!` command row (lib.sh first_prompt's cmd)
+prompted() { grep -F '"type":"user"' "$tp" 2>/dev/null | grep -vF '"isMeta":true' |
+  grep -vqE '"content":"<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))>'; }
+# a .kind classified from command rows alone (.cmdfirst: a /model, a skill's tool calls) is redone at the next prompt (#353)
+[ -n "${CW_DETACHED:-}" ] || [ "$ev" != UserPromptSubmit ] || [ ! -f "$s.cmdfirst" ] || rm -f "$s.kind" "$s.cmdfirst"
 if [ -n "${CW_DETACHED:-}" ]; then trap 'rm -f "$s.classifying"' EXIT
-  # a first prompt that came before its transcript: wait (up to 20 s) for the file to hold a user line
-  i=0; while ! grep -qF '"type":"user"' "$tp" 2>/dev/null && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
+  # a first prompt that came before its transcript, or its row: wait (up to 20 s) for the file to hold it; a /model
+  # typed first is in it before this prompt's row
+  i=0; while ! prompted && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
   [ -f "$tp" ] || exit 0
 elif [ "$ev" = SessionStart ]; then
-  rm -f "$s.soft" "$s.hard" "$s.noted"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact"; detach; exit 0; }
+  rm -f "$s.soft" "$s.hard" "$s.noted"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
   rm -f "$s.card"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
   [ -z "$(find "$s.classifying" -mmin -1 2>/dev/null)" ] || exit 0   # one running (a minute: it died)
@@ -109,7 +115,7 @@ elif [ ! -f "$s.kind" ]; then
     # that ends before the detached .kind lands has no later firing to carry it
     p=$(jq -r '.prompt // ""' <<<"$input" 2>/dev/null)
     # (a slash command isn't one: first_prompt skips it)
-    if [[ $p != /* ]] && ! grep -qF '"type":"user"' "$tp" 2>/dev/null && grep -qE '^Session task: [A-Za-z0-9]' <<<"$p" &&
+    if [[ $p != /* ]] && ! prompted && grep -qE '^Session task: [A-Za-z0-9]' <<<"$p" &&
       ! grep -qE '^(Act as a coordinator|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
       card=$(cat "$here/reply-card.txt") && emit "${card//'{dir}'/"${here%/hooks}/skills/orchestrating-sessions"}"
     fi; exit 0; }
@@ -125,6 +131,7 @@ else
   [ -n "$first" ] || [ -z "$(sed -n '51{p;q;}' "$tp")" ] || first=$(first_prompt "$tp")
   [ -n "$first" ] || [ -n "$(sed -n '51{p;q;}' "$tp")" ] || exit 0
   key=-; n=-; cached=
+  rm -f "$s.cmdfirst"; [[ ! $first =~ ^\<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))\> ]] || { mkdir -p "$d"; : > "$s.cmdfirst"; }
   # ponytail: the adapter at the session's cwd (the project root as a rule); a subfolder session misses its status-names
   a=$(adapter_path . 2>/dev/null)
   if [ -z "$first" ]; then kind=task
@@ -202,13 +209,13 @@ fi
 # `Session task: KEY` line: found, it's that task from then on. Every other keyless call costs one regex test more.
 if (( at <= 0 )); then
   case $kind in task|review) ;; *) exit 0 ;; esac
-  if [ -n "$re" ] && [[ $input =~ $re ]]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft"
+  if [ -n "$re" ] && [[ $input =~ $re ]]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"
   elif [ "$kind $key" = 'task -' ] && [[ $input =~ \"tool_name\":\"mcp__session-orchestration__name_session\" ]] &&
     c=$(tail -c 262144 "$tp" | grep 'Session task: ' | jq -r 'if .type=="assistant" then .message.content[]? | select(.type=="text")
       | .text elif .type=="user" and (.message.content|type)=="string" then .message.content else empty end' 2>/dev/null |
       grep -oE '^Session task: [A-Za-z0-9_.-]+( review([^a-z]|$))?' | tail -1) &&   # its own text and messages, as marks_of
     [[ $c != *' review'* ]]; then
-    key=${c#*Session task: }; while [[ $key == *. ]]; do key=${key%.}; done; [ -n "$key" ] || exit 0
+    key=${c#*Session task: }; while [[ $key == *. ]]; do key=${key%.}; done; [ -n "$key" ] || exit 0; rm -f "$s.cmdfirst"
     declare -F coord_pane_re >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }; re=$(coord_pane_re)   # keyed now
   else exit 0
   fi
@@ -260,7 +267,7 @@ scan() { LC_ALL=C grep -E "\"usage\":|compact_boundary${re:+|$re}" | jq -Rrn --a
   | select(. > 0) end] | reduce .[] as $x (""; if $x < 0 then "" else $x end) | tostring)' 2>/dev/null; }
 out=$(tail -c 262144 "$tp" | scan); ctx=${out#* }
 [ -n "$ctx" ] || { ctx=$(tail -n 300 "$tp" | scan); ctx=${ctx#* }; }
-if [ "${out%% *}" = coordinator ]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft"; thresholds; fi
+if [ "${out%% *}" = coordinator ]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"; thresholds; fi
 (( at > 0 )) || exit 0
 [[ $ctx =~ ^[0-9]+$ ]] || exit 0
 texts

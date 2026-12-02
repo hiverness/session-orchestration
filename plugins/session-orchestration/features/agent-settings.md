@@ -187,9 +187,7 @@ sub-coordinator asks its parent coordinator for a `--set`. A sub-coordinator's `
 escalates its own sessions ([subcoordinator.md](../skills/orchestrating-sessions/subcoordinator.md)), within the
 policy like any lead's. The check prints one line saying so and exits 6, even with `--dry-run`. Inside a host
 session, a caller with no valid session id exits 6 too, since it can't be checked; in a person's own terminal it
-passes. A plain `--handover --self` isn't checked. The check can also refuse a coordinator:
-one whose first prompt was a slash command typed before "Act as a coordinator" has the cached kind `task` until its
-first status run or `open_pane`, and until then `--set` and the pane's `j` and `v` exit 6.
+passes. A plain `--handover --self` isn't checked.
 
 The guard and the caller check guard against mistakes; they are not a sandbox. A script file, a command built from a
 variable or a path to the start command gets past the guard. A session gets past both if it writes its own kind file some other
