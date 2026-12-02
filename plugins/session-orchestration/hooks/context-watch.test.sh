@@ -193,6 +193,15 @@ CARD=1 expect card1 "$task" 1000 '' UserPromptSubmit   # its first prompt classi
 waitkind card1
 CARD=1 expect card1 "$task" 1000 "$c"
 CARD=1 expect card1 "$task" 1000 ''
+# A real first prompt comes before its transcript: a `Session task:` one gets the card then (it may end before .kind
+# lands), once; a keyless, coordinator or retro section one doesn't.
+first() { jq -nc --arg s "$1" --arg f "$t/$1.jsonl" --arg p "$2" '{session_id: $s, transcript_path: $f, hook_event_name: "UserPromptSubmit",
+  cwd: "'"$t/proj"'", prompt: $p}' | bash "$here/context-watch.sh" | jq -r '.hookSpecificOutput.additionalContext // empty'
+  jq -nc --arg p "$2" '{type: "user", message: {role: "user", content: $p}}' > "$t/$1.jsonl"; }
+grep -qE "$c" <<<"$(first cardf1 "$task")" || fail 'first Session task prompt: no card'
+waitkind cardf1; CARD=1 expect cardf1 "$task" 1000 ''
+for p in 'Fix the bug.' "$coord"$'\nSession task: PROJ-1' 'Session task: retro run, scope plugin, section group a' $'/research x\nSession task: PROJ-1'; do
+  [ -z "$(first cardf2 "$p")" ] || fail "first prompt card: $p"; waitkind cardf2; rm -f "$t/cardf2.jsonl" "$XDG_CACHE_HOME"/session-status/handoff-cardf2.*; done
 out=$(CARD=1 fire card2 "$chunk" 1000); grep -qF "worker.md: ${here%/hooks}/skills/orchestrating-sessions/worker.md." <<<"$out" &&
   grep -qF "no such tool: worker.md's Replying" <<<"$out" && ! grep -qF '{dir}' <<<"$out" || fail "card paths: $out"
 CARD=1 expect card3 'Session task: PROJ-123 review' 1000 "$c"
