@@ -70,7 +70,7 @@
 # session idle or done; a clean worktree whose commits are merged or on origin): by transcript, last commit and folder times.
 # --changes doesn't compare that section: an item moving there, or going away from it, isn't news.
 # "Other sessions": live sessions that own no row (no task, a reviewer, a session dir) and aren't blocked (Waiting
-# on you has those), coordinators (ran --start, --changes, --watch or --owner, or opened the pane) left out: `"NAME" STATE AGE[ · reviews KEY][ — LAST TEXT] (PREFIX attach ID)`; a Desktop
+# on you has those), coordinators (ran --start, --changes, --watch, --owner or --successor, or opened the pane) left out: `"NAME" STATE AGE[ · reviews KEY][ — LAST TEXT] (PREFIX attach ID)`; a Desktop
 # sidebar session claude agents misses: `"TITLE" sidebar AGE[ — LAST TEXT] (Desktop app session: session-status --peek local_…)`.
 # AGE is since start while working, else since its transcript was last written; idle or done ones drop off at
 # SESSION_STATUS_OTHER_HOURS (3), unless at rest (blocked: still running) or superseded. --changes doesn't compare it either.
@@ -133,7 +133,7 @@
 #                       it; --here: a session under another account is moved to yours (same id and name), so you can
 #                       SendMessage it next
 #        session-status --coordinator   names of this account's live coordinator sessions (ran --start,
-#                       --changes, --watch or --owner, or opened the pane), newest first, excluding the caller (a
+#                       --changes, --watch, --owner or --successor, or opened the pane), newest first, excluding the caller (a
 #                       ready successor NAME-next before an old one still holding NAME), then
 #                       (features.accounts on) another account's by their live socket's uds: address; no tracker calls.
 #                       A caller whose first prompt names KEY gets the live KEY-coordinator (its sub-coordinator,
@@ -236,7 +236,7 @@
 # Superseded: a first prompt's `Supersedes: ID` line (--handover writes it) or `You replace session ID` marks session
 # ID replaced, and so does a settings copy of ID (--set's resume tier: lib.sh copy_of). It never owns
 # a task, nor shows as a leftover: under Other sessions it reads `· superseded by NEWID`.
-# Transcripts that ran session-status (or a status-names command) with --start, --changes, --watch or --owner, or that
+# Transcripts that ran session-status (or a status-names command) with --start, --changes, --watch, --owner or --successor, or that
 # opened the pane (open_pane), are a coordinator's and never own a task; a plain run (a worker checking its own
 # task) doesn't count. A sub-coordinator (first prompt `Coordinate KEY`, named KEY-coordinator: lib.sh sub_key) is the
 # exception: it owns KEY before any other session, and --coordinator lists it only to KEY's own sessions, first.
@@ -3329,7 +3329,7 @@ fi
 #  2. no owner: `sess:— (maybe ID: N mentions)`, the worker mentioning KEY most in its own text and the prompts it
 #     received (not tool output: a listing or grep hit isn't work), >= 10 times. A guess, never an owner. Reviewers
 #     and a session whose first prompt names another key are skipped. ponytail: breaks if two share a key evenly.
-# Coordinators (they ran the status command with --start, --changes, --watch or --owner, or opened the pane) mention every
+# Coordinators (they ran the status command with --start, --changes, --watch, --owner or --successor, or opened the pane) mention every
 # key: never owners. A worker running it for its own task, or only reading the docs, stays a worker.
 find "$TRANSCRIPTS" -maxdepth 1 -name '*.jsonl' -mtime -30 2>/dev/null > "$TMP/files"
 names=$(adapter status-names 2>/dev/null) || names=

@@ -1382,7 +1382,7 @@ def doc_part(path):
 def kind_of(first, name, coord):
     """context-watch.sh's session kinds from the first prompt (coordinator, subcoordinator, chunk, review, task), with retro and other
     told apart; a session with neither a task nor retro that opened the pane or ran the status command with --start,
-    --changes, --watch or --owner (lib.sh's coord_re) is a coordinator (a task that tests session-status stays a task)."""
+    --changes, --watch, --owner or --successor (lib.sh's coord_re) is a coordinator (a task that tests session-status stays a task)."""
     if re.search(r"^Act as a coordinator", first, re.M):
         return "coordinator"
     if re.match(r"\s*Coordinate +[A-Z][A-Z0-9]*-\d+([^0-9]|$)", first):
@@ -1500,7 +1500,7 @@ def scan(f):
                 if part == "rest" and ((nm == "Bash" and STATUS_CMD.search(cmd)) or (out and out.group(1) in bg)):
                     part = "status"
                 part = "schemas" if nm == "ToolSearch" else part
-                if nm == "Bash" and STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner)\b", cmd):
+                if nm == "Bash" and STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd):
                     coord = True
                     if watch is None and re.search(r"\s--watch\b", cmd):
                         watch = len(reqs)  # this call's request is len(reqs) - 1: the next one is the first after it
@@ -1689,7 +1689,7 @@ def reads(days=7):
                 if b.get("type") == "tool_use":
                     cmd = str(inp.get("command", ""))
                     coord = coord or nm == "mcp__session-orchestration__open_pane" or \
-                        (nm == "Bash" and bool(STATUS_CMD.search(cmd)) and bool(re.search(r"\s--(start|changes|watch|owner)\b", cmd)))
+                        (nm == "Bash" and bool(STATUS_CMD.search(cmd)) and bool(re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd)))
                     if nm in ("Edit", "Write", "MultiEdit"):
                         edited.add(doc_key(p))
                     elif nm == "Read" and p.endswith(".md"):
@@ -2434,7 +2434,7 @@ def spend_extract(d):
                     if nm != "Bash":
                         continue
                     cmd = str(inp.get("command", ""))
-                    if STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner)\b", cmd):
+                    if STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd):
                         st["coord"] = True
                     tags = [("test", k) for k, rx in TEST_RX if rx.search(cmd)][:1]
                     what = ""
