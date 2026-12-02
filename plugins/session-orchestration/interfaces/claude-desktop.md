@@ -68,7 +68,9 @@ questions in the app rather than through the coordinator. There:
 ## `local_…` ids
 
 `session-status --peek`, `--dir` and `--diff` take a sidebar session's `local_…` id (from the app's session tools)
-too: the app's record of it names the session (macOS).
+too: the app's record of it names the session (macOS). A relay from a Desktop coordinator comes from its `local_<uuid>`
+id; `verify-approval.sh` checks it only by the coordinator's transcript send of that relay (the Action line given,
+sent within the last 24 h or from a stopped coordinator), never by the listing, since any session can take that name.
 
 ## Handover
 

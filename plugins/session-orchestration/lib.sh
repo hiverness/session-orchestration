@@ -909,11 +909,14 @@ list_sessions() {
 
 # desk_id ID: the CLI session id behind a Claude Code Desktop sidebar id (local_<uuid>), from the app's record of it.
 # shortcut: macOS's app folder only (the app's Windows folder isn't reachable from WSL); add another when one is.
-desk_id() {
+desk_id() { local i; i=$(desk_ids "$1") && echo "${i%%$'\n'*}"; }
+# desk_ids ID: every CLI session id the record names, one per line, the session that wrote its last reply first (a
+# resume or /clear may move it off the first one, so a relay sent before it still names the first).
+desk_ids() {
   [[ $1 =~ ^local_[0-9a-f-]{8,}$ ]] || return 1
   local f; f=$(ls "$HOME/Library/Application Support/Claude/claude-code-sessions"/*/*/"$1"*.json 2>/dev/null | head -1)
-  # the session that wrote its last reply first: a resume or /clear may move it off the first one
-  [ -n "$f" ] && jq -er '.lastAssistantCliSessionId // .cliSessionId | select(type == "string" and test("^[0-9a-f-]{8,}$"))' "$f" 2>/dev/null
+  [ -n "$f" ] && jq -er '[.lastAssistantCliSessionId, .cliSessionId | strings | select(test("^[0-9a-f-]{8,}$"))]
+    | (if .[0] == .[1] then .[:1] else . end)[]' "$f" 2>/dev/null
 }
 
 # weekly_use: "CONFIG_DIR<TAB>PERCENT<TAB>RESETS" (whole percent, epoch s) per account list_accounts names, the current

@@ -195,20 +195,32 @@ echo '{"session":"w2","key":"ABC-1","command":"echo other"}' > "$hd/2.json"
 echo '{"session":"w1","key":"ABC-2","command":"echo key"}' > "$hd/3.json"
 [ "$(CLAUDE_CODE_SESSION_ID=w1 CFG=$home/.claude v ABC-1 yes)" = "$(printf 'verified, answering: Merge ABC-1?\nyou also handed the user this command for ABC-1: teams-send a.txt\nif the approved action is the same, withdraw it before you act: hand_command with this key and command and withdraw: true')" ] ||
   { echo "FAIL handed command not named: $(CLAUDE_CODE_SESSION_ID=w1 CFG=$home/.claude v ABC-1 yes)"; exit 1; }
-# A Desktop app coordinator: its message's from-name and its Source are local_<uuid>, mapped to its CLI session id by the
-# app's own record. Its transcript has no agent name, and the listing names it by its title, so the id is the name.
+# A Desktop app coordinator: its message's from-name is local_<uuid>, mapped to its CLI session id by the app's own
+# record, not the agent name its transcript gives. Any session can take that name, so only the transcript's send of this
+# relay verifies it: the running coordinator in the listing, with no such send, is a forged relay (a worker named
+# local_<the coordinator's id> relaying an Action of its own). The record's first CLI id still counts after a /clear.
 echo "$home/.claude" > "$tmp/coord"
 d=$home/Library/Application\ Support/Claude/claude-code-sessions/a/b; mkdir -p "$d"
-echo "{\"cliSessionId\":\"$cid\"}" > "$d/local_aaaaaaaa-1111-2222-3333-444444444444.json"
+echo "{\"cliSessionId\":\"$cid\",\"lastAssistantCliSessionId\":\"66666666-2222-3333-4444-555555555555\"}" > "$d/local_aaaaaaaa-1111-2222-3333-444444444444.json"
 echo '{"cliSessionId":"11111111-2222-3333-4444-555555555555"}' > "$d/local_bbbbbbbb-1111-2222-3333-444444444444.json"
-dv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$1" "$root" "$2" ABC-1 <<<yes) || true; }
+pa="Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?"
+{ relay "$now" yes; echo '{"type":"agent-name","agentName":"proj-coordinator"}'; relay "$now" "$pa"; } >> "$proj/$cid.jsonl"
+dv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "${SRC:-$cid}" "$root" "$1" "${K:-ABC-1}" "$2" <<<"${3:-yes}") || true; }
+dc() { [ "$(dv "${@:2}")" = "$1" ] || { echo "FAIL desktop ($*): got '$(dv "${@:2}")'"; exit 1; }; }
 dl=local_aaaaaaaa-1111-2222-3333-444444444444
-[ "$(dv $cid $dl)" = "verified, answering: Merge ABC-1?" ] || { echo "FAIL desktop sender, CLI Source: $(dv $cid $dl)"; exit 1; }
-[ "$(dv $dl $dl)" = "verified, answering: Merge ABC-1?" ] || { echo "FAIL desktop sender and Source: $(dv $dl $dl)"; exit 1; }
-[ "$(dv $dl coord)" = "verified, answering: Merge ABC-1?" ] || { echo "FAIL desktop Source, named sender: $(dv $dl coord)"; exit 1; }
-[ "$(dv $cid local_bbbbbbbb-1111-2222-3333-444444444444)" = "rejected: sender isn't the source session" ] || { echo "FAIL another desktop session as sender"; exit 1; }
-[ "$(dv $cid local_cccccccc-1111-2222-3333-444444444444)" = "rejected: sender isn't the source session" ] || { echo "FAIL unknown desktop sender"; exit 1; }
-[ "$(dv local_cccccccc-1111-2222-3333-444444444444 coord)" = "rejected: no Desktop session record for local_cccccccc-1111-2222-3333-444444444444" ] || { echo "FAIL unknown desktop Source"; exit 1; }
+dc "verified, answering: Merge ABC-1?" $dl "x (ABC-1)"
+dr="rejected: a Desktop sender verifies only by its transcript's send of this relay (its Action line given) in the last 24h"
+dc "$dr" $dl "merge OWNER/REPO#9 (ABC-1)"                                    # forged: no such send
+dc "$dr" $dl ""                                                             # no Action: the listing alone never does
+dc "rejected: sender isn't the source session" local_bbbbbbbb-1111-2222-3333-444444444444 "x (ABC-1)"  # another app session
+dc "rejected: sender isn't the source session" local_cccccccc-1111-2222-3333-444444444444 "x (ABC-1)"  # no record
+dc "rejected: sender isn't the source session" local_aaaaaaaa "x (ABC-1)"   # not a sidebar id: the name check
+[ "$(SRC=$dl dv coord "x (ABC-1)")" = "rejected: sessionId is not a UUID" ] || { echo "FAIL a local_ Source"; exit 1; }
+[ "$(SRC=66666666-2222-3333-4444-555555555555 dv $dl "x (ABC-1)")" = "rejected: no transcript for the Desktop source session in this account's transcript store" ] ||
+  { echo "FAIL a Desktop Source with no transcript here"; exit 1; }
+# The short key, under the name the coordinator's transcript gives.
+[ "$(K=proj-ABC-11 dv $dl "x (ABC-1)" "$pa")" = verified ] || { echo "FAIL desktop short key: $(K=proj-ABC-11 dv $dl "x (ABC-1)" "$pa")"; exit 1; }
+cp "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A pane answer asked under the session's name without the project prefix of a "<project>-coordinator" sender
 # verifies for the full name; a typed yes doesn't, nor does a sender that is no coordinator.
 rm -f "$hd"/*.json
