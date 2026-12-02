@@ -1224,13 +1224,20 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
   if (dirty) gaps.push(`${dirty} uncommitted file(s) in ${wt}: commit them`)
   // On no remote branch at all: an upstream can be origin/main, which counts every commit of the branch.
   const ahead = (await run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']))?.stdout.trim()
-  if (Number(ahead) > 0) gaps.push(`${ahead} commit(s) not pushed: push them`)
+  const unpushed = `${ahead} commit(s) not pushed: push them`
+  if (Number(ahead) > 0 && done !== 'pr') gaps.push(unpushed)
   if (done !== 'pr') return gaps
   const k = typeof key === 'string' ? key.trim() : ''
-  if (!k) return [...gaps, 'done pr needs key: the task key whose PR the board shows']
+  if (!k) return [...gaps, ...(Number(ahead) > 0 ? [unpushed] : []), 'done pr needs key: the task key whose PR the board shows']
   const t = parseStatus(await runStatus($, [k], { cwd: root })).tasks.find(x => x.key === k)
+  const prs = t?.status ? prsOf(t) : []
+  if (Number(ahead) > 0) {
+    // A PR whose head is on a fork (a maintainer edit): no remote of ours has HEAD, but the key's open PR's head is it (issue 350).
+    const head = (await run(['git', 'rev-parse', 'HEAD']))?.stdout.trim()
+    const heads = await Promise.all(prs.filter(p => p.state === 'OPEN').map(async p => (await run(['gh', 'pr', 'view', p.id, '--json', 'headRefOid', '-q', '.headRefOid']))?.stdout.trim()))
+    if (!head || !heads.includes(head)) gaps.push(unpushed)
+  }
   if (!t?.status) return gaps // no adapter (status '-'), a failed lookup or no row: the board can't show a PR
-  const prs = prsOf(t)
   if (!prs.length) return [...gaps, `the board shows no PR for ${k} (session-status ${k}): open one, or a task without one replies done pushed`]
   if (!prs.some(p => p.state === 'OPEN')) return gaps // merged: its checks and conflicts are past
   const stale = /PRs as of (\S+)\)/.exec(t.extra)
