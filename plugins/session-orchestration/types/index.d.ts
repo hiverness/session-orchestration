@@ -49,6 +49,15 @@ export type SectionState = 'open' | 'line' | 'hidden'
 // (--peek or --diff); loading while that runs; patch: the Diff shows the patch, not only the stat.
 export type Peek = { row: string; kind: 'peek' | 'diff'; text: string; loading?: true; patch?: true }
 
+// The phone inbox as the pane shows it: the page's url, the devices paired and those asking to pair (their code to
+// approve, when they asked), the last sweep's line, and the last error.
+export type PhoneView = {
+  url: string | null; devices: { fp: string; label: string; code: string }[]
+  pairing: { fp: string; label: string; code: string; at: number }[]; last: string | null; error: string | null
+  move: string | null // the url a phone_setup waits to move the page to, until the user presses Move page or Keep
+  pairUntil: number | null // when the pairing window (the pane's Pair a phone) ends; requests are listed only inside it
+}
+
 // refreshing: a sweep is running;
 // selected: the item whose actions show; dismissed: notices hidden for this session; rowsBusy: task keys
 // whose row is being refreshed; actions, actionResult, actionBusy: project actions, the last run's outcome, the
@@ -101,6 +110,8 @@ declare module 'claude-code' {
       inboxWatched: string | null
       // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).
       heldAnswers: number
+      // The phone inbox: its page, paired devices, and the last mirror's outcome.
+      phone: PhoneView
     }
   }
 }

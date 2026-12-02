@@ -1,7 +1,7 @@
 import type { On, ToolCallResult } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -202,7 +202,7 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
   expect(await ui.find({ type: 'Button', text: 'Yes, merge ABC-1' })).toBeDefined()
   await ui.press({ key: 'ask-1-0' })
   expect(submitted).toEqual([]) // held for more clicks
-  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last click `)
+  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last answer `)
   await clock.advance(HOLD_MS)
   expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1 (PR #5)?'])
   expect(await ui.find({ type: 'Text', text: /answer held/ })).toBeUndefined()
@@ -243,7 +243,7 @@ test('clicks within the hold go out as one prompt, one answer line each; Send no
   await ui.press({ key: 'ask-4-0' })
   expect((await ui.find({ type: 'Text', text: /answer held/ }))).toBeDefined()
   expect((await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'D-4' })).result)
-    .toBe("No queued ask matched D-4. (id 4) was clicked but still held: its answer won't be sent.")
+    .toBe("No queued ask matched D-4. (id 4) was answered but still held: its answer won't be sent.")
   await clock.advance(HOLD_MS)
   expect(submitted).toHaveLength(2)
   await ui.unmount()
@@ -324,6 +324,182 @@ test('a click returns before the coordinator-name check ends; the answer is held
   await clock.advance(HOLD_MS)
   expect(submitted).toHaveLength(1)
   await ui.unmount()
+})
+
+// claimAndSubmit on a hand-made `$` (a test body's own has no clock and no state the plugin's helpers can use). The
+// answer is held (holdAnswer): its `clock.after` timer never fires here, and each test sends the held answers itself
+// (sendHeld), as the hold's end or the pane's Send now would. With no project root, the coordinator-name check passes.
+test('claimAndSubmit resolves before delivery; sent settles when the turn starts', async () => {
+  // An in-memory state store and a submit that stays pending until the test lets it go.
+  const store = new Map<string, { value: unknown; version: number }>()
+  const ask = { id: '1', key: 'ABC-9', question: 'Merge ABC-9?', options: ['Yes', 'No'], at: 0 }
+  store.set('session-orchestration/asks', { value: [ask], version: 1 })
+  let release: (r: { text: string }) => void = () => undefined
+  let started: () => void = () => undefined
+  const submitting = new Promise<void>(r => { started = r })
+  const submits: string[] = []
+  const $ = {
+    state: {
+      get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
+      set: async (ref: { plugin: string; key: string }, value: unknown) => {
+        const k = `${ref.plugin}/${ref.key}`
+        const version = (store.get(k)?.version ?? 0) + 1
+        store.set(k, { value, version })
+        return { isSet: true, version }
+      },
+    },
+    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => '', write: async () => undefined, exists: async () => false, list: async () => [] },
+    process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    plugin: { root: '/plugin' },
+    ui: { status: () => undefined, toast: () => undefined },
+    prompt: { submit: (e: { text: string }) => new Promise<{ text: string }>(done => {
+      submits.push(e.text)
+      release = done
+      started()
+    }) },
+  } as unknown as Parameters<typeof claimAndSubmit>[0]
+  const sending = () => (store.get('session-orchestration/asks')?.value as { sending?: number }[]).map(a => a.sending)
+  const claim = await claimAndSubmit($, ask, 'Yes', 'Approval answer') // resolves with the answer held, before any submit
+  expect(claim).not.toBeNull()
+  expect(submits).toEqual([])
+  expect(sending()).toEqual([1000]) // claimed, being sent
+  expect(await claimAndSubmit($, ask, 'No', 'Approval answer')).toBeNull() // a second claim finds it taken
+  const flushed = sendHeld($) // the hold ends
+  await submitting // the submit started, and stays pending until the turn starts
+  expect(submits).toEqual(['Approval pane answer for ABC-9: Yes. Asked: Merge ABC-9?'])
+  expect(sending()).toEqual([1000])
+  release({ text: submits[0]! })
+  await flushed
+  expect(await claim!.sent).toBeUndefined()
+  expect(sending()).toEqual([]) // dropped on delivery
+  expect(submits).toHaveLength(1)
+})
+
+test('claimAndSubmit writes a Yes\'s grant only for a pane click: a phone answer writes none', async () => {
+  // The same hand-made `$`, recording file writes; the ask names a session and an action (a grant-bearing Yes).
+  const ask = { id: '2', key: 'ABC-10', question: 'Merge ABC-10?', options: ['Yes', 'No'], at: 0, session: 'w1', action: 'gh pr merge 10' }
+  const run = async (grant: boolean | undefined) => {
+    const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: [ask], version: 1 }]])
+    const writes: string[] = []
+    const $ = {
+      state: {
+        get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
+        set: async (ref: { plugin: string; key: string }, value: unknown) => {
+          const k = `${ref.plugin}/${ref.key}`
+          const version = (store.get(k)?.version ?? 0) + 1
+          store.set(k, { value, version })
+          return { isSet: true, version }
+        },
+      },
+      clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+      env: { get: async () => '/home/u' },
+      fs: { read: async () => '', write: async (path: string) => { writes.push(path) }, exists: async () => false, list: async () => [] },
+      process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      plugin: { root: '/plugin' },
+      session: { id: async () => 'coord-1' },
+      ui: { status: () => undefined, toast: () => undefined },
+      prompt: { submit: async (e: { text: string }) => ({ text: e.text }) },
+    } as unknown as Parameters<typeof claimAndSubmit>[0]
+    const c = await claimAndSubmit($, ask, 'Yes', 'x', grant === undefined ? undefined : { grant })
+    void sendHeld($)
+    expect(await c!.sent).toBeUndefined()
+    return writes.filter(w => w.includes('/.cache/session-status/grants/'))
+  }
+  expect(await run(true)).toEqual([expect.stringMatching(/\/grants\/act-2-1\.json$/)]) // the pane click's
+  expect(await run(undefined)).toEqual([]) // a phone answer's (no opts)
+})
+
+test('an ask re-queued with another action, session or anything else drawn, or an id given to a later ask, is not claimed by an answer for the old one', async () => {
+  const old = { id: '2', key: 'ABC-10', question: 'Merge ABC-10?', options: ['Yes', 'No'], at: 0, session: 'w1', action: 'gh pr merge 10' }
+  const run = async (queued: Record<string, unknown>) => {
+    const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: [{ ...old, ...queued }], version: 1 }]])
+    let submitted = 0
+    const $ = {
+      state: {
+        get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
+        set: async (ref: { plugin: string; key: string }, value: unknown) => {
+          const k = `${ref.plugin}/${ref.key}`
+          const version = (store.get(k)?.version ?? 0) + 1
+          store.set(k, { value, version })
+          return { isSet: true, version }
+        },
+      },
+      clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+      env: { get: async () => '/home/u' },
+      fs: { read: async () => '', write: async () => undefined, exists: async () => false, list: async () => [] },
+      process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      plugin: { root: '/plugin' },
+      session: { id: async () => 'coord-1' },
+      ui: { status: () => undefined, toast: () => undefined },
+      prompt: { submit: async (e: { text: string }) => { submitted++; return { text: e.text } } },
+    } as unknown as Parameters<typeof claimAndSubmit>[0]
+    const c = await claimAndSubmit($, old, 'Yes', 'Phone answer')
+    const left = (store.get('session-orchestration/asks')!.value as { action?: string; sending?: number }[]).map(a => ({ ...a }))
+    if (c) {
+      void sendHeld($) // nothing stays held for the next run
+      await c.sent
+    }
+    return { c, submitted, left }
+  }
+  const same = await run({})
+  expect(same.c).not.toBeNull()
+  // A re-queue keeps the id and the time but may change what the pane and the phone draw; a later ask given the id has
+  // another time.
+  const drawn = [{ details: 'Force-pushed.' }, { target: 'app#10 src/a.ts:4' }, { options: ['Yes', 'No', 'Later'] }, { options: ['No', 'Yes'] }, { at: 5 }]
+  for (const changed of [{ action: 'gh pr merge 11' }, { session: 'w2' }, { action: undefined }, ...drawn]) {
+    const r = await run(changed)
+    expect(r.c).toBeNull()
+    expect(r.submitted).toBe(0)
+    expect(r.left).toHaveLength(1) // the new ask stays, unclaimed
+    expect(r.left[0]!.sending).toBeUndefined()
+  }
+})
+
+// A Yes leaves a grant under the key for another action (voidGrants): only the one for the ask's own action goes.
+test('a phone answer (no opts) voids an existing grant for the key and its action, and no other key\'s or action\'s', async () => {
+  const ask = { id: '2', key: 'ABC-10', question: 'Merge ABC-10?', options: ['Yes', 'No'], at: 0, session: 'w1', action: 'gh pr merge 10' }
+  const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: [ask], version: 1 }]])
+  const dir = '/home/u/.cache/session-status/grants'
+  const files: Record<string, string> = {
+    'act-1-5.json': JSON.stringify({ kind: 'action', key: 'ABC-10', action: 'gh pr merge 10' }),
+    'act-2-5.json': JSON.stringify({ kind: 'action', key: 'ABC-10', action: 'delete tasks/old/ (ABC-10)' }),
+    'act-9-5.json': JSON.stringify({ kind: 'action', key: 'OTHER-1' }),
+  }
+  const runs: string[][] = []
+  const $ = {
+    state: {
+      get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
+      set: async (ref: { plugin: string; key: string }, value: unknown) => {
+        const k = `${ref.plugin}/${ref.key}`
+        const version = (store.get(k)?.version ?? 0) + 1
+        store.set(k, { value, version })
+        return { isSet: true, version }
+      },
+    },
+    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+    env: { get: async () => '/home/u' },
+    fs: {
+      read: async (p: string) => files[p.slice(dir.length + 1)] ?? '',
+      write: async () => undefined,
+      exists: async (p: string) => p === dir,
+      list: async () => Object.keys(files).map(name => ({ name, kind: 'file' })),
+    },
+    process: { run: async (argv: string[]) => { runs.push(argv); return { exitCode: 0, stdout: '', stderr: '' } } },
+    plugin: { root: '/plugin' },
+    session: { id: async () => 'coord-1' },
+    ui: { status: () => undefined, toast: () => undefined },
+    prompt: { submit: async (e: { text: string }) => ({ text: e.text }) },
+  } as unknown as Parameters<typeof claimAndSubmit>[0]
+  const c = await claimAndSubmit($, ask, 'Yes', 'Phone answer')
+  void sendHeld($)
+  expect(await c!.sent).toBeUndefined()
+  const rm = runs.filter(a => a.join(' ').includes('rm -f'))
+  expect(rm).toHaveLength(1)
+  expect(rm[0]!.at(-1)).toBe(`${dir}/act-1-5.json`)
+  expect(rm[0]!.join(' ')).not.toContain('act-9-5')
+  expect(rm[0]!.join(' ')).not.toContain('act-2-5')
 })
 
 test('Approve all merges answers each waiting merge ask with its own answer line, after a confirm', async ($, on) => {
@@ -1190,7 +1366,7 @@ test('cancel_approval removes asks by key, by id or by question, and a stale cli
   expect(await ui.find({ type: 'Button', key: 'ask-6-0' })).toBeDefined()
   await ui.press({ key: 'ask-6-0' })
   expect(cancelled).toBe('Removed 1 ask for PROJ-2: (id 6) merge app#3.')
-  expect(toasts).toEqual(['That ask is gone: withdrawn or answered.'])
+  expect(toasts).toEqual(['That ask changed or went: check it again.'])
   expect(await ui.find({ type: 'Button', key: 'ask-6-0' })).toBeUndefined()
   expect((await cancel('IVAN-1')).result).toBe('Removed 1 ask for IVAN-1: (id 3) create IVAN-1 a+b.')
 
@@ -1198,7 +1374,7 @@ test('cancel_approval removes asks by key, by id or by question, and a stale cli
   await ui.press({ key: 'ask-7-0' })
   await clock.advance(HOLD_MS)
   expect(toasts.at(-1)).toMatch(/^The answer wasn't sent \(.+\); the ask is back in the pane\.$/)
-  expect(late).toBe('No queued ask matched PROJ-3. (id 7) was clicked just before: its answer may still arrive.')
+  expect(late).toBe('No queued ask matched PROJ-3. (id 7) was answered just before: its answer may still arrive.')
   expect(await ui.find({ type: 'Button', key: 'ask-7-0' })).toBeUndefined() // not put back
 
   // A failed submit with no cancel: the ask is answerable again, in its place.
@@ -1207,6 +1383,41 @@ test('cancel_approval removes asks by key, by id or by question, and a stale cli
   await clock.advance(HOLD_MS)
   expect(await ui.find({ type: 'Button', key: 'ask-8-0' })).toBeDefined()
   expect(submitted).toEqual([])
+  await ui.unmount()
+})
+
+test('a click on an ask re-queued with other details since it was drawn submits nothing and says it changed; the new ask stays', async ($, on) => {
+  mock.clock(on)
+  const submitted: string[] = []
+  const toasts: string[] = []
+  on('ui.toast', async (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('process.run', async () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const ask = (details: string) => $.tool.call({
+    tool: 'mcp__session-orchestration__ask_approval', key: 'PROJ-1', question: 'merge app#1', options: ['Yes, merge app#1', 'No, PROJ-1'], details,
+  })
+  // The re-queue (same key and question: same id and time) lands in the press chain, before the Button's own onPress
+  // from the drawing made before it runs.
+  on('ui.press', { plugin: 'session-orchestration' }, async (_, e, next) => {
+    if (e.element === 'ask-1-0') await ask('Force-pushed since.')
+    return next(e)
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  await ask('Rebased.')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  expect((await ui.find({ type: 'Markdown', key: 'askdetails-1' }))?.props.text).toBe('Rebased.')
+  await ui.press({ key: 'ask-1-0' })
+  expect(toasts).toEqual(['That ask changed or went: check it again.'])
+  expect(submitted).toEqual([])
+  expect((await ui.find({ type: 'Markdown', key: 'askdetails-1' }))?.props.text).toBe('Force-pushed since.')
+  expect(await ui.find({ type: 'Button', key: 'ask-1-0' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1454,7 +1665,7 @@ test('a failed /reload-plugins says so and names the command to run', async ($, 
 })
 
 test('a tool the engine retracted mid-session is registered again at the turn\'s end, once per retraction; none missing, nothing',async ($, on) => {
-  const all = ['open_pane', 'ask_approval', 'cancel_approval', 'reload_plugins', 'name_session', 'hand_command', 'reply']
+  const all = ['open_pane', 'ask_approval', 'cancel_approval', 'phone_setup', 'phone_answers', 'reload_plugins', 'name_session', 'hand_command', 'reply']
   let listed = all
   const registered: string[] = []
   on('tool.list', async () => ({ value: listed.map(n => ({ name: `mcp__session-orchestration__${n}`, description: '', mcp: true })) }))

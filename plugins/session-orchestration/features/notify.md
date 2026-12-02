@@ -16,8 +16,8 @@ can notify the same ask once more.
 
 **What it never does.**
 - It shows no project, task key, ticket, PR, person or question text: only the count.
-- It sends nothing off the machine. There's no phone push, ntfy or any other relay, because a queued ask's content
-  must not leave the machine.
+- It sends nothing off the machine: no phone push, ntfy or any other relay. The phone inbox is the opt-in that does:
+  it sends the open asks to a private claude.ai page ([phone-inbox.md](phone-inbox.md#what-is-sent-to-the-page)).
 - It doesn't answer anything. Approvals stay a press on the pane: the click is the Quote that verifies
   (the orchestrating-sessions skill's `relaying.md`). The notification only brings the user to the pane.
 

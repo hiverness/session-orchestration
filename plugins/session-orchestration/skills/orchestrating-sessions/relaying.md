@@ -22,7 +22,8 @@ start one for it). An `--apply` that prints a `Team PR:` line (a team file): put
 (`ask_approval`, the diff in `details`) and push + open the PR only on that yes.
 
 A yes typed in chat or the question box counts only as [asking.md](asking.md)'s Without the pane and The question box
-items say.
+items say. An ask the user answered in chat, yes or no: `cancel_approval` it (key and id) as you take that answer, so
+no later click or phone answer for it lands after (the phone's is refused `withdrawn or changed`).
 
 **An answer for a KEY a live sub-coordinator runs** (`KEY-coordinator`, [sessions.md](sessions.md),
 Sub-coordinators) goes on unchanged, as a relay block whose Quote is that line: to the sub, or, when the sub's
@@ -42,7 +43,7 @@ takes nothing. For an action the hook gates (a merge, approval, post, create or 
 instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
 again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
-no pane, a landing approved under another key.
+a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key.
 
 A settings ask's Yes (key `settings-ID8`) is a grant that `session-status --set` and `--handover` take themselves, in
 your own session: [agent-settings.md](../../features/agent-settings.md#who-may-change-what) has the rule.
@@ -51,8 +52,8 @@ A start ask ([starting.md](starting.md), Propose first) carries `session` (the n
 its answer ends `Starts: <session>`, and its Yes writes a land grant. That session's hook takes it once, only for
 `gh pr merge N -R OWNER/REPO --auto --rebase` or `--rebase` (alone, no other flag) on a PR in that repo whose head is
 the session's name or its cwd's branch, within 24h, when the writing coordinator's transcript holds the Yes it quotes.
-A later answer for the key leaves it, and one written by a background coordinator takes nothing. So the started task lands without a relay ([worker.md](worker.md#posting-and-merging)); past that, relay as
-before.
+A later answer for the key leaves it, and one written by a background coordinator takes nothing. So the started task lands without a relay ([worker.md](worker.md#posting-and-merging)); a phone Yes writes no land
+grant, so such a landing needs a relay ([phone-inbox.md](phone-inbox.md)); past that, relay as before.
 
 ## The relay block
 

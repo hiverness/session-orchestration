@@ -19,6 +19,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
+import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
 import type { ActionResult, Actions, Answer, Ask, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState } from '../types'
 
 const PANE = 'coordinator'
@@ -307,7 +308,7 @@ const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : BUILTIN_KEY
 // ponytail: one bash + lib.sh config read per press even with telemetry off; presses are human-paced. Cache the
 // setting in pane state if a press ever feels slow.
 // An answer card's buttons take e and k (Archive's and Ask's: what they do there) and log their own names.
-export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain']
+export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain']
 // The sections whose title and row presses are logged as fold-SLUG and card-SLUG (retro.py inventories them); a
 // footer the status command or an adapter adds later isn't logged until it's listed here.
 // The status footer of what this coordinator queued in another project's inbox, until read (session-status).
@@ -809,10 +810,11 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
   return dropped
 }
 
-// Pane answers go out together: each waits until HOLD_MS pass with no other answer (or the pane's Send now), then all
-// that wait go as one prompt, one answer line each, so a run of clicks wakes the coordinator once. Each line is still a
-// Quote of its own: verify-approval.sh, approvals.jq and grants.sh take a pane row's "Approval pane answer for " lines
-// one by one (answerText keeps each to one line). Resolves as the submit does, for every answer in the prompt.
+// Pane answers (and phone answers, which take the same path) go out together: each waits until HOLD_MS pass with no
+// other answer (or the pane's Send now), then all that wait go as one prompt, one answer line each, so a run of clicks
+// wakes the coordinator once. Each line is still a Quote of its own: verify-approval.sh, approvals.jq and grants.sh
+// take a pane row's "Approval pane answer for " lines one by one (answerText keeps each to one line). Resolves as the
+// submit does, for every answer in the prompt.
 export const HOLD_MS = 30_000
 export const WITHDRAWN = 'withdrawn'
 // `gate`: what must pass before the answer may go (claimAndSubmit's name check and grant), the drop reason when it
@@ -880,24 +882,55 @@ async function paneSubmit($: EngineInterface, text: string) {
   return $.prompt.submit({ text })
 }
 
-// Claims an ask and submits its answer as the user's prompt (held: holdAnswer). Resolves null when the ask is gone or already claimed
-// (the caller says so), else once the claim is written and the submit started: `sent` is separate because the submit
-// queues until the session is idle and resolves only when that turn starts. A pane click awaits it; a caller outside
-// a click (a background sweep inside a tool handler) must not, or it deadlocks. `sent` resolves undefined once
-// delivered (the ask dropped), or the drop reason (the ask put back); it rejects, ask put back, if the submit throws.
+// The time of the last answer for each project's key (`answers.lastAt` in the plugin's store, which is the account's;
+// entries over a day old dropped): the phone sweep refuses a phone answer signed before it, because `--relay` takes
+// the newest answer. Each entry is `lastAtKey`: the project's id as the phone's rows carry it (hex16 of the root),
+// then the key. A pane click records when it was clicked, a phone answer when it was signed (the phone's clock, as the
+// sweep compares), and the later of that and the time already kept stays: two phone answers for one key, handled in
+// signing order, both pass. Only while the phone inbox is on (claimAndSubmit). Best effort: a store that can't be
+// written must not hold an answer back.
+export const lastAtKey = (rootId: string, key: string) => `${rootId}:${key}`
+const LAST_ANSWER_KEEP_MS = 86_400_000
+async function noteAnswered($: EngineInterface, key: string, at: number, now: number): Promise<void> {
+  try {
+    const r = await projectRoot($)
+    if (!r) return // no project root: nothing is mirrored, so no phone answer to judge
+    const mine = lastAtKey(await hex16(r), key)
+    const v: unknown = await $.store.get('answers.lastAt')
+    const kept: Record<string, number> = {}
+    if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+      for (const [k, t] of Object.entries(v)) if (typeof t === 'number' && Number.isFinite(t) && now - t <= LAST_ANSWER_KEEP_MS) kept[k] = t
+    }
+    kept[mine] = Math.max(kept[mine] ?? at, at)
+    await $.store.set('answers.lastAt', kept)
+  } catch {
+    // not recorded: the sweep then judges without it
+  }
+}
+
+// Claims an ask and submits its answer as the user's prompt (held: holdAnswer). Resolves null when the ask is gone,
+// changed or already claimed (the caller says so), else once the claim is written and the answer held: `sent` is
+// separate because the answer goes with the held batch and the submit queues until the session is idle, resolving only
+// when that turn starts. A pane click doesn't await it (the press would stay busy through the hold); the phone sweep
+// must not (it runs in a tool handler and would deadlock). `sent` resolves undefined once delivered (the ask dropped),
+// or the drop reason (the ask put back); it rejects, ask put back, if the submit throws.
 // Any answer for the key (a No or typed words too) removes the grants earlier answers for it wrote, except a Yes option
 // to an ask with an action, which removes only those for that action (voidGrants). `grant`: a pane click's, whose Yes
 // on an ask with action and session writes its grant first (writeGrant); a phone answer writes none, so its relay
 // carries it (relaying.md, Grants). The answer is held at once; the coordinator-name check (answerElsewhere: seconds,
 // it lists every account's sessions), then the grants, run as its gate, so the click returns without waiting for
 // them and nothing is voided, granted or sent before the check passes. `checked`: the caller has just run that check.
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean, checked?: boolean } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+// `answeredAt`: a phone answer's signing time, which noteAnswered records in place of the claim's time.
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
-  // The store's list: another coordinator's pane may have answered or withdrawn it. Key and question too: an id
-  // freed by a cancel can be given to another coordinator's next ask. Action and session too: a re-queue keeps the id
-  // but may change them, and an answer for the old action must not take the new ask.
+  // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
+  // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
+  // too (details, target, options, action, session): a re-queue keeps the id and the time but may change them, and an
+  // answer to the ask as it was must not take the new one.
   const now = await $.clock.now()
-  const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question &&
+  const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question && x.at === a.at &&
+    (x.details ?? null) === (a.details ?? null) && (x.target ?? null) === (a.target ?? null) &&
+    x.options.length === a.options.length && x.options.every((o, i) => o === a.options[i]) &&
     (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
   let claimed = false
   await setAsks($, l => {
@@ -916,6 +949,8 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   })()
   const hold = holdAnswer($, answerText(a, option), a, gate)
   await syncStatus($)
+  // The claim makes it the key's latest answer, held or not: the phone sweep judges against that time.
+  if (phoneOn) await noteAnswered($, a.key, opts.answeredAt ?? now, now)
   // Not delivered (refused by the check, a throw, a withdraw or a hook's drop): answerable again in its place, unless
   // cancel_approval took it meanwhile. After the gate, so a grant it was still writing goes too.
   const putBack = async () => {
@@ -1006,6 +1041,7 @@ async function setAsksNow($: EngineInterface, f: (l: Ask[]) => Ask[]) {
     src = disk ?? l
     return f(src.some(stuck) ? src.map(a => (stuck(a) ? unsent(a) : a)) : src)
   })
+  if (next !== src && phoneOn) void phoneMirror($) // the phone inbox shows the list as it changed
   if (!file) return next
   storeText = text
   // A missing or unreadable store takes this session's list.
@@ -1038,9 +1074,9 @@ async function queueAsk($: EngineInterface, ask: Omit<Ask, 'id' | 'at'>, same: (
   await pruneOpen($)
   return { id, again }
 }
-// Reads the store into this session's list: at a coordinator's ask call or pane open, then each minute. `setUp`:
-// open_pane's check of the folder, else checked here once.
-async function loadAsks($: EngineInterface, setUp?: boolean) {
+// Reads the store into this session's list: at a coordinator's ask call or pane open, then each minute, and before the
+// phone sweep judges an answer. `setUp`: open_pane's check of the folder, else checked here once.
+export async function loadAsks($: EngineInterface, setUp?: boolean) {
   if (asksFile === undefined) {
     if (!(setUp ?? (await initCheck($)).setUp)) {
       asksFile = null
@@ -1221,7 +1257,7 @@ const onWindows = async ($: EngineInterface) => (await (bashFound ??= findBash($
 // shortcut: only a drive path converts (a project root is one); an MSYS mount (/home, /tmp) would need cygpath -m.
 export const nativePath = (p: string, windows: boolean) =>
   windows ? p.replace(/^\/([a-z])(?:\/|$)/i, (_, d: string) => `${d.toUpperCase()}:/`) : p
-async function runBash($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1] = {}) {
+export async function runBash($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1] = {}) {
   const { bash, windows } = await (bashFound ??= findBash($))
   try {
     return await $.process.run([bash, ...args], init.cwd ? { ...init, cwd: nativePath(init.cwd, windows) } : init)
@@ -1247,7 +1283,7 @@ async function runStatus($: EngineInterface, args: string[], init: { cwd?: strin
 // ponytail: the root is asked once per module life; a pane of another project is another session.
 let root: string | undefined
 let rootFailed = '' // why the last --root failed to run, for open_pane to name
-async function projectRoot($: EngineInterface) {
+export async function projectRoot($: EngineInterface) {
   if (!root) {
     const r = await runStatus($, ['--root'])
     rootFailed = r.startsWith('failed: ') ? r.slice(8) : ''
@@ -1521,6 +1557,10 @@ async function loadAnswers($: EngineInterface) {
 // context-watch.sh's stamps, ${XDG_CACHE_HOME:-$HOME/.cache}/session-status: an empty XDG_CACHE_HOME is unset there (||).
 const stampDir = async ($: EngineInterface) => `${(await $.env.get('XDG_CACHE_HOME').catch(() => undefined)) ||
   `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/.cache`}/session-status`
+// This session's kind line (context-watch.sh's handoff-<id>.kind: `coordinator`, `subcoordinator KEY`, `task KEY`, …), '' when none.
+async function handoffKind($: EngineInterface) {
+  return $.session.id().then(async id => String(await $.fs.read(`${await stampDir($)}/handoff-${id}.kind`)), () => '').catch(() => '')
+}
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 // The first of fable, opus, sonnet, haiku in a model name or alias, or undefined.
 export function modelFamily(s: string | undefined): string | undefined {
@@ -1583,7 +1623,7 @@ export function parseHanded(text: string): Handed | undefined {
   return { id, key: String(key), session, cwd, account, command: String(command), what: String(what), at }
 }
 // The first 16 hex digits of a text's sha256.
-const hex16 = async (text: string) =>
+export const hex16 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
     .slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 export const handedId = (session: string, command: string) => hex16(`${session}\n${command}`)
@@ -1743,7 +1783,8 @@ const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLow
 // while the other holds the name, it would land in the wrong session. Why not, or undefined when this one may answer.
 // A failed check refuses too, as nameCoordinator keeps its name then.
 // shortcut: with no live holder (the coordinator died) any pane may answer; refuse then too if a worker's pane answers that way.
-async function answerElsewhere($: EngineInterface) {
+// The phone sweep asks it too, before it takes any row (phone.tsx sweepAnswers).
+export async function answerElsewhere($: EngineInterface) {
   const r = await projectRoot($)
   if (!r) return undefined
   const name = coordinatorName(r)
@@ -1758,11 +1799,21 @@ async function nameCheck($: EngineInterface, name: string) {
   return oneLine(await runStatus($, ['--name-check', name], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } }))
 }
 
+// features.phone_inbox (features/phone-inbox.md), read from --check's `active:` line at open_pane and at a reload: the
+// phone tools, the mirror and the sweep run only while it is on.
+let phoneOn = false
+// Before open_pane (or a reload with the pane up) reads it, phoneOn is false whatever the config says.
+const PHONE_OFF = 'Phone inbox: features.phone_inbox is off, or not read yet: open_pane reads it. The user turns it on in their person config ({"features":{"phone_inbox":true}}, features/phone-inbox.md); then open_pane again.'
+
 // The bootstrap trigger (skill setting-up-coordination): a folder not set up for coordination says so in open_pane's
 // result, so the coordinator proposes the setup without having to remember to check. Set up, it gives the config in
-// effect and its warnings instead.
+// effect and its warnings instead. It sets notifyMin and phoneOn only once the check has answered (up to 30 s), so a
+// check that runs again, as when open_pane is called again, leaves the flags as they were meanwhile: a pane click then
+// still sees the phone inbox on (claimAndSubmit's noteAnswered). A plugin reload isn't covered: the reloaded module
+// starts with both off (phoneOn above), so until its first check answers, a pane click records no answer time.
 async function initCheck($: EngineInterface): Promise<{ setUp: boolean, text: string, inbox?: string }> {
-  notifyMin = 0 // on only while this folder's config says so
+  let minutes = 0 // on only while this folder's config says so
+  let phoneFeature = false
   try {
     const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--init', '--check'], { timeoutMs: 30_000 })
     const line = oneLine(r.stdout)
@@ -1772,10 +1823,14 @@ async function initCheck($: EngineInterface): Promise<{ setUp: boolean, text: st
     // feature's start step) are session-status --start's to show
     const rest = r.stdout.split('\n').slice(1).filter(l => !l.startsWith('  ') && !/^\[[mh]\d+ /.test(l)).map(l => l.trim()).filter(Boolean).join('; ')
     const inbox = /^ {2}review_inbox url: (https:\/\/claude\.ai\/\S+)$/m.exec(r.stdout)?.[1]
-    notifyMin = Number(/^ {2}notify after: (\d{1,3}) min$/m.exec(r.stdout)?.[1] ?? 0)
+    minutes = Number(/^ {2}notify after: (\d{1,3}) min$/m.exec(r.stdout)?.[1] ?? 0)
+    phoneFeature = (/^active: .* features=(\S+)/m.exec(r.stdout)?.[1] ?? '').split(',').includes('phone_inbox')
     return { setUp: true, text: rest && ` Coordination config: ${rest}.`, inbox }
   } catch {
     return { setUp: true, text: '' }
+  } finally {
+    notifyMin = minutes
+    phoneOn = phoneFeature
   }
 }
 
@@ -2002,6 +2057,10 @@ let timer: { cancel: () => void } | undefined
 // After an unplaced open, its engine reason in brackets: a width floor (a narrow terminal), or no surface placing panes.
 // A narrow terminal only delays the pane, and a typed yes costs the user a keyed standalone reply per decision.
 const PANE_WAITS = 'If that names a width (a narrow terminal), tell the user to run /coordinator, which opens it at any width, and queue every decision with ask_approval anyway, not as plain text. Otherwise no pane shows here (a background session, the agent view, Desktop over WSL or an older Desktop): ask in plain text.'
+// phone_answers' sweep, run with the `$` that started the pane's timers: the host refuses a prompt.submit made
+// through the `$` of a tool.call hook still running (it would wait on the turn the hook holds), and a sweep submits.
+let answersVia: (() => Promise<string>) | undefined
+const PHONE_ANSWERS_DELAY_MS = 500
 async function open($: EngineInterface) {
   const opened = await $.ui.open({ id: PANE, title: 'Coordinator' })
   if (!timer) {
@@ -2010,6 +2069,9 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
     $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).catch(() => undefined))
+    // The phone's page shows activity too: mirrored again each minute, one sweep at a time.
+    answersVia = () => phoneSweep($, true)
+    $.clock.every(60_000, () => { if (phoneOn) void phoneSweep($) })
     void loadAsks($).catch(() => undefined)
     void refresh($)
   }
@@ -2032,6 +2094,16 @@ const TOOLS: ToolSpec[] = [
     name: 'cancel_approval',
     description: 'Coordinator only: remove asks queued with ask_approval from the coordinator pane, submitting no answer. Pass key alone to remove every ask for that key, or with id (as ask_approval returned it; it wins over question) or question (exact text) to remove one. To replace an ask, queue the new one, then cancel the old by id. Returns what it removed, or that nothing matched.',
     inputSchema: CANCEL_SCHEMA,
+  },
+  {
+    name: 'phone_setup',
+    description: 'Coordinator only: set the private claude.ai page (an artifact, https://claude.ai/artifact/<id> or https://claude.ai/code/artifact/<id>) that mirrors the open approval asks to the user\'s phone, and mirror them there at once. The user then opens the page on their phone, taps Pair this phone, and approves its code in the coordinator pane. Pass an empty string to turn the phone inbox off.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The page\'s link, or "" to turn the phone inbox off' } }, required: ['url'] },
+  },
+  {
+    name: 'phone_answers',
+    description: 'Coordinator only: read the answers the user\'s paired phone wrote to the phone inbox page now, instead of at the next minute\'s sweep. Each answer is checked (signature, age, the ask still waiting) and, if it passes, submitted exactly as a click in the pane would: held with the pane\'s answers until 30 s pass with no other (or the pane\'s Send now), then sent in one prompt with them. Returns at once; the sweep runs a moment later and each answer that passes arrives once the hold and the current turn end (the Phone line of the pane says how many were taken and refused, and why).',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'reload_plugins',
@@ -2067,7 +2139,10 @@ export const register: Register = on => {
     // immediate: it only opens or closes the pane, so it runs mid-turn, when a queued approval may be waiting.
     await $.command.register({ name: 'coordinator', description: 'Open the coordinator pane at any width (close: close it)', argumentHint: '[close]', immediate: true })
     // A reload (reload_plugins) keeps the pane up but starts this module over, its timers gone: start them again.
-    if ((await $.ui.panes()).some(p => p.id === PANE)) await open($)
+    if ((await $.ui.panes()).some(p => p.id === PANE)) {
+      await open($)
+      await initCheck($) // the config flags (features.phone_inbox) the reload forgot
+    }
     return started
   })
 
@@ -2089,7 +2164,7 @@ export const register: Register = on => {
     // A sub-coordinator (first prompt `Coordinate KEY`: context-watch.sh's kind) runs one task under the project's
     // coordinator, whose pane shows its asks: a pane of its own would split them.
     // shortcut: relies on .kind, written seconds after the first prompt; read the transcript's first line if a sub ever opens one that early
-    const kind = await $.session.id().then(async id => String(await $.fs.read(`${await stampDir($)}/handoff-${id}.kind`)), () => '').catch(() => '')
+    const kind = await handoffKind($)
     if (kind.startsWith('subcoordinator ')) return { deny: 'open_pane: a sub-coordinator has no pane: queue asks with ask_approval; the parent\'s pane shows them.' }
     const opened = await open($)
     root = undefined // a bootstrap may have just moved the root (an own adapter under a parent's)
@@ -2485,11 +2560,37 @@ export const register: Register = on => {
     const queued = removed.filter(a => a.sending === undefined)
     const pulled = withdrawHeld($, hit)
     const clicked = removed.filter(a => a.sending !== undefined && !pulled.includes(a.id))
-    const late = (pulled.length ? ` ${pulled.map(i => `(id ${i})`).join(', ')} was clicked but still held: its answer won't be sent.` : '') +
-      (clicked.length ? ` ${clicked.map(a => `(id ${a.id})`).join(', ')} was clicked just before: its answer may still arrive.` : '')
+    // "answered": a pane click or a phone answer, both held the same way.
+    const late = (pulled.length ? ` ${pulled.map(i => `(id ${i})`).join(', ')} was answered but still held: its answer won't be sent.` : '') +
+      (clicked.length ? ` ${clicked.map(a => `(id ${a.id})`).join(', ')} was answered just before: its answer may still arrive.` : '')
     if (!queued.length) return { result: `No queued ask matched ${key}${id !== undefined ? ` id ${id}` : question !== undefined ? ` "${oneLine(question)}"` : ''}.${late}` }
     const differs = id !== undefined && question !== undefined && queued.some(a => a.question !== question) ? ' Its question isn\'t the one passed: check it was the ask you meant.' : ''
     return { result: `Removed ${queued.length} ask${queued.length === 1 ? '' : 's'} for ${key}: ${queued.map(a => `(id ${a.id}) ${oneLine(a.question)}`).join('; ')}.${differs}${late}` }
+  })
+
+  // The phone state is the account's, not the project's: only the project's coordinator sets it up or turns it off
+  // (`""` too). A url also needs features.phone_inbox on and, like phone_answers, this session's pane: the timer
+  // that sweeps is the pane's.
+  on('tool.call', { tool: 'mcp__session-orchestration__phone_setup' }, async ($, e) => {
+    if ((await handoffKind($)).split(/\s+/)[0] !== 'coordinator') return { result: 'phone_setup: only the project\'s coordinator sets up or turns off the phone inbox.' }
+    // "" only ever removes things (the project's asks from the page, the url), so it works with the feature off too:
+    // turning features.phone_inbox off in the config must not leave the asks answerable on the page.
+    const turningOff = typeof e.url === 'string' && e.url.trim() === ''
+    if (!phoneOn && !turningOff) return { result: PHONE_OFF }
+    if (typeof e.url === 'string' && e.url.trim() !== '' && !answersVia) return { result: 'phone_setup: open the coordinator pane first (open_pane).' }
+    return { result: await phoneSetup($, e.url) }
+  })
+
+  // Returns at once and sweeps a moment later, from a timer: the sweep submits the answers it accepts, and the host
+  // refuses a prompt.submit while a tool.call hook runs (it would wait on the turn the hook holds). Each answer's row
+  // reads queued until its turn starts, then delivered; the pane's Phone line says what the sweep did.
+  on('tool.call', { tool: 'mcp__session-orchestration__phone_answers' }, async $ => {
+    if (!phoneOn) return { result: PHONE_OFF }
+    const off = await phoneOff($)
+    if (off) return { result: off }
+    if (!answersVia) return { result: 'phone_answers: open the coordinator pane first (open_pane): its timer is what sweeps.' }
+    $.clock.after(PHONE_ANSWERS_DELAY_MS, () => void answersVia?.())
+    return { result: 'Phone: reading the answers now. Those that pass are held with the pane\'s answers and sent about 30 s after the last answer (or at Send now), arriving once this turn ends; the pane\'s Phone line says what came of them.' }
   })
 
   // The coordinator's own plugin reload after `claude plugin update`, without the user typing it. A command can't
@@ -2543,6 +2644,7 @@ export const register: Register = on => {
     }
     const term = await read($, terminal)
     const myAccount = await accountOf($)
+    const phoneSec = await phoneSection($, { Box, Text, Button }, phoneOn)
     const actsAll = parseActivity(await read($, activity))
     // Other projects' sessions stay out of this project's rows (a reading from before all projects went off has
     // them too); with all projects on, they get their own section.
@@ -2570,7 +2672,8 @@ export const register: Register = on => {
     const cols = e.props.bodyColumns
     const answer = (a: Ask, option: string) => async () => {
       const c = await claimAndSubmit($, a, option, 'Approval answer', { grant: true })
-      if (!c) return $.ui.toast('That ask is gone: withdrawn or answered.')
+      // Withdrawn, answered, or re-queued with other details since this drawing (the pane draws the new one).
+      if (!c) return $.ui.toast('That ask changed or went: check it again.')
       // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
       void c.sent.then(why => {
         if (why === WITHDRAWN) $.ui.toast(`The coordinator withdrew the ${a.key} ask; your answer to it wasn't sent.`)
@@ -3325,7 +3428,7 @@ export const register: Register = on => {
 
         {nHeld > 0 && (
           <Box key="held" marginTop={1} paddingX={1}>
-            <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} held, sent together {HOLD_MS / 1000} s after the last click </Text>
+            <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} held, sent together {HOLD_MS / 1000} s after the last answer </Text>
             <Button key="held-send" label="Send now" onPress={() => (logPress($, 'Send held answers'), sendHeld($))} />
           </Box>
         )}
@@ -3435,6 +3538,7 @@ export const register: Register = on => {
         {st?.sections.filter(s => s !== waitSec && s.title !== RESOLVED).map(footer)}
         {elsewhere.length > 0 && section(OTHER_PROJECTS, elsewhere.length, accent => elsewhere.flatMap(a => elseRow(a, accent)))}
 
+        {phoneSec.nodes.length > 0 && section('Phone', phoneSec.count, () => phoneSec.nodes)}
         {restPend.length > 0 && section('Pending', restPend.length, accent => restPend.flatMap(p => pendRow(p, accent)))}
         {st?.sections.filter(s => s.title === RESOLVED).map(footer)}
         {hiddenLine()}

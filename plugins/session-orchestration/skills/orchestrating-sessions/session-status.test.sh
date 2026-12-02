@@ -2986,6 +2986,18 @@ echo '{"features":{"remote":"yes"}}' > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a" features.remote 2>&1)" = "$(printf 'warning: config features.remote=yes is not valid: using the default\nfalse')" ] || { echo "remote bad value: $(cfg "$a" features.remote 2>&1)"; exit 1; }
 echo '{"features":{"remote":true}}' > "$b/.claude/coordination/coordination.json"
 [ "$(cfg "$b" features.remote)" = false ] || { echo "config: the repo file set features.remote"; exit 1; }
+# phone_inbox: off by default, on from the person's file (then --check lists it, with its doc line), a bad value warns,
+# and the repo file can't turn it on.
+echo '{}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a" features.phone_inbox)" = false ] && ! grep -qE 'features=.*phone_inbox|^  phone_inbox:' <<<"$(init "$a" --check)" || { echo "phone_inbox default: $(cfg "$a" features.phone_inbox) $(init "$a" --check)"; exit 1; }
+echo '{"features":{"phone_inbox":true}}' > "$a/.claude/coordination.local.json"
+c=$(init "$a" --check)
+[ "$(cfg "$a" features.phone_inbox)" = true ] && grep -x 'active: .* features=phone_inbox' <<<"$c" >/dev/null &&
+  grep -x "  phone_inbox: nothing to do\. Set it up only when the user asks: read phone-inbox\.md (the orchestrating-sessions skill)\. Read $(cd "$here/../.." && pwd)/features/phone-inbox\.md when .*" <<<"$c" >/dev/null || { echo "phone_inbox on: $(cfg "$a" features.phone_inbox) $c"; exit 1; }
+echo '{"features":{"phone_inbox":"yes"}}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a" features.phone_inbox 2>&1)" = "$(printf 'warning: config features.phone_inbox=yes is not valid: using the default\nfalse')" ] || { echo "phone_inbox bad value: $(cfg "$a" features.phone_inbox 2>&1)"; exit 1; }
+echo '{"features":{"phone_inbox":true}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$b" features.phone_inbox)" = false ] || { echo "config: the repo file set features.phone_inbox"; exit 1; }
 # retro: features.retro and the retro block, each with its default; set in the person's file, with its doc line; a bad
 # value warns and falls back; plugin scope only from feedback.repo_dir's root; the repo file can set none of them.
 echo '{}' > "$a/.claude/coordination.local.json"

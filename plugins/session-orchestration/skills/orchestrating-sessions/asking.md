@@ -49,6 +49,8 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
     with a caveat waits for its own click); which asks the box takes: [Approval asks](status-reference.md#approval-asks).
   - `features.notify` (`../../features/notify.md`) may show a local "N decisions waiting" notification for asks left
     unseen; the answer is still the pane click. Ask the same way either way.
+  - With `features.phone_inbox` on, a tap in the phone inbox is a second answer source: the same `Approval pane answer
+    for …` line arrives ([phone-inbox.md](phone-inbox.md)).
 - **Hook-gated posts and merges** (PR and Jira comments, PR merges and creates through `gh`, `bitbucketdc-cli`, `forgejo-cli`
   and `jiradc-cli`, and Teams and mail sends through `msgraph`): the worker's blocked report carries `needs your
   approval: <action>`. Ask the user about exactly that action; a send's action names every recipient, mention and
