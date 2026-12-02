@@ -412,6 +412,8 @@ export function notice(line: string): { label: string; text: string; color?: Col
 }
 // A leftover's cleanup command: after the first colon outside the quoted session name.
 export const leftoverCommand = (text: string) => /—[^":]*(?:"[^"]*")?[^":]*: (.+)$/.exec(text)?.[1]
+// An Other sessions item for a Desktop sidebar session (no attach): `"TITLE" sidebar AGE[ — LAST] (Desktop app session: CMD)`, its CMD.
+export const sidebarCommand = (text: string) => / \(Desktop app session: ([^()]+)\)$/.exec(text)?.[1]
 // A session's attach command made its stop command.
 const stopOf = (command: string) => command.replace(/ attach (\S+)$/, ' stop $1')
 // A pending item: its task key, and whether its own words put it on the user.
@@ -528,7 +530,8 @@ export function progressOf(a: Activity | undefined, now: number): Fact[] {
   if (quiet > QUIET_MS) out.push({ text: `no output for ${dur(quiet)}`, chip: 'quiet', color: 'warning' })
   return out
 }
-// An "Other sessions" item: `"NAME" STATE AGE[ · reviews KEY][ · superseded by ID][ — LAST] (PREFIX attach ID)`.
+// An "Other sessions" item: `"NAME" STATE AGE[ · reviews KEY][ · superseded by ID][ — LAST] (PREFIX attach ID)`
+// (a Desktop sidebar session's has no attach: sidebarCommand).
 export const otherOf = (text: string) => {
   const m = /^"(.*)" (\S+) (\S+)(?: · reviews (\S+))?(?: · superseded by (\S+))?(?: — (.*))? \(([^()]*attach (\S+))\)$/.exec(text)
   return m && {
@@ -3030,7 +3033,7 @@ export const register: Register = on => {
       }
       const isNotice = title === 'Notices'
       const n = isNotice ? notice(text) : { label: '•', text, color: undefined }
-      const command = !isNotice && leftoverCommand(text) // a leftover's cleanup command
+      const command = !isNotice && (title === OTHER ? sidebarCommand(text) : leftoverCommand(text)) // a leftover's cleanup command
       // The last link: the row's own URL field follows the report's title, which may hold another.
       const page = title === REPORT_PAGES ? text.match(/https:\/\/claude\.ai\/\S+/g)?.at(-1) : undefined
       return row(`${title}-${text}`, accent, seg(chipText(n.label), { color: n.color ?? accent, bold: true }), [seg(n.text)], () => [

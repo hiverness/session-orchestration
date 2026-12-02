@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { dur, otherOf, parseActivity, progressOf } from './register'
+import { dur, otherOf, parseActivity, progressOf, sidebarCommand } from './register'
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
 const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 160, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } as const
@@ -25,6 +25,10 @@ test('activity lines, durations, progress and the quiet flag', () => {
     .toMatchObject({ name: 'review inbox', state: 'idle', review: undefined, last: '', id: '2de9059d' })
   expect(otherOf('"PROJ-1-fix" idle 2h · superseded by 0a1b2c3d — Done (claude attach 4292213b)'))
     .toMatchObject({ name: 'PROJ-1-fix', superseded: '0a1b2c3d', last: 'Done', id: '4292213b' })
+  // A Desktop sidebar line: no attach, its peek command whole (a colon in its last text doesn't cut it)
+  const side = '"ABC-77-fix" sidebar 2m — Fixed: the bug (Desktop app session: session-status --peek local_aaaa0001)'
+  expect(otherOf(side)).toBeNull()
+  expect(sidebarCommand(side)).toBe('session-status --peek local_aaaa0001')
 })
 
 const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | no-wt | sess:"fix it" working | Race to settle

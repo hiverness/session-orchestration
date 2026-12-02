@@ -30,7 +30,8 @@ clean), **Notices** (from the messages module,
 then the adapter, the handoff file, the docs watch (`features/docs-watch.md`) and the review watch
 (`features/review-watch.md`); act on a message line per the module's doc; a message line the user calls handled: `session-status
 --dismiss "LINE"`, for every session, not passed on again) and **Other sessions** (live sessions that own no task,
-e.g. a reviewer: `· reviews KEY`), and last, at most once a day, `plugin feedback: N open (M seen ≥2×) — apply?` (or
+e.g. a reviewer: `· reviews KEY`; an app session the host's session list misses, from the host's record of it, as
+your host doc says: [interfaces/](../../interfaces/README.md)), and last, at most once a day, `plugin feedback: N open (M seen ≥2×) — apply?` (or
 its plugin-coordinator form, below). It
 asks the host's listing of your account (with `features.accounts`, every account sharing your transcripts:
 [features/accounts.md](../../features/accounts.md)). A background session whose process ended (the host still

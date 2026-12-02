@@ -70,7 +70,8 @@
 # session idle or done; a clean worktree whose commits are merged or on origin): by transcript, last commit and folder times.
 # --changes doesn't compare that section: an item moving there, or going away from it, isn't news.
 # "Other sessions": live sessions that own no row (no task, a reviewer, a session dir) and aren't blocked (Waiting
-# on you has those), coordinators (ran --start, --changes, --watch or --owner, or opened the pane) left out: `"NAME" STATE AGE[ · reviews KEY][ — LAST TEXT] (PREFIX attach ID)`.
+# on you has those), coordinators (ran --start, --changes, --watch or --owner, or opened the pane) left out: `"NAME" STATE AGE[ · reviews KEY][ — LAST TEXT] (PREFIX attach ID)`; a Desktop
+# sidebar session claude agents misses: `"TITLE" sidebar AGE[ — LAST TEXT] (Desktop app session: session-status --peek local_…)`.
 # AGE is since start while working, else since its transcript was last written; idle or done ones drop off at
 # SESSION_STATUS_OTHER_HOURS (3), unless at rest (blocked: still running) or superseded. --changes doesn't compare it either.
 # A session folded into a live sub-coordinator's row (see Sub-coordinator below) shows in no footer section but Waiting
@@ -3942,6 +3943,24 @@ while IFS=$'\037' read -r id name st pre started _ _ status _; do
   last=; [ -z "$f" ] || last=$(last_text "$f")
   printf '  "%s" %s %s%s%s%s (%s attach %s)\n' "$name" "$st" "$(fmt_age "$age")" "${rev:+ · reviews $rev}" "${sup:+ · superseded by $sup}" "${last:+ — $last}" "$pre" "${id:0:8}"
 done < <(tr '\t' '\037' < "$TMP/agents.all") > "$TMP/other"
+# Claude Code Desktop sidebar sessions (start.sidebar's tasks) under the root or a session-dir, unarchived, active in
+# the last day, that `claude agents` doesn't list: the app's records (desk_id's) are the only trace of them.
+# shortcut: macOS's app folder only, as desk_id.
+# Each record read alone (one cut off mid-write drops only itself), only those written in the last day.
+cut -f1 "$TMP/agents.every" > "$TMP/every.ids"
+find "$HOME/Library/Application Support/Claude/claude-code-sessions" -mindepth 3 -maxdepth 3 -name 'local_*.json' -mtime -1 2>/dev/null |
+  while IFS= read -r f; do jq -r --arg dirs "$dirs" --argjson now "$NOW" '
+    select(.isArchived != true and (.cwd | type) == "string" and ((.lastActivityAt // 0) / 1000) > $now - 86400)
+    | .cwd as $c | select(any($dirs | split("\n")[]; . as $d | $d != "" and ($c == $d or ($c | startswith($d | rtrimstr("/") + "/")))))
+    | [.sessionId, (.lastAssistantCliSessionId // .cliSessionId // ""), (.cliSessionId // ""), ($now - (.lastActivityAt / 1000 | floor)), (.title // "" | gsub("[\t\n\r]"; " "))] | @tsv' "$f" 2>/dev/null; done |
+  while IFS=$'\t' read -r lid cid cid0 age title; do
+    # one claude agents lists, this session, or a coordinator (as the loop above): by either CLI id, a /clear moves the last one
+    skip=; for c in $cid $cid0; do
+      grep -qxF "$c" "$TMP/every.ids" || [ "$c" = "${CLAUDE_CODE_SESSION_ID:-}" ] || grep -q "/$c\.jsonl$" "$TMP/watchers" && skip=1
+    done; [ -z "$skip" ] || continue
+    f=; [ -z "$cid" ] || f=$(transcript_of "$cid"); last=; [ -z "$f" ] || last=$(last_text "$f")
+    printf '  "%s" sidebar %s%s (Desktop app session: session-status --peek %s)\n' "${title:-$lid}" "$(fmt_age "$age")" "${last:+ — $last}" "$lid"
+  done >> "$TMP/other"
 [ -s "$TMP/other" ] && printf '\nOther sessions:\n' && cat "$TMP/other"
 
 # Stale (stale.jq): queued asks and handoff entries whose facts moved on (the ticket done, its PRs merged, a session
