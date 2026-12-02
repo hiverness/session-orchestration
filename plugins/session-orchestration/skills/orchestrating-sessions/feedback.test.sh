@@ -51,7 +51,8 @@ f1=$("$FB" footer); f2=$("$FB" footer)
 echo 2026-01-01 > "$D/.footer-shown"; [ -n "$("$FB" footer)" ] || fail "footer not shown on a new day"
 
 # mark; count and footer go quiet with nothing open.
-"$FB" mark "$a" sent 'https://github.com/o/r/issues/1#c-2&x=1' && "$FB" mark "$b" dropped
+"$FB" mark "${a#"$D"/}" sent 'https://github.com/o/r/issues/1#c-2&x=1' && "$FB" mark "$b" dropped   # a store-relative FILE too
+e=$("$FB" mark bugfixes/none.md dropped 2>&1); [ $? = 2 ] && [[ $e == "no case file bugfixes/none.md"* ]] || fail "mark of a missing case: $e"
 grep -qxF -- '- status: sent https://github.com/o/r/issues/1#c-2&x=1' "$a" || fail "mark sent: $(grep status "$a")"
 [ -z "$("$FB" count)" ] && [ -z "$("$FB" list)" ] && [ "$("$FB" list --all | wc -l | tr -d ' ')" = 2 ] || fail "after mark: count/list"
 rm -f "$D/.footer-shown"; [ -z "$("$FB" footer)" ] || fail "footer with nothing open"
@@ -151,7 +152,11 @@ rm -f "$D/.footer-shown"
 rm -f "$P/.footer-shown"
 [ "$("$FB" footer)" = "project feedback: 1 open (0 seen ≥2×), for the next retro" ] || fail "project footer stamp: $("$FB" footer)"
 [ -z "$("$FB" footer)" ] || fail "project footer twice"
-"$FB" mark "$pc" fixed 'the login doc says to refresh first' && grep -qx -- '- status: fixed the login doc says to refresh first' "$pc" &&
+# A store-relative FILE: found in the project's store; in both stores, refused.
+mkdir -p "$D/features" && cp "$pc" "$D/features/" &&
+  e=$("$FB" seen "${pc#"$P"/}" 2>&1); [ $? = 2 ] && [[ $e == *"is in both stores"* ]] || fail "a FILE in both stores: $e"
+rm "$D/features/${pc##*/}"
+"$FB" mark "${pc#"$P"/}" fixed 'the login doc says to refresh first' && grep -qx -- '- status: fixed the login doc says to refresh first' "$pc" &&
   [ -z "$("$FB" count --project)" ] && [ "$("$FB" count)" = "1 open (0 seen ≥2×)" ] || fail "mark fixed: $(grep status "$pc")"
 echo '{"feedback": {"project_dir": ".fb"}}' > .claude/coordination.local.json
 q=$("$FB" add bugfixes 'Deploy script needs a flag' --where deploy.sh --found f --evidence e --project)
