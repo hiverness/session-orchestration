@@ -136,13 +136,24 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
   fi
 fi
 # grant_text_only: whether a Bash command naming both session-status and grants only reads them or passes them as
-# text (a launch brief, a commit message, a feedback add): with quoted strings taken out, no command substitution,
-# no redirection into a path naming grants or a variable, and every command a reader or messenger. Anything else is
+# text (a launch brief, a commit message, a feedback add): no command substitution outside single quotes; with quoted
+# strings taken out, no redirection into a path naming grants or a variable, and every command a reader or messenger. Anything else is
 # refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`, `curl -o`, `tar -C` …).
 grant_text_only() {
   local s t r w a b gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
-  s=$(jq -r --arg q "'" '.tool_input.command // "" | gsub($q + "[^" + $q + "]*" + $q + "|\"(\\\\.|[^\"\\\\])*\""; "")' <<<"$input") || return 1
+  local c d qre='(?<s>'\''[^'\'']*'\'')|(?<d>"(\\.|[^"\\])*")' esc='\\['\''"]|\$'\'''
+  c=$(jq -r '.tool_input.command // ""' <<<"$input") || return 1
+  # a substitution beside an escaped quote or a $'…' string: qre may pair the wrong quotes, so refused outright
+  [[ $c =~ $sub && $c =~ $esc ]] && return 1
+  # a substitution runs inside double quotes too: test with only single-quoted strings taken out
+  s=$(jq -r --arg r "$qre" '.tool_input.command // "" | gsub($r; .d // "")' <<<"$input") || return 1
   [[ $s =~ $sub ]] && return 1
+  s=$(jq -r --arg r "$qre" '.tool_input.command // "" | gsub($r; "")' <<<"$input") || return 1
+  # git's --output writes a file, grep's -O (--open-files-in-pager, any prefix down to --op, after bundled flags or a
+  # number) runs a command: looked for in the whole command with quote marks dropped, so a quoted option
+  # (`'--output=…'`, `$'--output=…'`, `-"O"`) shows too. Fails closed: a commit message holding ` -O` is refused too.
+  local gitw='[[:space:]]\$*(--out|--op|-[A-Za-z0-9]*O)'
+  d=${c//[\'\"\\]/}
   while IFS= read -r r; do
     r=${r##*>}; r=${r#"${r%%[![:space:]]*}"}
     [[ $r == '&'* || $r == /dev/null ]] && continue
@@ -152,7 +163,7 @@ grant_text_only() {
   while read -r w a b; do
     case ${w##*/} in
       ''|ls|cat|head|tail|grep|rg|jq|wc|stat|echo|printf|true|test|'['|claude|session-status|feedback) ;;
-      git) [[ $a =~ $gitro ]] || return 1 ;;
+      git) [[ $a =~ $gitro && ! " $d" =~ $gitw ]] || return 1 ;;
       gh) [[ $a =~ $ghro ]] || return 1 ;;
       *) return 1 ;;
     esac
