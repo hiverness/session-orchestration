@@ -175,8 +175,57 @@ coordinated || pass
 # one mid-sentence (a commit message, a grep) passes on.
 # shortcut: a text check; a push it can't see (a git alias, a script) is left to the permission mode, as before.
 fpre='(^|[;&|({`"'"'"']|'$'\n'')[[:space:]]*((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|bash|sh|zsh|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*git([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]][^;&|'$'\n'']*)?[[:space:]](--for[a-z-]*|--mi[a-z]*|-[A-Za-z]*f[A-Za-z]*|\+[^[:space:]]*)([=[:space:]"'"'"']|$)'
-fone='^[[:space:]]*git[[:space:]]+push[[:space:]]+--force-with-lease([[:space:]]+--force-if-includes)?[[:space:]]+origin[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:space:]]*$'
-if [[ $raw =~ $fpre ]]; then
+# (fone and fork take [[:blank:]], not [[:space:]]: a newline between its words makes two commands, not one push.)
+fone='^[[:blank:]]*git[[:blank:]]+push[[:blank:]]+--force-with-lease([[:blank:]]+--force-if-includes)?[[:blank:]]+origin[[:blank:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:blank:]]*$'
+# A PR's head in another repository (a fork that lets maintainers edit it), on a relay naming the PR: `git push
+# --force-with-lease=REF:SHA [--force-if-includes] https://github.com/OWNER/REPO[.git] SRC:REF`, alone, the lease
+# pinned to the PR's head commit. The PR: the one open in origin's GitHub repository from that repository's REF; its
+# action "force-push BASE#N with SRC's full sha", relayed like a merge (the relay gate below).
+fork='^[[:blank:]]*git[[:blank:]]+push[[:blank:]]+--force-with-lease=([A-Za-z0-9][A-Za-z0-9._/-]*):([0-9a-f]{40})([[:blank:]]+--force-if-includes)?[[:blank:]]+(https://github\.com/|git@github\.com:)([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)[[:blank:]]+([A-Za-z0-9][A-Za-z0-9._/-]*):([A-Za-z0-9][A-Za-z0-9._/-]*)[[:blank:]]*$'
+fpush=
+if [[ $raw =~ $fpre ]] && [[ $raw =~ $fork ]]; then
+  fref=${BASH_REMATCH[1]} flease=${BASH_REMATCH[2]} fown=${BASH_REMATCH[5]} frep=${BASH_REMATCH[6]%.git} fdst=${BASH_REMATCH[8]}
+  furl=${BASH_REMATCH[4]}${BASH_REMATCH[5]}/${BASH_REMATCH[6]} fsrc=${BASH_REMATCH[7]} fname=${BASH_REMATCH[7]}
+  fask="Send the coordinator your blocked status report with the line: needs your approval: force-push OWNER/REPO#N with SHA (origin's OWNER/REPO, not the fork's, the number of the PR whose head this is, and the full commit you push: a rebase after the yes needs a new yes). Then end your turn."
+  [ "$fdst" = "$fref" ] || attended "Blocked: the lease names $fref but the push updates $fdst: name one ref. $fask"
+  # The approval pins what is pushed: the action names the source commit, so another commit needs a new yes.
+  fsrc=$(git -C "$cwd" rev-parse --verify -q "$fsrc^{commit}" 2>/dev/null) ||
+    attended "Blocked: the push's source $fname isn't a commit in $cwd. $fask"
+  # git push resolves the source under refs/ first (a branch, tag or remote ref of that name), rev-parse reads a full sha
+  # as itself and a top-level ref (.git/NAME, HEAD, ORIG_HEAD) first: a ref there at another commit sends that one.
+  [ -z "$(git -C "$cwd" for-each-ref --format='%(objectname)' "refs/$fname" "refs/*/$fname" "refs/remotes/$fname/HEAD" 2>/dev/null | grep -vxF "$fsrc")" ] ||
+    attended "Blocked: a ref here named $fname is at another commit than $fsrc, so git push may send that one: delete or move it. $fask"
+  # Git may send a URL elsewhere: a remote named by it (remote.<URL>.pushurl), or a url.*.insteadOf/pushInsteadOf
+  # rewrite of it other than between GitHub's https and ssh prefixes.
+  # shortcut: core.sshCommand, GIT_SSH_COMMAND or a pre-push hook can still send it elsewhere (a text check, not a
+  # sandbox); check them too if a session is ever seen setting one.
+  [ -z "$(git -C "$cwd" config --get-regexp '^remote\..*[:/].*\.' 2>/dev/null)" ] ||
+    attended "Blocked: a remote is configured under a URL's name, so this push may go to another repository than it names. $fask"
+  gp=' https://github.com/ git@github.com: ssh://git@github.com/ '
+  # (-z: a record is "KEY\nVALUE", so a URL with a space in the key's base stays whole)
+  while IFS= read -r -d '' k; do
+    v=${k#*$'\n'} k=${k%%$'\n'*} k=${k#url.} k=${k%.*}
+    [[ $furl != "$v"* ]] || [[ $gp == *" $v "* && $gp == *" $k "* ]] ||
+      attended "Blocked: url.$k.insteadOf (or pushInsteadOf) $v rewrites this push's URL, so it may go to another repository than it names. $fask"
+  done < <(git -C "$cwd" config -z --get-regexp '^url\..*insteadof$' 2>/dev/null || :)
+  fbase=$(git -C "$cwd" config --get remote.origin.url 2>/dev/null) || fbase=
+  [[ $fbase =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$ ]] ||
+    attended "Blocked: a force-push to another repository's PR head is read against origin's GitHub repository, and origin here is ${fbase:-unset}. $fask"
+  fbase=${BASH_REMATCH[2]%.git}
+  # A head in origin's own repository is a branch there (a teammate's), not a fork's: the relay names only the PR.
+  [ "$(tr A-Z a-z <<<"$fown/$frep")" != "$(tr A-Z a-z <<<"$fbase")" ] ||
+    attended "Blocked: $fown/$frep is origin's own repository, not a fork: a relay covers only a fork's PR head, so a force-push to a branch here needs the user in this session."
+  # (owner and repo hold only [A-Za-z0-9._-]: safe inside the jq string)
+  # shortcut: gh pr list returns 30, so with more open PRs from forks' same-named ref (main, patch-1) the right one may
+  # be cut off and the push refused (never wrongly allowed); raise -L if that is ever seen.
+  fpr=$(gh pr list -R "$fbase" --head "$fref" --state open --json number,headRepositoryOwner,headRepository,headRefOid \
+    -q ".[] | select((.headRepositoryOwner.login | ascii_downcase) == \"$(tr A-Z a-z <<<"$fown")\" and (.headRepository.name | ascii_downcase) == \"$(tr A-Z a-z <<<"$frep")\") | \"\(.number) \(.headRefOid)\"" 2>/dev/null) || fpr=
+  [[ $fpr =~ ^([0-9]+)\ ([0-9a-f]{40})$ ]] ||
+    attended "Blocked: force-push to $fown/$frep $fref: no one open PR in $fbase from it (gh pr list: ${fpr:-none}). $fask"
+  [ "${BASH_REMATCH[2]}" = "$flease" ] ||
+    attended "Blocked: the lease's commit $flease isn't the head of $fbase#${BASH_REMATCH[1]} (${BASH_REMATCH[2]}): fetch it and rebase on it first. $fask"
+  fpush=${BASH_REMATCH[1]}
+elif [[ $raw =~ $fpre ]]; then
   fask="Send the coordinator your blocked status report with the line: needs your approval: force-push <the branch>. Then end your turn."
   [[ $raw =~ $fone ]] || attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone, while that branch's PR is open. $fask"
   fb=${BASH_REMATCH[2]}
@@ -200,7 +249,7 @@ if [[ $raw =~ $lpre ]]; then
   [[ $raw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
   landing=${BASH_REMATCH[3]}
 fi
-if [ -z "$landing" ]; then   # (not indented: the rest of the command parsing, up to the relays)
+if [ -z "$landing$fpush" ]; then   # (not indented: the rest of the command parsing, up to the relays)
 # Text given to a command is text, not calls, only when every command in sight is one that never runs what it's
 # given and the call writes no file (no > but to /dev/null or &N; a file written could be run by what comes next:
 # a git hook, a config) and sets no variable (GIT_EDITOR=bash git commit, X=bash; …, printf -v). An allowlist, so
@@ -926,6 +975,8 @@ Reword it and run it again. Only if every line is a false positive (a commit SHA
   else action="post comment $bodyfile on $what (sha256 $sha)"; fi
 fi
 
+elif [ -n "$fpush" ]; then
+  kind=force-push repo=$fbase target=$fpush what="$fbase#$fpush" short="${fbase##*/}#$fpush" host= fj= action="force-push $fbase#$fpush with $fsrc"
 else
   kind=merge what=$landing target=$landing short= host= fj= action="merge $landing"
   # session-status --land OWNER/REPO#N (the same regex it uses) merges a GitHub PR: gated as gh pr merge N -R OWNER/REPO,
@@ -1024,8 +1075,14 @@ while IFS= read -r r; do
     # a create's flags end its action: after them only the key or the session's name, so none was cut short
     [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
   else w=${what//./\\.}; grep -qE "(^|[^A-Za-z0-9#/.-])$w([^A-Za-z0-9]|$)" <<<"$act" || continue; fi
-  if [ "$kind" = merge ] || [ "$kind" = approve ]; then
+  if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
     grep -qiE "(^|[^a-z])$kind([^a-z]|$)" <<<"$act" && ! grep -qE '[0-9a-f]{64}' <<<"$act" || continue
+    # A force-push's Action starts with its verb, and only a force-push's does: a name or note holding the other
+    # verb (a session claude-plugins-force-push-x) approves neither for the other.
+    fpv=merge; ! grep -qiE '^[[:space:]]*force-push[[:space:]]' <<<"$act" || fpv=force-push
+    [ "$kind" = force-push ] && [ "$fpv" = force-push ] || { [ "$kind" != force-push ] && [ "$fpv" != force-push ]; } || continue
+    [ "$kind" != force-push ] || grep -qE "(^|[^0-9a-f])$fsrc([^0-9a-f]|$)" <<<"$act" ||
+      { tried=${tried:-"the relay for $what names another commit than $fsrc, the one pushed: a rebase after the yes needs a new yes"}; continue; }
   else
     grep -qF "$sha" <<<"$act" || continue
     # A gh comment's relay isn't a review's, and a review's names its kind: the word review counts outside the body
@@ -1077,8 +1134,9 @@ while IFS= read -r r; do
   fi
   # One use per relay: a rerun (the CLI timed out after the server took it) needs a new approval.
   # ponytail: used up when allowed, not when the command succeeds; the deny says to check before asking again. A gh
-  # merge whose PR is still open with no auto-merge queued (gh refused it: --auto on a clean PR) didn't use it, while
-  # the PR's head is the one the first run saw (the used stamp holds it): new commits need a new approval.
+  # merge whose PR is still open with no auto-merge queued (gh refused it: --auto on a clean PR, or Base branch was
+  # modified) didn't use it, while the PR's head is the one the first run saw, or a rebase of it with the same diff
+  # (the used stamp holds both): new commits, or a rebase that changed the diff, need a new approval.
   # A land grant is used once whatever the PR: its stamp leaves out the action. So is an action grant (it names one
   # action): its stamp is its file's alone, which session-status --relay checks before printing its go note.
   ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" != 1 ] || ua=grant uj=grant
@@ -1091,10 +1149,30 @@ while IFS= read -r r; do
     [ ! -e "$o" ] || used=$o
   fi
   case "$v" in
-    verified*) pr=; [ "$kind" != merge ] || [ "$host" != gh ] || pr=$(gh pr view "$target" -R "$repo" --json state,autoMergeRequest,headRefOid 2>/dev/null) || pr=
-               [ ! -e "$used" ] || jq -e --arg h "$(cat "$used")" '$h != "" and .headRefOid == $h and .state == "OPEN" and .autoMergeRequest == null' <<<"${pr:-null}" >/dev/null 2>&1 ||
+    verified*) # A force-push overwrites someone's branch: the user's words (or the message they answered) say so, not
+               # only the coordinator's Action: a yes to merge or approve the PR isn't one to force-push it, and a yes
+               # to another commit (one before a rebase) isn't one to push this one. As one phrase, "force-push
+               # [OWNER/]REPO#N with SHA", in the quote or verify-approval's first line (the answered question, folded
+               # onto it), never its later lines: those hold commands this session handed the user, its own words.
+               [ "$kind" != force-push ] || { fo=${fbase%%/*} fr=${fbase#*/}
+                 grep -qiE "(^|[^A-Za-z0-9_./-])force[- ]?push[[:space:]]+(${fo//./\\.}/)?${fr//./\\.}#$fpush[[:space:]]+with[[:space:]]+$fsrc([^0-9a-f]|$)" <<<"$(jq -r .quote <<<"$r")
+${v%%$'\n'*}"; } ||
+                 { tried=${tried:-"the user's words (or the question they answered) don't hold the phrase \"force-push $fbase#$fpush with $fsrc\""}; fault not-force-push relay; continue; }
+               pr= pd=; [ "$kind" != merge ] || [ "$host" != gh ] || pr=$(gh pr view "$target" -R "$repo" --json state,autoMergeRequest,headRefOid,commits 2>/dev/null) || pr=
+               # pd: what the PR lands, its commits' messages and authors and its diff, but the diff's blob ids, which a
+               # rebase onto a moved base (GitHub's "Base branch was modified") changes when the base changed a file the
+               # PR changes. A binary file's diff is its blob ids alone: then no pd, and only the head decides.
+               # shortcut: pd holds the total diff, not each commit's patch (commits A' adds a file, B' removes it, same
+               # messages: same pd), nor the base branch (a retarget plus a same-diff rebase passes); compare per-commit
+               # `git patch-id --stable` and add baseRefName if a session is ever seen reshaping commits or retargeting.
+               [ -z "$pr" ] || { pd=$(gh pr diff "$target" -R "$repo" 2>/dev/null) && [ -n "$pd" ] &&
+                 ! grep -qE '^(Binary files .* differ|GIT binary patch)$' <<<"$pd" &&
+                 pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d'; } | shasum -a 256 | cut -d' ' -f1) || pd=; }
+               uh= ud=; [ ! -e "$used" ] || read -r uh ud < "$used" || :
+               [ ! -e "$used" ] || jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '$h != "" and .state == "OPEN" and .autoMergeRequest == null
+                   and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 ||
                  { tried=${tried:-"this relay was used once already: check whether that run landed before asking again"}; fault used-once relay; continue; }
-               mkdir -p "${used%/*}" && { jq -r '.headRefOid // empty' <<<"${pr:-null}" 2>/dev/null || :; } > "$used" || exit 1
+               mkdir -p "${used%/*}" && { printf '%s %s\n' "$(jq -r '.headRefOid // empty' <<<"${pr:-null}" 2>/dev/null)" "$pd" | sed 's/ *$//'; } > "$used" || exit 1
                # This exact command, also handed to the user (hand_command): withdrawn, or the pane's Run posts it again.
                w=
                [ -z "$sid" ] || for c in ~/.cache/session-status/commands/*.json; do

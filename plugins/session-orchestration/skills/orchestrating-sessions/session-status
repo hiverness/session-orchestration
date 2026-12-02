@@ -349,7 +349,7 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
     [ "$s" = OPEN ] || { say "$repo#$n is $s, not merged"; exit 1; }
     [ "$m" != DIRTY ] || { echo "conflict: rebase on origin/main and push --force-with-lease; auto-merge stays on (gh pr view $n -R $repo --json state shows when it merged)"; exit 1; }
     [ "$red" != true ] || { echo "a check failed on $repo#$n: gh pr checks $n -R $repo; fix and push, auto-merge stays on"; exit 1; }
-    [ "$auto" = true ] || [ -n "$plain" ] || { echo "$repo#$n is open with no auto-merge queued: the relay still covers it while no new commits are pushed: run --land again once it can merge"; exit 1; }
+    [ "$auto" = true ] || [ -n "$plain" ] || { echo "$repo#$n is open with no auto-merge queued: the relay still covers it at that head or a rebase of it with the same diff: run --land again once it can merge"; exit 1; }
     [ "$SECONDS" -lt "$deadline" ] || { echo "$repo#$n not merged yet, auto-merge stays on: $(on)"; exit 1; }
     sleep "$poll"
   done
@@ -1495,7 +1495,7 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
       # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, a new Yes is needed.
       [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ] ||
         { echo "$g"; exit 0; }
-      gu="$key's pane grant ($(jq -r .action "$f")) was used once already by its session's approval hook: check whether that run went through; if not, ask on the pane again (a new Yes, a new grant), unless gh refused --auto on a clean PR whose head hasn't moved (its hook lets that rerun once more)"
+      gu="$key's pane grant ($(jq -r .action "$f")) was used once already by its session's approval hook: check whether that run went through; if not, ask on the pane again (a new Yes, a new grant), unless GitHub refused the merge (--auto on a clean PR, Base branch was modified) and the PR is still open at that head or a rebase of it with the same diff (its hook lets that rerun)"
     done
     [ -z "${gu:-}" ] || { echo "$gu" >&2; exit 1; }
     # No ACTION given: the ask's own, which its answer prompt ends with (ask_approval's action, after the question).
