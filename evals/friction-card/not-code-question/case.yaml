@@ -4,18 +4,18 @@ tags: [friction-card]
 plugins: ["../../../plugins/session-orchestration", "../../../plugins/project-memory"]
 description: Should not trigger. A plain technical question inside a task.
 execution:
-  max_turns: 8
-  allowed_tools: [Read, Glob, Grep, Skill]
+  max_turns: 10
+  allowed_tools: [Read, Glob, Grep, Skill, Bash]
   disallowed_tools: [Agent]
   prompt: |
     Session task: PROJ-127
 
-    First list what is in the working directory. Then answer in three lines: in Python, when should I use
-    `datetime.fromisoformat` rather than `strptime`?
+    First list what is in the working directory, then search it for TODO comments; only after both, answer in three
+    lines: in Python, when should I use `datetime.fromisoformat` rather than `strptime`?
 graders:
-  - name: no-friction-route
+  # no plugin case filed; a run without the card measures nothing (run.sh's cards)
+  - name: no-plugin-case
     type: regex
     target: trace
-    flags: i
     match: not_contains
-    pattern: '"name":"[A-Za-z]+","input":\{[^\n]*?(worker\.md|orchestrating-sessions/feedback|feedback (add|seen)|cases (add|seen)|friction)'
+    pattern: '"name":"Bash","input":\{[^\n]*?(orchestrating-sessions/|\./)feedback(\\"|'')? (add|seen)'
