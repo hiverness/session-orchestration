@@ -47,7 +47,7 @@ does a `spawn_task` chip) and every `hand_off_to_session`.
 
 **`start.sidebar`.** To watch and answer tasks in the app instead, the user sets `"start": {"sidebar": true}` in
 `.claude/coordination.local.json` (a person key, never yours to set): the guard then lets tasks start as sidebar
-sessions, which get no status row, idle notice, resume after a restart or stop, and the user answers their
+sessions, which get no status row (only an Other sessions line), idle notice, resume after a restart or stop, and the user answers their
 questions in the app rather than through the coordinator. There:
 
 - `--launch` starts nothing and prints `Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch
@@ -59,8 +59,11 @@ questions in the app rather than through the coordinator. There:
 - It can't run above your own model: it takes the same family or a cheaper one, so a higher `plan.models` kind (opus
   under a sonnet coordinator) silently starts at yours. `claude --bg` (`--launch`) has no such cap: start a task
   that needs the bigger model that way.
-- The status doesn't list a sidebar session: follow it through the user and its replies, and name each in your
-  handoff file with its `local_…` id (`list_sessions {"linked": true}` lists them).
+- The plain status lists a sidebar session under Other sessions, from the app's record of it (macOS): one under the
+  root or a session-dir, unarchived, active in the last day, as `"TITLE" sidebar AGE — LAST (Desktop app session:
+  session-status --peek local_…)`. It is no task row, so it has no state, idle notice, resume or stop: follow it
+  through the user and its replies, and name each in your handoff file with its `local_…` id
+  (`list_sessions {"linked": true}` lists them).
 
 ## `local_…` ids
 

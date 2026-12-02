@@ -16,7 +16,7 @@ coordinator's start isn't a launch ([handover.md](handover.md)), a sub-coordinat
 that owns its own task (a docs audit) launches with a name that has no task key or is one whole. On a host with app
 sessions ([interfaces/](../../interfaces/README.md)) and `start.sidebar` on (a person key the user sets, never you) it
 starts nothing and prints the host's call to make instead, for a task the user asks to run as an app session; your
-host's doc says what such a session lacks. The status doesn't list an app session: follow it through the user and its
+host's doc says what such a session lacks. The status lists an app session only as an Other sessions line, with no task row: follow it through the user and its
 replies, and name each one (title and what it works on) in your handoff file for your successor. A started session
 needs no "started" line in your handoff file: the status lists it and `--owner` gives its first prompt.
 

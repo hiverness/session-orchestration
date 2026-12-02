@@ -2569,6 +2569,19 @@ echo '{"sessionId":"local_dddddddd-1111","cliSessionId":"aaaaaaaa-0000","lastAss
 [ "$(run --peek local_dddddddd-1111)" = "$(run --peek "$pid")" ] && [ "$(run --dir local_dddddddd)" = "$root/wt" ] &&
   [[ $(run --peek local_eeeeeeee) == "no Desktop session record for local_eeeeeeee"* ]] && ! run --peek 'local_*' >/dev/null ||
   { echo "Desktop id: $(run --peek local_dddddddd-1111 | head -3)"; exit 1; }
+# A sidebar session under the root, unarchived and active today, that claude agents doesn't list: under Other
+# sessions with its local_ id; not an archived one, one in another folder, one idle over a day, one claude agents
+# lists by its first CLI id (a /clear moved its last one), and a record cut off mid-write doesn't hide the rest.
+ms=$(( $(date +%s) * 1000 - 120000 ))
+sb() { echo '{"sessionId":"'"$1"'","cliSessionId":"'"${6:-ffffffff-${1: -4}}"'","lastAssistantCliSessionId":"eeeeeeee-'"${1: -4}"'","cwd":"'"$2"'","title":"'"$3"'","isArchived":'"$4"',"lastActivityAt":'"${5:-$ms}"'}' > "$desk/$1.json"; }
+rr=$(cd "$root" && pwd -P); echo '{"sessionId":' > "$desk/local_aaaa0000.json"; sb local_aaaa0001 "$rr/wt" ABC-77-fix false
+sb local_aaaa0002 "$rr" ABC-78-fix true; sb local_aaaa0003 "$tmp/elsewhere" ABC-79-fix false; sb local_aaaa0004 "$rr" ABC-80-fix false $(( ms - 90000000 ))
+sb local_aaaa0005 "$rr" ABC-81-fix false "$ms" "$pid"; setacct cfg "$(sess "$pid" here idle 1)"
+out=$(run)
+grep -qE '^  "ABC-77-fix" sidebar [23]m \(Desktop app session: session-status --peek local_aaaa0001\)$' <<<"$out" && ! grep -qE 'ABC-(7[89]|8[01])-fix' <<<"$out" &&
+  grep -q "^$pid	" <<<"$(run --activity)" ||
+  { echo "sidebar sessions: $(sed -n '/^Other sessions:/,$p' <<<"$out")"; exit 1; }
+rm "$desk"/local_aaaa*.json; setacct cfg ""
 git -C "$root" update-ref refs/remotes/origin/main HEAD; git -C "$root" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main; echo a > "$root/wt/f"; git -C "$root/wt" add f; git -C "$root/wt" -c user.name=t -c user.email=t@t commit -qm f; echo b > "$root/wt/f"
 out=$(run --diff ABC-12 "$pid")
 [ "$(head -1 <<<"$out")" = "$root/wt · vs origin/main" ] && grep -q "^ f | 1 +$" <<<"$out" && grep -q '^?? dirty$' <<<"$out" && grep -q '^+b$' <<<"$out" ||
