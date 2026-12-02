@@ -73,6 +73,9 @@ out=$(LINE=$start fire start1 "$task" 146000); grep -qF -- '--handover --self' <
 grep -q '^task PROJ-123 ' "$t/cache/session-status/handoff-start1.kind" || fail "keyed task .kind: $(cat "$t/cache/session-status/handoff-start1.kind")"
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash ./session-status --start"}}' expect start2 'Fix the bug.' 144000 ''
 grep -q 'handover file' <<<"$(fire start2 'Fix the bug.' 146000)" || fail 'keyless --start run: not a coordinator'
+# A Desktop successor whose first prompt didn't classify it: its first step, --successor --started, makes it one (#320).
+EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash /p/session-status --successor --started proj-coordinator"}}' expect succ1 'You succeed it.' 144000 ''
+grep -q '^coordinator ' "$t/cache/session-status/handoff-succ1.kind" || fail "--successor --started: not a coordinator: $(cat "$t/cache/session-status/handoff-succ1.kind")"
 out=$(fire chunk4 "$chunk" 151000); grep -qF -- '--handover --self' <<<"$out" && ! grep -qF -- '--coordinator' <<<"$out" || fail "chunk hard self-handover: $out"
 [ -z "$(grep -l window "$t"/cache/session-status/* 2>/dev/null)" ] || fail 'window line under the expected window'
 
@@ -288,7 +291,7 @@ rm "$t/proj/.claude/settings.local.json"
 cre=$(cd "$t/proj" && . "$here/../lib.sh" && coord_re)
 m() { [[ "\"command\":\"$1\"" =~ $cre ]]; }
 ! m "grep 'session-status --watch' x" && m 'bash /p/session-status --watch' && m 'cd x && session-status --changes' &&
-  m 'a || /p/session-status --owner PROJ-1' && ! m 'session-status PROJ-1' && m 'X=10 session-status --watch' &&
+  m 'a || /p/session-status --owner PROJ-1' && m '/p/session-status --successor --started p' && ! m 'session-status PROJ-1' && m 'X=10 session-status --watch' &&
   m 'cd /p\nsession-status --changes' && m 'out=$(session-status --changes)' && ! m "echo 'x session-status --watch'" &&
   [[ '"name":"mcp__session-orchestration__open_pane"' =~ $cre ]] || fail coord_re
 # A bare `KEY:` start is a task only in a coordinated project (an adapter, or key_pattern).
