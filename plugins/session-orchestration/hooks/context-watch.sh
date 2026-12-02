@@ -26,7 +26,8 @@
 #   compacted-mid-chunk stamp).
 # - The reply card (reply-card.txt, {dir} the skill's folder): how to answer a message without the skill. Once per
 #   session, again after a compaction, never a coordinator's. A keyed task, a chunk or a review gets it at its first
-#   firing after .kind is written (a first prompt only writes it, detached: below); any other session at its first message (.msg, which the module's session.receive hook writes, mid-turn
+#   firing after .kind is written (a first prompt only writes it, detached: below), a first prompt with a
+#   `Session task: KEY` line at once (it may end before .kind lands); any other session at its first message (.msg, which the module's session.receive hook writes, mid-turn
 #   too). It rides on the firing's other text, if any.
 # - A peer message holding relayed approvals: says, before anything else, whether each verifies (below).
 # Subagents' tool calls (agent_id set) are skipped: they carry the parent's transcript.
@@ -89,7 +90,7 @@ claim() { (set -C; : > "$1") 2>/dev/null; }   # atomic: parallel tool calls fire
 # Classifying (no .kind yet: a session's first prompt, or a resume) takes ~40 processes: 5-18 s on a loaded machine,
 # past the 5 s kill, which left no .kind, so every prompt redid it. A resume and a first prompt classify in a detached
 # copy (its own process group, one at a time: .classifying) and return at once; a firing while it runs skips (its
-# .kind serves the next one, and a card due now goes out then). Other firings without .kind classify inline.
+# .kind serves the next one, and a card due now goes out then; a first `Session task:` prompt's goes out at once). Other firings without .kind classify inline.
 detach() {
   mkdir -p "$d"; rm -f "$s.classifying"; claim "$s.classifying" || return 0
   (set -m; CW_DETACHED=1 bash "$0" <<<"$input" >/dev/null 2>&1 &)
@@ -103,7 +104,15 @@ elif [ "$ev" = SessionStart ]; then
   rm -f "$s.card"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
   [ -z "$(find "$s.classifying" -mmin -1 2>/dev/null)" ] || exit 0   # one running (a minute: it died)
-  [ "$ev" != UserPromptSubmit ] || { detach; exit 0; }
+  [ "$ev" != UserPromptSubmit ] || { detach
+    # a first prompt with a keyed `Session task:` line (no coordinator, no retro section) gets its card now: a session
+    # that ends before the detached .kind lands has no later firing to carry it
+    p=$(jq -r '.prompt // ""' <<<"$input" 2>/dev/null)
+    # (a slash command isn't one: first_prompt skips it)
+    if [[ $p != /* ]] && ! grep -qF '"type":"user"' "$tp" 2>/dev/null && grep -qE '^Session task: [A-Za-z0-9]' <<<"$p" &&
+      ! grep -qE '^(Act as a coordinator|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
+      card=$(cat "$here/reply-card.txt") && emit "${card//'{dir}'/"${here%/hooks}/skills/orchestrating-sessions"}"
+    fi; exit 0; }
 fi
 # .kind: "KIND KEY N AT HARD NOTE"; a task's has coord_re on a second line, so no call sources lib.sh (13 ms).
 cached=1 re=
