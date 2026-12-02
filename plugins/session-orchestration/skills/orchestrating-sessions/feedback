@@ -32,6 +32,7 @@
 #        feedback scrub FILE…    lines that could name the person or their projects (FILE:LINE: why: text); exit 1
 #                                on any hit. The deny list covers every project root your sessions ran in
 #        feedback mark FILE sent URL | fixed WHAT | dropped
+#                                (seen and mark: a relative FILE not here is read from the stores, bugfixes/<file>.md)
 #        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
 #                                a merged PR or an issue closed as completed marks it `fixed URL merged|closed`
 #                                (prints FILE: fixed …); an open link or a failed call leaves it sent, and one closed
@@ -69,6 +70,14 @@ pdir() {
 # A folder (physical path) in the plugin itself or a plugin cache or marketplace clone (any version) is no project: its
 # name is a plugin's. Tested before find_root, whose root above it (a git-managed ~/.claude) isn't a project either.
 PLUGIN_P=$(cd "$LIB_DIR" && pwd -P)
+# A case FILE as given, else relative to the plugin's or this project's store (bugfixes/<file>.md, as a handoff may
+# name it); none, or in both stores: exit 2 saying so.
+case_file() {
+  local s h=; [ -f "$1" ] && { echo "$1"; return; }
+  case $1 in /*) ;; *) for s in "$DIR" "$(pdir 2>/dev/null)"; do [ -n "$s" ] && [ -f "$s/$1" ] && h="${h:+$h }$s/$1"; done ;; esac
+  case $h in '') die "no case file $1 (here, in $DIR or this project's store)" ;;
+    *' '*) die "$1 is in both stores: name one by its full path ($h)" ;; *) echo "$h" ;; esac
+}
 in_plugin() { case $1 in "$PLUGIN_P" | "$PLUGIN_P"/* | */plugins/cache/* | */plugins/marketplaces/*) return 0 ;; esac; return 1; }
 repo() { jq -r '.repository // empty | if type == "object" then .url else . end' "$PLUGIN_JSON" 2>/dev/null |
   sed -E 's#^(git\+)?https?://github\.com/##; s#\.git$##; s#/$##' | grep -E '^[^/ ]+/[^/ ]+$'; }
@@ -91,7 +100,7 @@ add)
   # scrub's deny list covers this project even once its sessions are gone.
   [ "$rc" != 0 ] || in_plugin "$(pwd -P)" || { mkdir -p "$DIR" && find_root >> "$DIR/.roots"; }
   exit "$rc" ;;
-seen) [ -f "${2:-}" ] || die "usage: feedback seen FILE"; cases seen "$2" ;;
+seen) [ -n "${2:-}" ] || die "usage: feedback seen FILE"; f=$(case_file "$2") || exit 2; cases seen "$f" ;;
 list)
   shift; all= scope=
   for a in "$@"; do case $a in --all) all=$a ;; --plugin|--project) scope=$a ;; *) die "usage: feedback list [--all] [--plugin|--project]" ;; esac; done
@@ -124,7 +133,8 @@ footer)
   l=${p:+plugin feedback: $p$ask}
   [ -z "$q" ] || l="${l:+$l · }project feedback: $q, for the next retro"
   echo "$l" ;;
-mark) [ -f "${2:-}" ] || die "usage: feedback mark FILE sent URL | fixed WHAT | dropped"; shift; cases mark "$@" ;;
+mark) [ -n "${2:-}" ] || die "usage: feedback mark FILE sent URL | fixed WHAT | dropped"; f=$(case_file "$2") || exit 2
+  shift 2; cases mark "$f" "$@" ;;
 sync)
   r=$(repo) || die "plugin.json names no GitHub repository"
   cases store >/dev/null || exit 2   # resolves CASES once, for the subshells below
@@ -155,7 +165,7 @@ brief)
   [ $# -ge 4 ] || die "usage: feedback brief NAME WHY CASE…"
   n=$2 why=$3; shift 3; case $why in *[.?!]) ;; *) why=$why. ;; esac
   # absolute: the approval hook reads these cases from the session's first prompt, wherever its cwd is
-  cs=(); for f in "$@"; do [ -f "$f" ] || die "no case file $f"; case $f in /*) ;; *) f=$PWD/$f ;; esac; cs+=("$f"); done
+  cs=(); for f in "$@"; do f=$(case_file "$f") || exit 2; case $f in /*) ;; *) f=$PWD/$f ;; esac; cs+=("$f"); done
   if [ "$(config feedback.send 2>/dev/null)" = auto ]; then pl="Open your PR or issue yourself once feedback scrub passes its title and body (feedback.send is auto: no approval; tell the coordinator the URL afterwards)."
   elif [ "$(config approvals.pr_create 2>/dev/null)" = true ]; then pl="Open your PR yourself (approvals.pr_create is on)."
   else pl="Ask before gh pr create."; fi
