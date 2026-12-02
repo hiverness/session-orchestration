@@ -42,7 +42,7 @@ of the work: plain words, no name you made up along the way.
 **Done.** The report that says the task is finished passes `done` to `reply`, and the tool sends it only once
 what that kind needs holds; otherwise it comes back unsent with what's missing. Fix that and reply again, the
 same way a hook's exit 2 sends you back. The kinds:
-- `pr` (with `key`): the task's worktree has no uncommitted files, every commit of its branch is on the remote,
+- `pr` (with `key`): the task's worktree has no uncommitted files, every commit of its branch is on the remote (or, on GitHub, its HEAD is the head of the key's open PR, on a fork too),
   and the board (`session-status KEY`) shows a PR for the key; an open one without `CI-FAILED` or a conflict.
   Pending checks don't hold the reply back. Where the board goes by your `done` (the tracker knows no status or
   PR for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's

@@ -1994,6 +1994,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   on('session.id', async () => ({ value: 'sess-3' }))
   let porcelain = { exitCode: 0, stdout: ' M a.ts\n?? b.ts\n' }
   let ahead = { exitCode: 0, stdout: '0\n' }
+  let forkHead = ''
   const row = (extra: string, title = 'Fix', status = 'In review') => `PROJ-1    ${status.padEnd(14)} ${extra} | wt dirty:0 unpushed:0 | sess:"x" working | ${title}\n`
   let board = row('-')
   const ran: unknown[] = []
@@ -2002,7 +2003,8 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
     const a = e.argv
     ran.push([a[0] === 'bash' && a[1] !== '-c' ? a.slice(2) : a.slice(0, 3), e.init?.cwd])
     if (a[1] === '-c') checked = a.slice(4)
-    const r = a[0] === 'git' ? (a[1] === 'status' ? porcelain : ahead)
+    const r = a[0] === 'git' ? (a[1] === 'status' ? porcelain : a[1] === 'rev-parse' ? { exitCode: 0, stdout: 'abc\n' } : ahead)
+      : a[0] === 'gh' ? { exitCode: 0, stdout: `${forkHead}\n` }
       : a[1] === '-c' ? { exitCode: 0, stdout: a.slice(4).filter(p => p.includes('gone')).map(p => `${p}\n`).join('') }
       : { exitCode: 0, stdout: a.includes('--coordinator') ? 'proj-coordinator\n' : board }
     return { value: { ...r, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -2016,6 +2018,13 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   ahead = { exitCode: 0, stdout: '2\n' }
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toBe('reply: not sent, done pushed doesn\'t hold yet: 2 commit(s) not pushed: push them. Fix that and reply again (worker.md, Done).')
   expect(ran).toContainEqual([['git', 'rev-list', '--count'], '/work/proj/.claude/worktrees/PROJ-1']) // on no remote, not @{u}
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).deny).toContain('2 commit(s) not pushed')
+  // a fork PR's head: HEAD is an open PR's headRefOid, though no remote has it
+  forkHead = 'abc'; board = row('app#3 OPEN')
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).result).toStartWith('Sent to proj-coordinator.')
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toContain('not pushed')
+  expect(ran).toContainEqual([['gh', 'pr', 'view'], '/work/proj/.claude/worktrees/PROJ-1'])
+  forkHead = ''; board = row('-')
   ahead = { exitCode: 0, stdout: '0\n' }
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).result).toBe('Sent to proj-coordinator.')
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).deny).toContain('the board shows no PR for PROJ-1 (session-status PROJ-1)')
@@ -2041,7 +2050,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   expect((await reply({ text: 'spike · - · idle\nDone: run /reload-plugins, GET /api/v1/users, see https://x.io/a.md and ~/r/spike.md, and/or ask.', done: 'report' })).result).toBe('Sent to proj-coordinator.')
   expect(checked).toEqual(['~/r/spike.md'])
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toContain('isn\'t a git worktree: pass worktree')
-  expect(sent.length).toBe(6)
+  expect(sent.length).toBe(7)
 })
 
 test('ask_approval with no pane in this session and no project store is refused: no pane would show it', async ($, on) => {
