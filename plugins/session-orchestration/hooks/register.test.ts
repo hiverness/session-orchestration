@@ -2313,6 +2313,20 @@ test('nativePath turns Git Bash\'s drive path into a Windows one on Windows only
   expect(nativePath('/c/w/proj', false)).toBe('/c/w/proj')
 })
 
+test('open_pane names what --root answered when it isn\'t one Git Bash path, instead of "No project root" (issue 319)', async ($, on) => {
+  mock.clock(on)
+  on('session.id', async () => ({ value: 'sess-r' }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--check') ? 'configured: /c/u/proj (proj-coordinator)\n' : e.argv.includes('--root') ? 'C:/u/proj\n' : '',
+    stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const r = await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  expect(String(r.result)).toContain('Couldn\'t find the project root, so this session keeps its name: session-status --root answered "C:/u/proj", not one Git Bash path (/…).')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  await ui.unmount()
+})
+
 test('on Windows with no bash at all, open_pane names bash as the cause instead of "No project root" (issue 71)', async ($, on) => {
   windows(on, false)
   const r = await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })

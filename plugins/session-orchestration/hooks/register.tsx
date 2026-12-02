@@ -1282,12 +1282,12 @@ async function runStatus($: EngineInterface, args: string[], init: { cwd?: strin
 // wrong with the file. Read again each sweep, so an edit shows at the next one.
 // ponytail: the root is asked once per module life; a pane of another project is another session.
 let root: string | undefined
-let rootFailed = '' // why the last --root failed to run, for open_pane to name
+let rootFailed = '' // why the last --root gave no root, for open_pane to name (issue 319)
 export async function projectRoot($: EngineInterface) {
   if (!root) {
     const r = await runStatus($, ['--root'])
-    rootFailed = r.startsWith('failed: ') ? r.slice(8) : ''
     if (r.startsWith('/') && !r.includes('\n')) root = r
+    else rootFailed = r.startsWith('failed: ') ? r.slice(8) : `session-status --root answered ${r ? JSON.stringify(r.slice(0, 200)) : 'nothing'}, not one Git Bash path (/…)`
   }
   return root
 }
@@ -1760,7 +1760,7 @@ async function runHanded($: EngineInterface, h: Handed) {
 // would find the session stopped and resume it alongside the first, starting a copy.
 async function nameCoordinator($: EngineInterface) {
   const r = await projectRoot($)
-  if (!r) return rootFailed ? `Couldn't find the project root, so this session keeps its name: ${rootFailed}.` : 'No project root, so this session keeps its name.'
+  if (!r) return `Couldn't find the project root, so this session keeps its name: ${rootFailed}.`
   const name = coordinatorName(r)
   // Two live sessions under one name would split the workers' messages: a successor waits for the old one's rename.
   const [held, role, holder = ''] = (await nameCheck($, name)).split(' ')
