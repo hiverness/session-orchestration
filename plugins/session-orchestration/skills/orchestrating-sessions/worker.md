@@ -208,7 +208,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
   up, after the merge queued: finish with the read-only `gh pr view` and `gh run watch` calls its line names; don't
   ask for a new relay. A run (`--land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
-  didn't use the relay while the PR's head is unchanged: `--land` again on it once the PR can merge.
+  didn't use the relay at that head or a rebase of it with the same diff: `--land` again on it once the PR can merge.
   A project that lands by fast-forwarding the branch its main checkout has out, not by a PR: from your worktree,
   `session-status --land <branch>`, alone (git refuses a plain `push . HEAD:<branch>` there, and `git -C` into that
   checkout isn't yours to run). It is gated as `merge <branch>`, relayed as `merge <branch> (<session name>)`; it
@@ -263,7 +263,14 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as
   its own command (the approval hook lets that one form through, on GitHub, where `gh` shows the PR; a commit someone
   else pushed to the branch since makes it fail: rebase onto `origin/<branch>` first). Any other force-push (main,
-  another person's branch, `--force`) is Reserved ([Approvals](#approvals)): ask first.
+  another person's branch, `--force`) is Reserved ([Approvals](#approvals)): ask first. A PR whose head is in a fork
+  that lets maintainers edit it: ask for `force-push OWNER/REPO#N with <the full sha you push>` (origin's
+  OWNER/REPO; the user's yes, or the question it answers, must hold the phrase `force-push [OWNER/]REPO#N
+  with <that sha>`: a yes to merge it isn't one); on its relay, push alone as `git push
+  --force-with-lease=<ref>:<the PR's head sha> https://github.com/<fork owner>/<fork repo>.git <branch>:<ref>`.
+  The approval covers that commit only: a rebase after the yes needs a new yes.
+  After `Base branch was modified` on a merge, a rebase and force-push keep its approval while the PR's diff
+  is the same: run the merge again.
   Replying to a review comment, resolving a thread or merging is still a post or a merge
   ([Posting and merging](#posting-and-merging)): ask for it like any other. Report `pushed SHA` or `blocked` with the
   reason. If the event is already fixed (an old build, a pushed fix), say so and do nothing else.
