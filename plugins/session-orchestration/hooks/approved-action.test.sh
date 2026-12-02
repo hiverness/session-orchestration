@@ -1302,6 +1302,16 @@ grant act-a-1.json app-fix "merge acme/app#60 (app-fix)"
 check "gh pr merge 60 -R acme/app --rebase" allow "a pane grant backed by its coordinator's pane answer, no relay in the transcript"
 reason=$(run_reason "gh pr merge 60 -R acme/app --rebase")
 [[ $reason == *"used once already"* ]] || { echo "FAIL (a pane grant, used once): $reason"; exit 1; }
+# its used stamp is the one session-status --relay checks: keyed by the grant file alone
+[ -e "$home/.cache/session-status/approved/$(printf '%s|grant|grant' "$gd/act-a-1.json" | shasum -a 256 | cut -c1-32)" ] ||
+  { echo "FAIL (a pane grant's used stamp, keyed by its file)"; exit 1; }
+# A grant used under the old stamp key (its action and JSON): still used once.
+grant act-o-1.json app-fix "merge acme/app#63 (app-fix)"
+o=$(jq -c '{grant: 1, name: .session, quote, action, key, by}' "$gd/act-o-1.json")
+: > "$home/.cache/session-status/approved/$(printf '%s|%s|%s' "$gd/act-o-1.json" "merge acme/app#63" "$o" | shasum -a 256 | cut -c1-32)"
+check "gh pr merge 63 -R acme/app --rebase" deny "a pane grant used under the old stamp key"
+reason=$(run_reason "gh pr merge 63 -R acme/app --rebase")
+[[ $reason == *"used once already"* ]] || { echo "FAIL (a pane grant used under the old stamp key): $reason"; exit 1; }
 grant act-b-1.json abcdef12 "merge acme/app#61 (app-fix)"
 SID=abcdef12-0000-4000-8000-000000000000 check "gh pr merge 61 -R acme/app" allow "a pane grant to this session's id prefix"
 grant act-c-1.json other-task "merge acme/app#62 (other-task)"

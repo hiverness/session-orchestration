@@ -1485,18 +1485,29 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     # hook takes it itself, so what it is sent is a go note, not a quote to verify. Only for an action the hook gates
     # (its "needs your approval" forms): for any other (a deletion) no hook takes the grant, so the relay block goes.
     # shortcut: the hook's action verbs as a list; add one when approved-action.sh gates a new kind.
-    for f in "$HOME"/.cache/session-status/grants/act-*.json; do
+    gu=; for f in "$HOME"/.cache/session-status/grants/act-*.json; do
       [ -f "$f" ] && g=$(jq -r --arg q "$q" --arg k "$key" --arg a "$action" --argjson since $(( now - 86400 )) '
         select(.kind == "action" and .quote == $q and .key == $k and ($a == "" or .action == $a) and (.at | type == "number") and .at >= $since)
         | select(.action | test("^(merge|approve|post|create|send|update teams message|reply to mail|forward mail|renew link) "; "i"))
         | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null) &&
         [ -n "$g" ] || continue
-      echo "$g"; exit 0
+      # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, a new Yes is needed.
+      [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ] ||
+        { echo "$g"; exit 0; }
+      gu="$key's pane grant ($(jq -r .action "$f")) was used once already by its session's approval hook: check whether that run went through; if not, ask on the pane again (a new Yes, a new grant), unless gh refused --auto on a clean PR whose head hasn't moved (its hook lets that rerun once more)"
     done
+    [ -z "${gu:-}" ] || { echo "$gu" >&2; exit 1; }
     # No ACTION given: the ask's own, which its answer prompt ends with (ask_approval's action, after the question).
     if [ -z "$action" ]; then
       [[ $q == *" Asked: "*" Action: "?* ]] || { echo "$key's answer carries no Action (its ask had none, or the user typed their own words: relay what they approve): session-status --relay $key ACTION" >&2; exit 2; }
       action=${q##* Action: }
+    fi
+    # A Yes to an ask with its own Action that isn't a merge (an issue create) approves that, not a landing, unless the
+    # answer itself speaks of landing or merging.
+    if [[ $q == *" Asked: "*" Action: "?* ]] && [[ $action =~ ^[Mm][Ee][Rr][Gg][Ee][[:space:]] ]] &&
+       ! [[ ${q##* Action: } =~ ^[Mm][Ee][Rr][Gg][Ee][[:space:]] ]]; then
+      a=${q#"Approval pane answer for $key: "}; grep -qiE '(^|[^a-z])(land|merg)' <<<"${a%% Asked:*}" ||
+        { echo "$key's newest pane answer approves its ask's Action (${q##* Action: }), not a merge: ask on the pane for the merge: $q" >&2; exit 1; }
     fi
     others=$(( $(wc -l <<<"$pick") - 1 ))
     [ "$others" = 0 ] || echo "$key has $others older live answer(s) too: relaying the newest (--approvals lists them)" >&2

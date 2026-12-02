@@ -4175,7 +4175,21 @@ out=$(ap --relay ABC-13 2>&1) && [ "$out" = 'Approved on the pane, granted to ab
   { echo "--relay, a granted Yes: $out"; exit 1; }
 out=$(ap --relay ABC-13 'merge acme/app#9 (ABC-13)' 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: merge acme/app#9 (ABC-13)\n'* ]] ||
   { echo "--relay, a granted Yes, another action: $out"; exit 1; }
-rm "$g/act-x-1.json"
+# A grant the hook took already (its used stamp, approved-action.sh): no go note, a new Yes is needed.
+u=$tmp/.cache/session-status/approved/$(printf '%s|grant|grant' "$g/act-x-1.json" | shasum -a 256 | cut -c1-32)
+mkdir -p "${u%/*}" && : > "$u"
+rc=0; out=$(ap --relay ABC-13 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-13's pane grant (merge acme/app#7 (ABC-13)) was used once already"* ]] || { echo "--relay, a used grant: $rc $out"; exit 1; }
+rm "$u" "$g/act-x-1.json"
+# A Yes to an ask whose own Action isn't a merge (an issue create) approves no merge; one whose answer says merge does.
+pane 0.08 'ABC-16: Yes. Asked: File it? Action: create issue on acme/app from /x/b.md' >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay ABC-16 'merge acme/app#10 (ABC-16)' 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-16's newest pane answer approves its ask's Action (create issue on acme/app from /x/b.md), not a merge"* ]] ||
+  { echo "--relay, a merge under an issue-create Yes: $rc $out"; exit 1; }
+pane 0.07 'ABC-16: Yes, and merge its PR. Asked: File it? Action: create issue on acme/app from /x/b.md' >> "$proj/$cid.jsonl"
+out=$(ap --relay ABC-16 'merge acme/app#10 (ABC-16)' 2>&1) && [[ $out == *$'\nAction: merge acme/app#10 (ABC-16)\n'* ]] ||
+  { echo "--relay, a merge the answer names: $out"; exit 1; }
+grep -vF 'ABC-16' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A granted Yes for an action no hook gates (a deletion): no hook takes the grant, so the relay block goes.
 pane 0.08 'DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' >> "$proj/$cid.jsonl"
 jq -nc --arg q 'Approval pane answer for DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' \

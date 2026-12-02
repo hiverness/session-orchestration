@@ -1079,10 +1079,17 @@ while IFS= read -r r; do
   # ponytail: used up when allowed, not when the command succeeds; the deny says to check before asking again. A gh
   # merge whose PR is still open with no auto-merge queued (gh refused it: --auto on a clean PR) didn't use it, while
   # the PR's head is the one the first run saw (the used stamp holds it): new commits need a new approval.
-  # A land grant is used once whatever the PR: its stamp leaves out the action.
-  ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
+  # A land grant is used once whatever the PR: its stamp leaves out the action. So is an action grant (it names one
+  # action): its stamp is its file's alone, which session-status --relay checks before printing its go note.
+  ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" != 1 ] || ua=grant uj=grant
+  [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
   ut=$(jq -r .tp <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ] || { copy_root "$ut"; ut=$croot; }
   used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | shasum -a 256 | cut -c1-32)
+  # an action grant used before its stamp was keyed by its file (0.235.0 and older: its action and JSON) stays used
+  if [ "$ua" = grant ] && [ ! -e "$used" ]; then
+    o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$action" "$(jq -c "del(.tp)" <<<"$r")" | shasum -a 256 | cut -c1-32)
+    [ ! -e "$o" ] || used=$o
+  fi
   case "$v" in
     verified*) pr=; [ "$kind" != merge ] || [ "$host" != gh ] || pr=$(gh pr view "$target" -R "$repo" --json state,autoMergeRequest,headRefOid 2>/dev/null) || pr=
                [ ! -e "$used" ] || jq -e --arg h "$(cat "$used")" '$h != "" and .headRefOid == $h and .state == "OPEN" and .autoMergeRequest == null' <<<"${pr:-null}" >/dev/null 2>&1 ||
