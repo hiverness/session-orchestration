@@ -1456,7 +1456,8 @@ ended_free() {
 # without one; fails when a transcript can't be read.
 approval_answers() {
   local f; f=$(ended_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$f" ] || return 0
-  while IFS= read -r t; do [[ $t != "stop: "* ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
+  # Only a session transcript beside this one's (never the chain's stop line, nor any other line) is read.
+  while IFS= read -r t; do [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$ ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
   done < <(chain_transcripts "$f" $(( $1 / 60 + 1 ))) | jq -cRn -f "$(dirname "$SELF")/approvals.jq"
 }
 if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
