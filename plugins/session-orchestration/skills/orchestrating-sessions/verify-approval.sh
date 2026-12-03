@@ -27,7 +27,8 @@
 #     origin is this plugin and which starts "Approval pane answer for ", names the key and question itself.
 #     The engine sets that origin from the calling plugin, so no other plugin can produce one, and a worker
 #     only writes rows into its own session.
-#     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`) count as that session.
+#     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, typed by the user or the
+#     prompt of that predecessor's start_session call) count as that session.
 set -uo pipefail
 id=${1:-}; cwd=${2:-}; sender=${3:-}; key=${4:-}; action=${5:-}; q=$(cat)
 max_age_h=${MAX_AGE_H:-24}
@@ -152,16 +153,18 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      | if .text | names_key then "verified\($note)"
        elif .answered | names_key then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
        else empty end)] | last // empty' "$1"; }
-# A successor coordinator (its typed first prompt `You succeed "NAME" (ID8)`, from session-status --successor) relays
-# what the user told the coordinator it took over from: that one's transcript counts too, back along the chain, while
-# it was written to within the quote's age window. Each must have been interactive (no bg turn) and gone by NAME
-# (lib.sh chain_transcripts).
-r=
+# A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from session-status --successor, typed or
+# its predecessor's start_session prompt) relays what the user told the coordinator it took over from: that one's
+# transcript counts too, back along the chain, while it was written to within the quote's age window. Each must have
+# been interactive (no bg turn) and gone by NAME (lib.sh chain_transcripts). A rejection says why the chain stopped.
+r= stop=
 # The break leaves the chain unread: its next echo hits a closed pipe, which is no error here.
-while IFS= read -r t; do r=$(matches "$t"); [ -z "$r" ] || break
+while IFS= read -r t; do
+  case $t in "stop: "*) stop="; the predecessor chain stopped: ${t#stop: }"; continue ;; esac
+  r=$(matches "$t"); [ -z "$r" ] || break
 done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) 2>/dev/null)
 [ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
-[ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers"
+[ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers$stop"
 echo "$r"
 # A command this session also handed the user for this task (hand_command) is still runnable from the pane: doing the
 # approved action and pressing Run would do it twice. Name each, with how to withdraw it.

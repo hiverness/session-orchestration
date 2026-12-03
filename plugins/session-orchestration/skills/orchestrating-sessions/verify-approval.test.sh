@@ -176,15 +176,39 @@ sc ABC-4 "Yes, deploy ABC-4" "$no ABC-4 in it or in the message it answers" "sta
 { first 'Act as a coordinator. You succeed "coord" (99999999).'; echo '{"type":"agent-name","agentName":"coord"}'; } > "$proj/$mid.jsonl"
 first 'Act as a coordinator. You succeed "coord" (77777777).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "two hops"
+chain="$no ABC-1 in it or in the message it answers; the predecessor chain stopped:"
 first 'Act as a coordinator. You succeed "other" (99999999).' > "$proj/$sid.jsonl"
-sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "another name"
-{ first 'Look around'; first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
+sc ABC-1 yes "$chain \"other\" (99999999) never went by that name" "another name"
+first 'Act as a coordinator. You succeed "coord" (12345678).' > "$proj/$sid.jsonl"
+sc ABC-1 yes "$chain no single transcript of the \"coord\" (12345678) it succeeds in this project" "no such predecessor"
+{ first 'Look around'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
+  first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "later prompt"
+unsent="$chain the user didn't type the prompt naming \"coord\" (99999999), and no start_session call of that one's sent it"
 first 'You succeed "coord" (99999999)' peer > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "peer message"
+first 'Act as a coordinator. You succeed "coord" (88888888).' > "$proj/$sid.jsonl"
+sc ABC-1 yes "$chain its prompt names itself as the \"coord\" (88888888) it succeeds" "names itself"
+# A Claude Code Desktop successor: its first prompt is its predecessor's start_session prompt (not typed, after the
+# app's own text). It counts only when that predecessor's start_session call sent it, before the prompt arrived; a
+# peer's message quoting that prompt never does.
+sp='Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.'
+{ first 'Background: the app'"'"'s context.' sdk; first "$sp" sdk; } > "$proj/$sid.jsonl"
+sc ABC-1 yes "$unsent" "Desktop successor, no start_session"
+cp "$proj/$cid.jsonl" "$tmp/c.jsonl"
+ss() { jq -nc --arg p "$1" --arg n "${2:-mcp__ccd_session__start_session}" --arg ts "${3:-$old}" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", name: $n, input: {title: "coord-next", prompt: $p}}]}}'; }
+ss 'Act as a coordinator. You succeed "coord" (99999999): wrap up.' >> "$proj/$cid.jsonl"
+ss "$sp" mcp__other__start_session >> "$proj/$cid.jsonl"
+ss "$sp" mcp__ccd_session__start_session 2999-01-01T00:00:00.000Z >> "$proj/$cid.jsonl"
+sc ABC-1 yes "$unsent" "Desktop successor, another prompt or tool, or a call after it"
+ss "$sp" >> "$proj/$cid.jsonl"
+sc ABC-1 yes "verified, answering: Merge ABC-1?" "Desktop successor"
+first "$sp" peer > "$proj/$sid.jsonl"
+sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "a peer quoting the start_session prompt"
+cp "$tmp/c.jsonl" "$proj/$cid.jsonl"
 first 'Act as a coordinator. You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
 echo '{"type":"user","sessionKind":"bg","message":{"content":"go"}}' >> "$proj/$cid.jsonl"
-sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "bg predecessor"
+sc ABC-1 yes "$chain \"coord\" (99999999) ran a background turn" "bg predecessor"
 cp "$tmp/t.jsonl" "$proj/$cid.jsonl"; rm "$proj/$sid.jsonl" "$proj/$mid.jsonl"
 printf '#!/bin/sh\n[ "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" = "$(cat %s)" ] && echo %s || echo []\n' "'$tmp/coord'" \
   "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"

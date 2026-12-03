@@ -4162,6 +4162,10 @@ ABC-11: Yes, merge ABC-11. Asked: Merge PR #5? · 21h left · not relayed
 ABC-11: No. Asked: Merge PR #5? · 20h left · not relayed
 ABC-31: Yes. Asked: Push ABC-31? · 19h left · relayed: push ABC-31 to w3'
 [ "$(ap --approvals)" = "$want" ] || { echo "--approvals: $(ap --approvals)"; exit 1; }
+# A chain that stops (no such predecessor): its own answers only, the stop line no transcript.
+cp "$proj/$cid.jsonl" "$tmp/cid.jsonl"; sed 's/(aaaaaaaa)/(bbbbbbbb)/' "$tmp/cid.jsonl" > "$proj/$cid.jsonl"
+[ "$(ap --approvals)" = "${want%%$'\n'*}" ] || { echo "--approvals, chain stopped: $(ap --approvals 2>&1)"; exit 1; }
+cp "$tmp/cid.jsonl" "$proj/$cid.jsonl"
 # --start: only the newest answer on a key, not relayed
 out=$(ap --start) || :; [[ $out == *$'\n## Approvals still to act on (relay one: session-status --relay KEY ACTION)\nABC-11: Yes, merge ABC-11. Asked: Merge PR #5? · 21h left\n(3 done or stale: session-status --approvals lists them all)\n'* ]] ||
   { echo "--start, approvals: $out"; exit 1; }

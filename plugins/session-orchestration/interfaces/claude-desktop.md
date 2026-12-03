@@ -93,8 +93,8 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 - `name_session`'s result (and `open_pane`'s, when it names you) names the call that sets your sidebar title too
   (`mcp__ccd_session_mgmt__set_session_title`): make it, since the sidebar keeps its own title through a rename.
 - No terminal closes when you are idle: your successor archives you, or tells the user to.
-- An approval you relay in the handover note may not verify for the successor (its prompt isn't typed by the user):
-  it asks the user again when its check rejects one.
+- Pass the printed `start_session` call's prompt unchanged: an answer the user gave you verifies for the successor
+  only because your own call sent that prompt (Succeeding, below).
 
 ## Succeeding
 
@@ -102,6 +102,10 @@ The successor's side ([successor.md](../skills/orchestrating-sessions/successor.
 
 - Your first prompt says to run `session-status --successor --started NAME` first: it records your id, so you count
   as `NAME-next` even when the app named you otherwise.
+- An answer the user gave your predecessor relays from you as from it (`session-status --relay`, `--approvals`): your
+  first prompt isn't typed, so `verify-approval.sh` counts it as naming your predecessor when that one's own
+  `start_session` call sent it, before you started. A rejection that says where the predecessor chain stopped names
+  the check that failed.
 - `--await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
   the steps to finish it with the app's tools; do them in its order: see what it holds and detach from it
   (archiving it takes its side sessions with it, you too until detached), take its pin, archive it
