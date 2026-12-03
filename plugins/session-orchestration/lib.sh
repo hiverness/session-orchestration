@@ -281,25 +281,25 @@ adapter_path() {
 }
 
 # The code host from the origin remote of the repo at DIR (default: the cwd), else of the first repo below it (a
-# workspace), as setup picks it. GitLab isn't supported yet (TODO: GitLab support): none, with a warning.
+# workspace), as setup picks it.
 detect_host() {
   local d=${1:-.} g
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 ||
     { g=$(find "$d" -mindepth 2 -maxdepth 3 -name .git 2>/dev/null | sort | head -1); [ -z "$g" ] || d=${g%/.git}; }
   case $(git -C "$d" remote get-url origin 2>/dev/null) in
     *github.com*) echo github ;; *bitbucket*) echo bitbucket ;; *forgejo*) echo forgejo ;;
-    *gitlab*) echo "warning: a GitLab remote: host=none until GitLab support (a TODO)" >&2; echo none ;;
+    *gitlab*) echo gitlab ;;
     *) echo none ;;
   esac
 }
 
 # config KEY: the key's value, or its default. Keys and values:
 #   tracker             none | github | jira                          default none
-#   host                github | bitbucket | forgejo | none           default from the origin remote
+#   host                github | bitbucket | forgejo | gitlab | none  default from the origin remote
 #   key_pattern         an ERE matching a task key                    default empty (session-status's own)
 #   approvals.delegate  true | false: a coordinator's message counts as the user's approval, except what the
 #                       project's CLAUDE.md reserves                    default false
-#   approvals.pr_create true | false: a session opens its own task's PR (gh|forgejo-cli|bitbucketdc-cli pr create) without an ask (person only)
+#   approvals.pr_create true | false: a session opens its own task's PR (gh|forgejo-cli|bitbucketdc-cli pr create, glab mr create) without an ask (person only)
 #                       default true in the plugin coordinator's project (plugin_root), else false
 #   feedback.send       ask | auto: auto lets an apply session open its plugin-feedback PR or issue on the plugin's own repo
 #                       (gh pr|issue create) without a relay once feedback scrub passes the title and body (person only)
@@ -309,7 +309,7 @@ detect_host() {
 #   features.accounts_weekly_switch  true | false: past 90% of the weekly limit, the coordinator hands over to an
 #                       account under it (features/accounts.md, Weekly limits; person only)   default false
 #   features.review_inbox  true | false: PR findings go to the review inbox page (features/review-inbox.md);
-#                       GitHub, Bitbucket or Forgejo                    default false
+#                       GitHub, GitLab, Bitbucket or Forgejo            default false
 #   features.remote     true | false: coordinators start with Remote Control, so the person's coordinators on their
 #                       other computers reach them (features/remote.md; person only)   default false
 #   features.notify     integer minutes, 0 = off: one local macOS notification when an ask has waited unseen this
@@ -527,7 +527,7 @@ config() {
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
     tracker) case $v in none|github|jira) ok=1 ;; esac ;;
-    host) case $v in github|bitbucket|forgejo|none) ok=1 ;; esac ;;
+    host) case $v in github|bitbucket|forgejo|gitlab|none) ok=1 ;; esac ;;
     key_pattern|docs_watch.pattern) { grep -qE -- "$v" </dev/null; [ $? -le 1 ]; } 2>/dev/null && ok=1 ;;
     approvals.delegate|approvals.pr_create|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.answers|features.docs_watch|features.review_watch|features.phone_inbox|plan.enabled|start.sidebar) case $v in true|false) ok=1 ;; esac ;;
     retro.scope) case $v in project) ok=1 ;; plugin|both) local pr; ok=1
@@ -542,8 +542,8 @@ config() {
           and (.value | type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing"))))))
       then . else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     features.review_inbox) case $v in false) ok=1 ;;
-      true) case $(config host 2>/dev/null) in github|bitbucket|forgejo) ok=1 ;; esac; [ -n "$ok" ] ||
-              { echo "warning: features.review_inbox needs host=github, bitbucket or forgejo: off" >&2; echo false; return 0; } ;;
+      true) case $(config host 2>/dev/null) in github|bitbucket|forgejo|gitlab) ok=1 ;; esac; [ -n "$ok" ] ||
+              { echo "warning: features.review_inbox needs host=github, bitbucket, forgejo or gitlab: off" >&2; echo false; return 0; } ;;
     esac ;;
     terminal) [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module terminals "$v" >/dev/null && ok=1 ;;
     messages) [ "$v" = none ] && ok=1 || { [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module messages "$v" >/dev/null && ok=1; } ;;

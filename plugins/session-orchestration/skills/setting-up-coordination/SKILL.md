@@ -82,7 +82,8 @@ tracks goes to a team PR on `coordination/migrate-<id>`, never the checkout: han
   "yes". The round holds the proposal's two questions, plus one you add after it (3, Purpose), each with the detected
   answer as the default:
   1. **Tracker**: `none` (a task is a short name), `github` (issues and PRs through `gh`), `jira` (task keys only:
-     the adapter setup writes, GitHub's for code on GitHub with `gh` (PRs, CI) or else a stub, makes no Jira calls,
+     the adapter setup writes, GitHub's for code on GitHub with `gh` (PRs, CI), GitLab's for code on GitLab with `glab`
+     (MRs, approvals, CI) or else a stub, makes no Jira calls,
      so the board shows no ticket status until the user adds those for their own Jira CLI; status-reference.md, the adapter contract). Say so when proposing `jira`.
   2. **Approvals**: may a coordinator's message stand in for the user's in task sessions? Default **no**.
   3. **Purpose**: one line on what this project's coordinator is for (e.g. "this machine's setup", "requests to the
@@ -215,10 +216,10 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | Key | Values | Default |
 |---|---|---|
 | `tracker` | `none` \| `github` \| `jira` (keys only; ticket status needs your own adapter) | detected at setup: `jira` for Jira-style keys, `github` for a GitHub remote with `#123` refs, else `none` |
-| `host` | `github` \| `bitbucket` \| `forgejo` \| `none` | from the `origin` remote |
+| `host` | `github` \| `bitbucket` \| `forgejo` \| `gitlab` \| `none` | from the `origin` remote |
 | `key_pattern` | an extended regex matching a task key | not written by setup (your override); unset: the adapter's `key-pattern`, else `[A-Z][A-Z0-9]+-[0-9]+` |
 | `approvals.delegate` | `true` \| `false` | `false` |
-| `approvals.pr_create` | `true` \| `false`: a session opens its own task's PR (`gh`, `forgejo-cli` or `bitbucketdc-cli pr create`) without an ask; issues and fork PRs still ask (`../orchestrating-sessions/worker.md`, Approvals) | `true` in the plugin coordinator's project (`feedback.repo_dir`'s), else `false`; person-only; setup doesn't write it |
+| `approvals.pr_create` | `true` \| `false`: a session opens its own task's PR (`gh`, `forgejo-cli` or `bitbucketdc-cli pr create`, or `glab mr create`) without an ask; issues and fork PRs still ask (`../orchestrating-sessions/worker.md`, Approvals) | `true` in the plugin coordinator's project (`feedback.repo_dir`'s), else `false`; person-only; setup doesn't write it |
 | `start.mode` | `read_only` \| `propose` \| `at_once`: when the coordinator starts a session for new work without the user's yes (`../orchestrating-sessions/starting.md`) | `read_only`; person-only; `--write` doesn't write it: edit the file when the user names a start mode (below) |
 | `start.kinds.feedback_apply` | the same values, for a plugin feedback apply session (`features/plugin-coordinator.md`) | `start.mode`'s value; person-only; `--write` doesn't write it: edit the file (below). An apply session pushes, so `read_only` proposes it like `propose` |
 | `start.sidebar` | `true` \| `false`: a coordinator on a host with app sessions may start a task as one the user watches and answers in the app; such a task gets no status row, idle notice, `--resume-ended` or `--stop`, and its host's doc says what else it lacks (`../../interfaces/README.md`) | `false`; person-only; setup doesn't write it |
@@ -227,7 +228,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `messages` | `none`, `msgraph` (Teams and Outlook; its config block and routing in `messages/msgraph.md`) or your own messages module (status-reference.md, Modules) | `none`; setup doesn't write it: set it by hand per the module's doc |
 | `features.accounts` | `true` \| `false`: ask every account sharing this one's transcripts (`features/accounts.md`) | `false`; setup writes `true` when it finds a second account |
 | `features.accounts_weekly_switch` | `true` \| `false`: with `features.accounts` on, a coordinator past 90% of its account's weekly limit hands over to a coordinator under an account below it (`features/accounts.md`, Weekly limits); off, the weekly use is information only | `false`; person-only; setup doesn't write it |
-| `features.review_inbox` | `true` \| `false`: PR findings go to the review inbox page (`features/review-inbox.md`); GitHub, Bitbucket or Forgejo | `false`; setup writes `true` when the project's docs name an inbox URL and the host is GitHub, Bitbucket or Forgejo |
+| `features.review_inbox` | `true` \| `false`: PR findings go to the review inbox page (`features/review-inbox.md`); GitHub, GitLab, Bitbucket or Forgejo | `false`; setup writes `true` when the project's docs name an inbox URL and the host is GitHub, GitLab, Bitbucket or Forgejo |
 | `features.notify` | integer minutes, `0` = off: an ask left unseen on the pane that long shows one local macOS notification with a count only (`features/notify.md`) | `0`; person-only; setup doesn't write it |
 | `features.answers` | `true` \| `false`: the coordinator writes each answer it gives you to the project's answers folder; the pane's Answers section lists the unread ones (Mark as read, Explain) (`features/answers.md`) | `false`; person-only; setup doesn't write it |
 | `features.phone_inbox` | `true` \| `false`: the coordinator mirrors its approval asks to a private claude.ai page and takes answers signed on a paired phone; `--check` names `features/phone-inbox.md` (needs Node 20+ on the PATH) | `false`; person-only; setup does not write it |
@@ -266,8 +267,8 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `policy.modes` | JSON list of permission modes `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | `default`, `manual`; person-only; setup doesn't write it |
 | `compact.window` | integer tokens: the auto-compact window the hook expects | `220000`; person-only |
 
-A value outside its set falls back to the default, with one warning line. A GitLab remote gives `host=none` and a
-Linear tracker `tracker=none`, each with a warning or a note in the proposal: neither is supported yet.
+A value outside its set falls back to the default, with one warning line. A Linear tracker gives `tracker=none`, with a
+note in the proposal: it isn't supported yet.
 
 To change a value, edit the file (keep it one JSON object). A start mode the user names ("start apply sessions at
 once, propose the rest") goes in the person's file of that project, merged into what's there:

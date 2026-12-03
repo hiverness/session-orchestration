@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Self-check for verify-row.sh and post-approved.sh: rows hashed the way inbox.html hashes them (the same
-# JavaScript, run in node), a stub bitbucketdc / forgejo-cli that records its arguments and stdin. Posts nothing anywhere.
+# JavaScript, run in node), a stub bitbucketdc / forgejo-cli / gh / glab that records its arguments and stdin. Posts
+# nothing anywhere.
 # Run: bash review-inbox.test.sh  (prints "ok" or the failure).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -109,7 +110,7 @@ row onfj '.prUrl = "https://forgejo.example.com/TEST/test/pulls/7" | .line = 9 |
 row onbb '.prUrl = "https://bitbucket.example.com/projects/TEST/repos/test/pull-requests/7"'
 row nohost .
 out=$(REVIEW_INBOX_HOST=none FORGEJO=$tmp/bb BITBUCKETDC=$tmp/bb REVIEW_INBOX_LEDGER=$tmp/ledger3 bash "$here/post-approved.sh" "$tmp/rows" | sort)
-grep -qx 'skipped nohost: the review inbox posts to github, bitbucket or forgejo, not host=none' <<<"$out" &&
+grep -qx 'skipped nohost: the review inbox posts to github, gitlab, bitbucket or forgejo, not host=none' <<<"$out" &&
   [ "$(grep -c '^posted' <<<"$out")" = 2 ] || { echo "FAIL per-row host: $out"; exit 1; }
 grep -qF 'pr|comment|create|7|--repo|TEST/test|--body-file|-|--path|src/a.ts|--line|9|--line-type|REMOVED|--file-type|FROM|' "$tmp/calls" &&
   grep -qF 'pr|comment|create|7|--project|TEST|--repo|test|' "$tmp/calls" || { echo "FAIL per-row host args"; cat "$tmp/calls"; exit 1; }
@@ -175,4 +176,54 @@ for want in \
 done
 grep -q 'ghright	[0-9a-f]*	10[0-9][0-9]$' "$tmp/ledger5" || { echo "FAIL gh id not ledgered"; cat "$tmp/ledger5"; exit 1; }
 out=$(gpost); [ "$(cat "$tmp/n")" = 6 ] && grep -q '^posted ghreply .*earlier run' <<<"$out" || { echo "FAIL gh re-run posted again: $out"; exit 1; }
+
+# GitLab (a prUrl with /-/merge_requests/, over REVIEW_INBOX_HOST): glab api notes and discussions on the prUrl's
+# host, through a stub that answers the versions read and counts only the posts.
+rm -rf "$tmp/rows"; mkdir -p "$tmp/rows/findings"; : > "$tmp/calls"; : > "$tmp/reads"; echo 0 > "$tmp/n"
+C2=f123456789abcdef0123456789abcdef01234567 C3=e123456789abcdef0123456789abcdef01234567
+cat > "$tmp/gl" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *' -X POST '*) ;; *)
+  { printf '%s|' "\$@"; echo; } >> "$tmp/reads"
+  echo '[{"id": 2, "head_commit_sha": "$C2", "base_commit_sha": "b2", "start_commit_sha": "s2"},
+    {"id": 1, "head_commit_sha": "$C", "base_commit_sha": "b1", "start_commit_sha": "s1"}]'; exit 0 ;; esac
+n=\$(( \$(cat "$tmp/n") + 1 )); echo \$n > "$tmp/n"
+{ printf '%s|' "\$@"; echo; jq -c .; } >> "$tmp/calls"
+case "\$*" in *discussions*) echo "{\"id\": \"ab12cd\", \"notes\": [{\"id\": \$((2000 + n))}]}" ;; *) echo "{\"id\": \$((2000 + n))}" ;; esac
+EOF
+chmod +x "$tmp/gl"
+gl_row() { row "$1" ".prUrl = \"https://gitlab.example.com/TEST/test/-/merge_requests/7\" | .commit = \"$C\" | $2"; }
+gl_row glgen '.file = null | .line = null | del(.commit)'
+gl_row glright .
+gl_row glleft ".line = 9 | .lineType = \"REMOVED\" | .commit = \"$C2\""
+gl_row glctx '.lineType = "CONTEXT"'
+gl_row glfile '.line = null'
+gl_row glnocommit 'del(.commit)'
+gl_row glgone ".commit = \"$C3\""
+gl_row glotherpr '.prUrl = "https://gitlab.example.com/TEST/test/-/merge_requests/8"'
+gl_row glreply '.replyTo = 555'
+row glnourl .
+out=$(REVIEW_INBOX_HOST=gitlab REVIEW_INBOX_GLAB=$tmp/gl REVIEW_INBOX_LEDGER=$tmp/ledger7 AI_DISCLOSURE=$tmp/ai.on bash "$here/post-approved.sh" "$tmp/rows" | sort)
+for id in glgen glright glleft; do grep -qx "posted $id 20[0-9][0-9]" <<<"$out" || { echo "FAIL gl posted $id: $out"; exit 1; }; done
+for want in \
+  "glctx: a GitLab comment on an unchanged (CONTEXT) line needs both sides' line numbers; put it on a changed line" \
+  "glfile: a GitLab file-level comment isn't posted here; put it on the file's first changed line" \
+  "glnocommit: no commit: a GitLab comment on a line needs the reviewed head's sha" \
+  "glgone: the MR has no version at commit $C3 (pushed over?): review it again" \
+  'glotherpr: a GitLab row needs prUrl https://gitlab.example.com/TEST/test/-/merge_requests/7' \
+  'glreply: a thread reply (replyTo) posts on GitHub only' \
+  'glnourl: a GitLab row needs prUrl https://HOST/TEST/test/-/merge_requests/7'; do
+  grep -qxF "skipped $want" <<<"$out" || { echo "FAIL gl skipped $want: $out"; exit 1; }
+done
+[ "$(cat "$tmp/n")" = 3 ] || { echo "FAIL gl want 3 posts: $out"; cat "$tmp/calls"; exit 1; }
+p='api|--hostname|gitlab.example.com|-X|POST|-H|Content-Type: application/json|--input|-|projects/TEST%2Ftest/merge_requests/7'
+grep -qxF "$p/notes|" "$tmp/calls" && [ "$(grep -cxF "$p/discussions|" "$tmp/calls")" = 2 ] || { echo "FAIL gl post args"; cat "$tmp/calls"; exit 1; }
+grep -qxF 'api|--hostname|gitlab.example.com|projects/TEST%2Ftest/merge_requests/7/versions?per_page=100|' "$tmp/reads" || { echo "FAIL gl versions read"; cat "$tmp/reads"; exit 1; }
+# The bodies as JSON: the final text exact, each line on its reviewed version's shas and side.
+fin=$(jq -c .final "$tmp/rows/findings/glright.json")
+gj() { grep '^{' "$tmp/calls" | jq -se --argjson fin "$fin" "$1" >/dev/null || { echo "FAIL gl body $2"; cat "$tmp/calls"; exit 1; }; }
+gj 'any(.[]; . == {body: $fin})' general
+gj "any(.[]; . == {body: \$fin, position: {base_sha: \"b1\", start_sha: \"s1\", head_sha: \"$C\", position_type: \"text\", old_path: \"src/a.ts\", new_path: \"src/a.ts\", new_line: 3}})" added
+gj "any(.[]; . == {body: \$fin, position: {base_sha: \"b2\", start_sha: \"s2\", head_sha: \"$C2\", position_type: \"text\", old_path: \"src/a.ts\", new_path: \"src/a.ts\", old_line: 9}})" removed
+grep -q '^glright	[0-9a-f]*	20[0-9][0-9]$' "$tmp/ledger7" || { echo "FAIL gl note id not ledgered (a discussion's .id is not it)"; cat "$tmp/ledger7"; exit 1; }
 echo ok

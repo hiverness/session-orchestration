@@ -22,11 +22,11 @@ One document per proposed comment in the collection `findings`, id `<project>-<r
 
 | Field | Written by | Meaning |
 |---|---|---|
-| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo, the owner on GitHub; a GitHub row's `prUrl` is required, `https://github.com/<project>/<repo>/pull/<pr>`) |
+| `project`, `repo`, `pr` (number), `prUrl`, `prTitle`, `ticket` | reviewer | The PR (`project` is the Bitbucket project key, the org on Forgejo, the owner on GitHub, the group on GitLab (a subgroup's path, with a `/`, fails `verify-row.sh`: not postable); a GitHub row's `prUrl` is required, `https://github.com/<project>/<repo>/pull/<pr>`, and a GitLab row's, `https://<host>/<project>/<repo>/-/merge_requests/<pr>`) |
 | `report` | reviewer | The replies-folder file with the whole review |
 | `n` | reviewer | The finding's number in that report |
-| `file`, `line`, `lineType` (`ADDED`/`CONTEXT`/`REMOVED`), `fileType` (`TO`/`FROM`) | reviewer | Where it goes. No `file`: a general comment. `file` without `line`: a file-level one (Forgejo has none, so put it on the file's first changed line). On GitHub, `REMOVED` posts on the old side (LEFT), the rest on the new (RIGHT) |
-| `commit` | reviewer | GitHub: the reviewed head's 40-hex sha, which a comment on a file (inline or file-level) is anchored to; required there |
+| `file`, `line`, `lineType` (`ADDED`/`CONTEXT`/`REMOVED`), `fileType` (`TO`/`FROM`) | reviewer | Where it goes. No `file`: a general comment. `file` without `line`: a file-level one (Forgejo has none, nor does the GitLab post, so put it on the file's first changed line). On GitHub, `REMOVED` posts on the old side (LEFT), the rest on the new (RIGHT); on GitLab `REMOVED` on the old, `ADDED` on the new, and a `CONTEXT` row is skipped (an unchanged line needs both sides' numbers): put it on a changed line |
+| `commit` | reviewer | GitHub and GitLab: the reviewed head's 40-hex sha, which a comment on a file (inline or file-level) is anchored to; required there (on GitLab, the MR version with that head) |
 | `replyTo` | reviewer | GitHub: the id (a number) of an inline comment to reply to in its thread; `file` and `line` are then only shown |
 | `severity` | reviewer | `blocking`, `should` or `nit` |
 | `why` | reviewer | The defect and its consequence, 1–3 lines |
@@ -57,7 +57,7 @@ A row the user approved on the page **is the user's own approval to post that ro
 there, once**. It goes through no relay, and `verify-approval.sh` doesn't apply. Check it instead
 with `verify-row.sh` (`post-approved.sh` runs it for each row): `verified` means the row says it was
 approved by the inbox owner, at most 72h ago (`MAX_AGE_H`), and nothing the decision covers (text,
-PR, file, line, note, and on GitHub the commit and thread) changed since the click. It approves posting that one comment, nothing else:
+PR, file, line, note, and on GitHub the commit and thread, on GitLab the commit) changed since the click. It approves posting that one comment, nothing else:
 not a PR approval, not a merge, not another comment.
 
 Its limit: sessions write the inbox as the user, so the store can't tell a click from a session's
@@ -86,6 +86,9 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
    post with `gh api` (`REVIEW_INBOX_GH`, default `gh`), and only when `prUrl` is exactly
    `https://github.com/<project>/<repo>/pull/<pr>`: a general comment on the PR's conversation, an inline or
    file-level one on the row's `commit`, or a reply in the `replyTo` thread (GitHub only: another host skips it).
+   GitLab rows post with `glab api` (`REVIEW_INBOX_GLAB`, default `glab`) on the `prUrl`'s host, and only when
+   `prUrl` is exactly `https://<host>/<project>/<repo>/-/merge_requests/<pr>`: a general note on the MR, or a line
+   comment on the MR version whose head is the row's `commit`.
 3. For each `posted` line, `ArtifactData` `update` that row with `commentId` and `postedAt`,
    `if_version` from step 1. A `failed` row stays in the ledger as `unknown`, since the CLI may have
    failed after the host took the comment: report it. To retry, the PR must have no such comment;
@@ -94,8 +97,8 @@ folder>/review-inbox.md (Posting).`, the folder as an absolute path):
 4. Report: posted N, skipped/failed with the reasons, as the status report.
 
 Never post a row the script skipped, and never post by hand what the script would refuse. A direct
-`bitbucketdc-cli` or `forgejo-cli pr comment create`, or a `gh api` post, stays gated by the plugin's `approved-action.sh` hook, which
-wants a relayed approval: the script is the inbox's only way to post.
+`bitbucketdc-cli` or `forgejo-cli pr comment create`, a `gh api` post or a `glab mr note`, stays gated by the plugin's `approved-action.sh` hook, which
+wants a relayed approval (a `glab api` post it refuses outright): the script is the inbox's only way to post.
 
 **Known gap.** Auto mode may deny the post in a background session (it publishes under the user's
 name) unless the account allows it: `session-status --init --check` prints the rule to add when it's missing.

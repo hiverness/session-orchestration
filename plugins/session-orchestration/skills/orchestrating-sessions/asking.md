@@ -53,8 +53,8 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
     unseen; the answer is still the pane click. Ask the same way either way.
   - With `features.phone_inbox` on, a tap in the phone inbox is a second answer source: the same `Approval pane answer
     for …` line arrives ([phone-inbox.md](phone-inbox.md)).
-- **Hook-gated posts and merges** (PR and Jira comments, PR merges and creates through `gh`, `bitbucketdc-cli`, `forgejo-cli`
-  and `jiradc-cli`, and Teams and mail sends through `msgraph`): the worker's blocked report carries `needs your
+- **Hook-gated posts and merges** (PR and Jira comments, PR merges and creates through `gh`, `glab`, `bitbucketdc-cli`,
+  `forgejo-cli` and `jiradc-cli`, and Teams and mail sends through `msgraph`): the worker's blocked report carries `needs your
   approval: <action>`. Ask the user about exactly that action; a send's action names every recipient, mention and
   subject, so show them with the body; for a post show the body file (`ask_approval` with `body_file`, `target`, and
   `kind` for a review finding; in plain text, its text). The Action is that line verbatim plus the task key in

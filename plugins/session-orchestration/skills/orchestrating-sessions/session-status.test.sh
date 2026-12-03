@@ -2920,10 +2920,22 @@ init "$a" --write >/dev/null; [ "$(jq -c .approvals "$a/.claude/coordination.loc
 # a subproject with its own adapter reads its own config only, not its parent's
 mkdir -p "$a/subp/.claude" && cp "$a/.claude/session-status-adapter" "$a/subp/.claude/" && echo '{"approvals":{"delegate":true}}' > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a/sub" approvals.delegate):$(cfg "$a/subp" approvals.delegate)" = true:false ] || { echo "config: subproject boundary"; exit 1; }
+# A GitLab remote: host=gitlab; with glab installed, the GitLab adapter (its project and server in the Facts, an MR
+# link); --write fills the server from git_host=, which corrects an SSH alias.
 g=$(mkdir -p "$tmp/init/gl" && cd "$tmp/init/gl" && pwd -P); git -C "$g" init -q && git -C "$g" remote add origin git@gitlab.com:x/y.git
-grep -F 'host=none features.review_inbox=false features.accounts=false terminal=plain (host=none: GitLab support is a TODO)' <<<"$(init "$g")" >/dev/null &&
-  [ "$(cfg "$g" host 2>&1)" = "$(printf 'warning: a GitLab remote: host=none until GitLab support (a TODO)\nnone')" ] ||
-  { echo "init gitlab: $(cfg "$g" host 2>&1)"; exit 1; }
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/glab" && chmod +x "$tmp/bin/glab"   # glab present, offline
+o=$(init "$g"); grep -F 'host=gitlab features.review_inbox=false features.accounts=false terminal=plain' <<<"$o" >/dev/null &&
+  grep -F '(gitlab, one repo), glab installed → GitLab adapter: open MRs, approvals, conflicts and CI in the pane.' <<<"$o" >/dev/null &&
+  grep -F " urls='pr https://gitlab.com/x/{repo}/-/merge_requests/{id}' repo_slug=x/y git_host=gitlab.com merge_cmd='glab mr merge' post_cmd='glab mr note'" <<<"$o" >/dev/null &&
+  [ "$(cfg "$g" host 2>&1)" = gitlab ] || { echo "init gitlab: $o $(cfg "$g" host 2>&1)"; exit 1; }
+g2=$(mkdir -p "$tmp/init/gl2" && cd "$tmp/init/gl2" && pwd -P); git -C "$g2" init -q && git -C "$g2" remote add origin git@gitlab-work:grp/sub/app.git
+grep -F 'repo_slug=grp/sub/app git_host=gitlab-work ' <<<"$(init "$g2")" >/dev/null && init "$g2" --write git_host=gitlab.example.com >/dev/null &&
+  grep -qxF "repo='grp/sub/app'" "$g2/.claude/session-status-adapter" && grep -qxF "host='gitlab.example.com'" "$g2/.claude/session-status-adapter" &&
+  [ -x "$g2/.claude/session-status-adapter" ] && [ "$(cd "$g2" && "$g2/.claude/session-status-adapter" urls)" = "pr https://gitlab.example.com/grp/sub/{repo}/-/merge_requests/{id}" ] ||
+  { echo "init gitlab --write: $(init "$g2" 2>&1 | tail -3)"; exit 1; }
+rm "$tmp/bin/glab"; rm -rf "$g2"
+o=$(init "$g"); grep -F '(gitlab, one repo), glab not installed.' <<<"$o" >/dev/null && ! grep -qF 'git_host=' <<<"$o" ||
+  { [ -n "$(PATH=$tmp/bin:$PATH command -v glab)" ] || { echo "init gitlab without glab: $o"; exit 1; }; }   # a real glab on PATH: skip
 # features: a second account sharing the transcript store is named while accounts is off, and its doc once it's on;
 # setup turns it on in a new folder. A review inbox named in CLAUDE.md turns review_inbox on, on GitHub, Bitbucket or Forgejo.
 mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects"
@@ -3134,7 +3146,7 @@ T_PROG=ghostty init "$a" --write >/dev/null && [ "$(jq -r .terminal "$a/.claude/
   grep -x "  terminal ghostty: nothing to do\. Read $(cd "$here/../.." && pwd)/terminals/ghostty.md when .*" <<<"$c" >/dev/null &&
   ! T_PROG=ghostty init "$a" --check | grep -q detected || { echo "init terminal recorded: $(T_PROG=ghostty init "$a" --check)"; exit 1; }
 else ! T_PROG=ghostty init "$a" --check | grep ghostty >/dev/null || { echo "init ghostty proposed off macOS"; exit 1; }; fi
-T_MUX=/tmp/tmux-1/default init "$g" | grep -F 'terminal=plain (host=none: GitLab support is a TODO) (tmux found: no tmux terminal yet, so plain)' >/dev/null ||
+T_MUX=/tmp/tmux-1/default init "$g" | grep -F 'terminal=plain (tmux found: no tmux terminal yet, so plain)' >/dev/null ||
   { echo "init tmux: $(T_MUX=x init "$g")"; exit 1; }
 echo '{"terminal":"wezterm"}' > "$a/.claude/coordination.local.json"
 mkdir -p "$a/.claude/coordination.local/terminals" && echo 'open_view() { :; }' > "$a/.claude/coordination.local/terminals/wezterm.sh"

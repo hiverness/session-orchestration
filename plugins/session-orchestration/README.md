@@ -15,17 +15,19 @@ What you get:
   keep background sessions from stalling on a prompt nobody can answer;
 - optional: a review inbox for proposed PR comments, a `retro` skill that measures how efficiently the sessions work, and a `research` skill that answers a question from outside sources and scans similar tools for ideas (`/research other-tools`; web searches with no personal details).
 
-**GitHub works out of the box** (tracker `github`, `gh`). Jira, Bitbucket and Forgejo need your own adapter and CLI
+**GitHub works out of the box** (tracker `github`, `gh`), and a GitLab remote's MRs show with `glab` installed (host
+`gitlab`). Jira, Bitbucket and Forgejo need your own adapter and CLI
 (`skills/orchestrating-sessions/status-reference.md`, the adapter contract): with tracker `jira`, the adapter setup
 writes knows task keys but not ticket status (the GitHub adapter when the code is on GitHub: PRs and CI; else a stub). CLI names in the docs, such as `jiradc-cli`,
 `bitbucketdc-cli` and `forgejo-cli`, are examples of what such a CLI is called, not packages this plugin ships or
 installs; the review inbox posts only through the command you set in `BITBUCKETDC` or `FORGEJO`, or on GitHub through
-`REVIEW_INBOX_GH` (default your installed `gh`).
+`REVIEW_INBOX_GH` (default your installed `gh`) and on GitLab through `REVIEW_INBOX_GLAB` (default your installed `glab`).
 
 ## Requirements
 
 - bash, `jq`, `git`; macOS or Linux (Windows through WSL);
 - `gh`, signed in, if your tasks are GitHub issues and PRs;
+- `glab`, signed in, for a GitLab remote's MRs in the pane and the review inbox's GitLab posts;
 - for the coordinator pane and the `reply`, `ask_approval` and `hand_command` tools: a host that loads the plugin's
   module (the Module capability in [interfaces/](interfaces/README.md); your host's doc says how to check it).
   Without it you lose the pane (the board, approvals as buttons, the Run box for handed commands) and those tools;
@@ -87,11 +89,11 @@ every change. Delegation, accounts, terminal and personal memory always stay per
 Installing the plugin adds these to every session, in every project:
 
 - **Approval gate** (`hooks/approved-action.sh`, its header lists each command): a PR merge, review or comment post,
-  a PR or issue opened (unless `approvals.pr_create` lets a PR through) and an issue or Jira comment (gh and the
+  a PR or issue opened (unless `approvals.pr_create` lets a PR through) and an issue or Jira comment (gh, glab and the
   Bitbucket, Forgejo and Jira CLIs named above), a Teams or mail send, and a
   `--link send` to another person's coordinator need your approval, relayed by the coordinator or granted to that
   session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. So is a call it can't
-  name as one action (a writing `gh api` call, but an inline PR comment, which is a post; msgraph calendar, mail rule and file grant writes), and a read-only gh call
+  name as one action (a writing `gh api` or `glab api` call, but a gh inline PR comment, which is a post; msgraph calendar, mail rule and file grant writes), and a read-only gh call
   that could run code: `--web` or `gh browse`, `gh config set`, a variable set in its command (`PATH=…`, `export`),
   git config set beside it (`git -c`, `--config-env`, `git config`, a `GIT_*` variable: an alias or pager can run gh),
   or its output piped into anything but a plain filter (`jq`, `grep`, `head`, …; a command where gh is only a word,
