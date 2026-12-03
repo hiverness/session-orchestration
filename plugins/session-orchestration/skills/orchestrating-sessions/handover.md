@@ -19,10 +19,20 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
    (else config `plan.models.coordinator` for the account it starts under: `fable/medium` where `fable.accounts` lists it; remote control on with features.remote, ../../features/remote.md). It refuses while your handover note is missing or older than your start: write it (again, if your Write failed), then run it again. Nothing opened: hand the user the command it prints
    (`hand_command`, key `coordinator`). Where it prints a host call to make instead of opening a terminal (a host with
    app sessions, [interfaces/](../../interfaces/README.md)): make it; your host's doc, Handover, says what else this
-   step and the next take. Then arm `--await ready` (Bash, background) and end your turn. From here act
-   on no message: forward each, text on stdin, with `session-status --inbox-add --from '<name> (<id8>)'`, run by its
-   full path with a quoted heredoc (`<<'EOF'`), so the approval hook reads the text as text even when it quotes a merge.
-2. When `--await ready` wakes you: stop your watcher, forward what came meanwhile, do what it says for the
-   sessions you started, and run `session-status --successor --done`. Last, call `name_session` with what
-   `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn: the rename
-   lands then, and your terminal closes once you are idle (an app session's end: your host's doc, Handover).
+   step and the next take. From here act on no message: forward each, text on stdin, with
+   `session-status --inbox-add --from '<name> (<id8>)'`, run by its full path with a quoted heredoc (`<<'EOF'`), so the
+   approval hook reads the text as text even when it quotes a merge.
+2. Started (it says `started`): in the same turn (a wake on your near-full context costs about a dollar), stop your
+   watcher, forward what came meanwhile, arm `--await started` (Bash, background), then, last, call `name_session`
+   with what `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn.
+   The rename lands then. Replies queue in the coordinator inbox until the successor runs `--start`, and reach it
+   from then on; it takes `NAME` and closes your terminal once you are idle, which ends the wait unwoken. A message
+   that still reaches you: forward it and end your turn. **`--await started` wakes you** only when no session took
+   `NAME` in 15 minutes (the successor sits on a prompt, or never started): tell the user, then run
+   `session-status --successor` again as `NAME-prev-K`. It starts a new one (step 2 again), or, when `NAME-next`
+   runs after all, says to arm `--await ready` (step 3's wake on).
+3. Anything else (a command handed to the user, a host call): arm `--await ready` (Bash, background) and end your
+   turn, since no successor runs yet. When it wakes you: stop your watcher, forward what came meanwhile, do what it
+   says for the sessions you started, and run `session-status --successor --done`. Last, call `name_session` with
+   what `session-status --prev-name --title` prints and end your turn: the rename lands then, and your terminal
+   closes once you are idle (an app session's end: your host's doc, Handover).
