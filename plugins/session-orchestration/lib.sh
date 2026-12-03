@@ -952,24 +952,44 @@ tilde() { local t='~'; printf '%s' "${1/#$HOME/$t}"; }
 activity_of() { tail -n 2000 "$1" | jq -rRn -f "$LIB_DIR/skills/orchestrating-sessions/session-activity.jq" 2>/dev/null; }
 last_text() { activity_of "$1" | cut -f3; }
 
-# chain_transcripts TRANSCRIPT MINS: TRANSCRIPT, then each coordinator it succeeds, back along the typed first prompt's
-# `You succeed "NAME" (ID8)` (session-status --successor), one path a line. A predecessor counts while it was written
-# to within MINS minutes, never ran a bg turn and went by NAME; the walk stops at the first that doesn't.
+# chain_transcripts TRANSCRIPT MINS: TRANSCRIPT, then each coordinator it succeeds, back along the first prompt's
+# `You succeed "NAME" (ID8)` (session-status --successor: a prompt before the session's first reply), one path a line.
+# That prompt counts when the user typed it, or when it is the prompt of the predecessor's own start_session call made
+# before it (a Claude Code Desktop successor: the app's prompt isn't typed); never a peer's message. A predecessor
+# counts while it was written to within MINS minutes, never ran a bg turn and went by NAME; the walk stops at the first
+# that doesn't, with a last line `stop: <why>` unless it was only too old.
 chain_transcripts() {
-  local t=$1 mins=$2 first name p i
+  local t=$1 mins=$2 row first name p i
   echo "$t"
   for i in $(seq 50); do   # a bound against a cycle of prompts
-    first=$(jq -rn 'first(inputs | select(.type == "user")) | select(.origin.kind == "human") | .message.content
-          | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end' "$t" 2>/dev/null |
-        grep -oE 'You succeed "[^"]*" \([0-9a-f]{8}\)' | head -1)
-    [ -n "$first" ] || return 0
+    row=$(jq -cn '[label $r | inputs | if .type == "assistant" and .isSidechain != true then break $r else . end
+          | select(.type == "user" and .origin.kind != "peer")
+          | {h: (.origin.kind == "human"), ts: (.timestamp // ""),
+             t: (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)}
+          | .s = ([.t | match("You succeed \"[^\"]*\" \\([0-9a-f]{8}\\)").string] | first)]
+        | first(.[] | select(.s != null)) // empty' "$t" 2>/dev/null)
+    [ -n "$row" ] || return 0
+    first=$(jq -r .s <<<"$row")
     name=${first#You succeed \"}; name=${name%\" (*}; p=${first##*(}; p=${p%)}
-    set -- "$(dirname "$t")/$p"*.jsonl; [ $# = 1 ] && [ -f "$1" ] && [ "$1" != "$t" ] || return 0
+    set -- "$(dirname "$t")/$p"*.jsonl
+    [ "$1" != "$t" ] || { echo "stop: its prompt names itself as the \"$name\" ($p) it succeeds"; return 0; }
+    [ $# = 1 ] && [ -f "$1" ] || { echo "stop: no single transcript of the \"$name\" ($p) it succeeds in this project"; return 0; }
+    # Too old for the quote: the usual end of a chain, so no stop line (its answers would be stale anyway).
     t=$1; [ -n "$(find "$t" -mmin "-$mins")" ] || return 0
-    [ "$(jq -rn --arg n "$name" 'reduce inputs as $e ({bg: false, named: false};
-        if $e.sessionKind == "bg" then .bg = true elif $e.type == "agent-name" and $e.agentName == $n then .named = true else . end)
-        | if (.bg | not) and .named then "ok" else "no" end' "$t" 2>/dev/null)" = ok ] || return 0
-    echo "$t"
+    # The row goes in as the first input, not an argument: a long first prompt would pass Linux's argument size limit.
+    case $(jq -rn --arg n "$name" --arg s "$first" 'input as $row | reduce inputs as $e ({bg: false, named: false, started: $row.h};
+        if $e.sessionKind == "bg" then .bg = true elif $e.type == "agent-name" and $e.agentName == $n then .named = true
+        elif $e.type == "assistant" and ($e.timestamp // "~") <= $row.ts and any($e.message.content[]?; .type == "tool_use"
+               and .name == "mcp__ccd_session__start_session"
+               and (.input.prompt? | strings | . as $pr | $pr != "" and ($pr | contains($s)) and ($row.t | contains($pr)))) then .started = true
+        else . end)
+        | if .bg then "bg" elif .named | not then "name" elif .started | not then "unsent" else "ok" end' <(printf '%s\n' "$row") "$t" 2>/dev/null) in
+      ok) echo "$t" ;;
+      bg) echo "stop: \"$name\" ($p) ran a background turn"; return 0 ;;
+      name) echo "stop: \"$name\" ($p) never went by that name"; return 0 ;;
+      unsent) echo "stop: the user didn't type the prompt naming \"$name\" ($p), and no start_session call of that one's sent it"; return 0 ;;
+      *) echo "stop: \"$name\" ($p)'s transcript is unreadable"; return 0 ;;
+    esac
   done
 }
 

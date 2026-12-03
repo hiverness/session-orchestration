@@ -1322,7 +1322,7 @@ if [ "${1:-}" = --successor ]; then
     echo "  background: goal, decisions and constraints from <replies>/coordinator-handover.md,"
     echo "  prompt: Act as a coordinator. You succeed \"$n\" (${id:0:8}). First run \`$SELF --successor --started $n\`, then end your Start with the successor step (${SELF%/*}/successor.md)."
     [ -z "$(remote_flag "$ROOT")" ] || echo "features.remote is on, and an app session can't be started with Remote Control: once it holds \"$n\", tell the user to turn it on there (/remote-control) for your other computers to reach it (features/remote.md)."
-    echo "Leave your pin and never archive this session yourself: the successor moves the pin and archives this one once it holds \"$n\" (archiving it before then takes the successor with it). An approval you relay in the handover note may not verify for the successor (its prompt isn't typed by the user): if its approval check rejects one, it asks the user again."
+    echo "Leave your pin and never archive this session yourself: the successor moves the pin and archives this one once it holds \"$n\" (archiving it before then takes the successor with it). Pass the prompt above unchanged: the successor's relays of answers the user gave you verify only because this start_session call sent it."
     echo "$next"; exit 2
   fi
   case $acct in "$HOME/.claude") pre='env -u CLAUDE_CONFIG_DIR ' ;; *) pre="CLAUDE_CONFIG_DIR=$(tilde "$acct") " ;; esac
@@ -1456,7 +1456,7 @@ ended_free() {
 # without one; fails when a transcript can't be read.
 approval_answers() {
   local f; f=$(ended_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$f" ] || return 0
-  while IFS= read -r t; do grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
+  while IFS= read -r t; do [[ $t != "stop: "* ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
   done < <(chain_transcripts "$f" $(( $1 / 60 + 1 ))) | jq -cRn -f "$(dirname "$SELF")/approvals.jq"
 }
 if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
