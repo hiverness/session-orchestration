@@ -963,12 +963,13 @@ desk_created() {
 # chain_transcripts TRANSCRIPT MINS: TRANSCRIPT, then each coordinator it succeeds, back along the first prompt's
 # `You succeed "NAME" (ID8)` (session-status --successor; NAME in its name set, [A-Za-z0-9._-]), one path a line. Any
 # prompt before the session's first reply may hold it (a second one typed before that reply too), never a peer's
-# message; each such line is tried in turn, the first that holds wins. It holds when the user typed it, or for a Claude
-# Code Desktop successor (the app's prompt isn't typed): the predecessor's own successor call
+# message; at most 10 distinct such lines are tried, the first that holds wins. It holds when the user typed it, or for
+# a Claude Code Desktop successor (the app's prompt isn't typed): the predecessor's own successor call
 # (mcp__ccd_session__start_session, title NAME-next, its prompt starting `Act as a coordinator. You succeed "NAME"
-# (ID8)`) sent that prompt, and the app's record of this session was created at or after that call. A predecessor
-# counts while it was written to within MINS minutes, never ran a bg turn and went by NAME; the walk stops at the first
-# that doesn't, with a last line `stop: <why>` (the first line's) unless it was only too old.
+# (ID8)`) sent exactly that prompt (the whole row), and the app's record of this session was created at or after that
+# call. A predecessor counts while it was written to within MINS minutes, never ran a bg turn and went by NAME; the walk
+# stops at the first that doesn't, with a last line `stop: <why>` (the first line's that isn't only too old) unless
+# each was only too old.
 chain_transcripts() {
   local t=$1 mins=$2 rows row first name p i nt stop r created
   echo "$t"
@@ -978,7 +979,7 @@ chain_transcripts() {
           | select(.type == "user" and .origin.kind != "peer")
           | {h: (.origin.kind == "human"), ts: (.timestamp // ""),
              t: (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)}
-          | .s = (.t | match("You succeed \"[A-Za-z0-9._-]+\" \\([0-9a-f]{8}\\)"; "g").string)] | .[]' "$t" 2>/dev/null)
+          | .s = (.t | match("You succeed \"[A-Za-z0-9._-]+\" \\([0-9a-f]{8}\\)"; "g").string)] | unique | limit(10; .[])' "$t" 2>/dev/null)
     [ -n "$rows" ] || return 0
     created=$(desk_created "$(basename "$t" .jsonl)")
     nt= stop=
@@ -999,7 +1000,8 @@ chain_transcripts() {
                  and (($e.timestamp // "") | try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null | . != null and . <= $c)
                  and any($e.message.content[]?; .type == "tool_use" and .name == "mcp__ccd_session__start_session"
                    and .input.title? == "\($n)-next"
-                   and (.input.prompt? | strings | . as $pr | startswith("Act as a coordinator. \($s)") and ($row.t | contains($pr))))
+                   and (.input.prompt? | strings | . as $pr | startswith("Act as a coordinator. \($s)")
+                   and ($row.t | gsub("^\\s+|\\s+$"; "")) == ($pr | gsub("^\\s+|\\s+$"; ""))))
               then .started = true
             else . end)
             | if .bg then "bg" elif .named | not then "name" elif .started | not then "unsent" else "ok" end' <(printf '%s\n' "$row") "$1" 2>/dev/null) in
@@ -1010,7 +1012,8 @@ chain_transcripts() {
           *) r="stop: \"$name\" ($p)'s transcript is unreadable" ;;
         esac
       fi
-      [ -n "$stop" ] || stop=$r
+      # The first real reason wins over a too-old predecessor's.
+      if [ -z "$stop" ] || { [ "$stop" = - ] && [ "$r" != - ]; }; then stop=$r; fi
     done <<<"$rows"
     [ -n "$nt" ] || { [ "$stop" = - ] || echo "$stop"; return 0; }
     t=$nt; echo "$t"
