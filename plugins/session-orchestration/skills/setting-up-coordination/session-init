@@ -1430,7 +1430,7 @@ This folder isn't set up for coordination yet${adapter:+ (it has an adapter but 
    my messages count as yours (merges into $default_branch, deploys and messages as you stay reserved either way).
 5. Worktrees: $worktree_cmd.
 ${extra}Reply "yes" to write all of this, "yes, delegate" to delegate approvals too, or corrections.
-Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$(case $adapter_tpl in github-adapter) printf ' repo_slug=%s' "$repo_slug" ;; gitlab-adapter) printf ' repo_slug=%s git_host=%s' "$repo_slug" "$git_host" ;; esac) merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
+Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$([ "$adapter_tpl" = github-adapter ] && printf ' repo_slug=%s' "$repo_slug")$([ "$adapter_tpl" = gitlab-adapter ] && printf ' repo_slug=%s git_host=%s' "$repo_slug" "$git_host") merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
 Write: session-status --init --write [--delegate]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
 EOF
   exit 0
