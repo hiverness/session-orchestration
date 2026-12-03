@@ -128,8 +128,11 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
        | .cands = [(if pane($o) then [$text | splits("\n") | select(startswith("Approval pane answer for "))] else [$text] end)[]
                    | {text: ., answered: $answered, ts: $e.timestamp}] | .turn = ""
        # Another prompt from the pane (the Ask button of an item) ends the turn too: a later answer answers
-       # what follows it.
-       elif ($e.type == "user" and ($e.origin.kind == "peer" or pane($e.origin))) or
+       # what follows it. A slash command it ran (the /rename name_session runs at turn end: its command, caveat and
+       # reminder rows) is no prompt: the turn before it stays the one a typed answer answers.
+       elif ($e.type == "user" and ($e.origin.kind == "peer" or (pane($e.origin) and $e.isMeta != true and
+              ($e.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end
+               | test("^\\s*<command-name>") | not)))) or
             ($e.type == "attachment" and $e.attachment.type == "queued_command" and pane($e.attachment.origin)) then .turn = "" | .cands = []
        elif $e.type == "assistant" and $e.isSidechain != true then
          .turn = ([.turn, ($e.message.content[]? | select(.type == "text") | .text)] | map(select(. != "")) | join("\n"))

@@ -74,6 +74,14 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   # Queued while the coordinator was busy, with a reminder in the middle.
   jq -nc --arg ts "$now" '{type: "attachment", timestamp: $ts, attachment: {type: "queued_command", origin: {kind: "human"},
     prompt: "Yes, deploy\n<system-reminder>\nLinked sessions now\n</system-reminder>\nABC-21"}}'
+  # name_session's /rename at turn end (rows of this plugin's origin) ends no turn: the next typed answer answers it.
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Push ABC-22?"}]}}'
+  jq -nc --arg ts "$now" '{type: "user", isMeta: true, origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts,
+    message: {content: "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>"}}'
+  pane session-orchestration $'<command-name>/rename</command-name>\n            <command-message>rename</command-message>\n            <command-args>x-coordinator</command-args>'
+  jq -nc --arg ts "$now" '{type: "user", isMeta: true, origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts,
+    message: {content: "<system-reminder>\nThe user named this session \"x-coordinator\".\n</system-reminder>"}}'
+  jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "do it"}}'
 } > "$proj/$cid.jsonl"
 # `claude agents --json` lists its own account's sessions only; the coordinator's account is in $tmp/coord.
 # features.accounts is on (the person file), so every account sharing the transcript store is asked.
@@ -119,6 +127,7 @@ check ABC-18 $'Yes, push ABC-18\n<system-reminder>\nLinked sessions now: top = x
 check ABC-20 "merge" "verified, answering: Merge ABC-20?"                      # a reminder-only row between
 check ABC-20 " " "$no ABC-20 in it or in the message it answers"               # a blank quote matches no reminder-only row
 check ABC-21 $'Yes, deploy\nABC-21' verified                                   # queued, reminder in the middle
+check ABC-22 "do it" "verified, answering: Push ABC-22?"                         # /rename rows between (issue 370)
 CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           # (above: worker under ~/.claude-work) same account
 echo "$home/.claude-work" > "$tmp/coord"
 CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           # coordinator under ~/.claude-work
