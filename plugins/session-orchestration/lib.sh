@@ -309,7 +309,7 @@ detect_host() {
 #   features.accounts_weekly_switch  true | false: past 90% of the weekly limit, the coordinator hands over to an
 #                       account under it (features/accounts.md, Weekly limits; person only)   default false
 #   features.review_inbox  true | false: PR findings go to the review inbox page (features/review-inbox.md);
-#                       GitHub, Bitbucket or Forgejo                    default false
+#                       GitHub, GitLab, Bitbucket or Forgejo            default false
 #   features.remote     true | false: coordinators start with Remote Control, so the person's coordinators on their
 #                       other computers reach them (features/remote.md; person only)   default false
 #   features.notify     integer minutes, 0 = off: one local macOS notification when an ask has waited unseen this

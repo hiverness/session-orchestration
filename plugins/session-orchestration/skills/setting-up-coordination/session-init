@@ -1321,7 +1321,7 @@ tsec_missing() { ! git -C "$trepo" show "origin/$tdb:${srel}CLAUDE.md" 2>/dev/nu
 [ -z "$tsec_need" ] || tsec_missing || tsec_need=
 # key_pattern isn't written: the adapter answers it for session keys, and a tracker key's prefix would narrow the
 # default PROJ-123 pattern. It's the user's override only.
-# The features: the review inbox where the project names one (GitHub, Bitbucket or Forgejo), accounts with a second one.
+# The features: the review inbox where the project names one (GitHub, GitLab, Bitbucket or Forgejo), accounts with a second one.
 review_inbox=false
 [ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo|gitlab) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket, forgejo or gitlab)" ;; esac; }
 accounts=false; [ "$accounts_n" -lt 2 ] || accounts=true

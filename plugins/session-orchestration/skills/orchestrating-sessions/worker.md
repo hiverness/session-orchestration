@@ -172,7 +172,7 @@ pane answer asked under that name without its project prefix verifies for the fu
 ## Posting and merging
 
 The commands in the approval hook's list (`hooks/approved-action.sh`'s header: PR and Jira comment posts, reviews and
-PR merges, `gh pr|issue create` and `forgejo-cli`/`bitbucketdc-cli pr create` unless `approvals.pr_create` lets a PR through or `feedback.send` lets plugin feedback through, Teams and mail sends; a mail send from `--body-file`, a forward from `--comment-file`, no attachments) are
+PR merges, `gh pr|issue create`, `glab mr|issue create` and `forgejo-cli`/`bitbucketdc-cli pr create` unless `approvals.pr_create` lets a PR through or `feedback.send` lets plugin feedback through, Teams and mail sends; a mail send from `--body-file`, a forward from `--comment-file`, no attachments) are
 hook-gated: they run only on a relayed approval naming exactly that action, or the user's grant of it on the
 coordinator pane (a go note, above), which the hook verifies itself, one run per relay or grant (a run failed: check whether it landed before asking again). Post from `--body-file <absolute path>`, as the
 only CLI call in its command, and don't edit the file after asking: the approval names its sha256. Any send (a
@@ -217,6 +217,13 @@ The gated commands, edits included, and the action the hook names for each (ask 
   with `--title` and `--description-file <absolute path>`: `create pr|issue on OWNER/REPO from FILE (sha256 X) <every
   other flag, word for word, in the command's order>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
   feat/x --title Fix login`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
+- GitLab, through `glab` with `-R GROUP/REPO` (subgroups too; off gitlab.com `-R https://HOST/GROUP/REPO`, and TARGET
+  is then `HOST/GROUP/REPO#N`): `glab mr merge N -R GROUP/REPO`: `merge GROUP/REPO#N`; `glab mr approve N -R …`:
+  `approve GROUP/REPO#N`; `glab mr|issue note N -R … -m "$(cat <absolute path>)"` (glab notes have no body-file flag,
+  so this is the only body form): `post comment FILE on GROUP/REPO#N (sha256 X)`; `glab mr|issue create -R … -t …
+  --description-file <absolute path>`: `create mr|issue on GROUP/REPO from FILE (sha256 X) <every other flag, word for
+  word, in the command's order>`, e.g. `create mr on GROUP/REPO from FILE (sha256 X) -t Fix login -b main`. A diff note
+  or reply, `glab mr note update|delete|draft` and a `glab api` write can't be relayed: hand the user the command.
 - `msgraph message send|update`: `send|update teams message FILE to <chat or message id and every option (`--format`
   too, not `--pretty`), word for word> (sha256 X)`; each `--attachments` file (absolute path) is named with its own `(sha256 Y)`. Mail: `send mail`,
   `reply to mail`, `forward mail` the same way, with no attachments.
