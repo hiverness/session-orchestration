@@ -54,17 +54,23 @@
 # msgraph raw with a write method, and msgraph through a variable or $(…).
 # shortcut: the CLI is known by the names msgraph and msgraph-cli; a wrapper under another name (msgraph.cli in the
 # config, node …/dist/index.js) isn't gated. Read the config's cli name here if a project uses one.
-# TODO: GitLab. glab mr merge|note|approve and glab issue note pass ungated; gate them like gh (glab has no body-file
-# flag: -m "$(cat /abs/file)").
+# A GitLab MR merge, approval, note or create (glab mr merge|accept|approve|note|comment|create|new, glab issue
+# note|comment|create|new) is gated like a forgejo-cli one: -R/--repo GROUP/REPO (a full URL off gitlab.com; the
+# MR's URL as the id too), a note's body only as -m "$(cat /abs/file)" (glab notes have no body-file flag), a
+# create's as --description-file. glab is counted like gh; denied (asked, when attended): a group it doesn't know
+# (a glab alias), a flag but -R before the verb, glab through a variable or $(…), a GITLAB_*, GLAB_*, GL_HOST or
+# OAUTH_TOKEN variable, glab mr note update|delete|draft, a diff note or reply, and a glab api call that writes.
+# ponytail: an MR and an issue share REPO#N here (GitLab numbers them apart), so a relay for one's note covers
+# the other's; the sha256 still binds the text. A read-only glab call's output run as code isn't checked.
 # A link message to another person's coordinator (session-status --link send), and a renew of such a link, run only on
 # the user's Yes in this session's own pane naming it (below, before coordinated()).
 # The other gated way to post: skills/orchestrating-sessions/review-inbox/post-approved.sh, whose CLI call this hook
 # doesn't see. It posts only review-inbox rows the user approved on the page, each checked by verify-row.sh.
 input=$(cat)
 # (The raw JSON: a newline before gh is the two characters \n.)
-pre='git[^A-Za-z0-9_].*push|session-status[[:space:]]+--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
+pre='git[^A-Za-z0-9_].*push|session-status[[:space:]]+--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-]|\\[nrt])glab([^A-Za-z0-9_.-]|$)|\$[^[:space:]]*[[:space:]]+(mr|issue)[[:space:]]'
 # Also on the command as bash joins it (g\<nl>h, g''h, "g"h, g\h are gh): a quote or backslash beside a g or h only.
-[[ $input =~ $pre ]] || { [[ $input =~ g[\"\'\\]|[\"\'\\]h ]] &&
+[[ $input =~ $pre ]] || { [[ $input =~ g[\"\'\\]|[\"\'\\]h|g[\"\'\\]*l[\"\'\\]*a[\"\'\\]*b ]] &&
   [[ $(jq -r '.tool_input.command // "" | gsub("\\\\\n"; "") | gsub("[\"'"'"'\\\\]"; "")' <<<"$input" 2>/dev/null) =~ $pre ]]; } || exit 0
 
 done=
@@ -209,7 +215,7 @@ if [ -z "$landing" ]; then   # (not indented: the rest of the command parsing, u
 # --output, and push/fetch not with --r…, --e…, --u… (-c, aliases, other subcommands can run text); npx only for the
 # four CLIs (bitbucketdc, forgejo, jiradc, msgraph; any npm scope); rg not with --pre; and those (git push|fetch|log|diff|show,
 # rg, printf) with no word the shell could rewrite into an option (below). Shared by both passes.
-SAFE=' cat echo printf grep egrep fgrep rg git claude head tail wc ls cd mkdir touch test [ true false cut tr diff jq gh bitbucketdc-cli forgejo-cli jiradc-cli msgraph '
+SAFE=' cat echo printf grep egrep fgrep rg git claude head tail wc ls cd mkdir touch test [ true false cut tr diff jq gh glab bitbucketdc-cli forgejo-cli jiradc-cli msgraph '
 # lex(S): S with quoting resolved: quote marks dropped, and each separator, < and ( inside quotes made `_` (an escape: char 1; a $ in "…" kept), so what
 # is left splits into commands as the shell would (unclosed quote: the rest counts as quoted). A # at a word start
 # becomes its own command `#`, which safe() refuses: where a comment starts (x\ #y, ${x/ #/}) is the shell's call,
@@ -360,6 +366,13 @@ ghw='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)'
 ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|api)([[:space:]]|$)'
 # gh named through a variable or $(…): x=gh, $(which gh), `command -v gh`, and read as a file: bash <(gh …).
 ghind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?gh([^A-Za-z0-9_.-]|$)'
+glw='(^|[^A-Za-z0-9_.-])glab([^A-Za-z0-9_.-]|$)'
+# What a gated glab call looks like (flags between group and verb too), for the can't-read fallbacks.
+glops='(^|[^A-Za-z0-9_.-])glab[[:space:]]([^|;&]*[[:space:]])?((mr|issue)([[:space:]]+[^|;&[:space:]]+)*[[:space:]]+(merge|accept|approve|note|comment|create|new)|api)([[:space:]]|$)'
+# glab named through a variable or $(…) (always, as gh), or a gated verb right after a variable ($G mr merge).
+glind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?glab([^A-Za-z0-9_.-]|$)|\$[^[:space:]]*[[:space:]]+(mr|issue)[[:space:]]+(merge|accept|approve|note|comment|create|new)([[:space:]]|$)'
+# glab's top-level commands: any other first word is an alias (glab alias set m 'mr merge') or a flag.
+glgroups=' alias api artifact-registry attestation auth changelog check-update ci cluster completion config container-registry dependency-firewall deploy-key deploy-token duo gpg-key help incident issue iteration job label milestone minder mr opentofu orbit packages release repo runner runner-controller schedule search securefile security service-account skills snippet ssh-key stack timelog todo token user variable version whatsnew work-items '
 # A read-only gh call (pr view|checks, run watch, …), as landing a PR polls it: chained with the merge (then it
 # doesn't count as one more call), and in "$(…)" tested by [ ], [[ ]], test or case, in a wait loop too: there its
 # output (a PR body, a diff, which others write) is only compared, never run; and in $(…) as an argument on a line of
@@ -422,6 +435,8 @@ function inert(u,   r, n, seg, x, m, w, y, t, k, val, asg) {
 ghn=$(grep -oE "$ghw" <<<"$scan" | wc -l | tr -d ' ')
 # A gh split by quotes or a backslash (g''h, "g"h, g\h) counts too: the walk below reads it as gh.
 ghq=$(tr -d "\"'\\\\" <<<"$scan" | grep -oE "$ghw" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
+gln=$(grep -oE "$glw" <<<"$scan" | wc -l | tr -d ' ')
+glq=$(tr -d "\"'\\\\" <<<"$scan" | grep -oE "$glw" | wc -l | tr -d ' '); [ "$glq" -le "$gln" ] || gln=$glq
 ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
 # Matched with quotes dropped too, so a quoted subcommand (pr 'merge') or flag is still seen.
 # (tr, not ${scan//[\"\']/}: bash 3.2's is quadratic, 11 s on a 5 KB heredoc.)
@@ -434,6 +449,30 @@ grep -qiE "$msw"'[[:space:]](.*[[:space:]])?raw[[:space:]].*--method[=[:space:]]
   attended "Blocked: a msgraph raw call that writes can't be named as an approved action. Use msgraph message send or mail send|reply|forward, or hand the user the command with hand_command."
 grep -qE "$msind" <<<"$uq" && grep -qiE "(^|[[:space:]])($msv|raw[[:space:]].*--method[=[:space:]]+(POST|PUT|PATCH|DELETE))" <<<"$uq" &&
   attended "Blocked: msgraph reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (msgraph …, or npx -y <package> …), as one plain command."
+{ grep -qE "$glind" <<<"$uq" || grep -qE "$glind" <<<"$(tr -d '\\' <<<"$uq")"; } &&
+  attended "Blocked: glab reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (glab …), as one plain command."
+# A graphql query given inline (no =@file, --input, $ outside '…' (a GraphQL $variable inside one is text), or
+# unquoted brace or glob that could rebuild one): true when the command's text has none of those. (exit 1 only: an
+# awk error counts as a write)
+gql_inline() { printf '%s' "$cmd" | awk -v q="'" '{ s = s $0 "\n" } END { n = length(s)
+    for (j = 1; j <= n; j++) { c = substr(s, j, 1)
+      if (iq == q) { if (c == q) iq = ""; continue }
+      if (c == "\\") j++; else if (c == "\"") iq = iq == "" ? c : ""; else if (c == q && iq == "") iq = q
+      else if (c == "$" || c == "`" || iq == "" && index("{[*?", c)) exit 0 }
+    exit 1 }'; [ $? = 1 ]; }
+# glab api sends fields as a POST unless -X says otherwise (the gh api twin); an inline graphql query with no
+# mutation only reads.
+glwr=
+while IFS= read -r g; do [ -n "$g" ] || continue; read -ra gw <<<"$g"; m= p=
+  for ((j = 0; j < ${#gw[@]}; j++)); do case "${gw[j]}" in
+    -X|--method) m=${gw[j+1]:-} ;; -X?*) m=${gw[j]#-X} ;; --method=*) m=${gw[j]#*=} ;;
+    -f|-F|--field|--raw-field|--form|--input|-f?*|-F?*|--field=*|--raw-field=*|--form=*|--input=*) p=1 ;; esac; done
+  m=$(tr a-z A-Z <<<"$m")
+  # (the mutation looked for in the whole command, as gh's: the scan drops a quoted 'query=mutation {…}')
+  if [[ " $g " == *' graphql '* ]]; then { [ -z "$m" ] && gql_inline && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input|--form'; } || glwr=1
+  else [ "${m:-${p:+POST}}" = "" ] || [ "$m" = GET ] || glwr=1; fi
+done < <(grep -oE '(^|[^A-Za-z0-9_.-])glab([[:space:]]+-[^[:space:]]+)*[[:space:]]+api([[:space:]][^|;&]*)?' <<<"$uq")
+[ -z "$glwr" ] || attended "Blocked: a glab api call that writes (a method other than GET, or fields) can't be named as an approved action. Use glab mr merge|approve|note, or hand the user the command with hand_command."
 # claude --settings, --mcp-config, --plugin-dir or --agents (a prefix too) beside gh or a gated CLI: the child runs it as a hook
 # or a server (JSON needs no spaces: "command":"gh","args":["pr","merge"]), which no PreToolUse sees. safe() keeps the
 # JSON in the scan.
@@ -448,7 +487,7 @@ gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
 { [ "$ghn" -gt 0 ] || [ "$ghcall" = 1 ]; } &&
   grep -qE '(^|[^A-Za-z0-9_.-])git[[:space:]]([^;&|]*[[:space:]])?(-c[[:space:]]*[^-[:space:]=][^[:space:]=]*=|--config-env[=[:space:]]|config([[:space:]]|$))|(^|[^A-Za-z0-9_])GIT_[A-Z0-9_]*=' <<<"$gq" &&
   attended "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
-[ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
+[ -n "$bbops" ] || [ "$ghn" -gt 0 ] || [ "$gln" -gt 0 ] || pass
 # A read-only gh call can still run code: the browser --web or gh browse opens (gh config set picks it), another gh
 # or config a variable picks (PATH=/x gh, HOME=…; gh, export, zsh's path, a function named gh), and a program its
 # output is piped into (| xargs env, | sh, >(…)). Each asks (denied unattended), wherever the call sits: chained, or
@@ -553,13 +592,14 @@ tokstr=$(printf '%s' "$cmd" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } EN
     if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";") { o = o " ; "; continue } } else if (c == iq) iq = ""
     o = o c }
   printf "%s", o }' | xargs printf '%s\n' 2>/dev/null) && [ -n "$tokstr" ] ||
-  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$scan" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
+  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$scan" && ! grep -qE "$glops" <<<"$uq" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
 toks=()
 while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
 # starts) as GROUP VERB TARGET with its flags anywhere.
 groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key status variable version workflow '
 calls=0 ghcalls=0 apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
+glcalls=0 gl= crb=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
@@ -571,10 +611,15 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   case "$t" in
     *bitbucketdc-cli*|*forgejo-cli*|*jiradc-cli*) h= ;;
     msgraph|*/msgraph|*msgraph-cli|*msgraph-cli@*) h=ms ;;
-    *) [ "${b##*/}" = gh ] || continue
+    *) if [ "${b##*/}" = glab ]; then
+         [ -n "$st" ] || [ "$t" != "$b" ] || continue
+         [ "$prev" != xargs ] || attended "Blocked: glab run through xargs can't be checked by the approval hook. $alone"
+         h=gl
+       else
+       [ "${b##*/}" = gh ] || continue
        [ -n "$st" ] || [ "$t" != "$b" ] || continue
        [ "$prev" != xargs ] || attended "Blocked: gh run through xargs can't be checked by the approval hook. $alone"
-       h=gh ;;
+       h=gh; fi ;;
   esac
   cli=$t args=()
   while [ "$i" -lt "${#toks[@]}" ]; do
@@ -626,6 +671,82 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     mshort=$target
     for v in ${msx[@]+"${msx[@]}"}; do [ -n "$mshort" ] || [[ $v != '--to '* ]] || { mshort=${v#--to }; mshort=${mshort%% *}; }; done
     what="${target:+$target }${msx[*]:-}"; what=${what% } target=$what
+    continue
+  fi
+  # glab: GROUP [-R REPO] VERB …, its group from a known list (an alias can stand for any command).
+  if [ "$h" = gl ]; then
+    glcalls=$((glcalls + 1)) g0=${args[0]:-}
+    case "$g0" in ''|-h|--help|-v|--version) continue ;; esac
+    [[ $glgroups == *" $g0 "* ]] || attended "Blocked: \"glab $g0\" isn't a glab command the approval hook knows (an alias, or a flag before the command?). Run the glab command it stands for, as one plain command."
+    [ "$g0" = mr ] || [ "$g0" = issue ] || continue
+    set -- "${args[@]:1}"; r=
+    while [ $# -gt 0 ]; do case "$1" in
+      -R|--repo) r=${2:-}; shift ;; --repo=*) r=${1#*=} ;; -R?*) r=${1#-R} ;;
+      -*) attended "Blocked: glab $g0 with a flag before its verb (but -R) can't be checked by the approval hook. Put the flags after: glab $g0 VERB ID -R GROUP/REPO …" ;;
+      *) break ;; esac; shift; done
+    v=${1:-}; [ $# = 0 ] || shift
+    case "$g0 $v" in
+      'mr merge'|'mr accept') k=merge ;;
+      'mr approve') k=approve ;;
+      'mr note'|'mr comment') case "${1:-}" in
+          create) k=prpost; shift ;;
+          list|resolve|reopen) continue ;;
+          update|delete|draft) attended "Blocked: glab mr note $1 can't be named as an approved action. Post a new note (glab mr note N -R GROUP/REPO -m \"\$(cat <absolute path>)\"), or hand the user the command with hand_command." ;;
+          *) k=prpost ;; esac ;;
+      'issue note'|'issue comment') k=prpost ;;
+      'mr create'|'mr new'|'issue create'|'issue new') k=create ;;
+      *) continue ;;
+    esac
+    calls=$((calls + 1)); host= kind=$k target= repo=$r bodyfile= body= mode= modes=0 cm= fj=1 gl=1 gw=() tw=0
+    case "${1:-}" in -h|--help) help=1 ;; esac
+    if [ "$k" = create ]; then
+      crk=$g0 crx=() crt= crf= crn="glab $g0 create" bbc= cro= crb='--description-file <absolute path>'
+      while [ $# -gt 0 ]; do
+        case "$1" in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
+        case "$1" in
+          -R|--repo) repo=${2:-}; shift ;;
+          --description-file) bodyfile=${2:-}; shift ;;
+          -d|--description) if [ "${2:-}" = - ]; then crf=$1; else body=1; fi; shift ;;
+          -t|--title) crt=1; crx+=("$1 ${2:-}"); shift ;;
+          # text the approval can't name: commits, an issue, a template, an editor, the browser, a file
+          -f|--fill|--fill-commit-body|--recover|--web) crf=$1 ;;
+          --template|--attach|-i|--related-issue) crf=$1; shift ;;
+          -w) if [ "$g0" = mr ]; then crf=$1; else crx+=("$1 ${2:-}"); shift; fi ;;   # issue create: --weight
+          -a|--assignee|--reviewer|-b|--target-branch|-s|--source-branch|-H|--head|-l|--label|-m|--milestone|--due-date|--epic|--link-type|--linked-issues|--linked-mr|-e|--time-estimate|--time-spent|--weight) crx+=("$1 ${2:-}"); shift ;;
+          *) crx+=("$1") ;;
+        esac; shift; done
+      target=$crk
+    else
+      # the body token arrives as `$(cat /abs/file`: the walk strips one closing ) from each word
+      cre='^\$\(cat[[:space:]]+(/[^][:space:]$`;|&()<>"'"'"'\\[]+)$'
+      while [ $# -gt 0 ]; do
+        case "$1" in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
+        case "$k:$1" in
+          *:-R|*:--repo) repo=${2:-}; gw+=("${2:-}"); shift ;; *:-R?*) repo=${1#-R}; gw+=("$repo") ;;
+          *:-h|*:--help) ;;
+          prpost:-m|prpost:--message) if [[ ${2:-} =~ $cre ]]; then bodyfile=${BASH_REMATCH[1]}; else body=1; gw+=("${2:-}"); fi; shift ;;
+          prpost:--attach) attended "Blocked: a glab note's attachments can't be named by the body file's sha256. Post the text alone, or hand the user the command with hand_command." ;;
+          prpost:--file|prpost:--line|prpost:--old-line|prpost:--reply) decide deny "Blocked: a glab diff note or reply ($1) can't be named as an approved action. Post a plain note (glab mr note N -R GROUP/REPO -m \"\$(cat <absolute path>)\"), or hand the user the command with hand_command." ;;
+          merge:-m|merge:--message|merge:--sha|merge:--squash-message|approve:-s|approve:--sha) gw+=("${2:-}"); shift ;;
+          *:-*) gw+=("$1") ;;
+          *) gw+=("$1"); tw=$((tw + 1)); [ -n "$target" ] || target=$1 ;;
+        esac; shift; done
+      [ "$tw" -le 1 ] || decide deny "Blocked: give glab $g0 $v one id (or its URL), so the approval names the one it acts on."
+      case "${gw[*]:-}" in *'$'*|*'`'*) attended "Blocked: glab with a variable or \$(…) in its words (but a -m \"\$(cat /abs/file)\" body) can't be checked by the approval hook. Write the values out. $alone" ;; esac
+    fi
+    ! grep -qE '(^|[^A-Za-z0-9_])(GITLAB_[A-Z_]*|GL_HOST|GLAB_[A-Z_]*|OAUTH_TOKEN)=' <<<"$cmd" ||
+      decide deny "Blocked: name the host in -R https://HOST/GROUP/REPO, with no GITLAB_*, GLAB_*, GL_HOST or OAUTH_TOKEN variable beside glab. $alone"
+    # GROUP/REPO: gitlab.com's dropped, another host kept in front (HOST/GROUP/REPO), from a URL or git URL too.
+    glnorm() { local x=${1%/}; x=${x%.git}
+      case $x in *://*) x=${x#*://}; x=${x#*@} ;; *@*:*) x=${x#*@}; x=${x/:/\/} ;; esac
+      printf '%s' "${x#gitlab.com/}"; }
+    if [ "$k" != create ] && [[ $target =~ ^https?://(.+)/-/(merge_requests|issues)/([0-9]+)/?$ ]]; then
+      u=$(glnorm "${BASH_REMATCH[1]}") uk=${BASH_REMATCH[2]} target=${BASH_REMATCH[3]}
+      [ "$uk" = "$([ "$g0" = mr ] && echo merge_requests || echo issues)" ] || decide deny "Blocked: glab $g0 $v takes its own kind's URL (/-/$uk/ isn't one)."
+      [ -z "$repo" ] || [ "$(glnorm "$repo")" = "$u" ] || decide deny "Blocked: -R names $(glnorm "$repo") but the URL is in $u. Name one repository."
+      repo=$u
+    fi
+    [ -z "$repo" ] || repo=$(glnorm "$repo")
     continue
   fi
   if [ -z "$h" ]; then
@@ -744,17 +865,9 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     'pr '*|'issue '*) [[ " ${pos[*]:2} " != *" create "* ]] || [[ ${pos[1]} =~ ^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$ ]] ||
         attended "Blocked: gh ${pos[0]} with a flag before create can't be checked by the approval hook. Put the flags after: gh ${pos[0]} create -R OWNER/REPO …"
       continue ;;
-    # gh api sends fields as a POST unless -X says otherwise. A graphql query given inline (no =@file, --input, $
-    # outside '…' (a GraphQL $variable inside one is text), or unquoted brace or glob that could rebuild one) with no
+    # gh api sends fields as a POST unless -X says otherwise. A graphql query given inline (gql_inline) with no
     # mutation, quotes ignored, only reads.
-    'api graphql') printf '%s' "$cmd" | awk -v q="'" '{ s = s $0 "\n" } END { n = length(s)
-          for (j = 1; j <= n; j++) { c = substr(s, j, 1)
-            if (iq == q) { if (c == q) iq = ""; continue }
-            if (c == "\\") j++; else if (c == "\"") iq = iq == "" ? c : ""; else if (c == q && iq == "") iq = q
-            else if (c == "$" || c == "`" || iq == "" && index("{[*?", c)) exit 0 }
-          exit 1 }'
-      # (exit 1 only: an awk error counts as a write)
-      [ $? = 1 ] && [ -z "$meth" ] && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input' || apiw=1; continue ;;
+    'api graphql') gql_inline && [ -z "$meth" ] && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input' || apiw=1; continue ;;
     api*) m=$(tr a-z A-Z <<<"$meth")
       # An inline PR comment (a POST to pulls/N/comments) is a post; any other write can't be named.
       # shortcut: a path (or body file) under a folder named gh counts as another gh word and is refused, as for every
@@ -803,13 +916,13 @@ done
 if [ "$calls" = 0 ]; then
   # Only read-only gh calls (pr list, issue view, api GET) or gh as a word: nothing to gate. A post or merge the walk
   # couldn't find as a call (quoted, glued, inside bash -c) fails closed.
-  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$scan"; } && pass
+  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$scan"; } && { [ "$gln" = "$glcalls" ] || ! grep -qE "$glops" <<<"$uq"; } && pass
   decide deny "Blocked: the approval hook can't read this as one PR/Jira comment post or PR merge. $alone"
 fi
 # Each read-only gh mention is one, never the gated call too: a hidden second post or merge still counts.
 [ "$host" = gh ] || ghron=0
-[ "$calls" = 1 ] && [ $((bbn + ghn - ghron)) = 1 ] ||
-  decide deny "Blocked: a PR/issue comment post, review, merge or Teams/mail send must be the only bitbucketdc-cli/forgejo-cli/jiradc-cli/msgraph/gh call in its command (a gh one may share it with plain read-only gh calls: gh pr view|checks, gh run view|watch). $alone"
+[ "$calls" = 1 ] && [ $((bbn + ghn - ghron + gln)) = 1 ] ||
+  decide deny "Blocked: a PR/issue comment post, review, merge or Teams/mail send must be the only bitbucketdc-cli/forgejo-cli/jiradc-cli/msgraph/glab/gh call in its command (a gh one may share it with plain read-only gh calls: gh pr view|checks, gh run view|watch). $alone"
 [ -z "$help" ] || pass
 if [ "$kind" = create ]; then
   # An apply session (first prompt from feedback brief): its create on the plugin's repo is scrubbed below first.
@@ -818,10 +931,10 @@ if [ "$kind" = create ]; then
   apply= fbkey= fp1=; [ -n "$fbr" ] && [ -f "$tp" ] && fp1=$(first_prompt "$tp" | head -n 1) && fbkey=$(sed -nE 's/^Work on ([^ :]+): Apply plugin feedback: .*/\1/p' <<<"$fp1") &&
     [ -n "$fbkey" ] && [[ -z $repo || $(tr A-Z a-z <<<"$repo") == *"$fbr"* ]] && apply=1
   # approvals.pr_create: the session opens its own task's PR without an ask (an issue still asks).
-  prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
+  prc=; [ "$crk" != pr ] && [ "$crk" != mr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
   [ -z "$prc" ] || [ -n "$apply" ] || pass
   [ -z "$bbc" ] || attended "Blocked: $crn can't be named as an approved action (the approval hook doesn't read its flags). Hand the user the command with hand_command."
-  [ -z "$crf" ] || attended "Blocked: gh $crk create $crf fills in text the approval can't name. Give --title and --body-file <absolute path>, or hand the user the command with hand_command."
+  [ -z "$crf" ] || attended "Blocked: $crn $crf fills in text the approval can't name. Give --title and ${crb:---body-file <absolute path>}, or hand the user the command with hand_command."
   [ -n "$crt" ] || decide deny "Blocked: give $crn its --title, so the approval can name it."
   # the action names the text as written: a variable or $(…) there could hold anything when it runs
   [[ "${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] || attended "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out."
@@ -850,7 +963,7 @@ if [ -n "$host" ]; then
   fi
 else
   case $kind in
-    merge|prpost|review) [[ $target =~ ^[0-9]+$ ]] || decide deny "Blocked: the PR id must be a number."
+    merge|prpost|review|approve) [[ $target =~ ^[0-9]+$ ]] || decide deny "Blocked: the PR id must be a number."
                   [ -n "$repo" ] || decide deny "Blocked: name the repository with --repo, so the approval can name REPO#ID."
                   [ -z "$fj" ] || [[ $repo == */* ]] || decide deny "Blocked: name the repository as --repo OWNER/REPO, so the approval can name OWNER/REPO#ID."
                   what="$repo#$target"; [ -z "$fj" ] || short="${repo##*/}#$target" ;;
@@ -874,6 +987,7 @@ if [ "$kind" = merge ] || [ "$kind" = approve ]; then
 else
   bf='--body-file <absolute path>'; [ "$kind" != send ] || bf="$bf (mail forward: --comment-file)"
   [ "$kind$fj" != create1 ] || bf='--description-file <absolute path>'
+  [ -z "$gl" ] || [ "$kind" = create ] || bf='-m "$(cat <absolute path>)"'
   [ -z "$body" ] || decide deny "Blocked: post the comment with $bf, not inline text, so the approval can name the file's sha256."
   [ -n "$bodyfile" ] && [ "$bodyfile" != - ] || decide deny "Blocked: post the comment with $bf, so the approval can name the file's sha256."
   case "$bodyfile" in /*) ;; *) decide deny "Blocked: give the body file as an absolute path: $bf." ;; esac
