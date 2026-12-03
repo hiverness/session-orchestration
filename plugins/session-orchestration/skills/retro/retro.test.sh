@@ -70,7 +70,7 @@ grep -q $'aaaaaaaa\t2026-10-12T10:21\tcompleted/exit 0' <<<"$out" || fail "bgtas
 out=$(retro triggers aaaaaaaa 7)
 grep -q $'aaaaaaaa\tcron\twakes=1\trequests=1' <<<"$out" || fail "triggers: the cron wake" "$out"
 grep -q $'aaaaaaaa\thuman\twakes=1\trequests=2' <<<"$out" || fail "triggers: the human wake" "$out"
-[ "$(retro triggers worker 7 | cut -f2,3)" = "$(cut -f2,3 <<<"$out")" ] || fail "triggers: by session name" "$(retro triggers worker 7)"
+[ "$(retro triggers worker 7 2>/dev/null | cut -f2,3)" = "$(cut -f2,3 <<<"$out")" ] || fail "triggers: by session name" "$(retro triggers worker 7)"
 retro triggers nobody 7 2>/dev/null && fail "triggers: an unknown session fails" ""
 
 # Added after the checks above so their session counts stay put: a watcher notice line with no timestamp, a task
@@ -739,11 +739,73 @@ assert not retro.GH.search("echo \"the gh calls that fail\"") and not retro.GH.s
 assert retro.HANDOVER.search("/p/skills/orchestrating-sessions/session-status --handover --escalate")
 assert retro.HANDOVER.search("S=/p/session-status; \"$S\" --handover KEY")
 assert not retro.HANDOVER.search("grep -n -e --owner -e \"--handover\" session-status.test.sh")
+assert retro.HANDOVER.search("bash /p/session-status --successor --account ~/.claude-work").group(1) == "successor"
+assert not retro.HANDOVER.search("/p/session-status --successor --started boss") and not retro.HANDOVER.search("/p/session-status --successor --done")
+assert retro.HANDOVER.search("cd /p && SS=1 \"/p/session-status\" --successor") and retro.HANDOVER.search("x=$(/p/session-status --handover --self)")
+assert not retro.HANDOVER.search("git commit -q -m \"x: a session that runs session-status --successor counts\"")
+assert not retro.HANDOVER.search("grep -n \"session-status --successor\\|--await\" retro.py")
+assert not retro.HANDOVER.search("gh pr create --title \"x: a session running session-status --successor\"")
+assert retro.HANDOVER.search("env -u CLAUDECODE /p/sdm-status --handover KEY")
+assert retro.SUP.search("Act as a coordinator. You succeed \"boss\" (0123abcd). First run x").group(1) == "0123abcd"
+assert not retro.SUP.search("Work on X: test that You succeed \"boss\" (0123abcd) verifies")
+assert retro.strip_action("sessionId is not a UUID (merge o/r#2 (x (y)))") == "sessionId is not a UUID"
+assert retro.strip_action("no (paren) end") == "no (paren) end" and retro.strip_action("a b)") == "a b)"
 assert retro.RATE.search("GraphQL: API rate limit already exceeded for user ID 1")
 print("ok")' 2>&1)
 [ "$out" = ok ] || fail "spend: suite_runs, GH, HANDOVER, RATE" "$out"
 out=$(retro spend 7 "$tmp/sp" 2>&1) && grep -q '^# Spend' <<<"$out" && [ -s "$tmp/sp/spend-req.tsv" ] || fail "spend: runs on the fixture" "$out"
 out=$(TZ=UTC HOME=$tmp/empty python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 spend 7 "$tmp/sp0" 2>&1) || fail "spend: no transcripts" "$out"
+# A coordinator handed over on Desktop: the old one (boss, renamed boss-prev-1) ran --successor (exit 2, the
+# start_session call), its successor's prompt is `You succeed "boss" (c0de0001)`. Its relays: one verified, one rejected.
+cat > "$a/c0de0001-1111.jsonl" <<'EOF'
+{"type":"agent-name","agentName":"boss"}
+{"type":"user","timestamp":"2026-10-12T08:00:00.000Z","message":{"content":"Act as a coordinator"}}
+{"type":"assistant","timestamp":"2026-10-12T08:00:01.000Z","requestId":"cd1","message":{"usage":{"output_tokens":10},"content":[{"type":"tool_use","id":"cdb","name":"Bash","input":{"command":"bash /p/session-status --successor"}}]}}
+{"type":"user","timestamp":"2026-10-12T08:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"cdb","is_error":true,"content":"Exit code 2\ncall mcp__ccd_session__start_session"}]}}
+{"type":"agent-name","agentName":"boss-prev-1"}
+EOF
+out=$(retro triggers boss 7 2>&1)
+grep -q '^1 sessions: c0de0001$' <<<"$out" || fail "triggers: a name says how many sessions it summed, one too" "$out"
+cat > "$a/c0de0002-1111.jsonl" <<'EOF'
+{"type":"agent-name","agentName":"boss"}
+{"uuid":"u2a","type":"user","timestamp":"2026-10-12T09:00:00.000Z","message":{"content":"Act as a coordinator. You succeed \"boss\" (c0de0001). First run x"}}
+{"uuid":"u2b","type":"assistant","timestamp":"2026-10-12T09:00:01.000Z","requestId":"cd2","message":{"usage":{"output_tokens":10}}}
+{"type":"attachment","timestamp":"2026-10-12T09:01:00.000Z","attachment":{"type":"hook_additional_context","content":["relay verified: merge o/r#1 (boss)\nrelay rejected: source session isn't running, and its transcript never names it boss (merge o/r#2 (x (y)))"]}}
+EOF
+out=$(retro triggers boss 7 2>&1)
+grep -q $'^boss\thuman\twakes=2\trequests=2' <<<"$out" && grep -q '^2 sessions: c0de0001 c0de0002$' <<<"$out" ||
+  fail "triggers: a name sums its renamed predecessors" "$out"
+# A task's edit script quoting `session-status --successor` after a backtick: no coordinator handover
+cat > "$a/c0de0009-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T09:30:00.000Z","message":{"content":"Work on ABC-9: docs"}}
+{"type":"assistant","timestamp":"2026-10-12T09:30:01.000Z","requestId":"cd9","message":{"usage":{"output_tokens":10},"content":[{"type":"tool_use","id":"cd9b","name":"Bash","input":{"command":"echo 'an old one runs `/p/session-status --successor` first' >> doc.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:30:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"cd9b","content":""}]}}
+EOF
+out=$(retro spend 7 "$tmp/sp" 2>&1)
+grep -q '^1 handover calls (0 escalations, 1 coordinator --successor, 0 failed)' <<<"$out" ||
+  fail "spend: a Desktop --successor is a handover, not a failure" "$(grep handover <<<"$out")"
+grep -q $'^-x-proj\tc0de0002\tboss\t.*\tc0de0001\t' "$tmp/sp/spend-sess.tsv" || fail "spend: You succeed is a Supersedes" "$(grep c0de0 "$tmp/sp/spend-sess.tsv")"
+# A coordinator chain longer than 50 (~20 a week): one chain, its whole length; chunks --session sums every session (60 turns)
+for i in $(seq 10 69); do
+  m=$(printf %02d $((i - 10)))
+  { [ "$i" = 10 ] || printf '{"type":"user","timestamp":"2026-10-12T10:%s:00.000Z","message":{"content":"Act as a coordinator. You succeed \\"ch\\" (c4a1e0%s). Go"}}\n' "$m" "$((i - 1))"
+    printf '{"type":"user","timestamp":"2026-10-12T10:%s:00.000Z","message":{"content":"Act as a coordinator"}}\n{"type":"assistant","timestamp":"2026-10-12T10:%s:01.000Z","requestId":"ch%s","message":{"usage":{"output_tokens":10}}}\n' "$m" "$m" "$i"
+  } > "$a/c4a1e0$i-1111.jsonl"
+done
+out=$(retro spend 7 "$tmp/sp2" 2>&1) || fail "spend: a chain over 50: rc $?" "$out"
+grep -q '^Chains through Supersedes: .*longest: [^,]* (60)' <<<"$out" || fail "spend: a chain over 50 is one chain" "$(grep -m1 '^Chains' <<<"$out")"
+out=$(retro chunks 7 --session c4a1e069 2>&1) || fail "chunks --session: a chain over 50: rc $?" "$out"
+[ "$(awk -F'\t' '$2 == "c4a1e069" {print $10}' <<<"$out")" = 60 ] || fail "chunks --session: a chain over 50 keeps every session" "$out"
+rm "$a"/c4a1e0*-1111.jsonl
+# A resume that copied c0de0002's history (same uuids and request) under boss-next: counted once, found by any form of the name
+cat > "$a/c0de0003-1111.jsonl" <<'EOF'
+{"type":"agent-name","agentName":"boss-next"}
+{"uuid":"u2a","type":"user","timestamp":"2026-10-12T09:00:00.000Z","message":{"content":"Act as a coordinator. You succeed \"boss\" (c0de0001). First run x"}}
+{"uuid":"u2b","type":"assistant","timestamp":"2026-10-12T09:00:01.000Z","requestId":"cd2","message":{"usage":{"output_tokens":10}}}
+EOF
+out=$(retro triggers boss-next 7 2>&1)
+grep -q $'^boss-next\thuman\twakes=2\trequests=2' <<<"$out" && grep -q '^3 sessions: c0de0001 c0de0002 c0de0003$' <<<"$out" ||
+  fail "triggers: a suffixed name finds the chain, copied history counted once" "$out"
 # waste: a classifier refusal, the denied call's own bash row, then the same opening again: one retry
 mkdir -p "$tmp/w"
 printf '%s\n' $'session\tts\tkind\tdetail\tdetail2\ttest' \
@@ -754,6 +816,9 @@ printf '%s\n' $'session\tts\tminutes\ttool\tdecision\tinput\tsleep' $'s1\t2026-1
 out=$(retro waste "$tmp/w" 2>&1)
 grep -q "^deny 1 {'refusal': 1}" <<<"$out" && grep -q "^retries 1 " <<<"$out" && grep -q "^waits 1 minutes 9 \[('ci-watch', 1, 9)\]" <<<"$out" ||
   fail "waste: deny class, retry, waits by class" "$out"
+grep -q '^relays verified 1 rejected 1 sessions 1 (with a rejection: 1)$' <<<"$out" &&
+  grep -q "^relay rejections by reason: \[(\"source session isn't running, and its transcript never\", 1)\]$" <<<"$out" &&
+  grep -q '^relays per session (verified/rejected): c0de0002:1/1$' <<<"$out" || fail "waste: relays verified/rejected" "$(grep relay <<<"$out")"
 # merges: units' merge rows against the host's PR list
 printf '%s\n' $'kind\tid\tsession\tts\tcommand' $'merge\to/r#5\ts1\t2026-10-12T10:00:00\tgh pr merge 5' \
   $'merge\to/r#5\ts1\t2026-10-12T10:05:00\tgh pr merge 5' $'merge\to/r#6\ts1\t2026-10-12T11:00:00\tgh pr merge 6' \
