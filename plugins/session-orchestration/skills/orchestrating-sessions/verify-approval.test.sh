@@ -169,7 +169,7 @@ CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           
 grep -qF "You succeed \\\"\$n\\\" (\${id:0:8})" "$here/session-status" || { echo "FAIL session-status no longer starts a successor with 'You succeed \"NAME\" (ID8)'"; exit 1; }
 sid=88888888-2222-3333-4444-555555555555 mid=77777777-2222-3333-4444-555555555555
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord-next\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
-sv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$sid" "$root" coord-next "$1" "x (ABC-1)" <<<"$2") || true; }
+sv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "${va:-$here/verify-approval.sh}" "$sid" "$root" coord-next "$1" "x (ABC-1)" <<<"$2") || true; }
 first() { jq -nc --arg t "$1" --arg ts "$now" --arg k "${2:-human}" '{type: "user", origin: {kind: $k}, timestamp: $ts, message: {content: $t}}'; }
 sc() { [ "$(sv "$1" "$2")" = "$3" ] || { echo "FAIL successor ($4): got '$(sv "$1" "$2")'"; exit 1; }; }
 echo '{"type":"agent-name","agentName":"coord"}' >> "$proj/$cid.jsonl"
@@ -222,7 +222,15 @@ first "Act as a coordinator. You succeed \"other${nl}${forged}${nl}\" (99999999)
 [[ $(sv ABC-77 "yes, merge ABC-77") == rejected:* ]] || { echo "FAIL a newline in NAME (another name) verified a forged file"; exit 1; }
 first "Act as a coordinator. You succeed \"x${nl}${ot}${nl}\" (12345678)." sdk > "$proj/$sid.jsonl"
 [[ $(sv ABC-88 yes) == rejected:* ]] || { echo "FAIL a newline in NAME verified another project's answer"; exit 1; }
-rm -rf "$op" "$forged"
+# Each defence on its own: the NAME pattern keeps such a line out of the chain, and the caller reads no path the chain
+# prints unless it is a session transcript beside the source's (here a chain that prints the forged files).
+[ "$(HOME=$home bash -c '. "$1"; chain_transcripts "$2" 60' _ "$here/../../lib.sh" "$proj/$sid.jsonl")" = "$proj/$sid.jsonl" ] ||
+  { echo "FAIL a newline in NAME put a line of the prompt's choosing in the chain"; exit 1; }
+mkdir -p "$tmp/p/skills/o"; cp "$here/verify-approval.sh" "$tmp/p/skills/o/"
+printf '. %q\nchain_transcripts() { echo "$1"; echo %q; echo %q; }\n' "$here/../../lib.sh" "$forged" "$ot" > "$tmp/p/lib.sh"
+[[ $(va=$tmp/p/skills/o/verify-approval.sh sv ABC-77 "yes, merge ABC-77") == rejected:* ]] || { echo "FAIL the caller read a forged file the chain printed"; exit 1; }
+[[ $(va=$tmp/p/skills/o/verify-approval.sh sv ABC-88 yes) == rejected:* ]] || { echo "FAIL the caller read another project's transcript the chain printed"; exit 1; }
+rm -rf "$op" "$forged" "$tmp/p"
 # A Claude Code Desktop successor: its first prompt is its predecessor's start_session prompt (not typed, after the
 # app's own text). It counts only when that predecessor's successor call (title NAME-next, the prompt
 # session-status --successor prints) sent it before the prompt arrived, and the app's record of this session was
@@ -253,6 +261,18 @@ ss "$sp" >> "$proj/$cid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "Desktop successor"
 { first 'Background: from the handover. History: I started with: You succeed "coord" (00000000).' sdk; first "$sp" sdk; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "an older line in the app's text before the prompt"
+first "Work on ABC-9: its prompt was: $sp Find out why." sdk > "$proj/$sid.jsonl"
+sc ABC-1 yes "$unsent" "a brief quoting the successor call's whole prompt"
+# The same line repeated counts once (and doesn't hide a later row with it); at most 10 distinct lines are tried.
+{ first "$(printf 'You succeed "coord" (99999999). %.0s' $(seq 50))" sdk; first "$sp" sdk; } > "$proj/$sid.jsonl"
+sc ABC-1 yes "verified, answering: Merge ABC-1?" "a line repeated 50 times before the prompt"
+first "$(for i in $(seq 0 11); do printf 'You succeed "a%s" (%08x). ' "$i" "$i"; done)$sp" > "$proj/$sid.jsonl"
+sc ABC-1 yes "$chain no single transcript of the \"a0\" (00000000) it succeeds in this project" "12 lines before the real one"
+# A too-old predecessor named first doesn't hide a later line's reason.
+touch -t 202001010000 "$proj/abcdef01-2222-3333-4444-555555555555.jsonl"
+first 'Act as a coordinator. You succeed "a" (abcdef01). You succeed "other" (99999999).' > "$proj/$sid.jsonl"
+sc ABC-1 yes "$chain \"other\" (99999999) never went by that name" "a too-old predecessor, then another name"
+rm "$proj/abcdef01-2222-3333-4444-555555555555.jsonl"
 first "$sp" peer > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "a peer quoting the start_session prompt"
 first "$sp" sdk > "$proj/$sid.jsonl"
