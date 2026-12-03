@@ -31,7 +31,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   on stderr
   waste DIR [days=7]              the waste counts of a retro folder's sessions/events/waits/usage.tsv (each
                                   optional) and the denial log: spend totals, denials by class and their retries,
-                                  hook blocks (on landing commands too), `!` handoffs, waits by class, usage faults
+                                  hook blocks (on landing commands too), `!` handoffs, waits by class, relayed
+                                  approvals verified/rejected (by reason, per session), usage faults
   merges DIR PRS_JSON [days=7] [OWNER/REPO] [RUNS_JSON]
                                   DIR/units.tsv's merge rows against the host's PR list (number, createdAt, mergedAt):
                                   distinct, duplicate, not merged, merge command -> merged, open -> merged, session
@@ -44,8 +45,10 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   per kind ends with the merging sessions' median $ per PR they merged
   spend [days=7] DIR              where the window's spend went, as Markdown: by account, project, session, kind,
                                   model, trigger and context size; rebuilds of big contexts, wakes, test runs, gh
-                                  calls, handovers. Writes DIR/spend-{req,sess,wakes,ev}.tsv first
-  triggers SESSION_PREFIX [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other
+                                  calls, handovers (--handover, a coordinator's --successor). Writes
+                                  DIR/spend-{req,sess,wakes,ev}.tsv first
+  triggers SESSION_PREFIX|NAME [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other;
+                                  a NAME sums every session that held it, NAME-next or NAME-prev-K
   usage [days=30]                 one row per plugin feature (pane button, tool, skill, doc, session-status flag,
                                   config key): uses in the window, first seen, `unused` when 0 uses all window;
                                   presses from the local usage log (telemetry=local or full), which it trims to 180
@@ -632,7 +635,10 @@ def heredoc_text_dropped(cmd):
     return "\n".join(kept if cut and only_cat(lex("\n".join(kept))[0]) else out)
 
 
-SUP = re.compile(r"(?:Supersedes: |[Yy]ou replace (?:session )?)([0-9a-f]{8})")
+# A successor's first prompt: --handover's `Supersedes: ID`, a brief's `You replace session ID`, or a coordinator's
+# `Act as a coordinator. You succeed "NAME" (ID8)` (session-status --successor: the CLI's prompt and Desktop's
+# start_session one alike), not a brief that only quotes the form.
+SUP = re.compile(r'(?:Supersedes: |[Yy]ou replace (?:session )?|^Act as a coordinator\. You succeed "[A-Za-z0-9._-]+" \()([0-9a-f]{8})')
 
 
 def stat(f):
@@ -857,7 +863,7 @@ def chunks(days=7, *opts):
             p, s = o_["--session"], stat(f)
             if s and (os.path.basename(f).startswith(p) or any(n.startswith(p) for n in s["names"])):
                 g = [s]
-                while g[0]["sup"] in files and len(g) < 50:
+                while g[0]["sup"] in files and g[0]["sup"] not in {x["sid"] for x in g}:   # a cycle ends it, not a cap
                     p = stat(files[g[0]["sup"]])
                     if not p:
                         break
@@ -1330,16 +1336,34 @@ def handoff(days=28):
 def triggers(sid, days=7):
     window(days)
     fs = [f for r in roots() for f in glob.glob(f"{r}/*/{sid}*.jsonl")]
-    if not fs:  # a session name (session-status --coordinator prints names): its newest transcript in the window
-        tag = f'"agentName":"{sid}"'
-        fs = sorted((f for f in transcripts() if tag in open(f, errors="replace").read()), key=os.path.getmtime, reverse=True)[:1]
-    if len(fs) != 1:
+    if len(fs) > 1:
         sys.exit(f"{len(fs)} transcripts match {sid}: " + " ".join(os.path.basename(f)[:13] for f in fs))
-    cur, agg, seen = "other", {}, set()
-    for _, o in lines(fs[0]):
+    if by_name := not fs:  # a session name (session-status --coordinator prints names): every transcript in the window that
+        # held it, NAME-next or NAME-prev-K: a coordinator's handovers rename each predecessor, so the name spans many
+        base = re.sub(r"-next$", "", re.sub(r"-prev-\d+$", "", sid))
+        tag = re.compile(rf'"(?:agentName|customTitle)":"{re.escape(base)}(?:-prev-\d+|-next)?"')
+        fs = [f for f in transcripts() if tag.search(open(f, errors="replace").read())]
+    if not fs:
+        sys.exit(f"0 transcripts match {sid}")
+    agg, seen = {}, set()
+    for f in sorted(fs, key=os.path.getmtime):
+        triggers_of(f, agg, seen)
+    for k, (w, n, d) in sorted(agg.items(), key=lambda x: -x[1][2]):
+        print(f"{sid}\t{k}\twakes={w}\trequests={n}\tusd={d:.2f}\tper_wake={d / max(w, 1):.2f}")
+    if by_name or len(fs) > 1:   # a name always says how many it summed: one is no longer the old newest-only count
+        print(f"{len(fs)} sessions: " + " ".join(os.path.basename(f)[:8] for f in sorted(fs)), file=sys.stderr)
+
+
+def triggers_of(f, agg, seen):
+    """Add one transcript's wakes, requests and USD by trigger to agg. seen (line uuids, request ids) spans the
+    transcripts summed, so history a resume or fork copied counts once."""
+    cur = "other"
+    for _, o in lines(f):
         ts = o.get("timestamp") or ""
-        if out_of(ts) or o.get("isSidechain"):
+        if out_of(ts) or o.get("isSidechain") or o.get("uuid") in seen:
             continue
+        if o.get("uuid"):
+            seen.add(o["uuid"])
         t, m = o.get("type"), o.get("message") or {}
         c = m.get("content")
         if t == "system" and o.get("subtype") == "scheduled_task_fire":
@@ -1358,8 +1382,6 @@ def triggers(sid, days=7):
             a = agg.setdefault(cur, [0, 0, 0.0])
             a[1] += 1
             a[2] += req_usd(u, m.get("model"))
-    for k, (w, n, d) in sorted(agg.items(), key=lambda x: -x[1][2]):
-        print(f"{sid}\t{k}\twakes={w}\trequests={n}\tusd={d:.2f}\tper_wake={d / max(w, 1):.2f}")
 
 
 CARD = "Coordinated session (session-orchestration)"  # the reply card's first words (hooks/reply-card.txt)
@@ -2087,6 +2109,50 @@ def usage_faults(d):
     return [u for u in tsv(d, "usage.tsv") if u.get("kind") in FAULTS or (u.get("feature") or "").startswith(("fold-", "unfold-", "card-"))]
 
 
+RELAY = re.compile(r"^relay (verified|rejected): (.*)$", re.M)
+
+
+def strip_action(s):
+    """s without its trailing ` (ACTION)`, however deep ACTION's own parentheses nest."""
+    if not s.endswith(")"):
+        return s
+    depth = 0
+    for i in range(len(s) - 1, -1, -1):
+        depth += {")": 1, "(": -1}.get(s[i], 0)
+        if depth == 0:
+            return s[:i].rstrip() if i and s[i - 1] == " " else s
+    return s
+
+
+def relays():
+    """Relayed approvals the hook checked (context-watch's `relay verified: …` / `relay rejected: REASON (ACTION)`
+    lines in a session's hook context), in the window: totals, rejections by reason, and per session."""
+    per, why = collections.defaultdict(collections.Counter), collections.Counter()
+    for f in transcripts():
+        sid = os.path.basename(f)[:8]
+        for line in open(f, errors="replace"):
+            if "relay verified: " not in line and "relay rejected: " not in line:
+                continue   # parse only the few lines that can hold a verdict
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            a = o.get("attachment")
+            if not isinstance(a, dict) or a.get("type") != "hook_additional_context" or out_of(o.get("timestamp") or ""):
+                continue
+            c = a.get("content")
+            for v, rest in RELAY.findall("\n".join(c) if isinstance(c, list) else str(c or "")):
+                per[sid][v] += 1
+                if v == "rejected":   # the reason, its ACTION and the key or name it names left out
+                    why[strip_action(rest).split(" names ")[0][:60]] += 1
+    tot = sum(per.values(), collections.Counter())
+    print(f"relays verified {tot['verified']} rejected {tot['rejected']} sessions {len(per)} "
+          f"(with a rejection: {sum(bool(c['rejected']) for c in per.values())})")
+    print("relay rejections by reason:", why.most_common(8))
+    print("relays per session (verified/rejected):",
+          " ".join(f"{s}:{c['verified']}/{c['rejected']}" for s, c in sorted(per.items(), key=lambda x: -x[1]["rejected"])[:15]))
+
+
 def waste(d="", days=7, opening_chars=24):
     """The waste counts of a retro folder: DIR's sessions.tsv, events.tsv, waits.tsv and usage.tsv (each optional, as
     this script's commands wrote them) and the denial log, in the window. Counts and ids only."""
@@ -2154,6 +2220,7 @@ def waste(d="", days=7, opening_chars=24):
             print(f"waits{' (sleep)' if tag else ''}", sum(v[0] for v in byc.values()), "minutes", sum(v[1] for v in byc.values()),
                   sorted(((k, *v) for k, v in byc.items()), key=lambda x: -x[2])[:10])
         print("waits by decision:", collections.Counter(r["decision"] for r in w).most_common(6))
+    relays()
     dn, p = [], f"{HOME}/.cache/session-status/denied.jsonl"
     rset = {os.path.abspath(os.path.expanduser(ROOT)), os.path.realpath(os.path.expanduser(ROOT))} if ROOT else set()
     for _, o in lines(p) if os.path.exists(p) else []:
@@ -2269,8 +2336,11 @@ TEST_RX = [(k, re.compile(rx)) for k, rx in [
     ("mvn", r"\bmvn\b"), ("dotnet", r"\bdotnet (?:test|build)\b"), ("make", r"\bmake (?:test|check|build)\b"),
     ("playwright", r"playwright test")]]
 RATE = re.compile(r"rate limit|HTTP 429|submitted too quickly|abuse detection|rate.?limited", re.I)
-GH = re.compile(r"(?:^|[;&|(`{\n]|\bthen|\bdo|\bif|\buntil|\bwhile|\$\()\s*(?:\w+=\S+\s+)*(?:rtk\s+(?:proxy\s+)?)?gh\s+(\w+)(?:\s+(\w[\w-]*))?")
-HANDOVER = re.compile(r"(?:-status[\"']?|\$\{?\w+\}?[\"']?)\s+--handover\b")
+CMDPOS = r"(?:^|[;&|(`{\n]|\bthen|\bdo|\bif|\buntil|\bwhile|\$\()\s*(?:\w+=\S+\s+)*"   # where a command starts
+GH = re.compile(CMDPOS + r"(?:rtk\s+(?:proxy\s+)?)?gh\s+(\w+)(?:\s+(\w[\w-]*))?")
+# A task's --handover, or an old coordinator's --successor (not the successor's own --started, nor --done), run as a
+# command: not the words inside a grep pattern, a commit message or a PR title
+HANDOVER = re.compile(CMDPOS + r"(?:env\s+(?:-u\s+\S+\s+|\w+=\S+\s+)*)?(?:bash\s+)?[\"']?(?:[^\s;&|\"']*-status|\$\{?\w+\}?)[\"']?\s+--(handover|successor)\b(?!\s+--(?:started|done)\b)")
 SUITE = re.compile(r"(?:^|[;&|(){\n]|\bthen|\bdo|\btime|\bexec)\s*(?:\w+=\S+\s+)*(?:(?:bash|sh|zsh)\s+(?:-\w+\s+)*)?[\"']?([^\s=\"']*\.test\.sh)[\"']?([^;&|)\n]*)")
 
 
@@ -2378,7 +2448,9 @@ def spend_extract(d):
                         bgids[mm.group(1)] = call
                     for typ, cls in call["tags"] if not out_of(call["ts"]) else []:
                         if not (mm and typ == "test"):   # a background test is logged when its notice comes
-                            evs.append([sid, call["ts"], typ, cls, dur, err, len(rt), int(call["bg"]), call["cmd"],
+                            # Desktop's --successor exits 2 by design: it prints the start_session call to make
+                            e2 = 0 if cls == "successor" and "start_session" in rt else err
+                            evs.append([sid, call["ts"], typ, cls, dur, e2, len(rt), int(call["bg"]), call["cmd"],
                                         call["what"] if typ == "test" else ""])
                     rl = RATE.search(rt)
                     if rl and inwin and (call["gh"] or re.search(r"github|GraphQL", rt)):
@@ -2444,8 +2516,8 @@ def spend_extract(d):
                     ghs = [f"gh {g.group(1)} {g.group(2) or ''}".strip() for g in GH.finditer(cmd)]
                     tags += [("gh", x) for x in ghs]
                     gh = ghs[0] if ghs else ""
-                    if HANDOVER.search(cmd):
-                        tags.append(("handover", "escalate" if "--escalate" in cmd else "handover"))
+                    if hm := HANDOVER.search(cmd):
+                        tags.append(("handover", "escalate" if "--escalate" in cmd else hm.group(1)))
                     calls[b.get("id")] = dict(ts=ts, bg=bool(inp.get("run_in_background")), tags=tags, gh=gh, cmd=clip80(cmd),
                                               full=cmd[:2000], what=what)
                 mdl, rid, u = m.get("model"), o.get("requestId") or m.get("id"), m.get("usage") or {}
@@ -2803,9 +2875,11 @@ def spend(*a):
         say("\nusage.tsv fault rows: " + "; ".join(f"{u['kind']} {u['feature']} {u['uses']}" for u in f) + ".")
 
     say("\n# Handovers\n")
-    ho = [e for e in ev if e["type"] == "handover"]
+    # --successor is a coordinator's handover: a task's (a quoted line in an edit script) is not one
+    ho = [e for e in ev if e["type"] == "handover" and (e["class"] != "successor" or skind(e["sid"]) == "coordinator")]
     ok = [e for e in ho if e["err"] != "1"]
-    say(f"{len(ho)} handover calls ({sum(e['class'] == 'escalate' for e in ho)} escalations, {len(ho) - len(ok)} failed) in "
+    say(f"{len(ho)} handover calls ({sum(e['class'] == 'escalate' for e in ho)} escalations, "
+        f"{sum(e['class'] == 'successor' for e in ho)} coordinator --successor, {len(ho) - len(ok)} failed) in "
         f"{len({e['sid'] for e in ho})} sessions. Failed calls by kind: {dict(collections.Counter(skind(e['sid']) for e in ho if e['err'] == '1'))}.")
     hp = collections.Counter((skind(e["sid"]), proj(sess.get(e["sid"], {}).get("project", "?"))) for e in ho)
     table("Handover calls by session kind and project", ["kind", "project", "calls"], [[*k, n] for k, n in hp.most_common()])
@@ -2840,7 +2914,12 @@ def spend(*a):
             int(med([p[2] for p in ps]))] for k, ps in sorted(pk.items())],
           f"{len(succ)} successors, pick-up ${picked:,.0f} in all ({pct(picked, TOTAL)} of the window's $). "
           "Pick-up: a successor's requests before its first Edit or Write (none: its first 10).")
-    root = lambda sid, n=0: root(sess[sid]["sup"], n + 1) if n < 50 and sid in sess and sess[sid]["sup"] else sid
+    def root(sid):   # a coordinator chain grows ~20 a week: walk to its start, stopping only at a cycle
+        seen = set()
+        while sid in sess and sess[sid]["sup"] and sid not in seen:
+            seen.add(sid)
+            sid = sess[sid]["sup"]
+        return sid
     chains = collections.defaultdict(list)
     for s in succ:
         chains[root(s["sid"])].append(s["sid"])

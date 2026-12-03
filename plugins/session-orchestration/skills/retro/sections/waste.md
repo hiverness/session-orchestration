@@ -20,7 +20,9 @@ the user can fix in their own hooks; `ended` is the classifier's side.
 Classifier refusals, retries after a denial (same command opening, ≤5 min), `!`/attach handoffs to the user
 (`bang` rows are a session's suggestion, one per distinct session and command; `ran` rows are the user running one),
 wrong relayed claims (`self` rows plus corrections), lost reports (bg tasks SILENT, `replies.tsv` rows; a
-`NO NOTICE YET` task was still running at the window's end: not lost), waits over 5 minutes, those tagged `sleep` (the
+`NO NOTICE YET` task was still running at the window's end: not lost), relayed approvals verified against rejected
+(`waste.txt`'s `relays` lines: by reason and per session, from the hook's `relay verified:`/`relay rejected:` lines; a
+session that rejected one asked the user again), waits over 5 minutes, those tagged `sleep` (the
 machine woke: the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
 figures stay comparable run to run): subagent transcripts (`<session>/subagents/*.jsonl`), and history a fork copied
 from its parent is counted again in the fork's row. Name them when a figure hinges on them.

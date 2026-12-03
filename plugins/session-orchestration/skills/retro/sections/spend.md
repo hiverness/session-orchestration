@@ -9,4 +9,5 @@ has it, for the Coordinator Starts lines).
 
 From `spend.md`, the week's $ by account and the three largest shares by project, kind, model and trigger; the cost of
 rebuilding big contexts (cache writes after a gap), wakes that did nothing, test runs (full suites against sections),
-gh calls and handovers; each beside last run's, and one proposal for the largest share that is waste rather than work.
+gh calls and handovers (a task's `--handover` and an old coordinator's `--successor`; successors and chains join on
+`Supersedes:`, `You replace` and a coordinator's `You succeed "NAME" (ID8)`); each beside last run's, and one proposal for the largest share that is waste rather than work.
