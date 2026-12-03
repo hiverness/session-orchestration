@@ -123,6 +123,10 @@ footer's `— apply?` is then answered already.
 | `issue` | neither | One issue per case: `gh issue create -R REPO --label LABEL --title '<case title>' --body-file <case file>`; without `gh`, print the scrubbed case for the user to file |
 | `local` | set `feedback.mode` to `local` | Nothing is sent; the cases stay files |
 
+   An issue's label, in every mode, takes triage access or more: without it GitHub drops the label and `gh` still
+   exits 0. Unless `gh repo view REPO --json viewerPermission` says `TRIAGE`, `WRITE`, `MAINTAIN` or `ADMIN`, leave
+   `--label` out. Before you report an issue as labelled, check it with `gh issue view URL -R REPO --json labels`.
+
    The approval hook holds an apply session's `gh pr create` on the plugin's repo to issue first. It asks, whatever
    `feedback.send` and `approvals.pr_create` say, when no case of the batch is `sent` to an issue there, or when the
    body misses one of them (`Fixes`, `Closes` or `Resolves` with `#N` or the issue's URL, per issue). The user's
