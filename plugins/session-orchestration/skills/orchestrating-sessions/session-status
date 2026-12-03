@@ -1190,16 +1190,23 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 plan.models.coordinator;
 #                                 its own tab is titled NAME first (title_tty), so a NAME-next title left from its
 #                                 own start as a successor doesn't pass for a successor's open tab; refused
-#                                 (exit 3) while <replies>/coordinator-handover.md is missing or older than its start
-#   --await ready                 the old one waits until NAME-next has finished its Start (handover/NAME.ready); then
-#                                 it forwards, runs --successor --done and renames itself (name_session) last
+#                                 (exit 3) while <replies>/coordinator-handover.md is missing or older than its start;
+#                                 started (exit 0) it writes NAME.done, and the old one renames itself in that same
+#                                 turn, its one wait --await started; a renamed one (NAME-prev-K, its id in NAME.done)
+#                                 runs it again while NAME is free
+#   --await started               the old one, renamed in the turn it started NAME-next: wakes it only when no session
+#                                 took NAME (nor did NAME-next finish its Start) in 900s; otherwise it never exits
+#   --await ready                 nothing started (a command handed to the user, a Desktop start_session call): the old
+#                                 one waits until NAME-next has finished its Start (handover/NAME.ready); then it
+#                                 forwards, runs --successor --done and renames itself (name_session) last
 #   --await renamed               the earlier steps: the old one, after name_session NAME-prev-K, waits until the
 #                                 listing shows the new name
 #   --await name                  the successor, at the end of its Start, its one wait: writes NAME.ready, waits until
 #                                 no other live session holds NAME (the old one renamed itself), then goes on as --await
-#                                 done and ends by telling it to call name_session NAME
-#   --successor --done            the old one, done forwarding, still NAME once NAME.ready names a live NAME-next (or
-#                                 renamed, the earlier steps): writes NAME.done
+#                                 done and ends by telling it to call name_session NAME (already NAME, open_pane having
+#                                 found it free: no name_session owed)
+#   --successor --done            after --await ready: the old one, done forwarding, still NAME once NAME.ready names a
+#                                 live NAME-next (or renamed, the earlier steps): writes NAME.done
 #   --successor --started NAME    a Desktop successor, first thing: writes its own id to NAME.next, so it counts as
 #                                 NAME-next whatever name start_session's title gave it
 #   --await done                  the successor (the earlier steps: named NAME): once NAME.done is there and the old session idle, closes
@@ -1207,7 +1214,7 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 Desktop it says how to detach from the old one, take its pin and archive it
 #   --name-check NAME             `free|held next|other [HOLDER_ID]`: whether a live session other than the caller holds
 #                                 NAME, and whether the caller is NAME-next (by name, or the id in NAME.next; open_pane
-#                                 and name_session ask it)
+#                                 and name_session ask it) or NAME already (a name_session to it is a no-op)
 # A successor's --await exits early (exit 3, first line NOT DONE) on an unread inbox entry (it prints them): act on
 # them, mark them read, re-arm.
 # Each --await polls every SESSION_STATUS_AWAIT_S (10) seconds and gives up after --timeout SECS, exit 1: 3600, or 86400 for
@@ -1246,11 +1253,13 @@ ho_shown_tty() {
     { for (i = 3; i < NF; i++) if ($i == "-n" && ($(i+1) == n || $(i+1) == n "-next")) { print "n " $1; next } }' | sort)
   echo "$c"; [ -n "$c" ] && [[ $c != *' '* ]]
 }
+# Desktop archives a session's idle side sessions with it, and only the session that started one can detach it
+dk=; [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || dk=" detach each session you started other than your successor, so archiving you leaves it (mcp__ccd_session_mgmt__list_sessions {\"linked\": true} lists them, then mcp__ccd_session_mgmt__detach_session; one that refuses: name it in an inbox entry for the user),"
 if [ "${1:-}" = --name-check ]; then
   [ -n "${2:-}" ] || { echo "usage: session-status --name-check NAME" >&2; exit 2; }
   ho_live || exit 1
   awk -F'\t' -v me="${CLAUDE_CODE_SESSION_ID:-}" -v n="$2" -v mine="$(ho_name "${CLAUDE_CODE_SESSION_ID:-}")" '$1 != me && $2 == n && h == "" { h = $1 }
-    END { print (h == "" ? "free" : "held") " " (mine == n "-next" ? "next" : "other") (h == "" ? "" : " " h) }' <<<"$live"
+    END { print (h == "" ? "free" : "held") " " (mine == n "-next" || (mine == n && h == "") ? "next" : "other") (h == "" ? "" : " " h) }' <<<"$live"
   exit 0
 fi
 if [ "${1:-}" = --successor ]; then
@@ -1285,11 +1294,15 @@ if [ "${1:-}" = --successor ]; then
     echo "$id" > "$HO_DIR/$n.done"
     echo "done: end your turn; the successor closes this session's terminal once it is idle (forward anything still arriving first)."; exit 0
   fi
-  [ "$me" = "$n" ] || { echo "\"$me\" isn't a coordinator's own name: not handed over"; exit 2; }
+  # a renamed old one whose started successor never took NAME (--await started woke it) starts one again
+  [ "$me" = "$n" ] || { [[ $me =~ -prev-[0-9]+$ ]] && [ "$(cat "$HO_DIR/$n.done" 2>/dev/null)" = "$id" ] && [ -z "$(ho_field 2 "$n" 1)" ]; } ||
+    { echo "\"$me\" isn't a coordinator's own name: not handed over"; exit 2; }
   nx=$(ho_field 2 "$n-next" 1); r=$(ho_next "$n")
   [ -n "$nx" ] || [ -z "$r" ] || [ "$r" = "$id" ] || [ "$(ho_name "$r")" != "$n-next" ] || nx=$r
   [ -z "$nx" ] || { echo "\"$n-next\" (${nx:0:8}) runs already: arm \`$SELF --await ready\` in the background"; exit 3; }
-  rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done" "$HO_DIR/$n.next"
+  rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.next"
+  # a renamed caller keeps its done stamp: a rerun refused below must pass the guard above again (rc 0 rewrites it)
+  [ "$me" != "$n" ] || rm -f "$HO_DIR/$n.done"
   # The name goes into a command typed into a shell: only the characters name_session and open_pane give one.
   [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || { echo "\"$n\" has characters a shell would read (a /rename?): not handed over; rename it with name_session first"; exit 2; }
   # the handover note written since this session started (a failed Write leaves the predecessor's: its state, not ours)
@@ -1307,6 +1320,11 @@ if [ "${1:-}" = --successor ]; then
   [ -z "$sa" ] || { FABLE_OK=1 advisor_ok "$sm" "$sa" && { [ "$sa" != fable ] || ! fable_no "$acct"; }; } || sa=
   cmd="${SESSION_STATUS_CLAUDE:-claude} --model $(printf %q "$sm")${se:+ --effort $se}${sa:+ --advisor $sa}$(remote_flag "$ROOT") -n $n-next 'Act as a coordinator. You succeed \"$n\" (${id:0:8}): end your Start with the successor step (${SELF%/*}/successor.md).'"
   next="Then arm \`$SELF --await ready\` (Bash, run_in_background) and end your turn. From now on act on no message: forward each to the inbox (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin)."
+  # Started (rc 0): the old one hands NAME over in this same turn, since a wake on its near-full context cost about a
+  # dollar (issue 368); the done stamp written then is what the successor's --await name closes it on. Its one wait,
+  # --await started, wakes it only when the successor never took NAME. Anything short of a started successor (a command
+  # handed to the user, a Desktop card) keeps NAME and waits.
+  now="Then, in this turn: stop your watcher (TaskStop), forward to the inbox what came meanwhile (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin),$dk arm \`$SELF --await started\` (Bash, run_in_background: it wakes you only if no session takes \"$n\" in 15 minutes), then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn. The successor takes \"$n\" during its Start (replies reach it once it runs --start; before then they queue in the inbox it reads) and closes this session's terminal. A message that still reaches you: forward it the same way and end your turn."
   # Desktop (claude-desktop, claude-desktop-3p), same account: the coordinator starts the successor as an app session
   # (start_session), so it stays in the sidebar. The successor records its id first: whether start_session's title
   # becomes the name `claude agents` lists is unverified.
@@ -1350,7 +1368,7 @@ if [ "${1:-}" = --successor ]; then
   # CLI session beside the chat.
   desk=; [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || desk="This is Claude Code Desktop: tell the user to run it in the session's Terminal (its title bar, or Ctrl+\`) or any terminal app; the successor is a terminal session from then on."
   case $rc in
-    0) echo "started \"$n-next\" under $(tilde "$acct") ($out)."; echo "$next" ;;
+    0) echo "$id" > "$HO_DIR/$n.done"; echo "started \"$n-next\" under $(tilde "$acct") ($out)."; echo "$now" ;;
     2) echo "nothing opened (terminal $(config terminal)): hand the user this command (hand_command, key coordinator), then go on:"
        echo "  cd $q && $pre$cmd"; [ -z "$desk" ] || echo "$desk"; echo "$next" ;;
     *) echo "the terminal failed (exit $rc): $out.${sp:- Not started:}${sp:+ Nothing there:} hand the user \`cd $q && $pre$cmd\`, or try again"; [ -z "$desk" ] || echo "$desk" ;;
@@ -1358,21 +1376,23 @@ if [ "${1:-}" = --successor ]; then
   exit "$rc"
 fi
 if [ "${1:-}" = --await ]; then
-  what=${2:-}; shift 2 2>/dev/null || shift $#; tmo=3600; [ "$what" != ready ] || tmo=86400; [ "${1:-}" = --timeout ] && { tmo=${2:-}; shift 2 2>/dev/null || shift $#; }
-  case $what in ready|renamed|name|done) ;; *) what= ;; esac
-  [ -n "$what" ] && [[ $tmo =~ ^[1-9][0-9]*$ ]] && [ $# = 0 ] || { echo "usage: session-status --await ready|renamed|name|done [--timeout SECS]"; exit 2; }
+  what=${2:-}; shift 2 2>/dev/null || shift $#; tmo=3600; [ "$what" != ready ] || tmo=86400; [ "$what" != started ] || tmo=900
+  [ "${1:-}" = --timeout ] && { tmo=${2:-}; shift 2 2>/dev/null || shift $#; }
+  case $what in ready|renamed|name|done|started) ;; *) what= ;; esac
+  [ -n "$what" ] && [[ $tmo =~ ^[1-9][0-9]*$ ]] && [ $# = 0 ] || { echo "usage: session-status --await ready|renamed|name|done|started [--timeout SECS]"; exit 2; }
   every=${SESSION_STATUS_AWAIT_S:-10}; end=$(( $(date +%s) + tmo )); id=${CLAUDE_CODE_SESSION_ID:-}
   ho_live || exit 1; me=$(ho_name "$id")
   [ -n "$id" ] && [ -n "$me" ] || { echo "this session isn't listed (CLAUDE_CODE_SESSION_ID ${id:-unset})"; exit 2; }
   n=$(ho_base "$me"); mkdir -p "$HO_DIR"
-  [ "$what" = ready ] || [ "$what" = renamed ] || [ "$me" != "$n" ] || [ "$what" = done ] || { echo "you are \"$me\", not \"$n-next\": no handover to wait on"; exit 2; }
+  # a successor whose open_pane found NAME free already (the old one renamed itself before then) is NAME: its `name`
+  # goes on as `done`, owing no name_session
+  [ "$what" = ready ] || [ "$what" = renamed ] || [ "$what" = started ] || [ "$me" != "$n" ] || [ "$what" = done ] ||
+    { [ "$what" = name ] && o=$(cat "$HO_DIR/$n.done" 2>/dev/null) && [ -n "$o" ] && [ "$o" != "$id" ]; } || { echo "you are \"$me\", not \"$n-next\": no handover to wait on"; exit 2; }
   [ "$what" != name ] || echo "$id" > "$HO_DIR/$n.ready"
   # aw: the step armed (a successor's `name` goes on to `done` once NAME is free); nm: the name_session line it then owes
   aw=$what nm=
-  # Desktop archives a session's idle side sessions with it, and only the session that started one can detach it
-  dk=; [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || dk=" detach each session you started other than your successor, so archiving you leaves it (mcp__ccd_session_mgmt__list_sessions {\"linked\": true} lists them, then mcp__ccd_session_mgmt__detach_session; one that refuses: name it in an inbox entry for the user),"
   # A successor's wait (name, done) ends only on its step; inbox entries that came meanwhile print with its outcome.
-  inbox_note() { local u; [ "$aw" = ready ] || [ "$aw" = renamed ] || ! u=$(inbox_unread) || [ -z "$u" ] ||
+  inbox_note() { local u; [ "$aw" = ready ] || [ "$aw" = renamed ] || [ "$aw" = started ] || ! u=$(inbox_unread) || [ -z "$u" ] ||
     printf 'Inbox while you waited: act on each, then `%s --inbox --read N`:\n%s\n' "$SELF" "$u"; }
   while :; do
     if [ -z "$live" ]; then :   # this poll's listing failed: nothing is known, wait for the next
@@ -1382,13 +1402,20 @@ if [ "${1:-}" = --await ]; then
           echo "ready: \"$n-next\" (${s:0:8}) has finished its Start. Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$dk run \`$SELF --successor --done\`, then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn."
           exit 0
         fi ;;
+      # Another session holds NAME (the ready stamp alone won't do: --await name's done step removes it within a poll),
+      # or NAME-next finished its Start: the successor came up, and this wait never exits, since any exit wakes the old
+      # one (issue 368); the successor closing its terminal ends it.
+      # shortcut: an old one no terminal closes (background, Desktop archive unverified) keeps a sleeping shell; harmless.
+      started) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live"); s=$(cat "$HO_DIR/$n.ready" 2>/dev/null)
+        if [ -n "$h" ] || { [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; }; then while :; do sleep 3600; done; fi
+        [ "$(date +%s)" -lt "$end" ] || { echo "not handed over: no session took \"$n\" in ${tmo}s and no \"$n-next\" finished its Start (it may sit on a prompt in its tab, or never started). Tell the user, then run \`$SELF --successor\` again: it starts a new one, or, while \"$n-next\" runs, says to arm \`$SELF --await ready\`. Until then replies queue in the inbox: forward any message that reaches you."; exit 1; } ;;
       # the rename lands when the turn ends, and nothing else would wake the old one after it
       renamed) r=$(ho_field 1 "$id" 2)
         [ -z "$r" ] || [ "$r" = "$n" ] || { echo "renamed: you are \"$r\". Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$dk then \`$SELF --successor --done\` and end your turn."; exit 0; } ;;
       name) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live")
         # its tab drops the NAME-next title, or its own successor's open_view would select this tab
         # then on to `done` in the same wait: the old one wrote its stamp before renaming (an older one's comes after)
-        [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done nm=" Now call name_session with name $n."; continue; } ;;
+        [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done; [ "$me" = "$n" ] || nm=" Now call name_session with name $n."; continue; } ;;
       done) o=$(cat "$HO_DIR/$n.done" 2>/dev/null); st=; [ -z "$o" ] || st=$(ho_field 1 "$o" 8)
         if [ "$o" = "$id" ]; then echo "the done stamp names you (${id:0:8}), not the old coordinator: nothing closed.$nm"; inbox_note; exit 2
         elif [ -n "$o" ] && [ "$st" != busy ] && [ "$st" != waiting ]; then
@@ -1413,6 +1440,8 @@ if [ "${1:-}" = --await ]; then
           else msg="the old coordinator (${o:0:8}) has no terminal: left running; tell the user to close it"
           fi
           # NAME.next stays until name_session lands: --name-check knows a Desktop successor only by it (--successor clears it)
+          # open_pane gave it NAME already (its rename lands at its turn's end, after this wait was armed): none owed
+          [ -z "$nm" ] || [ "$(ho_field 1 "$id" 2)" != "$n" ] || nm=
           rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done"; [ -n "$nm" ] || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
         fi ;;
     esac; fi

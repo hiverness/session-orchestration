@@ -2232,11 +2232,12 @@ setacct cfg "$(sess "$o" "it's-coordinator" idle 1 interactive)"
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -q 'has characters a shell would read' <<<"$out" || { echo "--successor with a quote in the name: $rc $out"; exit 1; }
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
-[ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] && [ "$(as "$o" --name-check p-coordinator)" = "free other" ] ||
+[ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] && [ "$(as "$o" --name-check p-coordinator)" = "free next" ] ||
   { echo "--name-check, one coordinator"; exit 1; }
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -qF "  cd $root && CLAUDE_CONFIG_DIR=~/cfg claude --model opus --effort medium -n p-coordinator-next 'Act as a coordinator. You succeed \"p-coordinator\" (0a0a0a0a): " <<<"$out" &&
-  grep -qF -- '--await ready` (Bash, run_in_background)' <<<"$out" && ! grep -q 'Claude Code Desktop' <<<"$out" || { echo "--successor, plain terminal: $rc $out"; exit 1; }
+  grep -qF -- '--await ready` (Bash, run_in_background)' <<<"$out" && ! grep -q 'Claude Code Desktop' <<<"$out" &&
+  [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.done" ] || { echo "--successor, plain terminal: $rc $out"; exit 1; }
 # The handover note missing, or older than the caller's start (a failed Write left the predecessor's): refused, nothing started.
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive | sed "s/}\$/,\"startedAt\":$(( ($(date +%s) + 3600) * 1000 ))}/")"
 for ep in '' claude-desktop-3p; do
@@ -2329,7 +2330,11 @@ EOF
 printf '#!/bin/sh\n[ "$*" = "-o tty= -p 7" ] && { echo ttys009; exit; }; exec /bin/ps "$@"\n' > "$tmp/bin/ps"; chmod +x "$tmp/bin/ps"
 echo p-coordinator-next > "$tmp/tab-title"; setacct cfg "$(sess "$o" p-coordinator idle 7 interactive)"
 out=$(as "$o" --successor) && rc=0 || rc=$?
-[ "$rc" = 0 ] && grep -q '^started "p-coordinator-next" under ~/cfg (tab 2 quiet)' <<<"$out" && [ "$(cat "$tmp/tab-title")" = p-coordinator ] ||
+# Started: the old one hands NAME over in this turn, its one wait --await started (issue 368), its done stamp written
+# for the successor.
+[ "$rc" = 0 ] && grep -q '^started "p-coordinator-next" under ~/cfg (tab 2 quiet)' <<<"$out" && [ "$(cat "$tmp/tab-title")" = p-coordinator ] &&
+  grep -qF -- '--await started` (Bash, run_in_background: it wakes you only if no session takes "p-coordinator" in 15 minutes), then, last, rename yourself' <<<"$out" && ! grep -q 'await ready' <<<"$out" &&
+  [ "$(cat "$tmp/.cache/session-status/handover/p-coordinator.done")" = "$o" ] ||
   { echo "--successor from a tab still titled NAME-next: $rc $out"; exit 1; }
 # A terminal with split_tty: the successor opens as a split of the caller's own tab (by its tty), quietly, no tab opened.
 echo 'split_tty() { [ "$1" != --account ] || shift 2; echo "split $1${TERMINAL_QUIET:+ quiet}"; }' >> "$tmp/.config/session-orchestration/terminals/fake.sh"
@@ -2354,11 +2359,22 @@ setacct cfg "$(sess "$o" p-coordinator idle 7 background)"; out=$(as "$o" --succ
 echo p-coordinator-next > "$tmp/tab-title"; setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 3 ] && grep -q "It may be this session's own tab" <<<"$out" || { echo "--successor, retitle failed: $rc $out"; exit 1; }
-rm -r "$tmp/.config" "$tmp/bin/ps" "$tmp/tab-title"
+# The renamed old one's rerun (--await started woke it), refused by a NAME-next tab left open, keeps its done stamp,
+# so the run its refusal asks for, once the tab is closed, starts the successor.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive)"; echo "$o" > "$tmp/.cache/session-status/handover/p-coordinator.done"
+out=$(as "$o" --successor) && rc=0 || rc=$?; rm "$tmp/tab-title"
+again=$(as "$o" --successor) && rc2=0 || rc2=$?
+[ "$rc" = 3 ] && [ "$rc2" = 0 ] && grep -q '^started "p-coordinator-next"' <<<"$again" ||
+  { echo "--successor rerun after a refused rerun: $rc $out / $rc2 $again"; exit 1; }
+rm -r "$tmp/.config" "$tmp/bin/ps"
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" p-coordinator-next busy 1 interactive)"
 [ "$(as "$o" --successor; echo $?)" = "$(printf '"p-coordinator-next" (0b0b0b0b) runs already: arm `%s --await ready` in the background\n3' "$here/session-status")" ] &&
   [ "$(as "$x" --name-check p-coordinator)" = "held next $o" ] && [ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] ||
   { echo "--successor twice, or --name-check with a successor"; exit 1; }
+# A second session listed as NAME (a duplicate coordinator) is no successor: open_pane must tell it one runs already.
+setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$z" p-coordinator idle 1 interactive)"
+[ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] || { echo "--name-check, duplicate NAME"; exit 1; }
+setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" p-coordinator-next busy 1 interactive)"
 [ "$(as "$o" --await ready --timeout 1; echo $?)" = "$(printf -- '--await ready: nothing after 1s; check the other coordinator (session-status --activity) and arm it again or hand over by hand\n1')" ] ||
   { echo "--await ready before the successor's Start"; exit 1; }
 as "$x" --await name --timeout 1 >/dev/null && { echo "--await name while the old one holds the name"; exit 1; }
@@ -2477,7 +2493,7 @@ rm "$rf"
 # The old one, still holding NAME, writes the done stamp once NAME-next finished its Start (its ready stamp), then
 # renames itself last; with no ready stamp, nothing is written.
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
-hd=$tmp/.cache/session-status/handover; mv "$hd/p-coordinator.ready" "$hd/ready.bak"
+hd=$tmp/.cache/session-status/handover; rm -f "$hd/p-coordinator.done"; mv "$hd/p-coordinator.ready" "$hd/ready.bak"   # the started successors' stamp above
 [ "$(as "$o" --successor --done; echo $?)" = "$(printf 'no live "p-coordinator-next" has finished its Start (`%s --await ready` wakes when one has): no done stamp written\n3' "$here/session-status")" ] &&
   [ ! -e "$hd/p-coordinator.done" ] && mv "$hd/ready.bak" "$hd/p-coordinator.ready" &&
   as "$o" --successor --done | grep -q '^done: now, last, rename yourself (name_session with the name `' && [ "$(cat "$hd/p-coordinator.done")" = "$o" ] &&
@@ -2497,6 +2513,47 @@ setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-
 out=$(as "$x" --await done --timeout 2)
 [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.done" ] || { echo "--await done: $out"; exit 1; }
+# The old one renamed itself in the turn that started the successor (--successor's done stamp), so the successor's
+# open_pane named it NAME: listed as NAME when its wait ends, it owes no name_session; listed as NAME when it arms
+# --await name, it goes on as done; with no done stamp there, it is no successor.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+[ "$(as "$x" --await name --timeout 1; echo $?)" = "$(printf 'you are "p-coordinator", not "p-coordinator-next": no handover to wait on\n2')" ] &&
+  echo "$o" > "$hd/p-coordinator.done" && out=$(as "$x" --await name --timeout 2) &&
+  [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
+  { echo "--await name, already named NAME: $out"; exit 1; }
+# Armed as NAME-next (open_pane's rename to NAME queued for its turn's end) while the old one, renamed, still forwards;
+# the rename lands mid-wait: no name_session line.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+echo "$o" > "$hd/p-coordinator.done"; rm -f "$hd/p-coordinator.ready"
+(as "$x" --await name --timeout 20 > "$tmp/aout" 2>&1) & w=$!
+for _ in $(seq 100); do [ -e "$hd/p-coordinator.ready" ] && break; sleep 0.1; done
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+wait "$w" && [ "$(cat "$tmp/aout")" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
+  { echo "--await name, renamed NAME mid-wait: $(cat "$tmp/aout")"; exit 1; }
+# The old one already idle when the successor arms: the wait ends on the arm-time listing (still NAME-next) and says to
+# call name_session; on the wake the successor is listed NAME, and that name_session is a no-op, not refused.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+echo "$o" > "$hd/p-coordinator.done"; out=$(as "$x" --await name --timeout 2)
+grep -qF 'Now call name_session with name p-coordinator.' <<<"$out" &&
+  setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)" &&
+  [ "$(as "$x" --name-check p-coordinator)" = "free next" ] || { echo "name_session after open_pane's rename landed: $out"; exit 1; }
+# The old one's --await started (renamed in the turn it started the successor): no session took NAME by its timeout,
+# so it wakes with the way back, and as NAME-prev-K with its done stamp it may run --successor again (NAME-next runs
+# here: arm --await ready); once the successor holds NAME it never exits, so it never wakes the old one.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+echo "$o" > "$hd/p-coordinator.done"; rm -f "$hd/p-coordinator.ready"
+out=$(as "$o" --await started --timeout 2) && rc=0 || rc=$?
+again=$(as "$o" --successor; echo $?)
+[ "$rc" = 1 ] && grep -q '^not handed over: no session took "p-coordinator" in 2s' <<<"$out" &&
+  [ "$again" = "$(printf '"p-coordinator-next" (0b0b0b0b) runs already: arm `%s --await ready` in the background\n3' "$here/session-status")" ] &&
+  rm "$hd/p-coordinator.done" && { as "$o" --successor || true; } | grep -q "isn't a coordinator's own name" ||
+  { echo "--await started, no successor took NAME: $rc $out / $again"; exit 1; }
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+(as "$o" --await started --timeout 2 > "$tmp/aout" 2>&1; echo "exit $?" >> "$tmp/aout") & w=$!
+sleep 4; p=$(pgrep -f "$here/session-status --await started --timeout 2" || true)
+said=$(cat "$tmp/aout"); alive=; kill -0 "$w" 2>/dev/null && alive=1   # read before the kill, whose notices land there
+for q in $p; do pkill -P "$q" || true; kill "$q" 2>/dev/null || true; done; wait "$w" 2>/dev/null || true
+[ -n "$alive" ] && [ -n "$p" ] && [ -z "$said" ] || { echo "--await started, successor holds NAME: $said"; exit 1; }
 # One wake for the successor: its --await name, once NAME is free and the old one idle with its stamp, closes the old
 # one's terminal and owes only the name_session. NAME.next stays: --name-check knows a Desktop successor only by it.
 echo "$x" > "$hd/p-coordinator.next"; echo "$o" > "$hd/p-coordinator.done"; setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" 'New session' idle 1 interactive)"
