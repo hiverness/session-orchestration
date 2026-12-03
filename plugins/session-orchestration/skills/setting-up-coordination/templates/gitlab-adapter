@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# session-status adapter for {{name}} (interface: session-orchestration status-reference.md). Written by
+# `session-status --init` for a GitLab repo; edit freely. Unanswered calls exit 2 and session-status uses its defaults.
+# session-status finds the task keys (session names, first prompts, worktree branches), asks `done` which are
+# finished (a merged MR, none open: they show under Leftovers) and looks the rest up with `tasks KEY…`, which adds
+# each key's MR words from GitLab. An MR belongs to the key in its source branch name; its words name it `repo#N` (the
+# pane's PR word, where GitLab writes !N). The MR lists (open and merged: one glab GraphQL query) are cached for a
+# minute; when glab fails, it isn't retried for a minute and the last good lists are used, marked `(PRs as of HH:MM)`.
+# `mine` lists the tasks you own (shared mode: a coordinator forwards notices only for these): your open MRs' keys.
+# `owner KEY…` (ownership on start: session-status --claim) prints KEY<TAB>me|other|none by the authors of the key's
+# open MRs (none open: none); an issue key (#N) goes unanswered. `claim` has no assignee to set (exit 2).
+set -uo pipefail
+repo='{{repo_slug}}'
+host='{{git_host}}'
+key_re='{{key_re}}'
+enc=$(jq -rn --arg s "$repo" '$s|@uri')   # the REST API's project id: GROUP%2FREPO
+cache=$HOME/.cache/session-status/$(tr '/:' '--' <<<"$host/$repo").glab.json
+
+# ponytail: the last 100 open and 100 merged MRs; a key merged before them reads as not started. Page if that bites.
+Q='query($p: ID!) { project(fullPath: $p) {
+  open: mergeRequests(state: opened, first: 100) { nodes { iid title state sourceBranch conflicts
+    approvedBy { nodes { username bot } } headPipeline { status } } }
+  merged: mergeRequests(state: merged, first: 100, sort: MERGED_AT_DESC) { nodes { iid title state sourceBranch } } } }'
+
+prs() {
+  local out stamp= raw tmp
+  mkdir -p "${cache%/*}"
+  if [ -n "$(find "$cache" -mmin -1 2>/dev/null)" ]; then out=$(cat "$cache")
+  elif [ -z "$(find "$cache.err" -size +0 -mmin -1 2>/dev/null)" ] &&
+      raw=$(glab api graphql --hostname "$host" -f query="$Q" -f p="$repo" 2>"$cache.err") &&
+      # GraphQL answers an unknown project or a refused token with exit 0: errors, or a null project, fail here
+      out=$(jq -c --arg p "$repo" '
+        if (.errors // []) != [] then error(.errors[0].message)
+        elif .data.project == null then error("project \($p) not found on the server, or not readable")
+        else [.data.project | (.open.nodes[], .merged.nodes[]) | {
+          number: (.iid | tonumber), headRefName: .sourceBranch, title,
+          state: (if .state == "opened" then "OPEN" elif .state == "merged" then "MERGED" else (.state | ascii_upcase) end),
+          approvers: [.approvedBy.nodes[]? | select(.bot | not) | .username],
+          conflict: (.conflicts // false), ci: (.headPipeline.status // "")}] end' <<<"$raw" 2>>"$cache.err"); then
+    tmp=$(mktemp "$cache.XXXXXX") && printf '%s' "$out" > "$tmp" && mv "$tmp" "$cache"
+  elif [ -s "$cache" ]; then out=$(cat "$cache") stamp="(PRs as of $(date -r "$cache" +%H:%M))"
+  else out='[]' stamp="(PRs unavailable: $(tail -1 "$cache.err" 2>/dev/null | tr -s ' \t' ' ' | jq -Rr '.[:80]'))"; fi
+  jq -c --arg re "$key_re" --arg stamp "$stamp" \
+    '{stamp: $stamp, prs: [.[] | . + {key: ((.headRefName | match($re).string) // null)} | select(.key)]}' <<<"$out"
+}
+
+# One row per key: STATUS (In review / Done / -), the first MR's title, and the pane's words for each MR.
+rows() {
+  jq -r --arg name "${repo##*/}" --argjson keys "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '
+    # approvals by people (bots do not count); ponytail: GitLab keeps a "request changes" review out of approvedBy,
+    # so there is no "changes requested by" word: read reviewers'\'' review states if that bites.
+    def words: "\($name)#\(.number) \(.state)" + (if .state != "OPEN" then "" else
+      (.approvers // [] | map(" approved by " + .) | join(""))
+      + (if (.approvers // []) == [] then " no-human-approval" else "" end)
+      + (if .conflict then " CONFLICT" else "" end)
+      + (if .ci == "FAILED" or .ci == "CANCELED" then " CI-FAILED" else "" end)
+      end);
+    .stamp as $stamp | .prs as $prs | $keys[] as $k
+    | [$prs[] | select(.key == $k)] as $mine
+    | (if any($mine[]; .state == "OPEN") then "In review" elif $mine != [] then "Done" else "-" end) as $st
+    | ([$mine[] | words] + (if $stamp != "" then [$stamp] else [] end) | join(" ")) as $w
+    | [$k, $st, ($mine[0].title // ""), (if $w == "" then "" else $w + " | " end)] | @tsv'
+}
+
+case ${1:-} in
+  tasks)
+    shift
+    [ $# -gt 0 ] || exit 2   # the sweep: session-status finds the keys and looks them up
+    p=$(prs) || exit 1
+    rows "$@" <<<"$p" ;;
+  done)
+    shift
+    prs | jq -r --argjson keys "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '.prs as $prs | $keys[] as $k
+      | [$prs[] | select(.key == $k)] as $m
+      | select(any($m[]; .state == "MERGED") and (any($m[]; .state == "OPEN") | not))
+      | "\($k)\tmerged #\([$m[] | select(.state == "MERGED")][0].number)"' ;;
+  mine)
+    # ponytail: uncached, one glab call, MRs only (GitLab issues as #N keys aren't read yet).
+    p=$(glab api --hostname "$host" "projects/$enc/merge_requests?state=opened&scope=created_by_me&per_page=100") || exit 1
+    jq -r --arg re "$key_re" '.[] | .source_branch | match($re).string' <<<"$p" | sort -u ;;
+  owner)
+    shift; [ $# -gt 0 ] || exit 2
+    who=$(glab api --hostname "$host" user | jq -er .username) || exit 1
+    p=$(glab api --hostname "$host" "projects/$enc/merge_requests?state=opened&per_page=100") || exit 1
+    for k in "$@"; do
+      [[ $k =~ ^#[0-9]+$ ]] && continue   # an issue key: GitLab issues aren't read yet, so unanswered
+      a=$(jq -r --arg re "$key_re" --arg k "$k" '.[] | select(((.source_branch | match($re).string) // "") == $k) | .author.username' <<<"$p")
+      # any MR by someone else makes it theirs too
+      if [ -z "$a" ]; then w=none; elif grep -qvxF -- "$who" <<<"$a"; then w=other; else w=me; fi
+      printf '%s\t%s\n' "$k" "$w"
+    done ;;
+  claim) exit 2 ;;   # GitLab issues aren't claimed yet; a branch key has no assignee to set
+{{?key_re_flag}}  key-pattern) echo "$key_re" ;;
+{{?urls}}  urls) printf '%s\n' {{urls}} ;;
+  pending) cat '{{handoff}}' ;;
+  *) exit 2 ;;
+esac

@@ -462,7 +462,7 @@ if [ "$mode" = check ]; then
                 [ "$a" = true ] || [ "$accounts_n" -lt 2 ] || echo "[m2 ask] second account found, accounts off: set features.accounts to true in .claude/coordination.local.json (session-status --init --write adds it when unset)"
                 dh=$(detect_host . 2>/dev/null); [ "$dh" = none ] || [ "$dh" = "$h" ] ||
                   echo "host=$h, but the origin remote is on $dh (moved?): set host to $dh in .claude/coordination/coordination.json"
-                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
+                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo|gitlab)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
                 [ -z "$deleg_line" ] || [ -n "$deleg_set" ] || echo "[m1 ask] delegation found in CLAUDE.md: run setup to move it (session-status --init --write --delegate)"
                 # replies, memory and handoff belong in the state folder (a worktree-isolated session can't write
                 # into a checkout); --move takes them there and rewrites the lines. It runs in this folder: no cd.
@@ -1054,12 +1054,12 @@ url=; [ -n "$first" ] && url=$(git -C "$first" config --get remote.origin.url 2>
 case $url in
   *github.com*) host=github ;; *bitbucket*) host=bitbucket ;; *forgejo*) host=forgejo ;; *gitlab*) host=gitlab ;; *) host=none ;;
 esac
-cfg_host=$host cfg_note=   # the config's host: GitLab isn't one yet (TODO: GitLab support)
-[ "$host" = gitlab ] && cfg_host=none cfg_note=" (host=none: GitLab support is a TODO)"
+cfg_host=$host cfg_note=   # the config's host
 repo_slug=$(url_slug "$url")
 gh=; [ "$host" = github ] && command -v gh >/dev/null && gh=1
-# The briefs' commands: a PR merge and a review post, by code host; `retro.py units` counts these by default
-# (TODO: gitlab's are unchecked).
+glab=; [ "$host" = gitlab ] && command -v glab >/dev/null && glab=1
+git_host=$(sed -E 's#^[a-z+]+://([^@/]*@)?##; s#^[^@]+@##; s#[:/].*##' <<<"$url")   # the remote's server: a GitLab adapter's --hostname
+# The briefs' commands: a PR merge and a review post, by code host; `retro.py units` counts these by default.
 case $host in
   github) merge_cmd="gh pr merge" post_cmd="gh pr review" ;;
   bitbucket) merge_cmd="bitbucketdc-cli pr merge" post_cmd="bitbucketdc-cli pr comment create" ;;
@@ -1128,16 +1128,17 @@ fi
 for kv in ${over[@]+"${over[@]}"}; do
   k=${kv%%=*} v=${kv#*=}
   case $k in
-    name|key_re|key_example|tracker_url|default_branch|branch_pattern|worktree_cmd|section_file|orch|urls|repo_slug|merge_cmd|post_cmd|tracker|team) printf -v "$k" '%s' "$v" ;;
+    name|key_re|key_example|tracker_url|default_branch|branch_pattern|worktree_cmd|section_file|orch|urls|repo_slug|git_host|merge_cmd|post_cmd|tracker|team) printf -v "$k" '%s' "$v" ;;
     host) cfg_host=$v ;;
     terminal) term_found=$v term_note= ;;
-    *) echo "unknown fact: $k (one of name key_re key_example tracker_url default_branch branch_pattern worktree_cmd section_file orch urls repo_slug merge_cmd post_cmd tracker host terminal team)"; exit 2 ;;
+    *) echo "unknown fact: $k (one of name key_re key_example tracker_url default_branch branch_pattern worktree_cmd section_file orch urls repo_slug git_host merge_cmd post_cmd tracker host terminal team)"; exit 2 ;;
   esac
 done
 if [ "$urls" = - ]; then
   urls=
   [ -n "$tracker_url" ] && urls="'ticket $tracker_url'"
   [ "$host" = github ] && [ -n "$repo_slug" ] && urls="${urls:+$urls }'pr https://github.com/${repo_slug%/*}/{repo}/pull/{id}'"
+  [ "$host" = gitlab ] && [ -n "$repo_slug" ] && urls="${urls:+$urls }'pr https://$git_host/${repo_slug%/*}/{repo}/-/merge_requests/{id}'"
 fi
 enc_root=$(enc_path "$root")
 # A task session isolated in a worktree can't write into its repo's checkout, so the replies folder lives outside
@@ -1322,7 +1323,7 @@ tsec_missing() { ! git -C "$trepo" show "origin/$tdb:${srel}CLAUDE.md" 2>/dev/nu
 # default PROJ-123 pattern. It's the user's override only.
 # The features: the review inbox where the project names one (GitHub, Bitbucket or Forgejo), accounts with a second one.
 review_inbox=false
-[ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket or forgejo)" ;; esac; }
+[ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo|gitlab) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket, forgejo or gitlab)" ;; esac; }
 accounts=false; [ "$accounts_n" -lt 2 ] || accounts=true
 cfg_repo_json=$(jq -cn --arg t "$tracker" --arg h "$cfg_host" --argjson r "$review_inbox" '{tracker: $t, host: $h, features: {review_inbox: $r}}')
 # approvals.delegate: true with --delegate (over a value set too, below); false when unset, unless CLAUDE.md still
@@ -1385,8 +1386,10 @@ fi
 # --- Plan: each file, written only if it's missing --------------------------------------------------------------
 plan=()   # "template<TAB>target"
 [ -n "$replies" ] || plan+=("claude-section.md	$section_file")
-# One GitHub repo with gh: the adapter that puts its PRs in the pane. Else the minimal one (pending, keys, links).
+# One GitHub repo with gh (or GitLab with glab): the adapter that puts its PRs (MRs) in the pane. Else the minimal one
+# (pending, keys, links).
 adapter_tpl=session-status-adapter; [ -n "$gh" ] && [ "${#repos[@]}" = 1 ] && adapter_tpl=github-adapter
+[ -n "$glab" ] && [ "${#repos[@]}" = 1 ] && adapter_tpl=gitlab-adapter
 [ -n "$adapter$noexec" ] || plan+=("$adapter_tpl	.claude/session-status-adapter")
 # The handoff file: the one config or the section names, else beside the memory (not in a memory folder left outside).
 [ -n "$hand" ] || [ -z "$mem_out" ] && plan+=("pending.md	$handoff")
@@ -1421,13 +1424,13 @@ if [ "$mode" = propose ]; then
   cat <<EOF
 This folder isn't set up for coordination yet${adapter:+ (it has an adapter but no CLAUDE.md section)}${replies:+ (its CLAUDE.md section is there, the adapter is not)}. From the repo I found:
 1. Task keys: $key_note.${tracker_url:+ Tickets: $tracker_url.} Branches $branch_pattern from $default_branch.
-2. Code host: ${url:-none} ($host, $layout)$([ -n "$gh" ] && printf ', gh installed')$([ "$host" = github ] && [ -z "$gh" ] && printf ', gh not installed')$([ "$adapter_tpl" = github-adapter ] && [ -z "$adapter$noexec" ] && printf ' → GitHub adapter: open PRs, approvals, conflicts and CI in the pane').
+2. Code host: ${url:-none} ($host, $layout)$([ -n "$gh" ] && printf ', gh installed')$([ "$host" = github ] && [ -z "$gh" ] && printf ', gh not installed')$([ -n "$glab" ] && printf ', glab installed')$([ "$host" = gitlab ] && [ -z "$glab" ] && printf ', glab not installed')$([ "$adapter_tpl" = github-adapter ] && [ -z "$adapter$noexec" ] && printf ' → GitHub adapter: open PRs, approvals, conflicts and CI in the pane')$([ "$adapter_tpl" = gitlab-adapter ] && [ -z "$adapter$noexec" ] && printf ' → GitLab adapter: open MRs, approvals, conflicts and CI in the pane').
 3. Files: $(paste -sd, - <<<"$targets" | sed 's/,/, /g')$([ -n "$top" ] && printf '; the new ones added to .git/info/exclude'). Config: $cfg_line.
 4. Approvals: not delegated (approvals.delegate=false): a coordinator's message alone approves nothing. Say "delegate" to let
    my messages count as yours (merges into $default_branch, deploys and messages as you stay reserved either way).
 5. Worktrees: $worktree_cmd.
 ${extra}Reply "yes" to write all of this, "yes, delegate" to delegate approvals too, or corrections.
-Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$([ "$adapter_tpl" = github-adapter ] && printf ' repo_slug=%s' "$repo_slug") merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
+Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$(case $adapter_tpl in github-adapter) printf ' repo_slug=%s' "$repo_slug" ;; gitlab-adapter) printf ' repo_slug=%s git_host=%s' "$repo_slug" "$git_host" ;; esac) merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
 Write: session-status --init --write [--delegate]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
 EOF
   exit 0
@@ -1478,7 +1481,7 @@ fill() { # template, then flags: lines starting {{?FLAG}} kept when FLAG is set,
     done
     out+=$line$'\n'
   done < "$tpl/$1"
-  for v in name orch handoff replies_dir default_branch key_example key_re branch_pattern worktree_cmd enc_root urls repo_slug merge_cmd post_cmd done_rule; do
+  for v in name orch handoff replies_dir default_branch key_example key_re branch_pattern worktree_cmd enc_root urls repo_slug git_host merge_cmd post_cmd done_rule; do
     out=${out//"{{$v}}"/${!v:-}}
   done
   printf '%s' "$out"
