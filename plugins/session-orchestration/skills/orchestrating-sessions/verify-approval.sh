@@ -165,6 +165,8 @@ r= stop=
 # The break leaves the chain unread: its next echo hits a closed pipe, which is no error here.
 while IFS= read -r t; do
   case $t in "stop: "*) stop="; the predecessor chain stopped: ${t#stop: }"; continue ;; esac
+  # Only a session transcript beside the source's: no other line is ever read as one.
+  [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^$uuid\.jsonl$ ]] || continue
   r=$(matches "$t"); [ -z "$r" ] || break
 done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) 2>/dev/null)
 [ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
