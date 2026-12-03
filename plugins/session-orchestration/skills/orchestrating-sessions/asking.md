@@ -25,6 +25,8 @@ give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
     review, not a typo: the pane refuses an action that drops a question's `review`): the answer line ends with
     `Action: <it>`, and `session-status --relay KEY` with no ACTION relays it.
     Add `session` for an action a session runs: a Yes then grants it ([Grants](relaying.md#grants)).
+  - A live fix's ask keeps the worker's cause mark (verified, or inferred) in its question; an inferred one is never
+    yours to approve under delegation ([worker.md](worker.md#asking-the-user)).
   - **A send's draft holds every word that goes out**: each message's exact text, an attachment's caption or body
     included (Teams won't send a file without one). Check it before you ask: text the session adds after the
     approval isn't covered, and is refused as not in the draft.

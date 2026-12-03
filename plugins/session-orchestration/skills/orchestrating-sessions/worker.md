@@ -227,7 +227,10 @@ Ask in plain text, never with the question box, and not through plan mode in a b
 waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and
 the host's worktree tool outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
 exact action (e.g. "force-push PROJ-4668?"). An approval is always its own ask, one action each, because a relay
-names one action. Other decisions that block you are listed one per line, each standing alone with its options and
+names one action. A live fix (production, a deploy, a setting users see) says in its ask whether its cause is
+verified (read in the code, or reproduced) or inferred (from a name, a doc, a guess). An inferred one first gets a
+reversible test (staging or a dry run; a test on the live system is its own ask), or, with none possible, the ask
+says so. Other decisions that block you are listed one per line, each standing alone with its options and
 your recommended one first: the coordinator puts each on its pane as its own ask, so no numbered "yes except 2"
 round. Put them in your replies-folder file and point the `Blocker` line at it. Decide
 what doesn't block you yourself, and look up what you can before asking. Send the same ask to the coordinator as your
