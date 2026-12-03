@@ -1,7 +1,7 @@
 import type { On, ToolCallResult } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld, holdAnswer, paneSubmit } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -455,6 +455,52 @@ test('an ask re-queued with another action, session or anything else drawn, or a
     expect(r.left).toHaveLength(1) // the new ask stays, unclaimed
     expect(r.left[0]!.sending).toBeUndefined()
   }
+})
+
+// The hold's own `$`: a state store for the held count, a clock whose timer never fires, a submit that records order.
+const holdEnv = () => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  const submits: string[] = []
+  const $ = {
+    state: {
+      get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
+      set: async (ref: { plugin: string; key: string }, value: unknown) => {
+        const k = `${ref.plugin}/${ref.key}`
+        const version = (store.get(k)?.version ?? 0) + 1
+        store.set(k, { value, version })
+        return { isSet: true, version }
+      },
+    },
+    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+    prompt: { submit: async (e: { text: string }) => { submits.push(e.text); return { text: e.text } } },
+  } as unknown as Parameters<typeof holdAnswer>[0]
+  return { $, submits }
+}
+const heldAsk = (id: string) => ({ id, key: `K-${id}`, question: `Q${id}?`, options: ['Yes', 'No'], at: 0 })
+
+test('a send takes only the answers whose gate ran: one held while it waits stays, and its refusal still drops it', async () => {
+  const { $, submits } = holdEnv()
+  const a = holdAnswer($, 'answer A', heldAsk('a'))
+  for (let i = 0; i < 10; i++) await Promise.resolve() // A's gate has run (a few microtask turns)
+  const sending = sendHeld($)
+  // Held after the send's last gate check, before it takes the batch: its gate (the name check) is still running.
+  let refuse: (why: string | undefined) => void = () => undefined
+  const b = holdAnswer($, 'answer B', heldAsk('b'), new Promise<string | undefined>(r => { refuse = r }))
+  await sending
+  expect(submits).toEqual(['answer A'])
+  expect(await a).toEqual({ text: 'answer A' })
+  refuse('not the coordinator')
+  expect(await b).toEqual({ drop: 'not the coordinator' })
+  await sendHeld($) // nothing left held
+  expect(submits).toEqual(['answer A'])
+})
+
+test('another pane prompt goes after the answers clicked before it', async () => {
+  const { $, submits } = holdEnv()
+  const a = holdAnswer($, 'answer A', heldAsk('c'))
+  await paneSubmit($, 'Cancel stale')
+  expect(submits).toEqual(['answer A', 'Cancel stale'])
+  expect(await a).toEqual({ text: 'answer A' })
 })
 
 // A Yes leaves a grant under the key for another action (voidGrants): only the one for the ask's own action goes.
