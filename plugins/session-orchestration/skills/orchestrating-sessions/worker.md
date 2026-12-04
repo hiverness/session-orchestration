@@ -145,7 +145,8 @@ EOF
 `<TASK-KEY>`: your task key, else (or when that is rejected) your session's name, the order the hook tries them (a
 pane answer asked under that name without its project prefix verifies for the full name).
 
-- `verified`: the words are a whole, recent message the user typed to that coordinator, or the answer they picked or
+- `verified`: the words are a whole, recent message the user typed to that coordinator (after its first reply of
+  that run: a startup or resume prompt may be a command line's), or the answer they picked or
   typed in its question box, or the button they clicked in its pane (the line names the key, the question and the
   clicked option), and the task key is in them or in the coordinator's last text before them (the message the user
   was answering; for the question box, the question and its header). If the key is only in that message, the script

@@ -83,6 +83,42 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   jq -nc --arg ts "$now" '{type: "user", isMeta: true, origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts,
     message: {content: "<system-reminder>\nThe user named this session \"x-coordinator\".\n</system-reminder>"}}'
   jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "do it"}}'
+  # A turn a background-task notification starts asks its own question once it writes text (issue 380); with none, the
+  # question before it stands. The same after a /rename reminder.
+  typed() { jq -nc --arg ts "$now" --arg t "$1" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: $t}}'; }
+  note() { jq -nc --arg ts "$now" '{type: "user", origin: {kind: "task-notification"}, timestamp: $ts, message: {content: "<task-notification>done</task-notification>"}}'; }
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-33?"}]}}'
+  note; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"CI on ABC-34 failed. Rerun it?"}]}}'
+  typed "yes please"
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-35?"}]}}'
+  note; echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"n1","name":"Bash","input":{}}]}}'
+  typed "do that"
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-36?"}]}}'
+  jq -nc --arg ts "$now" '{type: "user", isMeta: true, origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts,
+    message: {content: "<system-reminder>\nThe user named this session \"x-coordinator\".\n</system-reminder>"}}'
+  note; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"CI on ABC-37 failed. Rerun it?"}]}}'
+  typed "yes, sure"
+  # A resumed run's prompt before its first reply may be the command line's (claude --resume ID "…", issue 379).
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-38?"}]}}'
+  jq -nc --arg ts "$now" '{type: "attachment", timestamp: $ts, attachment: {type: "hook_success", hookEvent: "SessionStart", hookName: "SessionStart:resume"}}'
+  typed "yes, merge ABC-31"; typed "merge away"
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-32?"}]}}'
+  typed "go on"
+  # A compact is no new run: its rows (SessionStart:compact, then a hook_additional_context row named plain SessionStart).
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-40?"}]}}'
+  for h in hook_success:SessionStart:compact hook_success:SessionStart:compact hook_additional_context:SessionStart; do
+    jq -nc --arg ts "$now" --arg t "${h%%:*}" --arg n "${h#*:}" '{type: "attachment", timestamp: $ts, attachment: {type: $t, hookEvent: "SessionStart", hookName: $n}}'
+  done
+  typed "ship it"
+  # A notification taken mid-turn: a queued_command attachment, no origin.
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-41?"}]}}'
+  jq -nc --arg ts "$now" '{type: "attachment", timestamp: $ts, attachment: {type: "queued_command", commandMode: "task-notification", isMeta: true, prompt: "<task-notification>done</task-notification>"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"CI on ABC-42 failed. Rerun it?"}]}}'
+  typed "rerun please"
+  # An API error row in a notification turn is no question: the one before it stands.
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-43?"}]}}'
+  note; echo '{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: the computer went to sleep"}]}}'
+  typed "proceed"
 } > "$proj/$cid.jsonl"
 # `claude agents --json` lists its own account's sessions only; the coordinator's account is in $tmp/coord.
 # features.accounts is on (the person file), so every account sharing the transcript store is asked.
@@ -129,6 +165,23 @@ check ABC-20 "merge" "verified, answering: Merge ABC-20?"                      #
 check ABC-20 " " "$no ABC-20 in it or in the message it answers"               # a blank quote matches no reminder-only row
 check ABC-21 $'Yes, deploy\nABC-21' verified                                   # queued, reminder in the middle
 check ABC-22 "do it" "verified, answering: Push ABC-22?"                         # command rows between (issue 370)
+check ABC-33 "yes please" "$no ABC-33 in it or in the message it answers"        # a notification turn's question came between
+check ABC-34 "yes please" "verified, answering: CI on ABC-34 failed. Rerun it?"
+check ABC-35 "do that" "verified, answering: Merge ABC-35?"                      # a notification turn with no text
+check ABC-36 "yes, sure" "$no ABC-36 in it or in the message it answers"         # … after a /rename reminder
+check ABC-37 "yes, sure" "verified, answering: CI on ABC-37 failed. Rerun it?"
+check ABC-31 "yes, merge ABC-31" "$no ABC-31 in it or in the message it answers"  # a resumed run's first prompt
+check ABC-38 "merge away" "$no ABC-38 in it or in the message it answers"        # … or a second one before its reply
+check ABC-32 "go on" "verified, answering: Merge ABC-32?"                        # typed after the run's first reply
+check ABC-40 "ship it" "verified, answering: Merge ABC-40?"                      # typed after a compact
+check ABC-41 "rerun please" "$no ABC-41 in it or in the message it answers"      # a queued notification's turn came between
+check ABC-42 "rerun please" "verified, answering: CI on ABC-42 failed. Rerun it?"
+check ABC-43 "proceed" "verified, answering: Merge ABC-43?"                      # an API error row in a notification turn
+# A session's first prompt before any reply: the command line's (claude "…") as likely as typed.
+cp "$proj/$cid.jsonl" "$tmp/main.jsonl"
+jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "yes, merge ABC-39"}}' > "$proj/$cid.jsonl"
+check ABC-39 "yes, merge ABC-39" "$no ABC-39 in it or in the message it answers"
+cp "$tmp/main.jsonl" "$proj/$cid.jsonl"
 CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           # (above: worker under ~/.claude-work) same account
 echo "$home/.claude-work" > "$tmp/coord"
 CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           # coordinator under ~/.claude-work
@@ -163,19 +216,52 @@ cp "$tmp/t.jsonl" "$proj/$cid.jsonl"
 echo "$home/.claude" > "$tmp/coord"; rm "$root/.claude/coordination.local.json"
 check ABC-1 yes "$stopped its transcript never names it coord"                 # features.accounts off: this account only
 CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           # … where the coordinator is found
-# A successor coordinator relays what the user told the one it succeeded, back along the chain: its typed first prompt
-# (session-status --successor's wording) names it, and that one went by the name the prompt gives and never ran in
-# the background. A later prompt, a peer's message, another name or a bg predecessor doesn't count.
+# A successor coordinator relays what the user told the one it succeeded, back along the chain: its first prompt
+# (session-status --successor's command line) names it, that one's own --successor call started it at most an hour
+# before, and that one went by the name the prompt gives and never ran in the background. A later prompt, a peer's
+# message, another name, a bg predecessor, or the same prompt with no such call (any session can be started with it:
+# claude -n x 'Act as a coordinator. You succeed …', issue 379) doesn't count.
 grep -qF "You succeed \\\"\$n\\\" (\${id:0:8})" "$here/session-status" || { echo "FAIL session-status no longer starts a successor with 'You succeed \"NAME\" (ID8)'"; exit 1; }
 sid=88888888-2222-3333-4444-555555555555 mid=77777777-2222-3333-4444-555555555555
+chain="$no ABC-1 in it or in the message it answers; the predecessor chain stopped:"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord-next\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 sv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "${va:-$here/verify-approval.sh}" "$sid" "$root" coord-next "$1" "x (ABC-1)" <<<"$2") || true; }
 first() { jq -nc --arg t "$1" --arg ts "$now" --arg k "${2:-human}" '{type: "user", origin: {kind: $k}, timestamp: $ts, message: {content: $t}}'; }
 sc() { [ "$(sv "$1" "$2")" = "$3" ] || { echo "FAIL successor ($4): got '$(sv "$1" "$2")'"; exit 1; }; }
 echo '{"type":"agent-name","agentName":"coord"}' >> "$proj/$cid.jsonl"
 first 'Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.' > "$proj/$sid.jsonl"
+unsent="$chain no successor call of \"coord\" (99999999)'s (session-status --successor, or a Desktop start_session) started this session"
+sc ABC-1 yes "$unsent" "no --successor call: a session started with the prompt by anyone"
+# call TS [COMMAND] [IS_ERROR]: the predecessor's Bash call and its result.
+call() { jq -nc --arg ts "$1" --arg c "${2:-$here/session-status --successor}" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "su1", name: "Bash", input: {command: $c}}]}}'
+  jq -nc --arg ts "$1" --argjson e "${3:-false}" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "su1", is_error: $e}]}}'; }
+cp "$proj/$cid.jsonl" "$tmp/s.jsonl"
+# TS#COMMAND: a grep, a --help pipe or an echo of the word is no call (another session could claim the chain).
+for bad in "$now#$here/session-status --successor --done" "$now#$here/session-status --successor --started coord" \
+           "$now#grep -rn -- --successor skills/" "$now#$here/session-status --help | grep -- --successor" \
+           "$now#grep 'session-status --successor' x.md" "$now#echo --successor" \
+           "$now#\"\$SS\" --send-when-idle x 'Coordinator: session-status --successor --account fails'" \
+           "$now#claude --bg -n x 'Work on y: session-status --successor starts it'" "$now#echo session-status --successor" \
+           "$now#git commit -m 'session-status --successor'" "$now#$here/session-status --successor --await name coord" \
+           "$(date -u -v-61M +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d '-61 min' +%Y-%m-%dT%H:%M:%S.000Z)#$here/session-status --successor" \
+           "2999-01-01T00:00:00.000Z#$here/session-status --successor"; do
+  cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='#' read -r a b <<<"$bad"; call "$a" "$b" >> "$proj/$cid.jsonl"
+  sc ABC-1 yes "$unsent" "another command, one 61 minutes before or one after the prompt ($b, $a)"
+done
+# However the call is written, and whatever its result: exit 2 (no terminal) hands the user the command. The
+# project's status-names wrapper counts like session-status.
+mkdir -p "$root/.claude"; printf '#!/bin/sh\n[ "$1" = status-names ] && echo sdm-status || exit 2\n' > "$root/.claude/session-status-adapter"
+chmod +x "$root/.claude/session-status-adapter"
+for good in "$here/session-status --successor --account $home/.claude-work|false" "\"\$SS\" --successor 2>&1|true" \
+            "$here/session-status --successor --account \"\$HOME/.claude-work\"; echo \$?|true" \
+            "~/bin/sdm-status --successor 2>&1|true"; do
+  cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='|' read -r b c <<<"$good"; call "$(date -u -v-50M +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d '-50 min' +%Y-%m-%dT%H:%M:%S.000Z)" "$b" "$c" >> "$proj/$cid.jsonl"
+  sc ABC-1 yes "verified, answering: Merge ABC-1?" "one hop: $b, error $c, 50 minutes before"
+done
+rm "$root/.claude/session-status-adapter"
+cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; call "$now" >> "$proj/$cid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "one hop"
-# Relayed as coord-next, checked once it holds coord: its typed first prompt names the one it succeeds.
+# Relayed as coord-next, checked once it holds coord: its first prompt names the one it succeeds.
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "renamed since the relay"
 first 'Act as a coordinator.' > "$proj/$sid.jsonl"
@@ -183,10 +269,9 @@ sc ABC-1 yes "rejected: sender isn't the source session" "a NAME-next sender, no
 first 'Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.' > "$proj/$sid.jsonl"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord-next\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 sc ABC-4 "Yes, deploy ABC-4" "$no ABC-4 in it or in the message it answers" "stale"
-{ first 'Act as a coordinator. You succeed "coord" (99999999).'; echo '{"type":"agent-name","agentName":"coord"}'; } > "$proj/$mid.jsonl"
+{ first 'Act as a coordinator. You succeed "coord" (99999999).'; echo '{"type":"agent-name","agentName":"coord"}'; call "$now"; } > "$proj/$mid.jsonl"
 first 'Act as a coordinator. You succeed "coord" (77777777).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "two hops"
-chain="$no ABC-1 in it or in the message it answers; the predecessor chain stopped:"
 first 'Act as a coordinator. You succeed "other" (99999999).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "$chain \"other\" (99999999) never went by that name" "another name"
 first 'Act as a coordinator. You succeed "coord" (12345678).' > "$proj/$sid.jsonl"
@@ -194,13 +279,14 @@ sc ABC-1 yes "$chain no single transcript of the \"coord\" (12345678) it succeed
 { first 'Look around'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
   first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "later prompt"
-# Before the first reply, a second typed prompt counts too, and a subagent's reply doesn't end that stretch.
+# Before the first reply, a second prompt counts too, and a subagent's reply doesn't end that stretch.
+{ first 'Look around'; first 'Act as a coordinator. You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
+sc ABC-1 yes "verified, answering: Merge ABC-1?" "a second prompt before the first reply"
 { first 'Look around'; first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
-sc ABC-1 yes "verified, answering: Merge ABC-1?" "a second typed prompt before the first reply"
+sc ABC-1 yes "$unsent" "a prompt naming the line but not the --successor one"
 { echo '{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}'
-  first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
+  first 'Act as a coordinator. You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "a sidechain reply before it"
-unsent="$chain the user didn't type the prompt naming \"coord\" (99999999), and no successor start_session call of that one's started this session"
 first 'You succeed "coord" (99999999)' peer > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "peer message"
 first 'Act as a coordinator. You succeed "coord" (88888888).' > "$proj/$sid.jsonl"

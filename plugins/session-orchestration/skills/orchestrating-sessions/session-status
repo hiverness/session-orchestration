@@ -1458,7 +1458,7 @@ approval_answers() {
   local f; f=$(ended_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$f" ] || return 0
   # Only a session transcript beside this one's (never the chain's stop line, nor any other line) is read.
   while IFS= read -r t; do [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$ ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
-  done < <(chain_transcripts "$f" $(( $1 / 60 + 1 ))) | jq -cRn -f "$(dirname "$SELF")/approvals.jq"
+  done < <(chain_transcripts "$f" $(( $1 / 60 + 1 )) "$(a=$(adapter_path "$ROOT") && "$a" status-names 2>/dev/null)") | jq -cRn -f "$(dirname "$SELF")/approvals.jq"
 }
 if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || { echo "no CLAUDE_CODE_SESSION_ID: run it from the coordinator's own session" >&2; exit 2; }

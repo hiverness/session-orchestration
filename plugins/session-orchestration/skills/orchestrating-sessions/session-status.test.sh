@@ -4149,6 +4149,9 @@ ap() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp
   pane 3.5 'ABC-11: No. Asked: Merge PR #5?'; pane 2.5 'ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?'
   pane 30.5 'ABC-30: Yes. Asked: Deploy ABC-30?'
   pane 4.5 'ABC-31: Yes. Asked: Push ABC-31?'; relay 4 w3 "$(blk 'ABC-31: Yes. Asked: Push ABC-31?' 'push ABC-31' "$pre")"
+  # Its --successor call that started cid (lib.sh chain_transcripts).
+  jq -nc --arg ts "$(at 2.05)" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "su", name: "Bash", input: {command: "session-status --successor"}}]}}'
+  jq -nc --arg ts "$(at 2.05)" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "su"}]}}'
 } > "$proj/$pre.jsonl"
 { jq -nc --arg ts "$(at 2)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "Act as a coordinator. You succeed \"coord\" (aaaaaaaa)."}}'
   echo '{"type":"agent-name","agentName":"coord"}'

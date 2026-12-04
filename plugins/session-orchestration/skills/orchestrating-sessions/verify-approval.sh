@@ -15,8 +15,8 @@
 #     interactive under that name. A session a coordinator started with `claude --bg` can't be a source, since its
 #     first prompt wasn't typed. A Claude Code Desktop sender (`local_<uuid>`, its sidebar id) is the session the app
 #     records it as, and needs that transcript proof: it has no name of its own the listing could match.
-#  3. In that session's transcript, one message the user typed (origin human, no pasted content)
-#     matches the quote as a whole (double quotes escaped \" or curled count as straight ones) and is at most MAX_AGE_H hours old (default 24; with
+#  3. In that session's transcript, one message the user typed (origin human, no pasted content, after a reply of the
+#     run it's in: a run's prompt before its first reply may be the command line's, which looks the same) matches the quote as a whole (double quotes escaped \" or curled count as straight ones) and is at most MAX_AGE_H hours old (default 24; with
 #     the transcript proof of a send within MAX_AGE_H, or of a stopped source's, when it sent the relay). The task key is in
 #     the quote, or in the coordinator's last text before it (the message the user was answering). A pane answer for
 #     <task-key> without the project prefix of a "<project>-coordinator" sender (a Desktop sender: the newest name
@@ -27,8 +27,8 @@
 #     origin is this plugin and which starts "Approval pane answer for ", names the key and question itself.
 #     The engine sets that origin from the calling plugin, so no other plugin can produce one, and a worker
 #     only writes rows into its own session.
-#     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, typed by the user or the
-#     prompt of that predecessor's start_session call) count as that session.
+#     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, the prompt of that
+#     predecessor's own session-status --successor or start_session call) count as that session.
 set -uo pipefail
 id=${1:-}; cwd=${2:-}; sender=${3:-}; key=${4:-}; action=${5:-}; q=$(cat)
 max_age_h=${MAX_AGE_H:-24}
@@ -84,7 +84,8 @@ else
   IFS=$'\037' read -r _ s_name _ _ _ s_cwd s_kind _ <<<"$(list_sessions | awk -F'\t' -v id="$id" '$1 == id' | head -1 | tr '\t' '\037')"
   if [ -n "$s_name$s_cwd" ]; then
     [ -z "$desk" ] || reject "a Desktop sender verifies only by its transcript's send of this relay (its Action line given) in the last ${max_age_h}h"
-    # A successor coordinator relays as NAME-next until it takes NAME (session-status --successor's typed first prompt).
+    # A successor coordinator relays as NAME-next until it takes NAME (session-status --successor's first prompt; only
+    # the chain below, which needs that call, lets a predecessor's answers count).
     [ "$s_name" = "$sender" ] || { [ "$sender" = "$s_name-next" ] && [ -f "$f" ] &&
       jq -rn 'first(inputs | select(.type == "user")) | select(.origin.kind == "human") | .message.content
         | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end' "$f" 2>/dev/null |
@@ -113,7 +114,11 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
   def names_key: test("(^|[^A-Za-z0-9-])" + ($key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)")) + "($|[^A-Za-z0-9-])");
   # A click in the coordinator pane: the prompt this plugin submits, and nothing else it might submit.
   def pane($o): $o.kind == "plugin" and $o.name == "session-orchestration";
-  [foreach inputs as $e ({turn: "", asks: {}};
+  # A run (the transcript'"'"'s start, or a SessionStart startup or resume row) has no reply yet: its prompt so far may
+  # be the command line'"'"'s (claude "…", claude --resume ID "…"), which no row tells from a typed one, so it isn'"'"'t typed.
+  # Not a compact: it writes SessionStart:compact rows and a hook_additional_context row named plain "SessionStart".
+  def run_start($e): $e.type == "attachment" and ($e.attachment.hookName? | . == "SessionStart:startup" or . == "SessionStart:resume");
+  [foreach inputs as $e ({turn: "", asks: {}, start: true};
      ($e | if .type == "user" and (.origin.kind == "human" or pane(.origin)) then
              [.origin, (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end | typed)]
            elif .type == "attachment" and .attachment.type == "queued_command" and (.attachment.origin.kind == "human" or pane(.attachment.origin)) then
@@ -125,7 +130,8 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      # The message a typed message answers: the assistant text of the turn just before it. A pane answer
      # carries its own question, so it answers nothing before it.
      # Held answers the pane sent as one prompt: each "Approval pane answer for " line is a message of its own.
-     | if $text != null then (if pane($o) then "" else .turn end) as $answered
+     | if $text != null and .start and (pane($o) | not) then .turn = "" | .cands = []
+       elif $text != null then (if pane($o) then "" else .turn end) as $answered
        | .cands = [(if pane($o) then [$text | splits("\n") | select(startswith("Approval pane answer for "))] else [$text] end)[]
                    | {text: ., answered: $answered, ts: $e.timestamp}] | .turn = ""
        # Another prompt from the pane (the Ask button of an item) ends the turn too: a later answer answers
@@ -136,8 +142,18 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
               ($e.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end
                | test("^\\s*<command-name>") | not)))) or
             ($e.type == "attachment" and $e.attachment.type == "queued_command" and pane($e.attachment.origin)) then .turn = "" | .cands = []
+       elif run_start($e) then .start = true | .cands = []
+       # A turn a background-task notification starts asks its own question: once it writes text, that text replaces
+       # the turn before it; with none, a typed answer still answers the question before the notification. One taken
+       # mid-turn is a queued_command attachment (commandMode task-notification, not always an origin).
+       elif ($e.type == "user" and $e.origin.kind? == "task-notification") or ($e.type == "attachment"
+              and $e.attachment.type == "queued_command" and $e.attachment.commandMode? == "task-notification")
+         then .fresh = true | .cands = []
        elif $e.type == "assistant" and $e.isSidechain != true then
-         .turn = ([.turn, ($e.message.content[]? | select(.type == "text") | .text)] | map(select(. != "")) | join("\n"))
+         # An API error row (isApiErrorMessage, e.g. the computer slept mid-response) is no question of its own.
+         [if $e.isApiErrorMessage == true then empty else $e.message.content[]? | select(.type == "text") | .text | select(. != "") end] as $t
+         | (if .fresh == true and ($t | length) > 0 then .turn = "" | .fresh = false else . end)
+         | .turn = ([.turn, $t[]] | map(select(. != "")) | join("\n")) | .start = false
          | reduce ($e.message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id) as $i (.; .asks[$i] = true)
          | .cands = []
        # A question-box answer: each question (with its header) is the message its answer (the clicked
@@ -157,18 +173,20 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      | if .text | names_key then "verified\($note)"
        elif .answered | names_key then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
        else empty end)] | last // empty' "$1"; }
-# A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from session-status --successor, typed or
-# its predecessor's start_session prompt) relays what the user told the coordinator it took over from: that one's
+# A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from its predecessor's own session-status
+# --successor or start_session call) relays what the user told the coordinator it took over from: that one's
 # transcript counts too, back along the chain, while it was written to within the quote's age window. Each must have
 # been interactive (no bg turn) and gone by NAME (lib.sh chain_transcripts). A rejection says why the chain stopped.
 r= stop=
+# A successor call through the project's status-names wrapper counts too (the adapter at the source cwd).
+a=$(adapter_path "$cwd" 2>/dev/null) || a=; names=; [ -z "$a" ] || names=$("$a" status-names 2>/dev/null) || names=
 # The break leaves the chain unread: its next echo hits a closed pipe, which is no error here.
 while IFS= read -r t; do
   case $t in "stop: "*) stop="; the predecessor chain stopped: ${t#stop: }"; continue ;; esac
   # Only a session transcript beside the source's: no other line is ever read as one.
   [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^$uuid\.jsonl$ ]] || continue
   r=$(matches "$t"); [ -z "$r" ] || break
-done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) 2>/dev/null)
+done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) "$names" 2>/dev/null)
 [ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
 [ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers$stop"
 echo "$r"

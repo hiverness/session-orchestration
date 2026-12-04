@@ -22,7 +22,10 @@ start one for it). An `--apply` that prints a `Team PR:` line (a team file): put
 (`ask_approval`, the diff in `details`) and push + open the PR only on that yes.
 
 A yes typed in chat or the question box counts only as [asking.md](asking.md)'s Without the pane and The question box
-items say. An ask the user answered in chat, yes or no: `cancel_approval` it (key and id) as you take that answer, so
+items say. A prompt before your first reply since you started or resumed never verifies (it may be a command line's,
+which looks typed): ask again after a reply. A turn a background-task notification starts writes no text when nothing
+changed for the user: once it writes text, that text replaces your open question for a chat yes, so end that turn by
+asking it again, or ask on the pane. An ask the user answered in chat, yes or no: `cancel_approval` it (key and id) as you take that answer, so
 no later click or phone answer for it lands after (the phone's is refused `withdrawn or changed`).
 
 **An answer for a KEY a live sub-coordinator runs** (`KEY-coordinator`, [sessions.md](sessions.md),
