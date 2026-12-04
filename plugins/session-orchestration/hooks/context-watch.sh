@@ -66,7 +66,7 @@ if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && 
   [ "$tk" != - ] || tk=
   while IFS= read -r b; do
     { read -r from; read -r bsid; read -r scwd; read -r a; } < <(jq -r '.from, .sid, .scwd, .action' <<<"$b")
-    k=$(grep -oE '[A-Z][A-Z0-9]+-[0-9]+' <<<"$a" | head -1)
+    k=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
     if [ -z "$k" ] && [[ $a =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]] &&
        [ "${BASH_REMATCH[1]}" = "$me" ]; then k=${BASH_REMATCH[3]:-$me}; fi
     [ -n "$k" ] || [[ ! $a =~ ([A-Za-z0-9._-]+#[0-9]+) ]] || k=${BASH_REMATCH[1]}

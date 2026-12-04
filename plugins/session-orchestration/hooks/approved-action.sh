@@ -1078,7 +1078,7 @@ while IFS= read -r r; do
   # A send names all it sends: the whole action, word for word (none dropped or added, not another verb or target).
   if [ "$kind" = send ] || [ "$kind" = create ]; then grep -qF -- "$action" <<<"$act" || continue
     # a create's flags end its action: after them only the key or the session's name, so none was cut short
-    [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
+    [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
   else grep -qE "(^|[^A-Za-z0-9._:/#-])$w([^A-Za-z0-9]|$)" <<<"$act" || continue; fi
   if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
     grep -qiE "(^|[^a-z])$kind([^a-z]|$)" <<<"$act" && ! grep -qE '[0-9a-f]{64}' <<<"$act" || continue
@@ -1113,7 +1113,7 @@ while IFS= read -r r; do
   else
     # (A send's key from outside its action: a subject or id there may hold words like UTF-8.)
     a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$action"/}
-    key=$target; [ "$kind" = jirapost ] || key=$(grep -oE '[A-Z][A-Z0-9]+-[0-9]+' <<<"$a" | head -1)
+    key=$target; [ "$kind" = jirapost ] || key=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
     # A merge is the task's landing, which approving the task covers: with session-name keys, an Action ending
     # "(<this session's name>)" is verified with that name, so the user's yes to the task itself verifies. A yes given
     # under another key whose answer started this session with its landing (a design task's pane ask): "(<this
