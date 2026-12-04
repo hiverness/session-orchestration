@@ -71,6 +71,7 @@ What a host has, and what is lost without each. A host doc lists its own.
   own; the status lists a worker only as a background session. Where the host has them, `--successor` prints the
   host's call to start the successor as one, its first prompt saying to run `session-status --successor --started NAME`
   first, and config `start.sidebar` lets a task start as one, outside the status's view.
+- **Approvals**: the approval event before each Bash command ([Approvals](#approvals)).
 
 ## Approvals
 
@@ -99,12 +100,41 @@ A host's own words belong in its doc: its commands (`claude …`), its tool and 
 its app's name and tools, its environment variables and config dirs. `docs-lint.py`'s `host` check refuses them in
 the plugin's docs outside `interfaces/` and `hooks/` (its `HOST` pattern is the list; `docs-lint-allow.txt` holds the
 few kept, each with why). A core doc that needs one branches on a
-capability above ("where the host has app sessions") and points here, never to a host's doc: the `interface` line
-names that.
+capability above ("where the host has app sessions") and points here, or to "your host doc's" section by its name in
+the Host doc skeleton below, never to one host's doc by file: the `interface` line names that.
+
+## Host doc skeleton
+
+Every host doc has the same header and these sections, in this order. Its header: `# Interface: <host>`, then a
+`> **Start**:` and a `> **Read when**:` line (the `interface` line is built from them), then one paragraph: what the
+host is, how `session-init` detects it, and which doc it extends, if any. `docs-lint.py`'s `interface` check enforces
+this table.
+
+| Section | The question it answers | Core docs that point at it |
+|---------|-------------------------|----------------------------|
+| Capabilities | For each capability above, in that order: does the host have it, and how? If not, what replaces it? | this README |
+| Verbs | For each verb above, under its name: the host's call | this README |
+| Events | For each event above, under its name: the host event that runs it, or `not fired:` and what replaces it. Then any other plugin's hooks | this README |
+| What the status reads here | The host internals the scripts read: the account dir and its variable, the transcript path, the session's own id, the installed copy's path, the job state, the compact window and where it is read from, the start, successor and by-hand coordinator commands, the Attach and Logs commands | status-reference.md, agent-settings.md, worker.md, plugin-coordinator.md, setup's SKILL.md |
+| Resuming | The resume, stop and attach calls behind resuming.md's table | resuming.md |
+| Background service | What runs the background sessions, how to start it again, how it fails | resuming.md |
+| Permission prompts and trust | Where the pane's Allow this call works and where not, and how the user trusts a folder | resuming.md, accounts.md |
+| Accounts | Which dirs are accounts, the prefix that reaches another account's session, its socket, the review inbox line | accounts.md, retro's SKILL.md |
+| Remote Control | The remote listing, how to turn it on, the settings that keep other computers out | remote.md |
+| App sessions | What app sessions are here, their ids, how the status sees them, what a task started as one lacks | starting.md, status-reference.md |
+| Handover | The old coordinator's host steps, and how its session ends | handover.md |
+| Succeeding | The successor's host steps | successor.md |
+| Install and update | How to install and update, how to check the module loaded, how to reload by hand | this README, sessions.md |
+
+- Every section appears, in this order; any other heading goes under one as `###`. The Verbs and Events tables have
+  one row per row above, under its name; Capabilities has one `- **Name**:` bullet per capability.
+- A doc that extends another writes `As claude-cli.md.` (or `As claude-cli.md, plus …`) for a section or row that
+  holds unchanged; it never leaves one out.
+- A capability the host lacks gets `None here:` and what replaces it.
+- A core doc points into a host doc only by a section name from this table ("your host doc's Accounts").
 
 ## Adding a host
 
-Write `interfaces/<host>.md` with a `> **Start**:` and a `> **Read when**:` line under its title (the terminal docs'
-form), then its capabilities, each verb's call, each event's wiring or what replaces it, and whether it has the
-approval event. Then print its line: in `session-init`'s `--check`, add `docs+=("interface <host>" …)` under the test
-that detects the host, beside the others.
+Copy claude-cli.md's headings into `interfaces/<host>.md` and answer each section; `./docs-lint.py` names what's still
+missing. Then print its line: in `session-init`'s `--check`, add `docs+=("interface <host>" …)` under the test that
+detects the host, beside the others.

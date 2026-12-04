@@ -12,6 +12,9 @@ Checks, each printing one line per problem, in the form docs-lint-allow.txt take
            release: the note is dead text once on main. migrations.md's From column is the record and is exempt.
 - host:    a host's own word (its commands, tools, events, app, env) in a session-orchestration doc outside
            interfaces/ and hooks/: interfaces/README.md's "What the core docs don't name"; HOST holds the list.
+- interface: a host doc in interfaces/ missing its header, a section of README.md's Host doc skeleton (or one out of
+           order or extra), a Verbs or Events row or a Capabilities bullet; or a core doc's "your host doc's X" naming
+           no skeleton section.
 - dup:     the same run of DUP_WORDS+ words in two docs (one rule, one home: point to the other doc instead).
 A known hit is listed in docs-lint-allow.txt with a `#` line saying why; an allow line nothing matches fails too.
 Prints "ok" or the problems; exits 1 on any.
@@ -157,6 +160,50 @@ for p, text in docs.items():
     if p.startswith(CORE) and not p.startswith((CORE + "interfaces/", CORE + "hooks/")):
         for w in sorted(set(HOST.findall(text))):
             hits.append(("host", f"{p}: {w}"))
+
+# interface: each host doc follows README.md's Host doc skeleton, and a core doc's pointer into a host doc names a
+# skeleton section
+IFD = CORE + "interfaces/"
+if IFD + "README.md" in docs:
+    def h2(text, name):  # one ## section's body
+        m = re.search(rf"^## {re.escape(name)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+        return m.group(1) if m else ""
+
+    def rows(body):  # a table's first column, past its header and rule rows
+        return [c.strip().strip("`") for c in re.findall(r"^\|([^|]+)\|", body, re.M)][2:]
+
+    def bullets(body):
+        return re.findall(r"^- \*\*([^*]+)\*\*", body, re.M)
+
+    readme = docs[IFD + "README.md"]
+    skel = rows(h2(readme, "Host doc skeleton"))
+    want = {t: rows(h2(readme, t)) for t in ("Verbs", "Events")}
+    caps = bullets(h2(readme, "Capabilities"))
+    for p, text in docs.items():
+        if not p.startswith(IFD) or p == IFD + "README.md" or not p.endswith(".md"):
+            continue
+        host = re.escape(os.path.basename(p)[:-3])
+        if not re.match(rf"# Interface: {host}\n\n> \*\*Start\*\*:.*\n(?:>.*\n)*?> \*\*Read when\*\*:", text):
+            hits.append(("interface", f"{p}: no '# Interface: <file name>', Start and Read when header"))
+        have = re.findall(r"^## (.+)$", text, re.M)
+        hits += [("interface", f"{p}: section {s} twice") for s in sorted({s for s in have if have.count(s) > 1})]
+        hits += [("interface", f"{p}: no section {s}") for s in skel if s not in have]
+        hits += [("interface", f"{p}: section {s} is not in the skeleton") for s in have if s not in skel]
+        if [s for s in have if s in skel] != [s for s in skel if s in have]:
+            hits.append(("interface", f"{p}: sections out of the skeleton's order"))
+        for t, w in want.items():
+            got = rows(h2(text, t))
+            hits += [("interface", f"{p}: no {t} row {r}") for r in w if r not in got]
+        got = bullets(h2(text, "Capabilities"))
+        hits += [("interface", f"{p}: no capability {c}") for c in caps if c not in got]
+    for p, text in docs.items():
+        if p.startswith(CORE) and not p.startswith((IFD, CORE + "hooks/")):
+            # a capitalized word after the pointer starts a section name; the name may wrap and hold lowercase words
+            for m in re.finditer(r"your host(?:'s)? doc(?:'s|,)\s+(?=[A-Z])", text):
+                tail = " ".join(text[m.end():m.end() + 80].split())
+                if not any(re.match(re.escape(s) + r"\b", tail) for s in skel):
+                    s = re.match(r"[A-Z]\w*(?: [A-Z]\w*)*", tail).group()
+                    hits.append(("interface", f"{p}: points at host doc section {s}, not in the skeleton"))
 
 # dup: word runs shared by two docs, each run reported once per pair
 words = {}
