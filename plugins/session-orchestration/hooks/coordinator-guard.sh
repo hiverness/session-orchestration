@@ -137,10 +137,10 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
 fi
 # grant_text_only: whether a Bash command naming both session-status and grants only reads them or passes them as
 # text (a launch brief, a commit message, a feedback add): no command substitution outside single quotes; with quoted
-# strings taken out, no redirection into a path naming grants or a variable, and every command a reader or messenger. Anything else is
+# strings taken out, no redirection into a path naming grants or a variable, and every command a reader or messenger (a cd only beside plain readers). Anything else is
 # refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`, `curl -o`, `tar -C` …).
 grant_text_only() {
-  local s t r w a b gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
+  local s t r w a b wr= cdw= nr= fd='^&[[:space:]]*([0-9]+-?|-)$' gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
   local c d qre='(?<s>'\''[^'\'']*'\'')|(?<d>"(\\.|[^"\\])*")' esc='\\['\''"]|\$'\'''
   c=$(jq -r '.tool_input.command // ""' <<<"$input") || return 1
   # a substitution beside an escaped quote or a $'…' string: qre may pair the wrong quotes, so refused outright
@@ -155,19 +155,30 @@ grant_text_only() {
   local gitw='[[:space:]]\$*(--out|--op|-[A-Za-z0-9]*O)'
   d=${c//[\'\"\\]/}
   while IFS= read -r r; do
-    r=${r##*>}; r=${r#"${r%%[![:space:]]*}"}
-    [[ $r == '&'* || $r == /dev/null ]] && continue
+    r=${r##*>}
+    # `>&1`, `>&-` copy or close a descriptor; `>&word`, `>& word` and `>|word` write the file word
+    [[ $r =~ $fd ]] && continue
+    r=${r#[|&]}; r=${r#"${r%%[![:space:]]*}"}
+    [[ $r == /dev/null ]] && continue
     [[ $r == *grants* || $r == *'$'* || -z $r ]] && return 1
+    wr=1
   done < <(grep -oE '[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
   t=$(sed -E 's/[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
   while read -r w a b; do
     case ${w##*/} in
-      ''|ls|cat|head|tail|grep|rg|jq|wc|stat|echo|printf|true|test|'['|claude|session-status|feedback) ;;
-      git) [[ $a =~ $gitro && ! " $d" =~ $gitw ]] || return 1 ;;
-      gh) [[ $a =~ $ghro ]] || return 1 ;;
+      ''|ls|cat|head|tail|grep|jq|wc|stat|echo|printf|true|test|'[') ;;
+      # rg's --pre runs a program on each file searched, --hostname-bin runs one for the hostname
+      rg) [[ ! " $d" =~ [[:space:]]\$*--(pre|hostname-bin)([=[:space:]]|$) ]] || return 1 ;;
+      claude|session-status|feedback) nr=1 ;;
+      cd) cdw=1 ;;
+      git) [[ $a =~ $gitro && ! " $d" =~ $gitw ]] || return 1; nr=1 ;;
+      gh) [[ $a =~ $ghro ]] || return 1; nr=1 ;;
       *) return 1 ;;
     esac
   done <<<"$t"
+  # a cd only beside plain readers: after a cd into the grants folder, `> x` (or a glob target) writes a grant, and a
+  # session started there (claude) or a git or gh run there writes by a relative name the guard never sees
+  [[ -z $cdw || -z $wr$nr ]]
 }
 # shortcut: text only, so code that builds the path evades it; resuming.md "Permission prompts and trust" says why
 # that is accepted
