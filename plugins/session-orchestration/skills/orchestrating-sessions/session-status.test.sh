@@ -121,12 +121,14 @@ tsid=14141414-2222-3333-4444-555555555555; mkdir -p "$tmp/bin5"
 printf '%s\n' '{"type":"user","message":{"content":"Work on ABC-13: time the start"}}' '{"type":"assistant","input":{"command":"session-status --start"}}' > "$proj/$tsid.jsonl"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"},{\"sessionId\":\"$tsid\",\"name\":\"ABC-13-time\",\"cwd\":\"$root\",\"status\":\"idle\"}]'" > "$tmp/bin5/claude"; chmod +x "$tmp/bin5/claude"
 run5() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin5:$PATH "$here/session-status" "$@"); }
+# --coordinator orders by whole-second mtime: age the coordinator's transcript a minute so the task's is strictly newer
+touch -r "$proj/$cid.jsonl" "$tmp/cid.mtime"; touch -t "$(date -d "-1 min" +%Y%m%d%H%M 2>/dev/null || date -v-1M +%Y%m%d%H%M)" "$proj/$cid.jsonl"
 touch "$proj/$tsid.jsonl"; [ "$(run5 --coordinator)" = coord ] &&
   printf '%s\n' '{"type":"user","message":{"content":"Task ABC-13-time (build). Time the start"}}' '{"type":"assistant","input":{"command":"session-status --start"}}' > "$proj/$tsid.jsonl" &&
   [ "$(run5 --coordinator)" = coord ] &&
   echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__session-orchestration__open_pane"}]}}' >> "$proj/$tsid.jsonl" &&
   [ "$(run5 --coordinator | paste -sd'|' -)" = 'ABC-13-time|coord' ] || { echo "--coordinator, keyed task: $(run5 --coordinator | paste -sd'|' -)"; exit 1; }
-rm "$proj/$tsid.jsonl"
+rm "$proj/$tsid.jsonl"; touch -r "$tmp/cid.mtime" "$proj/$cid.jsonl"
 # Scope-aware: ABC-12's worker gets its sub-coordinator, ABC-12-coordinator, first; no one else sees the sub, the sub
 # itself gets the project's coordinator.
 bid=12121212-2222-3333-4444-555555555555; mkdir -p "$tmp/bin4"
