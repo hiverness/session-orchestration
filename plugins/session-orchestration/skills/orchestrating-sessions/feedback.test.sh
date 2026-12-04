@@ -262,11 +262,12 @@ jq -nc --arg c "$T/other-proj" '{session_id: "s1", cwd: $c, tool_name: "Bash", t
   bash "${LIB%/*}/hooks/coordinator-guard.sh" | grep -q '"deny"' || fail "guard didn't deny the cd"
 jq -nc --arg c "$T/other-proj" '{session_id: "s1", cwd: $c, tool_name: "mcp__acme-jira__get", tool_input: {}, reason: "r"}' |
   bash "${LIB%/*}/hooks/blocked.sh" denied
+cl=$(grep -nF '[ "${1:-}" = --config ] && { config' "$SS" | cut -d: -f1)   # the line --config exits at
 want='{"t":T,"k":"press","what":"peek"}
 {"t":T,"k":"block","what":"x-deny","v":"V","at":"hooks/x.sh:3"}
 {"t":T,"k":"wake","what":"wake","v":"V","n":4}
 {"t":T,"k":"error","what":"y","v":"V","n":2,"at":"--land"}
-{"t":T,"k":"error","what":"session-status","v":"V","n":2,"at":"--config"}
+{"t":T,"k":"error","what":"session-status","v":"V","n":2,"at":"--config:'"$cl"'"}
 {"t":T,"k":"block","what":"coordinator-guard-cd","v":"V","at":"hooks/coordinator-guard.sh:LINE"}
 {"t":T,"k":"refuse","what":"mcp","v":"V"}'
 got=$(sed -E 's/"t":[0-9]+/"t":T/; s/"v":"'"${v//./\.}"'"/"v":"V"/; s/(coordinator-guard\.sh:)[0-9]+/\1LINE/' "$U")

@@ -710,7 +710,8 @@ person_set() {
 # approval hook passed over a relayed approval: NAME why: used-once, no-key, not-landing, unverified), wake
 # (session-status --watch: NAME wake with N the lines it reports, poll-failed or gave-up with N the poll's exit code)
 # and error (a script's non-zero exit: NAME the script, N its exit code, AT its first argument when a --flag, or the
-# file:line that failed). N is an integer, AT a plugin-relative path[:line] or a --flag. NAME is a fixed word
+# file:line that failed; session-status adds the line to either when it exited in its own code). N is an integer, AT
+# a plugin-relative path[:line] or a --flag[:line]. NAME is a fixed word
 # (lowercase, digits, -), never a key, path or id, and every field is validated, so the file is shareable as is.
 # Never fails its caller.
 usage_log() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/usage.jsonl"; }

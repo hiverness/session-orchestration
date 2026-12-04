@@ -1928,7 +1928,10 @@ def usage(days=30):
             h = (o.get("k"), o.get("what"))
             if h[0] in FAULTS:  # one row per fault and where: a hook line, a --flag, an exit code
                 n = None if h == ("wake", "wake") else o.get("n")  # a wake's n is the lines it reported, not a kind
-                at = f"{o['at']}@{o['v']}" if ":" in o.get("at", "") and o.get("v") else o.get("at")  # a file:line holds for its version; a --flag across them
+                at = o.get("at") or ""
+                if h == ("error", "session-status"):  # its exit line moves nearly every release: one row per --flag
+                    at = re.sub(r":\d+$", "", at)
+                at = f"{at}@{o['v']}" if ":" in at and o.get("v") else at  # a file:line holds for its version; a --flag across them
                 h = (h[0], " ".join(str(x) for x in (h[1], at, n) if x not in (None, "")))
             if CUT <= o["t"] <= END:
                 if h in count or h[0] in ("path", "auto", *FAULTS):

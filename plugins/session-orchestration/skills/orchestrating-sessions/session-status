@@ -256,9 +256,11 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 fi
 . "$(dirname "$0")/../../lib.sh" || exit 1
 . "$(dirname "$0")/../../hooks/grants.sh" || exit 1   # upstream's pane grants, which --set and --handover take
-# telemetry=full: a non-zero exit as an error line (lib.sh usage), named by its --flag (none: the board). Each later
-# EXIT trap ends with it too.
-SS_LIB=$(cd "$(dirname "$0")/../.." && pwd)/lib.sh SS_FLAG=${1:-}; [[ $SS_FLAG =~ ^--[a-z-]{1,40}$ ]] || SS_FLAG=
+# telemetry=full: a non-zero exit as an error line (lib.sh usage), named by its --flag (none: this file's path) and the
+# line of this file it exited at (`--launch:1234`; none for an exit in another file, set.sh or lib.sh, or a set -u
+# abort), so a fault can be found without logging its stderr, which names keys and paths. Each later EXIT trap ends
+# with it too.
+SS_LIB=$(cd "$(dirname "$0")/../.." && pwd)/lib.sh SS_FLAG=${1:-} SS_AT=; [[ $SS_FLAG =~ ^--[a-z-]{1,40}$ ]] || SS_FLAG=
 # Not faults: exit 3 and 4 (not done yet, busy, skipped, too big); a signal (128+: a closed reader, a stopped watcher);
 # the flags whose 1 or 2 is an answer (the adapter's "no answer", a --plan --check list, "isn't running", "nothing to
 # hand over"); --watch, whose gave-up line says it; a --watch poll (PEEK or FORWARD set), left to the poll-failed line.
@@ -270,9 +272,13 @@ exit_fault() {
   [ "$SS_FLAG:$1" != --report-publish:1 ] || return   # its "publish: no" is an answer; a usage error (2) is logged
   [ "$SS_FLAG:$1" != --answers:1 ] || return   # features.answers off, the pane's every sweep
   [ "$SS_FLAG:$1" != --set:5 ] && [ "$SS_FLAG:$1" != --set:6 ] || return   # needs the user's approval, or the caller may not: an answer, not a fault
+  local at=${SS_FLAG:-skills/orchestrating-sessions/session-status}
+  [ "${SS_AT%:*}" != "$0" ] || at+=:${SS_AT##*:}   # an exit in set.sh or lib.sh, or a set -u abort: the flag alone
   [ -n "${SESSION_STATUS_PEEK:-}${SESSION_STATUS_FORWARD:-}" ] ||
-    bash -c '. "$1" && usage session-status error "$2" "$3"' _ "$SS_LIB" "$1" "${SS_FLAG:-skills/orchestrating-sessions/session-status}" </dev/null >/dev/null 2>&1
+    bash -c '. "$1" && usage session-status error "$2" "$3"' _ "$SS_LIB" "$1" "$at" </dev/null >/dev/null 2>&1
 }
+# bash 5 numbers the EXIT trap's own lines from 1, so the trap can't see the exit's line: each exit notes its file:line
+exit() { local r=$?; SS_AT=${BASH_SOURCE[1]:-}:${BASH_LINENO[0]:-}; builtin exit "${1:-$r}"; }
 trap 'exit_fault $?' EXIT
 [ "${1:-}" = --config ] && { config "${2:-}"; exit; }
 # --remote add NAME --purpose 'LINE' | --remote remove NAME: the person's remote.tsv row (lib.sh remote_registry) for

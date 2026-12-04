@@ -1316,9 +1316,13 @@ rc=0; out=$(run --set "$rid" --by pane --mode auto) || rc=$?
 rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) || rc=$?
 [ $rc = 5 ] && [ "$(tail -1 <<<"$out")" = 'needs your approval: set 22222222 to mode bypassPermissions' ] && ! calls | grep -q 'stop\|--bg' ||
   { echo "set: bypassPermissions needs a grant (none): $rc $out"; exit 1; }
-# exit 5 is an answer, not a fault: telemetry logs the failed copy's exit 1 above, never these
+# exit 5 is an answer, not a fault: telemetry logs the failed copy's exit 1 above, never these. --set's flag goes alone
+# (it runs in set.sh, another file); an exit in session-status itself adds its line (issue 390):
+# --send-when-idle's to the superseded id above
 U=$tmp/state/session-orchestration/usage.jsonl
-grep -q '"n":1,"at":"--set"' "$U" && ! grep -q '"n":5,"at":"--set"' "$U" || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
+l=$(sed -nE 's/.*"n":5,"at":"--send-when-idle:([0-9]+)".*/\1/p' "$U" | head -1)
+grep -q '"n":1,"at":"--set"' "$U" && ! grep -q '"n":5,"at":"--set' "$U" &&
+  [ -n "$l" ] && sed -n "${l}p" "$here/session-status" | grep -q 'is superseded by .*exit 5' || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
 paneyes "$CID" "$(ptext 'set 22222222 to mode bypassPermissions')"; grantf 'set 22222222 to mode bypassPermissions'
 out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) && c=$(calls | grep -v ' agents ') &&
   [[ $c == *"cfg --bg --resume $rid "*" --permission-mode bypassPermissions -n rev Settings changed by the user: mode bypassPermissions. You are a copy of "* ]] &&
@@ -1556,7 +1560,7 @@ for kc in 'task ABC-1|--model opus' 'chunk ABC-1 3|--effort max' 'review ABC-1|-
     [ $rc = 6 ] && [ "$out" = "$want" ] && ! calls | grep -q 'stop\|--bg' || { echo "handover ${who#* } $fl from a $k session: $rc $out"; exit 1; }
   done
 done
-grep -q '"n":1,"at":"--set"' "$U" && ! grep -qE '"n":6,"at":"--(set|handover)"' "$U" || { echo "exit 6 telemetry: $(cat "$U" 2>&1)"; exit 1; }
+grep -q '"n":1,"at":"--set"' "$U" && ! grep -qE '"n":6,"at":"--(set|handover)' "$U" || { echo "exit 6 telemetry: $(cat "$U" 2>&1)"; exit 1; }
 printf 'task ABC-50 - 0 0\n' > "$fk"
 out=$(CLAUDE_CODE_SESSION_ID=$fid HANDOVER_STOP_TRIES=0 run --handover --self -- 'Then land it.') && grep -q '^cfg --bg .*-n ABC-50 ' <<<"$(calls)" ||
   { echo "a plain handover --self from a task session: $out"; exit 1; }
@@ -4739,6 +4743,9 @@ lk() { local r=$la st=$tmp/sa gl=alice n; [ "$1" = a ] || { r=$lb st=$tmp/sb gl=
 lx() { local rc=0 o w=$1 c=$2; shift 2; o=$(lk "$@") || rc=$?; [ "$rc" = "$c" ] && [[ $o == *"$w"* ]] || { echo "--link ($w): rc=$rc $o"; exit 1; }; }
 rc=0; out=$(LK_NAME='fix it' lk a --link create bob --github bob --purpose 'debug the plugin') || rc=$?
 [ "$rc" = 2 ] && [[ $out == *"only this project's coordinator opens a link"* ]] || { echo "--link create, not the coordinator: rc=$rc $out"; exit 1; }
+# its exit runs in a function (coord_me): telemetry logs that line, not the call's (issue 390)
+l=$(grep -nF "*) echo \"only this project's coordinator \$1" "$here/session-status" | cut -d: -f1)
+grep -q '"n":2,"at":"--link:'"$l"'"' "$tmp/sa/session-orchestration/usage.jsonl" || { echo "--link telemetry, line $l: $(cat "$tmp/sa/session-orchestration/usage.jsonl" 2>&1)"; exit 1; }
 # a self link is your own GitHub login on both sides, and its join line says --self
 lx "bob is someone else's" 2 a --link create me --self --github bob --purpose x
 lx "--link join alice/cc-link-me --purpose 'ONE LINE' --self" 0 a --link create me --self --purpose x
