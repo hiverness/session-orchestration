@@ -1520,12 +1520,17 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
       { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
     # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
     # hook takes it itself, so what it is sent is a go note, not a quote to verify. Only for an action the hook gates
-    # (its "needs your approval" forms): for any other (a deletion) no hook takes the grant, so the relay block goes.
+    # (its "needs your approval" forms): for any other (a deletion, an MCP tool's send: the hook gates Bash only) no
+    # hook takes the grant, so the relay block goes.
+    # A post, create or send the hook builds names its body file's sha256; a free-text one (an MCP send) doesn't. A
+    # force-push grant is taken only for a fork PR's head named by its full sha (approved-action.sh's fpush path).
     # shortcut: the hook's action verbs as a list; add one when approved-action.sh gates a new kind.
     gu=; for f in "$HOME"/.cache/session-status/grants/act-*.json; do
       [ -f "$f" ] && g=$(jq -r --arg q "$q" --arg k "$key" --arg a "$action" --argjson since $(( now - 86400 )) '
         select(.kind == "action" and .quote == $q and .key == $k and ($a == "" or .action == $a) and (.at | type == "number") and .at >= $since)
-        | select(.action | test("^(merge|approve|post|create|send|update teams message|reply to mail|forward mail|renew link) "; "i"))
+        | select(.action | test("^(merge|approve|renew link) "; "i")
+            or test("^force-push [^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-f]|$)"; "i")
+            or test("^(post (comment|inline comment|[a-z-]+ review)|create (pr|issue) on|(send|update) teams message|send (mail|link message)|reply to mail|forward mail) .*\\(sha256 [0-9a-f]{64}\\)"; "i"))
         | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null) &&
         [ -n "$g" ] || continue
       # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, a new Yes is needed.

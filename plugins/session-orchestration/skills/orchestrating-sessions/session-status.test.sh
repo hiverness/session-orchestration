@@ -4300,13 +4300,29 @@ pane 0.07 'ABC-16: Yes, and merge its PR. Asked: File it? Action: create issue o
 out=$(ap --relay ABC-16 'merge acme/app#10 (ABC-16)' 2>&1) && [[ $out == *$'\nAction: merge acme/app#10 (ABC-16)\n'* ]] ||
   { echo "--relay, a merge the answer names: $out"; exit 1; }
 grep -vF 'ABC-16' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
-# A granted Yes for an action no hook gates (a deletion): no hook takes the grant, so the relay block goes.
-pane 0.08 'DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' >> "$proj/$cid.jsonl"
-jq -nc --arg q 'Approval pane answer for DEL-1: Yes, delete it. Asked: Delete tasks/old/? Action: delete tasks/old/ (DEL-1)' \
-  '{kind: "action", session: "abc-fix", key: "DEL-1", action: "delete tasks/old/ (DEL-1)", quote: $q, at: now}' > "$g/act-y-1.json"
-out=$(ap --relay DEL-1 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: delete tasks/old/ (DEL-1)\n'* ]] ||
-  { echo "--relay, a granted Yes no hook gates: $out"; exit 1; }
-rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
+# A granted Yes for an action no hook gates (a deletion, an MCP tool's send: the hook gates Bash only): no hook takes
+# the grant, so the relay block goes.
+s=$(printf '%064d' 0)
+for a in 'delete tasks/old/ (DEL-1)' 'send the draft to the team chat (DEL-1)' 'send mail to bob about the release (DEL-1)' \
+  'post comment on the chat thread (DEL-1)' "send chat message /x/b.md to the team (sha256 $s) (DEL-1)" \
+  'force-push main (DEL-1)' 'force-push acme/app#3 with abc123 (DEL-1)'; do
+  pane 0.08 "DEL-1: Yes, do it. Asked: Go? Action: $a" >> "$proj/$cid.jsonl"
+  jq -nc --arg q "Approval pane answer for DEL-1: Yes, do it. Asked: Go? Action: $a" --arg a "$a" \
+    '{kind: "action", session: "abc-fix", key: "DEL-1", action: $a, quote: $q, at: now}' > "$g/act-y-1.json"
+  out=$(ap --relay DEL-1 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: '"$a"$'\n'* ]] ||
+    { echo "--relay, a granted Yes no hook gates ($a): $out"; exit 1; }
+  rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
+done
+# The hook's own send and create forms still get the go note.
+for a in "send mail /x/b.md to a@b.c (sha256 $s) (DEL-1)" "create issue on acme/app from /x/b.md (sha256 $s) (DEL-1)" \
+  "post request-changes review /x/b.md on acme/app#3 (sha256 $s) (DEL-1)" "force-push acme/app#3 with ${s:0:40} (DEL-1)"; do
+  pane 0.08 "DEL-1: Yes, do it. Asked: Go? Action: $a" >> "$proj/$cid.jsonl"
+  jq -nc --arg q "Approval pane answer for DEL-1: Yes, do it. Asked: Go? Action: $a" --arg a "$a" \
+    '{kind: "action", session: "abc-fix", key: "DEL-1", action: $a, quote: $q, at: now}' > "$g/act-y-1.json"
+  out=$(ap --relay DEL-1 2>&1) && [ "$out" = "Approved on the pane, granted to abc-fix: $a. Run the same command again: your approval hook takes the grant (once)." ] ||
+    { echo "--relay, a granted Yes the hook gates ($a): $out"; exit 1; }
+  rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
+done
 # --quote -: the user's own words, verified like a pane answer; not typed by the user, or no ACTION: refused.
 jq -nc --arg ts "$(at 0.07)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "Yes, merge ABC-15 once CI is green"}}' >> "$proj/$cid.jsonl"
 out=$(ap --relay ABC-15 'merge acme/app#9 (ABC-15)' --quote - <<<'Yes, merge ABC-15 once CI is green') &&
