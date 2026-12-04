@@ -38,8 +38,8 @@ Desktop runs, not checked in the app; *unverified* was not checked.
 | Watch a session | Run the `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`). An app session: `session-status --peek local_…` |
 | Rename yourself | `name_session`, then the `set_session_title` call its result names (Handover) |
 | Ask the user | `ask_approval` where the pane loads, else plain text |
-| Hand the user a command | `hand_command`; the user can also paste it into the session's Terminal. Whether a `! <command>` line runs in Desktop's prompt: unverified |
-| Reload | `reload_plugins`; whether `/reload-plugins` works in Desktop is unverified: where it doesn't, hand over |
+| Hand the user a command | `hand_command`; the user can also paste it into the session's Terminal. A `! <command>` line in Desktop's prompt doesn't run in the shell: it goes to the model as a prompt (checked: `! pwd` reached the model as text, no bash-input row) |
+| Reload | `reload_plugins`; `/reload-plugins` works in Desktop too (checked: a local_command row printed "Reloaded: 5 plugins …") |
 | Run in the background | As claude-cli.md |
 | Load a tool | As claude-cli.md. The `mcp__ccd_*` tools are deferred: ToolSearch them |
 | Hand over | The `start_session` call that `--successor` prints (Handover). With `--account`: a terminal successor |
@@ -53,7 +53,7 @@ Desktop runs, not checked in the app; *unverified* was not checked.
 | Each prompt, and each tool call | As claude-cli.md |
 | Before a Bash command | As claude-cli.md |
 | Before a session start, an edit or a message | As claude-cli.md, plus `start_session`, `hand_off_to_session` and `spawn_task` (App sessions) |
-| A permission prompt, a notice, a denial | As claude-cli.md's hooks; whether Desktop fires `PermissionRequest` and `Notification`, so the pane shows the coordinator waiting, is unverified |
+| A permission prompt, a notice, a denial | As claude-cli.md's hooks; Desktop fires both `PermissionRequest` and `Notification` (checked: a Write held on a permission prompt left a blocked marker with `type: permission_prompt`, the tool and its input), so the pane shows the coordinator waiting |
 | After an edit or a Bash command | As claude-cli.md |
 | Turn end | As claude-cli.md |
 | A resumed or compacted session's start | As claude-cli.md |
@@ -199,4 +199,4 @@ Install the CLI too: the plugin's commands run `claude` in the session's shell (
 (`curl -fsSL https://claude.ai/install.sh | bash`; setup and `session-status --init --check` say when it's missing).
 Install and update the plugin with the CLI commands (claude-cli.md, Install and update); Desktop reads the same
 settings. Check the module: `/mcp` in Desktop lists the `session-orchestration` tools. Reloading by hand: as
-claude-cli.md (`/reload-plugins`), unverified in Desktop; where it fails, start a new session.
+claude-cli.md (`/reload-plugins`, which works in Desktop); where it fails, start a new session.
