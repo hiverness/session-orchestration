@@ -939,7 +939,7 @@ out=$(run --owner ABC-101)
 [ "$(head -1 <<<"$out" | sed 's/ closed [0-9]*h$//')" = 'ABC-101: sess:f1000001' ] &&
   grep -q '^  f1000001 first-prompt · closed [0-9]*h · first: Work on ABC-101: it is In Development · marks: —$' <<<"$out" &&
   grep -q '^  f1000002 marker · closed [0-9]*h · first: Session task: rnd-skills (no ticket). Study skills · marks: ABC-101$' <<<"$out" &&
-  [ "$(sed -n 2p <<<"$out" | cut -c3-10)" = f1000001 ] && [ "$(run --owner x; echo $?)" = "$(printf 'usage: session-status --owner KEY [KEY…]\n2')" ] ||
+  [ "$(sed -n 2p <<<"$out" | cut -c3-10)" = f1000001 ] && [ "$(run --owner -x; echo $?)" = "$(printf 'usage: session-status --owner KEY|NAME [KEY|NAME…]\n2')" ] ||
   { echo "--owner failed: $out"; exit 1; }
 # A sub-coordinator (`Coordinate KEY`) owns KEY though it runs --watch, before its newer chunk sessions.
 tid=f100000b-2222-3333-4444-555555555555 ago=300; tj "$(up 'Coordinate ABC-107: run the plan')" "$(ran 'session-status --watch ABC-107')"
@@ -4988,6 +4988,33 @@ for c in "|[$p]" '||'; do
   IFS="|" read -r req all <<<"$c"; ci "$req" "$all"
   grep -qF 'ABC-45 landed — ' <<<"$l" && grep -qx 45454545 "$tmp/stops" || { echo "reported-done, green ($req/$all): $out; stops: $(cat "$tmp/stops")"; exit 1; }
 done
+fi
+
+if section launch-owner; then
+# Tracker none (a name-shaped key_pattern): a session --launch NAME started owns NAME's row by its first prompt (issue 356).
+rm -f "$root/.claude/session-status-adapter"; mkdir -p "$tmp/bin2"
+printf '#!/bin/sh\necho "${AGENTS_JSON:-[]}"\n' > "$tmp/bin2/claude"; chmod +x "$tmp/bin2/claude"
+cfg=$root/.claude/coordination.local.json; echo '{"key_pattern": "proj-[a-z0-9]+(-[a-z0-9]+)*"}' > "$cfg"
+lid=21212121-2222-3333-4444-555555555555
+printf '%s\n' '{"type":"user","message":{"content":"Work on proj-fix: Fix it. Why: broken. Done when: fixed. Keep working until done or blocked. When finished: reply with done and the check that proves it."}}' > "$proj/$lid.jsonl"
+aj='[{"sessionId":"'$lid'","name":"proj-fix","cwd":"'$root'","status":"idle","state":"working","pid":1}]'
+out=$(cd "$root" && AGENTS_JSON=$aj HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status")
+grep -q '^proj-fix .*sess:"proj-fix" ' <<<"$out" || { echo "--launch owner, tracker none: $out"; exit 1; }
+# Tracker none, an adapter whose tasks are names the key pattern doesn't match (--watch NAME…): a session named NAME
+# whose first prompt is --launch's `Work on NAME` (or a `Task NAME (KIND)` start) owns NAME's row; one named NAME that
+# started otherwise, or a `Work on NAME` start under another name, doesn't.
+rm "$cfg"; printf '#!/bin/sh\n[ "$1" = tasks ] || exit 2; shift; for k; do printf "%%s\\t-\\t\\t\\n" "$k"; done\n' > "$root/.claude/session-status-adapter"
+chmod +x "$root/.claude/session-status-adapter"
+tid=23232323-2222-3333-4444-555555555555 oid=24242424-2222-3333-4444-555555555555
+printf '%s\n' '{"type":"user","message":{"content":"Work on fix-login: Fix it. Why: broken."}}' > "$proj/$lid.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"Task add-docs (build). Write them."}}' > "$proj/$tid.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"Work on fix-login-2: something else"}}' > "$proj/$oid.jsonl"
+aj='[{"sessionId":"'$lid'","name":"fix-login","cwd":"'$root'","status":"idle","state":"working","pid":1},{"sessionId":"'$tid'","name":"add-docs","cwd":"'$root'","status":"idle","state":"working","pid":2},{"sessionId":"'$oid'","name":"other","cwd":"'$root'","status":"idle","state":"working","pid":3}]'
+out=$(cd "$root" && AGENTS_JSON=$aj HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status" fix-login add-docs fix-login-2)
+grep -q '^fix-login .*| sess:"fix-login" working$' <<<"$out" && grep -q '^add-docs .*| sess:"add-docs" working$' <<<"$out" &&
+  grep -q '^fix-login-2 .*| sess:—$' <<<"$out" || { echo "--launch name owner, tracker none: $out"; exit 1; }
+out=$(cd "$root" && AGENTS_JSON=$aj HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status" --owner fix-login)
+grep -q '^fix-login: sess:"fix-login" working$' <<<"$out" && grep -q '^  21212121 launch-name · ' <<<"$out" || { echo "--owner, launch name: $out"; exit 1; }
 fi
 
 if section land; then
