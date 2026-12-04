@@ -36,6 +36,9 @@ text stays out of your context. Link each one with a case that names only its UR
 (`--new`: these titles share their words). Naming the URL takes it off `feedback issues`, and the case batches like
 any other, its own batch. Its apply session reads the issue (Applying, step 2) and finds it a fix or says why not;
 the user decides a won't-fix, and you mark the case `dropped` on their word.
+A `(failed) feedback issues: …` line after the list means GitHub wasn't reached (the list is the last good one, and
+a gh too old for closing-PR data falls back to a `-linked:pr` search first): tell the user its error, since a new issue
+won't show until it clears.
 
 **Batches.** Put cases that change the same file or step into one batch. Every other case is a batch of its own,
 most seen first. Split a case that asks for several separate changes before any session starts: file each change as
