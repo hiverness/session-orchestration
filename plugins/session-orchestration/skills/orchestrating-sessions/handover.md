@@ -26,7 +26,7 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
    watcher, forward what came meanwhile, arm `--await started` (Bash, background), then, last, call `name_session`
    with what `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn.
    The rename lands then. Replies queue in the coordinator inbox until the successor runs `--start`, and reach it
-   from then on; it takes `NAME` and closes your terminal once you are idle, which ends the wait unwoken. A message
+   from then on; it takes `NAME` and closes your terminal once your turn has ended, which ends the wait unwoken. A message
    that still reaches you: forward it and end your turn. **`--await started` wakes you** only when no session took
    `NAME` in 15 minutes (the successor sits on a prompt, or never started): tell the user, then run
    `session-status --successor` again as `NAME-prev-K`. It starts a new one (step 2 again), or, when `NAME-next`
