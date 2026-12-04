@@ -31,6 +31,8 @@ cp "$tmp/body.txt" "$tmp/x-review-pr-20-comment.md"
 
 typed() { jq -nc --arg ts "$2" --arg t "$1" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: $t}}'; }
 {
+  # A reply first: a prompt before a run's first reply may be the command line's, so it never verifies.
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Ready."}]}}'
   typed "yes, merge PROJ-1 (app#271)" "$now"
   typed "yes, post the PROJ-2 comment" "$now"
   typed "yes, post the PROJ-3 comment" "$old"

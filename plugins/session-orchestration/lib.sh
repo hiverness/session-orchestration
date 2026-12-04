@@ -960,21 +960,24 @@ desk_created() {
     "$HOME/Library/Application Support/Claude/claude-code-sessions"/*/*/local_*.json 2>/dev/null
 }
 
-# chain_transcripts TRANSCRIPT MINS: TRANSCRIPT, then each coordinator it succeeds, back along the first prompt's
+# chain_transcripts TRANSCRIPT MINS [NAMES]: TRANSCRIPT, then each coordinator it succeeds, back along the first prompt's
 # `You succeed "NAME" (ID8)` (session-status --successor; NAME in its name set, [A-Za-z0-9._-]), one path a line. Any
 # prompt before the session's first reply may hold it (a second one typed before that reply too), never a peer's
-# message; at most 10 distinct such lines are tried, the first that holds wins. It holds when the user typed it, or for
-# a Claude Code Desktop successor (the app's prompt isn't typed): the predecessor's own successor call
-# (mcp__ccd_session__start_session, title NAME-next, its prompt starting `Act as a coordinator. You succeed "NAME"
-# (ID8)`) sent exactly that prompt (the whole row), and the app's record of this session was created at or after that
-# call. A predecessor counts while it was written to within MINS minutes, never ran a bg turn and went by NAME; the walk
+# message; at most 10 distinct such lines are tried, the first that holds wins. It holds only when the predecessor's own
+# successor call started this session (a prompt the user typed counts no more: a command-line prompt, `claude "…"`, has
+# the same origin, so any session could claim it). A CLI successor: its prompt starts `Act as a coordinator. You succeed
+# "NAME" (ID8)` and came at most an hour after the predecessor's Bash call `…/session-status --successor [--account
+# DIR]` (or the adapter's status-names wrapper, NAMES as coord_re takes them), whatever its result (one that opened no terminal hands the user the command; the row's origin human, as a
+# command line's is). A Claude Code Desktop successor: the predecessor's mcp__ccd_session__start_session
+# call (title NAME-next, its prompt starting the same) sent exactly that prompt (the whole row), and the app's record
+# of this session was created at or after that call. A predecessor counts while it was written to within MINS minutes, never ran a bg turn and went by NAME; the walk
 # stops at the first that doesn't, with a last line `stop: <why>` (the first line's that isn't only too old) unless
 # each was only too old.
 chain_transcripts() {
-  local t=$1 mins=$2 rows row first name p i nt stop r created
+  local t=$1 mins=$2 names=${3:-} rows row first name p i nt stop r created
   echo "$t"
   for i in $(seq 50); do   # a bound against a cycle of prompts
-    # One line per `You succeed` line in a prompt before the first reply: {h: typed, ts, t: the prompt, s: the line}.
+    # One line per `You succeed` line in a prompt before the first reply: {h: origin human, ts, t: the prompt, s: the line}.
     rows=$(jq -cn '[label $r | inputs | if .type == "assistant" and .isSidechain != true then break $r else . end
           | select(.type == "user" and .origin.kind != "peer")
           | {h: (.origin.kind == "human"), ts: (.timestamp // ""),
@@ -993,11 +996,25 @@ chain_transcripts() {
       elif [ -z "$(find "$1" -mmin "-$mins")" ]; then r=-
       else
         # The row goes in as the first input, not an argument: a long first prompt would pass Linux's argument size limit.
-        case $(jq -rn --arg n "$name" --arg s "$first" --argjson c "${created:-null}" 'input as $row
-            | reduce inputs as $e ({bg: false, named: false, started: $row.h};
+        case $(jq -rn --arg n "$name" --arg s "$first" --arg nm "${names:+|$names}" --argjson c "${created:-null}" 'def tsec: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null;
+            # The starting call, as coord_re takes a run: a command word (at the start or after ; & | ( or a newline,
+            # past VAR=value prefixes and bash) that is session-status (by path, bare or quoted), a status-names wrapper
+            # or a $VAR, then --successor, then only `--account DIR`, then the end, a separator or a redirect (`"$SS"
+            # --successor 2>&1`). Not its --done or --started, nor the words inside a quoted argument, an echo or a
+            # grep: any would let another session claim the chain.
+            def succ: .type == "tool_use" and .name == "Bash" and (.input.command? | strings
+              | test("(^|[;&|(\\n])\\s*([A-Za-z_][A-Za-z0-9_]*=[^\\s;&|]*\\s+)*(bash\\s+)?(\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\"?|[\"'"'"']?([^\\s;&|\"'"'"']*/)?(session-status\($nm))[\"'"'"']?)\\s+--successor(\\s+--account\\s+(\"[^\"]*\"|'"'"'[^'"'"']*'"'"'|[^\\s;&|]+))?[ \\t]*($|[;&|)\\n]|[0-9]?>)"));
+            input as $row | ($row.ts | tsec) as $rt
+            | reduce inputs as $e ({bg: false, named: false, started: false};
             if $e.sessionKind == "bg" then .bg = true elif $e.type == "agent-name" and $e.agentName == $n then .named = true
+            # A CLI successor: its prompt is the command line of the predecessor'"'"'s own `session-status --successor` call
+            # (no row tells a command-line prompt from a typed one), made at most an hour before it. Any result counts:
+            # one that opened no terminal (exit 2, or a failed one) prints the command the user is handed to run.
+            elif $e.type == "assistant" and $row.h and $rt != null and ($row.t | gsub("^\\s+"; "") | startswith("Act as a coordinator. \($s)"))
+                 and (($e.timestamp // "") | tsec | . != null and . <= $rt and $rt - . <= 3600)
+                 and any($e.message.content[]?; succ) then .started = true
             elif $e.type == "assistant" and $c != null and ($e.timestamp // "~") <= $row.ts
-                 and (($e.timestamp // "") | try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null | . != null and . <= $c)
+                 and (($e.timestamp // "") | tsec | . != null and . <= $c)
                  and any($e.message.content[]?; .type == "tool_use" and .name == "mcp__ccd_session__start_session"
                    and .input.title? == "\($n)-next"
                    and (.input.prompt? | strings | . as $pr | startswith("Act as a coordinator. \($s)")
@@ -1008,7 +1025,7 @@ chain_transcripts() {
           ok) nt=$1; break ;;
           bg) r="stop: \"$name\" ($p) ran a background turn" ;;
           name) r="stop: \"$name\" ($p) never went by that name" ;;
-          unsent) r="stop: the user didn't type the prompt naming \"$name\" ($p), and no successor start_session call of that one's started this session" ;;
+          unsent) r="stop: no successor call of \"$name\" ($p)'s (session-status --successor, or a Desktop start_session) started this session" ;;
           *) r="stop: \"$name\" ($p)'s transcript is unreadable" ;;
         esac
       fi

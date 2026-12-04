@@ -176,8 +176,8 @@ The successor's side ([successor.md](../skills/orchestrating-sessions/successor.
 - Your first prompt says to run `session-status --successor --started NAME` first: it records your id, so you count
   as `NAME-next` even when the app named you otherwise.
 - An answer the user gave your predecessor relays from you as from it (`session-status --relay`, `--approvals`): your
-  first prompt isn't typed, so `verify-approval.sh` counts it as naming your predecessor when that one's own
-  `start_session` call sent it, before you started. A rejection that says where the predecessor chain stopped names
+  `verify-approval.sh` counts your first prompt as naming your predecessor only when that one's own
+  `start_session` call sent it, before you started (a CLI successor: its `session-status --successor` call). A rejection that says where the predecessor chain stopped names
   the check that failed.
 - `--await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
   the steps to finish it with the app's tools; do them in its order: see what it holds and detach from it
