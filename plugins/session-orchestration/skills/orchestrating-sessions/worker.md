@@ -264,7 +264,8 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as
   its own command (the approval hook lets that one form through, on GitHub, where `gh` shows the PR; a commit someone
   else pushed to the branch since makes it fail: rebase onto `origin/<branch>` first). Any other force-push (main,
-  another person's branch, `--force`) is Reserved ([Approvals](#approvals)): ask first. A PR whose head is in a fork
+  another person's branch, `--force`) is Reserved ([Approvals](#approvals)) and no relay covers it: the user approves it
+  in this session, or hand them the command with `hand_command`. A PR whose head is in a fork
   that lets maintainers edit it: ask for `force-push OWNER/REPO#N with <the full sha you push>` (origin's
   OWNER/REPO; the user's yes, or the question it answers, must hold the phrase `force-push [OWNER/]REPO#N
   with <that sha>`: a yes to merge it isn't one); on its relay, push alone as `git push
