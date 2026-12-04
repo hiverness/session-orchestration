@@ -10,7 +10,9 @@ cid=99999999-2222-3333-4444-555555555555
 home=$tmp/home; proj=$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
 mkdir -p "$proj" "$tmp/bin" "$home/.claude-work" "$home/.claude-other/projects"
 ln -s "$home/.claude/projects" "$home/.claude-work/projects"
-now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z) old=2020-01-01T00:00:00.000Z
+# ago N: N minutes before the suite's start (BSD date -r, else GNU -d @), so a slow run can't drift a window (issue 402).
+t0=$(date +%s); ago() { date -u -r $((t0 - $1 * 60)) +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d "@$((t0 - $1 * 60))" +%Y-%m-%dT%H:%M:%S.000Z; }
+now=$(ago 0) old=2020-01-01T00:00:00.000Z
 
 ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   jq -nc --arg id "$1" --arg q "$2" --argjson sc "${5:-false}" \
@@ -119,6 +121,8 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-43?"}]}}'
   note; echo '{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: the computer went to sleep"}]}}'
   typed "proceed"
+  # A key's project part may hold an underscore: MY_ABC-44 is another key than ABC-44 (issue 401).
+  typed "yes, push MY_ABC-44"; typed "yes, push ABC-45_hotfix"; typed "yes, push x.ABC-46"; typed "yes, push ABC-47."
 } > "$proj/$cid.jsonl"
 # `claude agents --json` lists its own account's sessions only; the coordinator's account is in $tmp/coord.
 # features.accounts is on (the person file), so every account sharing the transcript store is asked.
@@ -177,6 +181,11 @@ check ABC-40 "ship it" "verified, answering: Merge ABC-40?"                     
 check ABC-41 "rerun please" "$no ABC-41 in it or in the message it answers"      # a queued notification's turn came between
 check ABC-42 "rerun please" "verified, answering: CI on ABC-42 failed. Rerun it?"
 check ABC-43 "proceed" "verified, answering: Merge ABC-43?"                      # an API error row in a notification turn
+check ABC-44 "yes, push MY_ABC-44" "$no ABC-44 in it or in the message it answers"  # another key ending in it
+check MY_ABC-44 "yes, push MY_ABC-44" verified
+check ABC-45 "yes, push ABC-45_hotfix" "$no ABC-45 in it or in the message it answers"
+check ABC-46 "yes, push x.ABC-46" "$no ABC-46 in it or in the message it answers"
+check ABC-47 "yes, push ABC-47." verified                                        # a sentence's full stop ends it
 # A session's first prompt before any reply: the command line's (claude "…") as likely as typed.
 cp "$proj/$cid.jsonl" "$tmp/main.jsonl"
 jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "yes, merge ABC-39"}}' > "$proj/$cid.jsonl"
@@ -243,7 +252,7 @@ for bad in "$now#$here/session-status --successor --done" "$now#$here/session-st
            "$now#\"\$SS\" --send-when-idle x 'Coordinator: session-status --successor --account fails'" \
            "$now#claude --bg -n x 'Work on y: session-status --successor starts it'" "$now#echo session-status --successor" \
            "$now#git commit -m 'session-status --successor'" "$now#$here/session-status --successor --await name coord" \
-           "$(date -u -v-61M +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d '-61 min' +%Y-%m-%dT%H:%M:%S.000Z)#$here/session-status --successor" \
+           "$(ago 61)#$here/session-status --successor" \
            "2999-01-01T00:00:00.000Z#$here/session-status --successor"; do
   cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='#' read -r a b <<<"$bad"; call "$a" "$b" >> "$proj/$cid.jsonl"
   sc ABC-1 yes "$unsent" "another command, one 61 minutes before or one after the prompt ($b, $a)"
@@ -255,7 +264,7 @@ chmod +x "$root/.claude/session-status-adapter"
 for good in "$here/session-status --successor --account $home/.claude-work|false" "\"\$SS\" --successor 2>&1|true" \
             "$here/session-status --successor --account \"\$HOME/.claude-work\"; echo \$?|true" \
             "~/bin/sdm-status --successor 2>&1|true"; do
-  cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='|' read -r b c <<<"$good"; call "$(date -u -v-50M +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d '-50 min' +%Y-%m-%dT%H:%M:%S.000Z)" "$b" "$c" >> "$proj/$cid.jsonl"
+  cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='|' read -r b c <<<"$good"; call "$(ago 50)" "$b" "$c" >> "$proj/$cid.jsonl"
   sc ABC-1 yes "verified, answering: Merge ABC-1?" "one hop: $b, error $c, 50 minutes before"
 done
 rm "$root/.claude/session-status-adapter"

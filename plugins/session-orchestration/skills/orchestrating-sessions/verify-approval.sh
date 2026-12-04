@@ -60,7 +60,7 @@ fi
 # "<project>-coordinator…"): the full name verifies a pane answer asked under exactly that short key, and only a pane
 # answer (a short name is often a plain word a typed yes merely mentions). Never a tracker key (PROJ-123 isn't "123").
 pfx=${cname%-coordinator*}- fullkey=$key
-[[ $cname == ?*-coordinator* && $key == "$pfx"?* && ! $key =~ ^[A-Z][A-Z0-9]+-[0-9]+$ &&
+[[ $cname == ?*-coordinator* && $key == "$pfx"?* && ! $key =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ &&
    $q == "Approval pane answer for ${key#"$pfx"}: "* ]] && key=${key#"$pfx"}
 ref=$(date +%s)
 # The relay's proof in the source's own transcript: an interactive session (no bg turn) that went by the sender's name
@@ -111,7 +111,7 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
   # relay may quote the message with them, as the coordinator saw it.
   def typed: gsub("\\s*<system-reminder>[\\s\\S]*?</system-reminder>\\s*"; "\n") | trim;
   ($q | quotes | typed) as $qn |
-  def names_key: test("(^|[^A-Za-z0-9-])" + ($key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)")) + "($|[^A-Za-z0-9-])");
+  def names_key: test("(^|[^A-Za-z0-9._-])" + ($key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)")) + "($|[^A-Za-z0-9_-])");
   # A click in the coordinator pane: the prompt this plugin submits, and nothing else it might submit.
   def pane($o): $o.kind == "plugin" and $o.name == "session-orchestration";
   # A run (the transcript'"'"'s start, or a SessionStart startup or resume row) has no reply yet: its prompt so far may

@@ -61,6 +61,7 @@ typed() { jq -nc --arg ts "$2" --arg t "$1" '{type: "user", origin: {kind: "huma
   typed "yes, send the PROJ-23 mail" "$now"
   typed "yes, send the PROJ-24 message" "$now"
   typed "yes, merge ACME-30 (app#30)" "$now"
+  typed "yes, merge MY_PROJ-6 (app#296)" "$now"
 } > "$proj/$cid.jsonl"
 export CLAUDE_CODE_SESSION_ATTENDED=0 # unattended (a --bg session) unless a check says otherwise
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
@@ -118,6 +119,7 @@ w=$tmp/worker.jsonl
   relay "yes, send the PROJ-23 mail" "send mail $tmp/body.txt to --to ann@ex.org --subject UTF-8 fix (sha256 $sha) for PROJ-23"
   relay "yes, send the PROJ-24 message" "send teams message $tmp/body.txt to 19:fmt@thread.v2 --format text (sha256 $sha) for PROJ-24"
   relay "yes, merge ACME-30 (app#30)" "merge x_acme/app#30 (ACME-30)"
+  relay "yes, merge MY_PROJ-6 (app#296)" "merge app#296 (MY_PROJ-6)"
 } > "$w"
 
 run() { # $1 command → allow | deny | pass | blocked (exit 2)
@@ -153,6 +155,7 @@ u=$home/.local/state/session-orchestration/usage.jsonl
 check "$bb pr merge 271 --repo web" allow "approved merge, other repo relay"
 check "$bb pr merge 280 --repo app" deny "merge relayed by a subagent hand-back"
 check "$bb pr merge 271" deny "merge without --repo"
+check "$bb pr merge 296 --repo app" allow "approved merge, a key with an underscore (issue 401)"
 check "$bb pr comment create 273 --project PROJ --repo app --body-file $tmp/body.txt" allow "approved PR post"
 check "$jd issue comment create PROJ-2 --body-file $tmp/body.txt" allow "approved Jira post"
 check "$jd issue comment create PROJ-9 --body-file $tmp/body.txt" deny "wrong key"
