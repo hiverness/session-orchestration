@@ -4,7 +4,7 @@
   "description": "Coordinate several Claude Code sessions: a reply protocol for sessions that receive cross-session messages, and a playbook for the session that coordinates them.",
   "author": { "name": "vargroozzz" },
   "license": "MIT",
-  "repository": "https://github.com/vargroozzz/session-orchestration",
+  "repository": "https://github.com/hiverness/session-orchestration",
   "dependencies": ["project-memory"],
   "types": "./types/index.d.ts"
 }

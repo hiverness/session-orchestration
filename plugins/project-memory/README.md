@@ -29,7 +29,7 @@ What one Claude Code session learns, the next one knows. Works in any project, w
 ## Install
 
 ```
-claude plugin marketplace add vargroozzz/session-orchestration
+claude plugin marketplace add hiverness/session-orchestration
 claude plugin install project-memory@session-orchestration
 ```
 
