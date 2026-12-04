@@ -283,6 +283,41 @@ check "bash -c 'gh pr me\\rge 99 -R acme/app'" deny "a backslash inside bash -c 
 check "bash -c '$bb pr me\\rge 5 --repo app'" deny "nor a bitbucketdc-cli merge"
 check "bash -c '$fj pr me\\rge 5 --repo acme/app'" deny "nor a forgejo-cli merge"
 check "bash -c '$jd issue comment cre\\ate PROJ-2 --body-file $tmp/body.txt'" deny "nor a jiradc-cli comment"
+# gh takes the last -R: a glued or bundled one (-R=x, -Rx, -dR x) can't follow the relayed repo.
+check "gh pr merge 12 -R acme/app -R=evil/app" deny "a glued -R= after the relayed repo"
+check "gh pr merge 12 -R acme/app -Revil/app" deny "a glued -Rx after the relayed repo"
+check "gh pr merge 12 -R acme/app -dR evil/app" deny "a bundled -dR after the relayed repo"
+check "gh pr create -R acme/app -Revil/app --title x --body-file $tmp/body.txt" deny "a glued -Rx in a create"
+# An ANSI-C quoted string is read as bash decodes it: an escape there doesn't hide gh.
+check "bash -c \$'echo hi\\ngh pr merge 99 -R acme/app'" deny "an ANSI-C newline before gh inside bash -c"
+check "bash -c \$'\\tgh pr merge 99 -R acme/app'" deny "an ANSI-C tab before gh"
+check "bash -c \$'\\x0agh pr merge 99 -R acme/app'" deny "an ANSI-C hex newline before gh"
+check "bash -c \$'\\x67h pr merge 99 -R acme/app'" deny "gh built by an ANSI-C hex escape"
+check "x=\"\$(bash -c \$'\\ngh pr merge 99 -R acme/app')\"" deny "an ANSI-C string in \$(…) inside quotes"
+check "echo \$'a\\tb\\'c'" pass "an ANSI-C string with no gh"
+check "true # don't
+bash -c \$'\\x67h pr merge 99 -R acme/app'" deny "an ANSI-C gh after an apostrophe in a comment"
+check "cat <<EOF
+don't
+EOF
+bash -c \$'\\x67h pr merge 99 -R acme/app'" deny "an ANSI-C gh after an apostrophe in a heredoc"
+check "bash -c \"\$'\\x67h' pr merge 99 -R acme/app\"" deny "an ANSI-C gh inside bash -c's double quotes"
+check "eval \"\$'\\x67h' pr merge 99 -R acme/app\"" deny "an ANSI-C gh inside eval's double quotes"
+# Each $' is decoded on its own: a '…$' before it, after a comment or heredoc apostrophe or a $$', pairs no quote wrongly.
+check "true # don't
+echo 'a\$';\$'\\x67h' pr merge 99 -R acme/app" deny "an ANSI-C gh after a comment apostrophe and a '…\$'"
+check "cat <<EOF
+don't
+EOF
+echo 'a\$';\$'\\x67h' pr merge 99 -R acme/app" deny "an ANSI-C gh after a heredoc apostrophe and a '…\$'"
+check "echo \$\$'\\'; \$'\\x67h' pr merge 99 -R acme/app --subject 'x'" deny "an ANSI-C gh after a \$\$'"
+check "echo \$'\\c\\' x'
+gh pr merge 99 -R acme/app #'" deny "a \\c\\' keeps the ANSI-C string open over a gh on the next line"
+check "gh api graphql -FbaseRefName=main -f query=x" pass "a glued -F value holding an R is no -R"
+# A quote or backslash anywhere in a gated CLI's name is joined as the shell joins it.
+check "bitbucket\\dc-cli pr merge 5 --repo app" deny "a backslash inside bitbucketdc-cli"
+check "forgejo''-cli pr merge 5 --repo acme/app" deny "empty quotes inside forgejo-cli"
+check "jira\\dc-cli issue comment create PROJ-2 --body-file $tmp/body.txt" deny "a backslash inside jiradc-cli"
 check "{ rtk gh pr merge 19 -R acme/app; }" allow "rtk gh inside braces is a call"
 export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'
 check "gh pr merge 12 -R github.com/acme/app --squash" allow "gh merge with a relay, HOST/OWNER/REPO"
@@ -394,6 +429,9 @@ check "gh pr create -R acme/app --title Fix -F $tmp/body.txt" deny "gh pr create
 check "gh pr create -R acme/app --title 'Fix login' -F $tmp/body.txt" deny "gh pr create, a relayed flag dropped"
 check "gh pr create -R acme/app --title \"\$T\" --base main -F $tmp/body.txt" deny "gh pr create, a variable in a flag"
 check "gh pr create -R acme/app --title 'Fix login' --base=main -F $tmp/body.txt" allow "gh pr create, relayed"
+# -f is --fill in create, no value: -fR evil/app is --fill and another repo, even when the relay names -fR.
+relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) -fR --title x for PROJ-30" >> "$w"
+check "gh pr create -R acme/app -fR evil/app --title x --body-file $tmp/body.txt" deny "gh pr create, a bundled -fR"
 check "gh issue create -R acme/app -l bug --title Crash --body-file $tmp/body.txt" allow "gh issue create, relayed"
 # forgejo-cli pr create: the same Action, from --description-file. bitbucketdc-cli pr create can't be relayed.
 fjc="$fj pr create --repo org/app --from feat/x --title 'Fix login'"
@@ -484,6 +522,12 @@ typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md $tmp/c-8.md. Follow fe
 grep -qF 'no Fixes line for #8.' <<<"$(run_reason "$fbc --body-file $tmp/fb-clean.txt")" || { echo "FAIL (issue first: the second case's issue)"; exit 1; }
 typed "Work on fb-relay: Apply plugin feedback: $tmp/c-open.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
 grep -qF 'no case of this batch is marked sent <its issue url> yet' <<<"$(run_reason "$fbc --body-file $tmp/fb-clean.txt")" || { echo "FAIL (issue first: no case has an issue)"; exit 1; }
+# A transferred repo: gh prints the issue's URL under the new owner, which gh repo view resolves the old name to.
+printf '# Moved\n- status: sent https://github.com/neworg/%s/issues/7\n' "${fbrepo#*/}" > "$tmp/c-moved.md"
+typed "Work on fb-relay: Apply plugin feedback: $tmp/c-moved.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
+export GH_STUB="neworg/${fbrepo#*/}"; check "$fbc --body-file $tmp/fb-clean.txt" pass "issue first: a case sent under the repo's new owner"
+export GH_STUB="other/${fbrepo#*/}"; check "$fbc --body-file $tmp/fb-clean.txt" deny "issue first: another owner gh doesn't resolve the repo to"
+unset GH_STUB
 nsha=$(shasum -a 256 "$tmp/fb-clean.txt" | cut -d' ' -f1)
 typed "yes, open the PROJ-33 PR" "$now" >> "$proj/$cid.jsonl"
 relay "yes, open the PROJ-33 PR" "create pr on $fbrepo from $tmp/fb-clean.txt (sha256 $nsha) --title Fix relay for PROJ-33" >> "$w"
@@ -594,6 +638,12 @@ echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
 # A landing by fast-forward (session-status --land BRANCH) is gated as a merge of BRANCH, run alone.
 check "grep -n 'session-status --land main' worker.md" pass "a mention of --land"
 check "bash /x/session-status --land main" deny "--land, no relay"
+check "/x/session-status --l\\and main" deny "a backslash inside --land"
+check "env /x/session-status --land main" deny "env before a --land"
+check "{ /x/session-status --land main; }" deny "a --land in braces"
+check "if true; then /x/session-status --land main; fi" deny "a --land after then"
+check "bash -c '/x/session-status --land main'" deny "a --land in bash -c"
+check "/x/session-status '--land' main" deny "a quoted --land"
 relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge main (claude-plugins-x)" >> "$w"
 check "true && bash /x/session-status --land main" deny "--land in a chain"
 check "/x/session-status --land main" allow "--land relayed as the task's landing"
@@ -637,6 +687,13 @@ check "eval \"\$(gh pr diff 5 -R acme/app)\"" deny "a diff run by eval"
 check "\$(echo \"\$(gh pr view 5 -R acme/app -q .body)\")" deny "echo's output run as a command"
 check "x=\$(gh pr merge 99 -R acme/app)" deny "a merge in \$(…) is still gated"
 check "until \$(gh pr merge 99 -R acme/app); do sleep 5; done" deny "a merge polled in a loop is still gated"
+# The target ends where the relay's text does: release isn't release/2.0 (nor release.x); a sentence's . may follow.
+relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge release/2.0 (claude-plugins-x)" >> "$w"
+check "/x/session-status --land release" deny "a relay for release/2.0 isn't one for release"
+relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge rel.x (claude-plugins-x)" >> "$w"
+check "/x/session-status --land rel" deny "a relay for rel.x isn't one for rel"
+relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge hotfix: (claude-plugins-x)" >> "$w"
+check "/x/session-status --land hotfix" allow "a : after the target ends it"
 fi
 
 if section reads; then
@@ -1313,10 +1370,30 @@ check "git push	-f origin main" deny "a tab before -f"
 check "if true; then git push -f origin main; fi" deny "behind then"
 check "env -i git push -f origin main" deny "env with an option"
 check "bash -c 'git push -f origin main'" deny "inside bash -c"
+# A force flag the shell joins from quotes, backslashes or an ANSI-C string.
+check "git push '-f' origin main" deny "a single-quoted -f"
+check "git push \"-f\" origin main" deny "a double-quoted -f"
+check "git push \\-f origin main" deny "a backslash before -f"
+check "git push -\\f origin main" deny "a backslash inside -f"
+check "git push \$'-f' origin main" deny "an ANSI-C -f"
+check "git push \$'\\x2df' origin main" deny "an ANSI-C hex -f"
+check "git push origin '+main'" deny "a quoted +refspec"
+check "git push origin \$'\\x2bmain'" deny "an ANSI-C hex +refspec"
+check "git push -\\
+f origin main" deny "a line continuation inside -f"
+check "git pu\\
+sh -f origin main" deny "a line continuation inside push"
+check "gi\\
+t push --force origin main" deny "a line continuation inside git"
+check "git commit -m 'note: git push -f is gated'" pass "a quoted message naming a force-push"
+check "git push -u origin 'feature/x'" pass "a quoted branch, no force"
 check "git push --force-w origin main" deny "an abbreviated --force-with-lease"
 check "git --git-dir /x/.git push -f origin main" deny "a global option with a value"
 check "rtk proxy $fp claude-plugins-x" deny "own-branch force-push behind a prefix"
 check "$fp main" deny "force-push to main"
+# No relay or grant passes it, so the deny never asks for one: the user approves it here, or runs it handed over.
+r=$(run_reason "$fp main")
+[[ $r == *hand_command* && $r != *"needs your approval"* ]] || { echo "FAIL (a non-fork force-push asks for no relay): $r"; exit 1; }
 check "$fp claude-plugins-y" deny "force-push to another session's branch"
 check "$fp feature/ann" deny "force-push to another person's branch"
 check "git push --force origin claude-plugins-x" deny "--force, not --force-with-lease"
