@@ -20,7 +20,7 @@ opens. That tab not found (the old one runs in another terminal app, or has no t
 tab, so the frontmost app and Ghostty's selected tab are recorded first and given back once it is open (`open -a`, so
 no Automation prompt for that app); a split gives the keyboard back to the old pane. The tab is retitled `<name>-prev-K` when the old one renames itself (a fixed
 title: what the program sets no longer shows), then `<name>` when the successor takes the name, and the successor
-closes the old one once it is idle: only its split, so the successor fills the tab (the whole tab when the old one is
+closes the old one once its turn has ended: only its split, so the successor fills the tab (the whole tab when the old one is
 alone in it, as with a new tab), with no confirmation. A tab it can't find is left, and the successor says so.
 
 **Quirks.**

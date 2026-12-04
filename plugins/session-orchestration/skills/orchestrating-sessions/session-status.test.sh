@@ -2513,12 +2513,47 @@ CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$o" --await renamed | grep -qF 'detach
   [ "$(as "$x" --successor --done; echo $?)" = "$(printf '"p-coordinator-next" isn'\''t a renamed old coordinator (NAME-prev-K): no done stamp written\n2')" ] &&
   as "$o" --successor --done | grep -q '^done: ' && [ "$(cat "$tmp/.cache/session-status/handover/p-coordinator.done")" = "$o" ] ||
   { echo "--await name after the rename, or --successor --done"; exit 1; }
+# Busy, it isn't closed: still NAME (its turn not ended), or renamed with no live --await started of its own in the
+# endless wait (the earlier steps forwarding after the rename; a stale stamp under --await ready; that wait's pid
+# dead). Renamed with that wait alive (issue 387), or idle: closed.
+sleep 60 & live_pid=$!; sleep 0 & dead_pid=$!; wait "$dead_pid"
+setacct cfg "$(sess "$o" p-coordinator busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+echo "$o $live_pid" > "$hd/p-coordinator.started"
+as "$x" --await done --timeout 1 >/dev/null && { echo "--await done while the old one is busy and still NAME"; exit 1; }
 setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
-as "$x" --await done --timeout 1 >/dev/null && { echo "--await done while the old one is busy"; exit 1; }
-setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+for s in '' "$o $dead_pid" "$x $live_pid"; do
+  if [ -n "$s" ]; then echo "$s" > "$hd/p-coordinator.started"; else rm -f "$hd/p-coordinator.started"; fi
+  as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed busy old one, started stamp '$s'"; exit 1; }
+done
+# A live stamp closes it only once its turn ended: never on a prompt (waiting); busy, only with its transcript a
+# minute quiet and ending in end_turn (past its /rename's reminder), not in a message from another session after it.
+echo "$o $live_pid" > "$hd/p-coordinator.started"
+setacct cfg "$(sess "$o" p-coordinator-prev-1 waiting 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed old one on a prompt"; exit 1; }
+setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+ot=$proj/$o.jsonl; [ ! -e "$ot" ] || mv "$ot" "$ot.bak"
+ago2=$(date -d "-2 min" +%Y%m%d%H%M.%S 2>/dev/null || date -v-2M +%Y%m%d%H%M.%S)
+printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command"}' \
+  '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' > "$ot"
+as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed old one, transcript written just now"; exit 1; }
+printf '%s\n' '{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"a report"}}' >> "$ot"; touch -t "$ago2" "$ot"
+as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed old one, a peer message after its /rename"; exit 1; }
+o_stamp=$(cat "$hd/p-coordinator.done")
+printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command"}' \
+  '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' > "$ot"; touch -t "$ago2" "$ot"
 out=$(as "$x" --await done --timeout 2)
-[ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] &&
-  [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.done" ] || { echo "--await done: $out"; exit 1; }
+[ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
+  { echo "--await done, renamed old one, its turn ended: $out"; exit 1; }
+rm -f "$ot"; [ ! -e "$ot.bak" ] || mv "$ot.bak" "$ot"
+# No transcript found (another account's store): the live stamp alone closes it.
+for st in busy idle; do
+  echo "$o_stamp" > "$hd/p-coordinator.done"; echo "$o $live_pid" > "$hd/p-coordinator.started"
+  setacct cfg "$(sess "$o" p-coordinator-prev-1 $st 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
+  out=$(as "$x" --await done --timeout 2)
+  [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] &&
+    [ ! -e "$hd/p-coordinator.done" ] && [ ! -e "$hd/p-coordinator.started" ] || { echo "--await done, renamed old one $st: $out"; exit 1; }
+done
+kill "$live_pid"; wait "$live_pid" 2>/dev/null || true
 # The old one renamed itself in the turn that started the successor (--successor's done stamp), so the successor's
 # open_pane named it NAME: listed as NAME when its wait ends, it owes no name_session; listed as NAME when it arms
 # --await name, it goes on as done; with no done stamp there, it is no successor.
@@ -2527,9 +2562,9 @@ setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-
   echo "$o" > "$hd/p-coordinator.done" && out=$(as "$x" --await name --timeout 2) &&
   [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
   { echo "--await name, already named NAME: $out"; exit 1; }
-# Armed as NAME-next (open_pane's rename to NAME queued for its turn's end) while the old one, renamed, still forwards;
-# the rename lands mid-wait: no name_session line.
-setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+# Armed as NAME-next (open_pane's rename to NAME queued for its turn's end) while the old one, stamped, still holds
+# NAME; both renames land mid-wait: no name_session line.
+setacct cfg "$(sess "$o" p-coordinator busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
 echo "$o" > "$hd/p-coordinator.done"; rm -f "$hd/p-coordinator.ready"
 (as "$x" --await name --timeout 20 > "$tmp/aout" 2>&1) & w=$!
 for _ in $(seq 100); do [ -e "$hd/p-coordinator.ready" ] && break; sleep 0.1; done
@@ -2558,8 +2593,11 @@ setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-
 (as "$o" --await started --timeout 2 > "$tmp/aout" 2>&1; echo "exit $?" >> "$tmp/aout") & w=$!
 sleep 4; p=$(pgrep -f "$here/session-status --await started --timeout 2" || true)
 said=$(cat "$tmp/aout"); alive=; kill -0 "$w" 2>/dev/null && alive=1   # read before the kill, whose notices land there
+read -r si sp < "$hd/p-coordinator.started" || si=
 for q in $p; do pkill -P "$q" || true; kill "$q" 2>/dev/null || true; done; wait "$w" 2>/dev/null || true
-[ -n "$alive" ] && [ -n "$p" ] && [ -z "$said" ] || { echo "--await started, successor holds NAME: $said"; exit 1; }
+[ -n "$alive" ] && [ -n "$p" ] && [ -z "$said" ] && [ "$si" = "$o" ] && grep -qxF "$sp" <<<"$p" ||
+  { echo "--await started, successor holds NAME: $said / started stamp '$si $sp' / pids $p"; exit 1; }
+rm -f "$hd/p-coordinator.started"
 # One wake for the successor: its --await name, once NAME is free and the old one idle with its stamp, closes the old
 # one's terminal and owes only the name_session. NAME.next stays: --name-check knows a Desktop successor only by it.
 echo "$x" > "$hd/p-coordinator.next"; echo "$o" > "$hd/p-coordinator.done"; setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" 'New session' idle 1 interactive)"

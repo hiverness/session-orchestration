@@ -7,9 +7,10 @@ Your name is `NAME-next`. A first prompt that says to run `session-status --succ
 with app sessions, [interfaces/](../../interfaces/README.md)): run it first, so you count as `NAME-next` whatever the
 host named you. Run Start as usual (its first tool search loads `name_session` beside `open_pane`, and the hook's Start
 context carries this file; `open_pane` keeps your name while the old one holds `NAME`, and gives you `NAME` once it
-renamed itself, which it does in the turn that started you from its terminal): its last batch arms `--await
-name` (Bash, background), your one wait, beside the watcher. It wakes you when `NAME` is free and the old coordinator
-is idle and done forwarding, having closed its tab (only its split, when the tab has others, as when you opened as a
+renamed itself, which it does in the turn that started you from its terminal): its last batch arms `session-status --await
+name` as written (no `--successor`, no NAME: it finds both itself; Bash, background), your one wait, beside the
+watcher. It wakes you when `NAME` is free and the old coordinator's done stamp is there and its turn has ended (idle, or renamed with only its own `--await started` running), having closed
+its tab (only its split, when the tab has others, as when you opened as a
 split of its tab; when it runs in the background, the tab it was moved out of, or an attach to it). On its wake with
 exit 0, call `name_session` with `NAME` when its output says to (not when you hold `NAME` already) and Read its output
 in one batch, then tell the user what was left open, if

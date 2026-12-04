@@ -1215,7 +1215,8 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 live NAME-next (or renamed, the earlier steps): writes NAME.done
 #   --successor --started NAME    a Desktop successor, first thing: writes its own id to NAME.next, so it counts as
 #                                 NAME-next whatever name start_session's title gave it
-#   --await done                  the successor (the earlier steps: named NAME): once NAME.done is there and the old session idle, closes
+#   --await done                  the successor (the earlier steps: named NAME): once NAME.done is there and the old session idle
+#                                 (or renamed with its --await started in its endless wait, NAME.started), closes
 #                                 the old one's terminal (close_tty: its tab, or only its split beside others); in
 #                                 Desktop it says how to detach from the old one, take its pin and archive it
 #   --name-check NAME             `free|held next|other [HOLDER_ID]`: whether a live session other than the caller holds
@@ -1232,6 +1233,16 @@ ho_live() {
   rm -rf "$TMP"; unset TMP; [ -z "$f" ] || { echo "couldn't list an account's sessions; try again" >&2; return 1; }
 }
 ho_field() { awk -F'\t' -v k="$1" -v v="$2" -v c="$3" '$k == v { print $c; exit }' <<<"$live"; }   # COLUMN VALUE OUTPUT_COLUMN
+# ho_transcript ID: its transcript in any listed account's store, if any.
+ho_transcript() { local d _p; while IFS=$'\t' read -r d _p; do ls "$d"/projects/*/"$1".jsonl 2>/dev/null; done < <(list_accounts) | head -1; }
+# last_msg FILE: the transcript's last message, "TYPE STOP_REASON" ("assistant end_turn": its turn ended), past a slash
+# command's own reminder (a /rename's isMeta line), which starts no turn; a message from another session (isMeta too,
+# origin peer) does.
+last_msg() {
+  tail -n 50 "$1" | jq -rs '[.[] | select(.type == "user" or .type == "assistant" or .subtype == "local_command")]
+    | reduce .[] as $e ({c: false, l: ""}; if $e.subtype == "local_command" then .c = true
+        elif $e.type == "user" and $e.isMeta and .c and $e.origin.kind != "peer" then . else {c: false, l: "\($e.type) \($e.message.stop_reason // "")"} end) | .l' 2>/dev/null
+}
 # ho_next NAME: the id a Desktop successor recorded in NAME.next (--successor --started), if any
 ho_next() { cat "$HO_DIR/$1.next" 2>/dev/null; }
 # ho_name ID: ID's listed name (empty when not listed), or NAME-next when ID is recorded in NAME.next and isn't listed
@@ -1413,7 +1424,8 @@ if [ "${1:-}" = --await ]; then
       # one (issue 368); the successor closing its terminal ends it.
       # shortcut: an old one no terminal closes (background, Desktop archive unverified) keeps a sleeping shell; harmless.
       started) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live"); s=$(cat "$HO_DIR/$n.ready" 2>/dev/null)
-        if [ -n "$h" ] || { [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; }; then while :; do sleep 3600; done; fi
+        # NAME.started: this endless wait keeps the old one listed busy; --await done closes it on this, not on idle
+        if [ -n "$h" ] || { [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; }; then echo "$id $$" > "$HO_DIR/$n.started"; while :; do sleep 3600; done; fi
         [ "$(date +%s)" -lt "$end" ] || { echo "not handed over: no session took \"$n\" in ${tmo}s and no \"$n-next\" finished its Start (it may sit on a prompt in its tab, or never started). Tell the user, then run \`$SELF --successor\` again: it starts a new one, or, while \"$n-next\" runs, says to arm \`$SELF --await ready\`. Until then replies queue in the inbox: forward any message that reaches you."; exit 1; } ;;
       # the rename lands when the turn ends, and nothing else would wake the old one after it
       renamed) r=$(ho_field 1 "$id" 2)
@@ -1422,9 +1434,17 @@ if [ "${1:-}" = --await ]; then
         # its tab drops the NAME-next title, or its own successor's open_view would select this tab
         # then on to `done` in the same wait: the old one wrote its stamp before renaming (an older one's comes after)
         [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done; [ "$me" = "$n" ] || nm=" Now call name_session with name $n."; continue; } ;;
-      done) o=$(cat "$HO_DIR/$n.done" 2>/dev/null); st=; [ -z "$o" ] || st=$(ho_field 1 "$o" 8)
+      # Busy counts as done only for the started flow (issue 387): its endless --await started (NAME.started, its pid
+      # alive) keeps it listed busy, and its rename, last in that turn, lands only when the turn ends. Never on a
+      # prompt, nor in a later turn (forwarding a message that still reached it): its transcript a minute quiet and
+      # ending its turn; no transcript found (another account's store): the stamp alone, or it would never close.
+      done) o=$(cat "$HO_DIR/$n.done" 2>/dev/null); st=; sw=; [ -z "$o" ] || st=$(ho_field 1 "$o" 8)
+        if [ -n "$o" ] && [ "$st" != waiting ] && read -r si sp 2>/dev/null < "$HO_DIR/$n.started" && [ "$si" = "$o" ] && [[ $sp =~ ^[0-9]+$ ]] &&
+          kill -0 "$sp" 2>/dev/null && [ -n "$(ho_field 1 "$o" 2)" ] && [ "$(ho_field 1 "$o" 2)" != "$n" ]; then
+          f=$(ho_transcript "$o"); [ -n "$f" ] && { [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] || [ "$(last_msg "$f")" != 'assistant end_turn' ]; } || sw=1
+        fi
         if [ "$o" = "$id" ]; then echo "the done stamp names you (${id:0:8}), not the old coordinator: nothing closed.$nm"; inbox_note; exit 2
-        elif [ -n "$o" ] && [ "$st" != busy ] && [ "$st" != waiting ]; then
+        elif [ -n "$o" ] && { [ "$st" != busy ] && [ "$st" != waiting ] || [ -n "$sw" ]; }; then
           # a background one (or one no longer listed) shows in the tab it was moved out of, not its own pid's
           t=; if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]]; then
             # exited or not (no longer listed), its sidebar row stays, pinned, until archived; stop_session only
@@ -1448,7 +1468,7 @@ if [ "${1:-}" = --await ]; then
           # NAME.next stays until name_session lands: --name-check knows a Desktop successor only by it (--successor clears it)
           # open_pane gave it NAME already (its rename lands at its turn's end, after this wait was armed): none owed
           [ -z "$nm" ] || [ "$(ho_field 1 "$id" 2)" != "$n" ] || nm=
-          rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done"; [ -n "$nm" ] || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
+          rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done" "$HO_DIR/$n.started"; [ -n "$nm" ] || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
         fi ;;
     esac; fi
     [ "$(date +%s)" -lt "$end" ] || { echo "--await $aw: nothing after ${tmo}s${nm:+ (\"$n\" is free: call name_session with name $n first)}; check the other coordinator (session-status --activity) and arm it again or hand over by hand"; inbox_note; exit 1; }
@@ -2661,10 +2681,7 @@ mid_turn() {
   if [ "$status" = busy ]; then
     [ "$st" = done ] || return 0
     local f l; f=$(transcript_of "$id"); [ -n "$f" ] || return 0
-    # The last message, past a slash command's own reminder (a /rename's isMeta line), which starts no turn.
-    l=$(tail -n 50 "$f" | jq -rs '[.[] | select(.type == "user" or .type == "assistant" or .subtype == "local_command")]
-      | reduce .[] as $e ({c: false, l: ""}; if $e.subtype == "local_command" then .c = true
-          elif $e.type == "user" and $e.isMeta and .c then . else {c: false, l: "\($e.type) \($e.message.stop_reason // "")"} end) | .l' 2>/dev/null)
+    l=$(last_msg "$f")
     [ "$l" = 'assistant end_turn' ] && return 1
     [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] && return 0
     # A quiet transcript is also a long tool call: mid-turn while the last message is a tool call awaiting its result
