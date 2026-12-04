@@ -1570,7 +1570,7 @@ if [ -n "$shared" ]; then
     fi
     if [ -n "$plug_need" ]; then
       f=$wt/${srel}$sjs; mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
-        jq '.enabledPlugins["session-orchestration@session-orchestration"] = true | .extraKnownMarketplaces["session-orchestration"] //= {source: {source: "github", repo: "vargroozzz/session-orchestration"}}' "$f" > "$f.tmp" &&
+        jq '.enabledPlugins["session-orchestration@session-orchestration"] = true | .extraKnownMarketplaces["session-orchestration"] //= {source: {source: "github", repo: "hiverness/session-orchestration"}}' "$f" > "$f.tmp" &&
         mv "$f.tmp" "$f" || tfail "writing ${srel}$sjs failed"
       tf+=("${srel}$sjs (enables the plugin for whoever trusts the folder: off unless --plugin)")
     fi

@@ -9,7 +9,7 @@ A Claude Code plugin marketplace with two plugins:
   ([README](plugins/project-memory/README.md)).
 
 ```
-claude plugin marketplace add vargroozzz/session-orchestration
+claude plugin marketplace add hiverness/session-orchestration
 claude plugin install session-orchestration@session-orchestration   # or project-memory@session-orchestration alone
 ```
 

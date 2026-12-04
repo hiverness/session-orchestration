@@ -3332,7 +3332,8 @@ sb=coordination/setup-$(date +%F); swt=$s/.worktrees/$sb
 grep -qF 'Option: add --plugin' <<<"$(init "$s" --shared)" || { echo "init (s6) plugin option not offered"; exit 1; }
 out=$(init "$s" --write --shared --plugin) && [ -z "$(git -C "$s" status --short --untracked-files=all)" ] &&
   [ "$(git -C "$s" diff --name-only origin/main "$sb")" = .claude/settings.json ] &&
-  [ "$(git -C "$s" show "$sb:.claude/settings.json" | jq -r '.enabledPlugins["session-orchestration@session-orchestration"]')" = true ] || { echo "init (s6) --plugin: $out"; exit 1; }
+  [ "$(git -C "$s" show "$sb:.claude/settings.json" | jq -r '.enabledPlugins["session-orchestration@session-orchestration"]')" = true ] &&
+  [ "$(git -C "$s" show "$sb:.claude/settings.json" | jq -r '.extraKnownMarketplaces["session-orchestration"].source.repo')" = hiverness/session-orchestration ] || { echo "init (s6) --plugin: $out"; exit 1; }
 git -C "$s" worktree remove --force "$swt" && git -C "$s" branch -q -D "$sb"
 # (s2) a committed adapter: proposed for review with its sha256, not run until trusted, then used instead of a
 # local one; a change upstream (or since it was shown) needs a new review.

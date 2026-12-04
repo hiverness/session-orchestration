@@ -165,7 +165,7 @@ The CLI's side of [features/remote.md](../features/remote.md):
 From the public marketplace:
 
 ```
-claude plugin marketplace add vargroozzz/session-orchestration
+claude plugin marketplace add hiverness/session-orchestration
 claude plugin install session-orchestration@session-orchestration
 ```
 

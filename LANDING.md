@@ -64,7 +64,7 @@ Read this before your first commit on a plugin change, and before you install or
 ## On the maintainer's machine
 
 A machine with `~/bin/plugin-release` is the maintainer's; elsewhere skip this section. There the repo (`OWNER/REPO`) is
-`vargroozzz/session-orchestration`, and the main checkout is the `session-orchestration` marketplace source, so the
+`hiverness/session-orchestration`, and the main checkout is the `session-orchestration` marketplace source, so the
 installed plugin only changes once that checkout has the release commit.
 
 - Step 3 runs each `gh` command alone in its own call: no wait loop or `$(…)` around it, which the approval hook
