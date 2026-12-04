@@ -14,7 +14,7 @@ doc). Every session gets its `interface claude-cli:` line.
 
 ## Capabilities
 
-All of [README.md](README.md#capabilities)'s but app sessions:
+Each of [README.md](README.md#capabilities)'s:
 
 - **Module**: loads where Claude Code runs a plugin's hooks module (`hooks/register.tsx`, early access): after
   `/reload-plugins`, `/mcp` lists the `session-orchestration` tools.
@@ -23,6 +23,7 @@ All of [README.md](README.md#capabilities)'s but app sessions:
   there too, as `interactive`.
 - **Messages**: `SendMessage`, by a session's name or its `uds:` address.
 - **Tabs**: through the configured terminal module (`terminals/`); `plain` copies the command instead.
+- **App sessions**: None here: every task is a background session, and the successor opens in a terminal (Handover).
 - **Approvals**: the approval hook runs before each Bash command, so `approvals.delegate` holds as configured.
 
 ## Verbs
@@ -42,13 +43,14 @@ All of [README.md](README.md#capabilities)'s but app sessions:
 | Run in the background | Bash with `run_in_background`; TaskStop ends it |
 | Load a tool | `ToolSearch` (`select:NAME` loads one by name) |
 | Hand over | `claude --model M --effort E -n NAME-next 'Act as a coordinator. You succeed …'`, interactive, which `--successor` opens |
+| Isolate work | `git worktree add`; `EnterWorktree` is off in a task `--launch` starts where the project root has `.worktrees/` (What the status reads here) |
 
 ## Events
 
 | Event of the contract | Hook event (`hooks/hooks.json`) |
 |-----------------------|---------------------------------|
-| A session's first prompt; each prompt | `UserPromptSubmit` (`start-inject.sh` in four parts, `context-watch.sh`) |
-| Each tool call | `PostToolUse` on every tool (`context-watch.sh`) |
+| A session's first prompt | `UserPromptSubmit` (`start-inject.sh` in four parts) |
+| Each prompt, and each tool call | `UserPromptSubmit`, and `PostToolUse` on every tool (`context-watch.sh`) |
 | Before a Bash command | `PreToolUse` on Bash (`approved-action.sh`) |
 | Before a session start, an edit or a message | `PreToolUse` on Bash, the edit tools, `SendMessage`, `reply` and the app's session starts (`coordinator-guard.sh`) |
 | A permission prompt, a notice, a denial | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation_dialog), `PermissionDenied` (`blocked.sh`) |
@@ -159,6 +161,22 @@ The CLI's side of [features/remote.md](../features/remote.md):
     an unrecognized value, which holds) keep it out.
   - `disableRemoteControl: true` turns Remote Control off, so coordinators start without it.
   - `isolatePeerMachines: true` makes each `SendMessage` to another computer ask first. A `true` in any file wins.
+
+## App sessions
+
+None here: the CLI has no app sessions, so every task is a `claude --bg` session with a status row, and config
+`start.sidebar` changes nothing.
+
+## Handover
+
+As [handover.md](../skills/orchestrating-sessions/handover.md) says: `--successor` opens the interactive command under
+What the status reads here through the terminal module (with `--account DIR`, under that account), and your
+terminal closes once you are idle.
+
+## Succeeding
+
+As [successor.md](../skills/orchestrating-sessions/successor.md) says: `--await name` closes the old coordinator's tab,
+or only its split when the tab has others.
 
 ## Install and update
 

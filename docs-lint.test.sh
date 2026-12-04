@@ -102,6 +102,52 @@ for w in SendMessage '`local_' sidebar; do
 done
 grep -qF -e 'interfaces/' -e 'hooks/' -e 'start.sidebar' <<<"$out" && { echo "FAIL host-exempt: $out"; fails=1; }
 
+# interface: a README with a two-section skeleton, one verb, one event, one capability, and a host doc that fills it
+ifixture() {
+  fixture
+  ifd=$tmp/t/plugins/session-orchestration/interfaces
+  mkdir -p "$ifd"
+  printf '# Interfaces\n\n## Verbs\n\n| Verb | Call |\n|--|--|\n| Start a worker | x |\n\n## Events\n\n| Event | Runs |\n|--|--|\n| Turn end | y |\n\n## Capabilities\n\n- **Module**: m.\n\n## Host doc skeleton\n\n| Section | Question |\n|--|--|\n| Capabilities | c |\n| Verbs | v |\n| Events | e |\n| Accounts | a |\n' >"$ifd/README.md"
+  printf '# Interface: h\n\n> **Start**: s.\n> **Read when**: r.\n\nHost.\n\n## Capabilities\n\n- **Module**: yes.\n\n## Verbs\n\n| Verb | Call |\n|--|--|\n| Start a worker | z |\n\n## Events\n\n| Event | Hook |\n|--|--|\n| Turn end | Stop |\n\n## Accounts\n\nOne.\n' >"$ifd/h.md"
+  printf 'See your host doc'"'"'s\nAccounts.\n' >"$tmp/t/plugins/session-orchestration/core.md"
+}
+ifixture
+expect interface-clean 0 ok
+
+ifixture
+sed -i.bak '/^## Accounts/,$d' "$ifd/h.md" && rm "$ifd/h.md.bak"
+expect interface-no-section 1 $'interface\tplugins/session-orchestration/interfaces/h.md: no section Accounts'
+
+ifixture
+printf '# Interface: h\n\n> **Start**: s.\n> **Read when**: r.\n\n## Verbs\n\n| Verb | Call |\n|--|--|\n| Start a worker | z |\n\n## Capabilities\n\n- **Module**: yes.\n\n## Events\n\n| Event | Hook |\n|--|--|\n| Turn end | Stop |\n\n## Accounts\n\nOne.\n' >"$ifd/h.md"
+expect interface-order 1 $'interface\tplugins/session-orchestration/interfaces/h.md: sections out of the skeleton\'s order'
+
+ifixture
+sed -i.bak 's/^| Start a worker | z |$/| Stop a session | z |/' "$ifd/h.md" && rm "$ifd/h.md.bak"
+expect interface-no-row 1 $'interface\tplugins/session-orchestration/interfaces/h.md: no Verbs row Start a worker'
+
+ifixture
+printf 'Or your host doc'"'"'s Tasks section.\n' >>"$tmp/t/plugins/session-orchestration/core.md"
+expect interface-bad-pointer 1 $'interface\tplugins/session-orchestration/core.md: points at host doc section Tasks, not in the skeleton'
+
+ifixture
+printf '| Install and update | i |\n' >>"$ifd/README.md"
+printf '\n## Install and update\n\nSo.\n' >>"$ifd/h.md"
+printf 'And your host doc'"'"'s Install and\nupdate.\n' >>"$tmp/t/plugins/session-orchestration/core.md"
+expect interface-multiword-pointer 0 ok
+
+ifixture
+sed -i.bak 's/^# Interface: h$/# Interface: claude-cli/' "$ifd/h.md" && rm "$ifd/h.md.bak"
+expect interface-header 1 $'interface\tplugins/session-orchestration/interfaces/h.md: no \'# Interface: <file name>\''
+
+ifixture
+sed -i.bak 's/^- \*\*Module\*\*: yes\.$/Module: yes./' "$ifd/h.md" && rm "$ifd/h.md.bak"
+expect interface-no-capability 1 $'interface\tplugins/session-orchestration/interfaces/h.md: no capability Module'
+
+ifixture
+printf '\n## Accounts\n\nTwo.\n' >>"$ifd/h.md"
+expect interface-twice 1 $'interface\tplugins/session-orchestration/interfaces/h.md: section Accounts twice'
+
 fixture
 printf -- 'no tab here\n' >"$tmp/t/docs-lint-rules.txt"
 expect rules-malformed 1 'bad docs-lint-rules.txt line 1'
