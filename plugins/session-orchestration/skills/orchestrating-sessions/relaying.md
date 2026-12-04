@@ -42,11 +42,15 @@ takes once, for that action only, within 24h. The grant records the coordinator'
 only when that session's transcript holds the pane answer it quotes, a Yes ending in its Action, as the newest pane
 answer for the key: a later answer (a No included) voids it, unless it is a Yes option of an ask with another Action
 (a merge's grant outlives a later deletion ask's Yes under the same key; a No to any ask under the key voids it), and a grant file a session writes itself
-takes nothing. For an action the hook gates (a merge, approval, post, create or send), `session-status --relay KEY` then prints,
+takes nothing. For an action the hook gates (a merge, an approval, a fork PR's force-push naming its full sha, or a post, create or
+send naming its body file's sha256), `session-status --relay KEY` then prints,
 instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
 again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
-a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key.
+a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key. A send by an MCP
+tool (a message platform's reply tool) gets neither: the hook gates only commands, so nothing takes its grant, and a
+relay doesn't get it past the auto-mode classifier either; route it to the pane card's Allow this call
+([worker.md](worker.md), Relayed approvals).
 
 A settings ask's Yes (key `settings-ID8`) is a grant that `session-status --set` and `--handover` take themselves, in
 your own session: [agent-settings.md](../../features/agent-settings.md#who-may-change-what) has the rule.
