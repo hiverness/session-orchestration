@@ -469,12 +469,12 @@ function inert(u,   r, n, seg, x, m, w, y, t, k, val, asg) {
   }
   printf "%s", (ok || inert(u) ? out s : full) }') || exit 1
 ghn=$(grep -oE "$ghw" <<<"$scan" | wc -l | tr -d ' ')
-# A gh split by quotes or a backslash (g''h, "g"h, g\h) counts too: the walk below reads it as gh.
-ghq=$(tr -d "\"'\\\\" <<<"$scan" | grep -oE "$ghw" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
-ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
-# Matched with quotes dropped too, so a quoted subcommand (pr 'merge') or flag is still seen.
+# Matched with quotes and backslashes dropped too, as a shell joins them, so a quoted subcommand (pr 'merge') or flag
+# and a split word (g''h, "g"h, g\h, bash -c 'gh pr me\rge …') are still seen.
 # (tr, not ${scan//[\"\']/}: bash 3.2's is quadratic, 11 s on a 5 KB heredoc.)
-uq=$(tr -d "\"'" <<<"$scan")
+uq=$(tr -d "\"'\\\\" <<<"$scan")
+ghq=$(grep -oE "$ghw" <<<"$uq" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
+ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
 bbops=; grep -qE "$ops" <<<"$uq" && bbops=1
 # forgejo-cli raw with a write method: the gh api twin.
 grep -qiE 'forgejo-cli[^[:space:]]*.*[[:space:]]raw[[:space:]].*--method[=[:space:]]+["'"'"']?(POST|PUT|PATCH|DELETE)' <<<"$uq" &&
@@ -602,7 +602,7 @@ tokstr=$(printf '%s' "$cmd" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } EN
     if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";") { o = o " ; "; continue } } else if (c == iq) iq = ""
     o = o c }
   printf "%s", o }' | xargs printf '%s\n' 2>/dev/null) && [ -n "$tokstr" ] ||
-  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$scan" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
+  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$uq" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
 toks=()
 while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
@@ -852,7 +852,7 @@ done
 if [ "$calls" = 0 ]; then
   # Only read-only gh calls (pr list, issue view, api GET) or gh as a word: nothing to gate. A post or merge the walk
   # couldn't find as a call (quoted, glued, inside bash -c) fails closed.
-  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$scan"; } && pass
+  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$uq"; } && pass
   decide deny "Blocked: the approval hook can't read this as one PR/Jira comment post or PR merge. $alone"
 fi
 # Each read-only gh mention is one, never the gated call too: a hidden second post or merge still counts.
@@ -910,6 +910,10 @@ else
           [ -z "$att" ] || decide deny "Blocked: mail attachments can't be named by the body file's sha256. Send the text alone, or hand the user the command with hand_command." ;;
   esac
 fi
+# A glob, brace or pattern in the repo or target is the shell's to expand (zsh: acme/app* is acme/apple) and the
+# relay check's to misread, so the approval would name other text than what runs.
+[ "$kind" = send ] || [[ $what =~ ^[A-Za-z0-9._:/#-]+$ ]] ||
+  decide deny "Blocked: the repository or target $what holds a character other than letters, digits and . _ : / # -. Name it as written, with no glob, brace or pattern."
 if [ "$kind" = review ]; then
   [ "$modes" = 1 ] || decide deny "Blocked: give the review exactly one verdict (gh: one of --approve, --request-changes or --comment; forgejo-cli: --status APPROVED, REQUEST_CHANGES or COMMENT)."
   # Inline comments are text the body file's sha256 doesn't cover.
@@ -1067,6 +1071,7 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
 }$l
   done
 fi
+w=$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$what")   # the target as text in the match below, every regex character escaped
 while IFS= read -r r; do
   [ -n "$r" ] || continue
   act=$(jq -r .action <<<"$r") hint=
@@ -1074,7 +1079,7 @@ while IFS= read -r r; do
   if [ "$kind" = send ] || [ "$kind" = create ]; then grep -qF -- "$action" <<<"$act" || continue
     # a create's flags end its action: after them only the key or the session's name, so none was cut short
     [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
-  else w=${what//./\\.}; grep -qE "(^|[^A-Za-z0-9#/.-])$w([^A-Za-z0-9]|$)" <<<"$act" || continue; fi
+  else grep -qE "(^|[^A-Za-z0-9._:/#-])$w([^A-Za-z0-9]|$)" <<<"$act" || continue; fi
   if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
     grep -qiE "(^|[^a-z])$kind([^a-z]|$)" <<<"$act" && ! grep -qE '[0-9a-f]{64}' <<<"$act" || continue
     # A force-push's Action starts with its verb, and only a force-push's does: a name or note holding the other

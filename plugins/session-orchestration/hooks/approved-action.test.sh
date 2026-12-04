@@ -58,6 +58,7 @@ typed() { jq -nc --arg ts "$2" --arg t "$1" '{type: "user", origin: {kind: "huma
   typed "yes, send the PROJ-22 mail" "$now"
   typed "yes, send the PROJ-23 mail" "$now"
   typed "yes, send the PROJ-24 message" "$now"
+  typed "yes, merge ACME-30 (app#30)" "$now"
 } > "$proj/$cid.jsonl"
 export CLAUDE_CODE_SESSION_ATTENDED=0 # unattended (a --bg session) unless a check says otherwise
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
@@ -114,6 +115,7 @@ w=$tmp/worker.jsonl
   relay "yes, send the PROJ-22 mail" "send mail $tmp/body.txt to --to boss@ex.org --reply-to 19:xyz@thread.v2 (sha256 $sha) for PROJ-22"
   relay "yes, send the PROJ-23 mail" "send mail $tmp/body.txt to --to ann@ex.org --subject UTF-8 fix (sha256 $sha) for PROJ-23"
   relay "yes, send the PROJ-24 message" "send teams message $tmp/body.txt to 19:fmt@thread.v2 --format text (sha256 $sha) for PROJ-24"
+  relay "yes, merge ACME-30 (app#30)" "merge x_acme/app#30 (ACME-30)"
 } > "$w"
 
 run() { # $1 command → allow | deny | pass | blocked (exit 2)
@@ -265,6 +267,17 @@ check "gh pr merge 12 -R app" deny "gh merge, -R without owner"
 check "gh pr merge 12 -R other/app" deny "gh merge, same repo name under another owner"
 check "gh pr merge 12 -R acme/app --subject 'x;' -R evil/app" deny "a quoted x; doesn't end the call: the later -R is read"
 check "{ rtk gh pr merge 12 -R acme/app --subject 'a; b' -R evil/app; }" deny "a quoted ; inside braces, same"
+# A relay names its target as text, never as a pattern: a glob, alternation or brace in -R is another repo (zsh
+# expands acme/app* to acme/apple), so none of them uses acme/app#12's relay (its ACME-7 key verifies the quote).
+check "gh pr merge 12 -R acme/app*" deny "a glob in -R doesn't match the relay's repo"
+check "gh pr merge 12 -R 'acme/x|acme/app'" deny "an alternation in -R doesn't match the relay's repo"
+check "gh pr merge 12 -R acme/ap{1,2}" deny "a brace in -R doesn't match the relay's repo"
+check "gh pr merge 12 -R acme/a[p]p" deny "a bracket in -R doesn't match the relay's repo"
+check "gh pr merge 30 -R acme/app" deny "a relay for x_acme/app#30 isn't one for acme/app#30: the target starts after a character no repo holds"
+check "bash -c 'gh pr me\\rge 99 -R acme/app'" deny "a backslash inside bash -c doesn't hide a gh merge from the fallback"
+check "bash -c '$bb pr me\\rge 5 --repo app'" deny "nor a bitbucketdc-cli merge"
+check "bash -c '$fj pr me\\rge 5 --repo acme/app'" deny "nor a forgejo-cli merge"
+check "bash -c '$jd issue comment cre\\ate PROJ-2 --body-file $tmp/body.txt'" deny "nor a jiradc-cli comment"
 check "{ rtk gh pr merge 19 -R acme/app; }" allow "rtk gh inside braces is a call"
 export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'
 check "gh pr merge 12 -R github.com/acme/app --squash" allow "gh merge with a relay, HOST/OWNER/REPO"
