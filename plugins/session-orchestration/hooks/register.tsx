@@ -1185,7 +1185,7 @@ const REPLY_SCHEMA = {
     text: { type: 'string', minLength: 1, description: 'The message: your report, answer or question' },
     to: { type: 'string', description: 'A received message\'s `from`, or a session name. Left out: this project\'s coordinator' },
     report: { type: 'string', description: 'Your status report in full (markdown). Written first to <KEY>.md in the replies folder (key, else this session\'s name), replacing the report at its top and keeping its `## Handoff` and any section added below the last report (a `# ` section it drops, such as a deliverable, moves to <KEY>-archive.md), so you never write that file by hand; text can then be the short message. Left out on a done reply with key to the coordinator (and no artifact): text is written as the report when the file has none at its top. Not written: nothing is sent' },
-    done: { type: 'string', enum: DONE_KINDS, description: 'Only on the report that says the task is done; the reply is sent once what this kind needs holds, else it comes back with what is missing. pr: the worktree is clean, its commits are on the remote, the board shows a PR for key with no failing checks or conflict. pushed: clean and pushed, no PR (a branch someone else releases). report: no code; every file path the text names exists, and each .html it names, made by retro.py html (its generator mark) when a same-name .md is beside it. Never open a page yourself: the coordinator opens it' },
+    done: { type: 'string', enum: DONE_KINDS, description: 'Only on the report that says the task is done; the reply is sent once what this kind needs holds, else it comes back with what is missing. pr: the worktree is clean, its commits are on the remote, the board shows a PR for key with no failing checks or conflict. pushed: clean and pushed, no PR (a branch someone else releases); in a repo with no remote, every commit on another local branch (landed with session-status --land). report: no code; every file path the text names exists, and each .html it names, made by retro.py html (its generator mark) when a same-name .md is beside it. Never open a page yourself: the coordinator opens it' },
     hold: { type: 'boolean', description: 'true on an unasked report that needs nothing from the coordinator now (a done with no decision for the user): while its watcher runs it waits in the coordinator inbox and reaches it within ~3 min in one wake with the others held meanwhile; else it is sent now. Never on blocked, an approval or decision for the user, or handoff ready. Not with to' },
     key: { type: 'string', description: 'Your task key: with done pr, the key whose PR the board shows; with report, the file is <key>.md' },
     worktree: { type: 'string', description: 'With done pr or pushed: the task\'s worktree (absolute path), when it isn\'t this session\'s cwd' },
@@ -1222,9 +1222,14 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
   if (st?.exitCode !== 0) return [`${wt} isn't a git worktree: pass worktree, the task's worktree`]
   const dirty = st.stdout.split('\n').filter(Boolean).length
   if (dirty) gaps.push(`${dirty} uncommitted file(s) in ${wt}: commit them`)
-  // On no remote branch at all: an upstream can be origin/main, which counts every commit of the branch.
-  const ahead = (await run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']))?.stdout.trim()
-  const unpushed = `${ahead} commit(s) not pushed: push them`
+  // On no remote branch at all: an upstream can be origin/main, which counts every commit of the branch. A repo with no
+  // remote lands on a local branch (session-status --land): there a commit counts once another local branch has it (issue 359).
+  const local = (await run(['git', 'remote']))?.stdout.trim() === ''
+  const own = local ? (await run(['git', 'branch', '--show-current']))?.stdout.trim() : ''
+  const ahead = (await run(['git', 'rev-list', '--count', 'HEAD', '--not',
+    ...(local ? [...(own ? [`--exclude=${own}`] : []), '--branches'] : ['--remotes'])]))?.stdout.trim()
+  const unpushed = local ? `${ahead} commit(s) on no other branch, and the repo has no remote: land them (session-status --land <branch>)`
+    : `${ahead} commit(s) not pushed: push them`
   if (Number(ahead) > 0 && done !== 'pr') gaps.push(unpushed)
   if (done !== 'pr') return gaps
   const k = typeof key === 'string' ? key.trim() : ''

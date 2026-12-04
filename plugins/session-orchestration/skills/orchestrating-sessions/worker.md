@@ -48,7 +48,8 @@ same way a hook's exit 2 sends you back. The kinds:
   PR for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's
   required checks are green on its head: until then its row says `done, CI pending` or `done, CI failed`.
   A check that turns red after your report is still yours to fix.
-- `pushed`: clean and pushed, no PR (a branch someone else lands, e.g. by a release command you hand over).
+- `pushed`: clean and pushed, no PR (a branch someone else lands, e.g. by a release command you hand over). In a
+  repo with no remote, every commit of yours on another local branch instead (landed with `session-status --land`).
 - `report`: research or a report, no code: every file path the text names (`/…` or `~/…` with an extension) exists,
   and each `.html` the text names with a same-name `.md` beside it carries `retro.py html`'s generator mark (A report
   for the user to read, below).
@@ -210,9 +211,12 @@ The gated commands, edits included, and the action the hook names for each (ask 
   ask for a new relay. A run (`--land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
   didn't use the relay at that head or a rebase of it with the same diff: `--land` again on it once the PR can merge.
   A project that lands by fast-forwarding the branch its main checkout has out, not by a PR: from your worktree,
-  `session-status --land <branch>`, alone (git refuses a plain `push . HEAD:<branch>` there, and `git -C` into that
-  checkout isn't yours to run). It is gated as `merge <branch>`, relayed as `merge <branch> (<session name>)`; it
-  fast-forwards only, and refuses while that checkout has uncommitted changes.
+  `session-status --land <branch>`, alone (git refuses a plain `push . HEAD:<branch>` there). `<branch>` is the
+  target, the one that checkout has out (e.g. `main`), never your task's own branch: it is gated as `merge <branch>`,
+  relayed as `merge <branch> (<session name>)`, so a brief or relay naming your own branch doesn't cover it; ask for
+  the target's. It fast-forwards only, and refuses while that checkout has uncommitted changes, so it needs no check
+  first; never `git -C` into that checkout (worktree isolation refuses it): what the target holds, ask your own
+  worktree (`git log <branch>`, `git merge-base --is-ancestor <branch> HEAD`), since its branches are shared.
 - A PR or issue opened: `gh pr|issue create` with `--title` and `--body-file <absolute path>`, `forgejo-cli pr create`
   with `--title` and `--description-file <absolute path>`: `create pr|issue on OWNER/REPO from FILE (sha256 X) <every
   other flag, word for word, in the command's order>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
