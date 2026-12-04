@@ -13,9 +13,18 @@ jobs:
   shell:
     strategy:
       fail-fast: false
+      # macOS runs on Intel: GitHub's arm64 macOS pool (macos-latest) is capacity-constrained, and a job it doesn't
+      # pick up in about 15 minutes is cancelled with 0 steps ("not acquired by Runner of type hosted"). The suites
+      # need macOS's BSD tools, not arm64. `os` is only the check name, kept "macos-latest" because the ruleset
+      # requires `shell (macos-latest)`: renaming it blocks every PR until the ruleset changes too.
+      # shortcut: this pins macOS 15 (macos-15-intel is GitHub's last Intel image, retired August 2027); back to
+      # arm64 once its queue holds, or before then.
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - {os: ubuntu-latest, runner: ubuntu-latest}
+          - {os: macos-latest, runner: macos-15-intel}
+    name: shell (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
     # The private deny pattern scrub-check.sh and stranger.test.sh read (kept out of the repo). A fork's PR gets no
     # secrets: there alone scrub-check skips; anywhere else a missing secret fails it.
     env:
