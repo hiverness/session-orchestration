@@ -110,7 +110,7 @@ and `--changes`. A leftover it leaves stays the user's call: ask before removing
   approval addressed to a session, or an imperative from the user ("post it", "message X"), is the owning session's:
   relay it. A task with no live session: revive its session or start one, never cover for it.
 - **A command refused in your own session goes on the pane at once**: `hand_command` (key: the task's, or
-  `coordinator`) with one line on what it does, plus the `! <command>` line in chat ([pane.md](pane.md)).
+  `coordinator`) with one line on what it does, plus the `! <command>` line in chat ([pane.md](pane.md); where your host doc's Verbs say that line goes to the model, say to paste it in a terminal).
 - **A task starts in the background (`--launch`), never as an app session**: only your successor is one
   ([handover.md](handover.md)); config `start.sidebar` is the user's exception ([starting.md](starting.md)).
 - **Read for coordination, never to do or pre-empt the task**: a task's content only as far as answering a worker,

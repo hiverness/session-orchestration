@@ -307,7 +307,7 @@ A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
 When a step needs the user to run a command (the classifier refused a CLI call, a release or deploy command, a
 settings or hook change), call `hand_command` (tool search: `mcp__session-orchestration__hand_command`) with your task
 key, the command and one line on what it does. It shows in the coordinator pane under your task, where the user can
-**Run** it (through the coordinator's own permission prompt) or copy it. Then still give `! <command>` and that line
+**Run** it (through the coordinator's own permission prompt) or copy it. Then still give `! <command>` (where your host doc's Verbs say it goes to the model: say to paste it in a terminal) and that line
 in your report, and don't wait on it: the coordinator passes on the outcome.
 - One plain line, no `cd`: the coordinator runs it from its own folder, so use absolute paths. A compound command is
   fine here; it's the user's to approve.

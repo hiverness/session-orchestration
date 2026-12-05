@@ -10,7 +10,8 @@ A coordinator in Claude Code Desktop's Code tab (`CLAUDE_CODE_ENTRYPOINT` `claud
 Desktop runs the Claude Code engine, so it extends [claude-cli.md](claude-cli.md): each section says where it differs.
 Desktop has app sessions ([README.md](README.md#capabilities)): the sidebar's, started, titled, pinned and archived with
 the app's `mcp__ccd_*` tools (ToolSearch them), with `local_…` ids. A fact marked *inferred* was reasoned from how
-Desktop runs, not checked in the app; *unverified* was not checked.
+Desktop runs, not checked in the app; *unverified* was not checked. *Checked* means tried by hand in the app, with the
+result seen.
 
 ## Capabilities
 
