@@ -145,7 +145,7 @@ grant_text_only() {
   local s t r w a b wr= cdw= nr= fd='^&[[:space:]]*([0-9]+-?|-)$' gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
   # an escape and a $'…' string are lexed too, so `\'` never opens a string that hides a redirection or a command
   # (an escaped newline included: `.` stops at one, so a line continuation in "…" would shift the pairing)
-  local c d u x qre='(?<e>\\[\s\S]|\$'\''(\\[\s\S]|[^'\''\\])*'\'')|(?<s>'\''[^'\'']*'\'')|(?<d>"(\\[\s\S]|[^"\\])*")' esc='\\['\''"]|\$'\'''
+  local c d u x qre='(?<e>\\[\s\S]|\$\$|\$'\''(\\[\s\S]|[^'\''\\])*'\'')|(?<s>'\''[^'\'']*'\'')|(?<d>"(\\[\s\S]|[^"\\])*")' esc='\\['\''"]|\$'\'''
   # flags that run a program, ended by anything that can't continue a flag name: rg's, and those of ugrep, which the
   # Bash tool runs as grep (no abbreviations in either); and a flag the shell assembles (`--p$z"re"`, `--pr?`: an
   # expansion or glob before its `=`, quoted text left out so `-g'*.json'` passes)
@@ -168,13 +168,13 @@ grant_text_only() {
     r=${r##*>}
     # `>&1`, `>&-` copy or close a descriptor; `>&word`, `>& word` and `>|word` write the file word
     [[ $r =~ $fd ]] && continue
-    # zsh's `>!`, `>>!`, `&>!` clobber the file like `>|`
-    r=${r#[|&!]}; r=${r#"${r%%[![:space:]]*}"}
+    # zsh's `>!`, `>>!`, `&>!`, `>&!` clobber the file like `>|`
+    r=${r#&}; r=${r#[|!]}; r=${r#"${r%%[![:space:]]*}"}
     [[ $r == /dev/null ]] && continue
     [[ $r == *grants* || $r == *'$'* || -z $r ]] && return 1
     wr=1
-  done < <(grep -oE '[0-9&]*>>?[|&!]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
-  t=$(sed -E 's/[0-9&]*>>?[|&!]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
+  done < <(grep -oE '[0-9&]*>>?&?[|!]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
+  t=$(sed -E 's/[0-9&]*>>?&?[|!]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
   while read -r w a b; do
     # `Z=/cat touch …` runs touch: an assignment is never read as the command word
     [[ $w == *=* ]] && return 1
