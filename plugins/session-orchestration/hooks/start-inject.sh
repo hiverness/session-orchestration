@@ -42,7 +42,8 @@ if [ "$part" = 1 ]; then
   mkdir -p "$d"; rm -f "$f"; budget=${START_INJECT_BUDGET:-120} out=$d/start-$sid.$$.out   # per run: a retried prompt never reads an older run's files
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
   set -m   # its own process group: a run past the budget (or the hook's end) goes on; --start may be migrating files
-  (CLAUDE_CODE_SESSION_ID=$sid bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null & set +m
+  # off the hook's stdout and stderr: Claude Code reads them to their end, so a run holding them times out every part
+  (CLAUDE_CODE_SESSION_ID=$sid bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
   i=0; while [ ! -e "$out.rc" ] && (( i < budget * 2 )); do sleep 0.5; i=$((i + 1)); done
   root=$(find_root)
   mem=$(sed -nE 's/.*Project memory[^`]*`([^`]+)`.*/\1/p' "$root/CLAUDE.md" "$root/CLAUDE.local.md" "$root/.claude/CLAUDE.md" 2>/dev/null | head -1)

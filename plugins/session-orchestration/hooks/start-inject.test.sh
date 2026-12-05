@@ -15,11 +15,12 @@ EOF
 echo '{"type":"user","message":{"content":"x"}}' > "$tmp/new.jsonl"
 printf '{"type":"user"}\n{"type":"assistant"}\n' > "$tmp/old.jsonl"
 fail() { echo "FAIL $1"; exit 1; }
-# run SID TRANSCRIPT PROMPT: parts 1-4 in parallel, as hooks.json runs them; each part's context in $tmp/out.N
+# run SID TRANSCRIPT PROMPT: parts 1-4 in parallel, as hooks.json runs them; each part's context in $tmp/out.N. Each
+# part's stdout is read to its end, as Claude Code does, so a process still holding it keeps run waiting
 run() {
   local i; for i in 1 2 3 4; do
     jq -nc --arg s "$1" --arg t "$tmp/$2" --arg p "$3" --arg c "$root" '{session_id: $s, transcript_path: $t, prompt: $p, cwd: $c, hook_event_name: "UserPromptSubmit"}' |
-      XDG_CACHE_HOME=$tmp/.cache START_INJECT_SS=$tmp/ss bash "$here/start-inject.sh" "$i" > "$tmp/raw.$i" &
+      XDG_CACHE_HOME=$tmp/.cache START_INJECT_SS=$tmp/ss bash "$here/start-inject.sh" "$i" | cat > "$tmp/raw.$i" &
   done; wait
   for i in 1 2 3 4; do jq -r '.hookSpecificOutput.additionalContext // empty' "$tmp/raw.$i" > "$tmp/out.$i" 2>/dev/null || : > "$tmp/out.$i"; done
 }
@@ -44,9 +45,11 @@ grep -q 'select:mcp__session-orchestration__open_pane,mcp__session-orchestration
   fail 'a successor: name_session in the first ToolSearch, successor.md in part 1'
 LINES_N=500 run s5 new.jsonl 'Act as a coordinator.'
 grep -q 'Read .*start-s5.md from line [0-9]' "$tmp/out.4" || fail 'part 4 points to the file when more pieces are needed'
-SLEEP=3 START_INJECT_BUDGET=1 run s6 new.jsonl 'Act as a coordinator.'
+t=$SECONDS; SLEEP=9 START_INJECT_BUDGET=1 run s6 new.jsonl 'Act as a coordinator.'
+(( SECONDS - t < 7 )) || fail 'a slow --start keeps the hook stdout open past the budget'
 grep -q 'still running after 1 s' "$tmp/out.1" && grep -q 'MEMORY INDEX' "$tmp/out.1" || fail 'a slow --start: the cheap part and what still runs'
-o=$(sed -nE 's/.*writing ([^:]+): .*/\1/p' "$tmp/out.1"); sleep 4
+o=$(sed -nE 's/.*writing ([^:]+): .*/\1/p' "$tmp/out.1")
+i=0; while [ ! -e "$o.rc" ] && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
 grep -q 'sid=s6' "$o" && [ -e "$o.rc" ] || fail 'a slow --start runs on to the end, never killed'
 # an earlier try's text (a first prompt interrupted, then sent again) is never served
 mkdir -p "$tmp/.cache/session-status"; echo STALE > "$tmp/.cache/session-status/start-s8.md"; touch -t 202001010000 "$tmp/.cache/session-status/start-s8.md"
