@@ -45,7 +45,7 @@
 # ponytail: a text check, not a sandbox: a file one call writes (a script, a git hook) can run its text in a later
 # call this hook never links to it. Gate at execution (a wrapper for gh and the CLIs on PATH) if that matters.
 # ponytail: gh subcommands outside pr/issue/api (release, repo, workflow) aren't gated; add them when a project
-# reserves them. A gh built by an expansion ($(…), ${x}, $'\x67h', a glob g[h]) isn't seen.
+# reserves them. A gh built by an expansion ($(…), ${x}, a glob g[h]) isn't seen.
 # A Teams or mail send under the user's name (msgraph message send|update, mail send|reply|forward) is gated like a
 # post: the action names the body file's sha256 and everything else the call sends (chat or message id, recipients,
 # mentions, subject, --format, a Teams attachment's absolute path and sha256, …) word for word. A --draft or --dry-run sends nothing and passes. What can't be named by a
@@ -63,8 +63,10 @@
 input=$(cat)
 # (The raw JSON: a newline before gh is the two characters \n.)
 pre='git[^A-Za-z0-9_].*push|session-status[[:space:]]+--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
-# Also on the command as bash joins it (g\<nl>h, g''h, "g"h, g\h are gh): a quote or backslash beside a g or h only.
-[[ $input =~ $pre ]] || { [[ $input =~ g[\"\'\\]|[\"\'\\]h ]] &&
+# Also on the command as bash joins it (g\<nl>h, g''h, "g"h, bitbucket\dc-cli, --l\and: a quote or backslash anywhere
+# in a word), and any $'…', whose escapes build any word ($'\x67h' is gh): both are read in full below.
+# (The JSON escapes a " as \", so a command with no ' or \ exits here without jq.)
+[[ $input =~ $pre ]] || [[ $input == *"\$'"* ]] || { [[ $input == *[\'\\]* ]] &&
   [[ $(jq -r '.tool_input.command // "" | gsub("\\\\\n"; "") | gsub("[\"'"'"'\\\\]"; "")' <<<"$input" 2>/dev/null) =~ $pre ]]; } || exit 0
 
 done=
@@ -101,6 +103,51 @@ first_prompt() {
 cmd=$(jq -r '.tool_input.command // ""' <<<"$input") || exit 1
 raw=$cmd sid=$(jq -r '.session_id // ""' <<<"$input") || exit 1
 cwd=$(jq -r '.cwd // ""' <<<"$input") tp=$(jq -r '.transcript_path // ""' <<<"$input") || exit 1
+# Each $'…' as bash decodes it, rewritten as '…' (a ' in it as '\''), so an escape hides no word from the reading
+# below ($'echo\ngh …' is two commands, $'\x67h' is gh). Only where it is code: not inside '…' or "…", but in a $(…)
+# or `…` there. A byte other than a tab, newline or printable ASCII becomes _: no gated word holds one, and lex()
+# uses some as marks. An unclosed one stays as written. With ALL=1 (alld): only the decoded windows, one from every $', in
+# quotes, a comment or a heredoc body too, since bash -c "$'\x67h' …" or eval decodes it there; read only for a gated
+# word, so it over-denies.
+dec='
+function ch(v) { return v == 9 || v == 10 || v >= 32 && v < 127 ? sprintf("%c", v) : v == 0 ? "" : "_" }
+function num(p, base, max,   v, k, d) { v = 0
+  for (k = 0; k < max; k++) { d = index(substr("0123456789abcdef", 1, base), tolower(substr(s, p + k, 1))); if (!d) break; v = v * base + d - 1 }
+  NL = k; return v }
+# The $'"'"'…'"'"' starting at j, decoded; JE: its closing quote (past n when unclosed).
+function ans(j,   d, c, p, v) { d = ""
+  for (j += 2; j <= n && (c = substr(s, j, 1)) != Q; j++) {
+    if (c != "\\") { d = d c; continue }
+    c = substr(s, ++j, 1)
+    if (p = index("abefnrtvE", c)) d = d ch(M[p])
+    else if (c == "x" || c == "u" || c == "U") { v = num(j + 1, 16, c == "x" ? 2 : c == "u" ? 4 : 8); if (NL) { d = d ch(v); j += NL } else d = d "\\" c }
+    else if (c ~ /[0-7]/) { v = num(j, 8, 3); d = d ch(v % 256); j += NL - 1 }
+    else if (c == "c" && (p = index("@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_", toupper(substr(s, j + 1, 1))))) { d = d ch(p - 1); j++ }
+    else if (c == "\\" || c == Q || c == "\"" || c == "?") d = d c
+    else d = d "\\" c }
+  JE = j; gsub(Q, Q "\\" Q Q, d); return Q d Q }
+{ s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s); o = ""; st = "c"; split("7 8 27 12 10 13 9 11 27", M, " ")
+  for (j = 1; j <= n; j++) { c = substr(s, j, 1); t = substr(st, length(st))
+    # ALL: each $'"'"' opens its own window, the rest of its line after it, on a line of its own: overlapping ones are
+    # fine, so a $'"'"' a quote state or another $'"'"' pairs wrongly can'"'"'t hide the real one
+    if (ALL) { if (c == "$" && substr(s, j + 1, 1) == Q) { d = ans(j); if (JE <= n) { r = substr(s, JE + 1); p = index(r, "\n"); o = o "\n" d (p ? substr(r, 1, p - 1) : r) } }; continue }
+    if (c == "\\") { o = o c substr(s, j + 1, 1); j++; continue }
+    if (t == "d") {   # in "…": only a $(…) or `…` is code
+      if (c == "\"") st = substr(st, 1, length(st) - 1)
+      else if (c == "$" && substr(s, j + 1, 1) == "(") { st = st "c"; o = o "$("; j++; continue }
+      else if (c == "`") st = st "b"
+      o = o c; continue }
+    if (c == Q) { e = index(substr(s, j + 1), Q); if (!e) { o = o substr(s, j); break }; o = o substr(s, j, e + 1); j += e; continue }
+    if (c == "\"" || c == "(") st = st (c == "(" ? "c" : "d")
+    else if (c == "`") st = t == "b" ? substr(st, 1, length(st) - 1) : st "b"
+    else if (c == ")" && t == "c" && length(st) > 1) st = substr(st, 1, length(st) - 1)
+    else if (c == "$" && substr(s, j + 1, 1) == Q) {
+      d = ans(j); if (JE > n) { o = o substr(s, j); break }
+      o = o d; j = JE; continue }
+    o = o c }
+  printf "%s", o }'
+cmd=$(printf '%s' "$raw" | awk -v Q="'" "$dec") || exit 1
+alld=; [[ $raw != *"\$'"* ]] || alld=$(printf '%s' "$raw" | awk -v Q="'" -v ALL=1 "$dec") || exit 1
 # Only coordinated work is gated: a project set up for it (an adapter or a coordination file, the cwd or a folder
 # above: worktrees sit below the root), or a session a coordinator started or messaged (its transcript). Anywhere
 # else, gh and the CLIs run as without the plugin, `claude -p` and --bg automation included.
@@ -183,7 +230,7 @@ fone='^[[:blank:]]*git[[:blank:]]+push[[:blank:]]+--force-with-lease([[:blank:]]
 # action "force-push BASE#N with SRC's full sha", relayed like a merge (the relay gate below).
 fork='^[[:blank:]]*git[[:blank:]]+push[[:blank:]]+--force-with-lease=([A-Za-z0-9][A-Za-z0-9._/-]*):([0-9a-f]{40})([[:blank:]]+--force-if-includes)?[[:blank:]]+(https://github\.com/|git@github\.com:)([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)[[:blank:]]+([A-Za-z0-9][A-Za-z0-9._/-]*):([A-Za-z0-9][A-Za-z0-9._/-]*)[[:blank:]]*$'
 fpush=
-if [[ $raw =~ $fpre ]] && [[ $raw =~ $fork ]]; then
+if [[ $cmd =~ $fpre ]] && [[ $raw =~ $fork ]]; then
   fref=${BASH_REMATCH[1]} flease=${BASH_REMATCH[2]} fown=${BASH_REMATCH[5]} frep=${BASH_REMATCH[6]%.git} fdst=${BASH_REMATCH[8]}
   furl=${BASH_REMATCH[4]}${BASH_REMATCH[5]}/${BASH_REMATCH[6]} fsrc=${BASH_REMATCH[7]} fname=${BASH_REMATCH[7]}
   fask="Send the coordinator your blocked status report with the line: needs your approval: force-push OWNER/REPO#N with SHA (origin's OWNER/REPO, not the fork's, the number of the PR whose head this is, and the full commit you push: a rebase after the yes needs a new yes). Then end your turn."
@@ -225,8 +272,9 @@ if [[ $raw =~ $fpre ]] && [[ $raw =~ $fork ]]; then
   [ "${BASH_REMATCH[2]}" = "$flease" ] ||
     attended "Blocked: the lease's commit $flease isn't the head of $fbase#${BASH_REMATCH[1]} (${BASH_REMATCH[2]}): fetch it and rebase on it first. $fask"
   fpush=${BASH_REMATCH[1]}
-elif [[ $raw =~ $fpre ]]; then
-  fask="Send the coordinator your blocked status report with the line: needs your approval: force-push <the branch>. Then end your turn."
+elif [[ $cmd =~ $fpre || $alld =~ $fpre ]]; then
+  # (no relay or grant is read on this path: only the user in this session, or the user running it, passes it)
+  fask="No relay covers it: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."
   [[ $raw =~ $fone ]] || attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone, while that branch's PR is open. $fask"
   fb=${BASH_REMATCH[2]}
   me=$(jq -r 'select(.type == "agent-name") | .agentName // empty' "$tp" 2>/dev/null | tail -1)
@@ -241,11 +289,12 @@ elif [[ $raw =~ $fpre ]]; then
   decide allow "This session's own branch $fb, whose PR is open: a force-push after a rebase needs no approval."
 fi
 # A landing by fast-forward (session-status --land BRANCH, worker.md) is gated as a merge: its action is "merge
-# BRANCH", relayed as "merge BRANCH (<this session's name>)". Seen where a command starts; it must run alone.
-lpre='(^|[;&|(]|'$'\n'')[[:space:]]*(bash[[:space:]]+)?([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
+# BRANCH", relayed as "merge BRANCH (<this session's name>)". Seen where a command starts, after any of fpre's command
+# words (env, then, bash -c …); it must run alone. (No quote before it: uq below reads bash -c '…' with quotes dropped.)
+lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|bash|sh|zsh|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
 lone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:space:]]+--land[[:space:]]+([A-Za-z0-9._/#-]+)[[:space:]]*$'
 landing=
-if [[ $raw =~ $lpre ]]; then
+if [[ $cmd =~ $lpre || $alld =~ $lpre ]]; then
   [[ $raw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
   landing=${BASH_REMATCH[3]}
 fi
@@ -476,6 +525,15 @@ uq=$(tr -d "\"'\\\\" <<<"$scan")
 ghq=$(grep -oE "$ghw" <<<"$uq" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
 ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
 bbops=; grep -qE "$ops" <<<"$uq" && bbops=1
+# Every $'…' decoded, quoted or not (alld): a gh or CLI only it shows counts too.
+uqa=; [ -z "$alld" ] || { uqa=$(tr -d "\"'\\\\" <<<"$alld")
+  ghq=$(grep -oE "$ghw" <<<"$uqa" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
+  grep -qE "$ops" <<<"$uqa" && bbops=1; }
+# A --land the shell joins from quotes or backslashes (--l\and, '--land'): the landing check above didn't see it.
+[[ $uq =~ $lpre || $uqa =~ $lpre ]] && decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
+# The same for a force flag ('-f', \-f, $'\x2df', '+main'); one written plainly went through the force-push check above.
+[[ $cmd =~ $fpre ]] || ! [[ $uq =~ $fpre || $uqa =~ $fpre ]] ||
+  attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone and written plainly, while that branch's PR is open. No relay covers another: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."
 # forgejo-cli raw with a write method: the gh api twin.
 grep -qiE 'forgejo-cli[^[:space:]]*.*[[:space:]]raw[[:space:]].*--method[=[:space:]]+["'"'"']?(POST|PUT|PATCH|DELETE)' <<<"$uq" &&
   attended "Blocked: a forgejo-cli raw call that writes can't be named as an approved action. Use forgejo-cli pr merge|review|comment, or hand the user the command with hand_command."
@@ -602,7 +660,7 @@ tokstr=$(printf '%s' "$cmd" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } EN
     if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";") { o = o " ; "; continue } } else if (c == iq) iq = ""
     o = o c }
   printf "%s", o }' | xargs printf '%s\n' 2>/dev/null) && [ -n "$tokstr" ] ||
-  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$uq" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
+  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
 toks=()
 while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
@@ -736,6 +794,9 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   pos=() r= bf= bd= hp= md= mc=0 meth= fields= il=
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
+    # gh takes the last -R: a glued or bundled one (-R=x, -Rx, -dR x) would name another repo than this walk reads.
+    # (A flag that takes a value holds the rest as it: -FbaseRefName=x is a field.)
+    [[ $1 == -R || ! $1 =~ ^-[A-Za-z]*R || $1 =~ ^-[FfHXqtpbBT] ]] || decide deny "Blocked: give the repository as -R OWNER/REPO (or --repo), once, not glued or bundled ($1). $alone"
     case "$1" in
       -h|--help) hp=1 ;;
       -R|--repo) r=${2:-}; shift ;; --repo=*) r=${1#*=} ;;
@@ -778,7 +839,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
           -F|--body-file) bf=${2:-}; shift ;;
           -b|--body) bd=1; shift ;;
           # They fill in text (commits, a template, an editor, the browser) the approval can't name.
-          -f|--fill|--fill-first|--fill-verbose|-e|--editor|-w|--web|-T|--template|--recover) crf=$1; [ "$1" = -T ] || [ "$1" = --template ] || [ "$1" = --recover ] && shift ;;
+          -f|-f[A-Za-z]*|--fill|--fill-first|--fill-verbose|-e|--editor|-w|--web|-T|--template|--recover) crf=$1; [ "$1" = -T ] || [ "$1" = --template ] || [ "$1" = --recover ] && shift ;;
           -t|--title) crt=1; crx+=("$1 ${2:-}"); shift ;;
           -H|--head) crx+=("$1 ${2:-}"); shift ;;
           -B|--base|-l|--label) crx+=("$1 ${2:-}"); shift ;;
@@ -852,7 +913,7 @@ done
 if [ "$calls" = 0 ]; then
   # Only read-only gh calls (pr list, issue view, api GET) or gh as a word: nothing to gate. A post or merge the walk
   # couldn't find as a call (quoted, glued, inside bash -c) fails closed.
-  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$uq"; } && pass
+  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$uq"$'\n'"$uqa"; } && pass
   decide deny "Blocked: the approval hook can't read this as one PR/Jira comment post or PR merge. $alone"
 fi
 # Each read-only gh mention is one, never the gated call too: a hidden second post or merge still counts.
@@ -941,10 +1002,13 @@ else
     # sent to one on this repo, and at least one is. Else it asks, however configured: the user may want it without.
     if [ "$crk" = pr ]; then
       ns= miss=
+      # A transferred repo: GitHub prints the issue's URL under the new owner, which gh resolves the old name to.
+      fbn=$(gh repo view "$fbr" --json nameWithOwner -q .nameWithOwner 2>/dev/null | tr A-Z a-z) && [[ $fbn == */* ]] || fbn=$fbr
+      fbx="(${fbr//./\\.}|${fbn//./\\.})"
       for c in $(sed -nE 's/^Work on [^ :]+: Apply plugin feedback: (.*)\. Follow feedback\.md.*/\1/p' <<<"$fp1"); do
-        n=$(grep -m 1 '^- status: sent ' "$c" 2>/dev/null | tr A-Z a-z | sed -nE "s#^- status: sent https://github\\.com/$fbr/issues/([0-9]+)([^0-9].*)?\$#\\1#p")
+        n=$(grep -m 1 '^- status: sent ' "$c" 2>/dev/null | tr A-Z a-z | sed -nE "s#^- status: sent https://github\\.com/$fbx/issues/([0-9]+)([^0-9].*)?\$#\\2#p")
         [ -n "$n" ] || continue; ns+=" #$n"
-        grep -qiE "(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+($fbr#|https://github\\.com/$fbr/issues/|#)$n([^0-9]|\$)" "$bodyfile" || miss+=" #$n"
+        grep -qiE "(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+($fbx#|https://github\\.com/$fbx/issues/|#)$n([^0-9]|\$)" "$bodyfile" || miss+=" #$n"
       done
       if [ -z "$ns" ]; then miss="no case of this batch is marked sent <its issue url> yet"
       elif [ -n "$miss" ]; then miss="its body has no Fixes line for$miss"; fi
@@ -1079,7 +1143,8 @@ while IFS= read -r r; do
   if [ "$kind" = send ] || [ "$kind" = create ]; then grep -qF -- "$action" <<<"$act" || continue
     # a create's flags end its action: after them only the key or the session's name, so none was cut short
     [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
-  else grep -qE "(^|[^A-Za-z0-9._:/#-])$w([^A-Za-z0-9]|$)" <<<"$act" || continue; fi
+  # (a sentence's . or : may end it, but no target character follows: a relay for release/2.0 isn't one for release)
+  else grep -qE "(^|[^A-Za-z0-9._:/#-])$w[.:]?([^A-Za-z0-9._:/#-]|$)" <<<"$act" || continue; fi
   if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
     grep -qiE "(^|[^a-z])$kind([^a-z]|$)" <<<"$act" && ! grep -qE '[0-9a-f]{64}' <<<"$act" || continue
     # A force-push's Action starts with its verb, and only a force-push's does: a name or note holding the other
