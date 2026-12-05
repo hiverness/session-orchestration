@@ -32,7 +32,7 @@ verbs of this contract: the core docs name them, and each host doc says whether 
 | Watch a session | `session-status --open view\|split`, `--peek ID`, the pane's Attach and Logs | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
 | Rename yourself | `name_session` | a title the listing shows, set from inside the session | no plugin tools: the host doc says how |
 | Ask the user | `ask_approval` (the pane) | the plugin's pane | ask in plain text; a background session never opens a blocking question box |
-| Hand the user a command | `hand_command`, plus a `! <command>` line in chat | a way for the user to run a command in the session | the `! <command>` line alone |
+| Hand the user a command | `hand_command`, plus a `! <command>` line in chat | a way for the user to run a command in the session | the `! <command>` line alone (not in Desktop: it goes to the model, so paste the command in a terminal) |
 | Reload | `reload_plugins` | a plugin reload between turns | only a new session has the new version: hand over |
 | Run in the background | the host's background run of a Bash command (a watcher, an `--await`); stop it before you end | a command that runs on and wakes the session when it exits | no wait: check by hand on each turn |
 | Load a tool | the host's tool search | deferred tools loaded by name | the tool is missing: its fallback in the doc that names it |
