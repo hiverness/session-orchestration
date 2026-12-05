@@ -15,6 +15,7 @@ naming the events that send you into it.
 |------|-----|-------------------|
 | Claude Code CLI | [claude-cli.md](claude-cli.md) | always |
 | Claude Code Desktop | [claude-desktop.md](claude-desktop.md): extends claude-cli.md, which holds except where it says | `CLAUDE_CODE_ENTRYPOINT` starts `claude-desktop` (`claude-desktop`, `claude-desktop-3p`) |
+| The coordinator app | [app.md](app.md): extends claude-cli.md, which holds except where it says | `SO_HOST` is `app` (the app sets it in each session's environment) |
 
 ## Verbs
 

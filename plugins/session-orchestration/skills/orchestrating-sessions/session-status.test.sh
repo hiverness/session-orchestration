@@ -45,8 +45,8 @@ kind() { ( set -o pipefail; run --kind "$@" | sed 's/ --disallowedTools=[^ ]*//'
 # Helpers more than one section uses (each section's own setup calls the ones it needs).
 mkdir -p "$root/.claude"
 # The terminal it runs in: none, unless T_PROG (TERM_PROGRAM) or T_MUX (TMUX) says; the app: the CLI, unless T_EP
-# (CLAUDE_CODE_ENTRYPOINT) says.
-init() { (cd "$1" && shift && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH TERM_PROGRAM=${T_PROG:-} TMUX=${T_MUX:-} CLAUDE_CODE_ENTRYPOINT=${T_EP:-cli} "$here/session-status" --init "$@"); }
+# (CLAUDE_CODE_ENTRYPOINT) says; the coordinator app's host: none, unless T_HOST (SO_HOST) says.
+init() { (cd "$1" && shift && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH TERM_PROGRAM=${T_PROG:-} TMUX=${T_MUX:-} CLAUDE_CODE_ENTRYPOINT=${T_EP:-cli} SO_HOST=${T_HOST:-} "$here/session-status" --init "$@"); }
 # pof ROOT: ROOT's state folder (lib.sh proj_dir), where setup puts the replies, memory, handoff and briefs
 pof() { echo "$tmp/state/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$1")"; }
 gc() { git -C "$1" -c user.name=t -c user.email=t@t commit -q "${@:2}"; }
@@ -3052,6 +3052,11 @@ grep -x "  interface claude-cli: .*\. Read $ifd/claude-cli.md when .*" <<<"$c" >
   [ "$(grep '^  interface' <<<"$c" | cut -d: -f1)" = "$(printf '  interface claude-cli\n  interface claude-desktop')" ] &&
   grep -x "  interface claude-desktop: .*\. Read $ifd/claude-desktop.md when .*" <<<"$c" >/dev/null ||
   { echo "init interface: $c"; exit 1; }
+# The coordinator app's (SO_HOST=app) after the CLI's.
+c=$(T_HOST=app init "$b" --check) &&
+  [ "$(grep '^  interface' <<<"$c" | cut -d: -f1)" = "$(printf '  interface claude-cli\n  interface app')" ] &&
+  grep -x "  interface app: .*\. Read $ifd/app.md when .*" <<<"$c" >/dev/null ||
+  { echo "init interface app: $c"; exit 1; }
 # No allow rule for the inbox's post in the account's settings: --check names the rule to add.
 s0=$(cat "$tmp/cfg/settings.json" 2>/dev/null) || s0=
 grep -qx 'review_inbox: no allow rule for post-approved.sh, .*"Bash(bash /.*/\*/skills/orchestrating-sessions/review-inbox/post-approved.sh:\*)" to permissions.allow in ~/cfg/settings.json' <<<"$c" &&

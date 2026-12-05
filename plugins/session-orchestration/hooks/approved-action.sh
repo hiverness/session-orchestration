@@ -28,7 +28,9 @@
 # A missing or unverified approval asks instead (the
 # normal permission dialog, same text) in an interactive session: CLAUDE_CODE_SESSION_ATTENDED=1, set in every
 # hook's env. A `--bg` session gets 0 even while `claude attach`ed (tested on 2.1.296: the binary forces 0 for
-# CLAUDE_CODE_SESSION_KIND=bg), so it is denied; unset or any other value is denied too. Fails closed: any error
+# CLAUDE_CODE_SESSION_KIND=bg), so it is denied; unset or any other value is denied too. Wherever this says "asked,
+# when attended", a session the coordinator app hosts is asked too (app(), below): the app's canUseTool holds the ask
+# until the user's click (interfaces/app.md). Fails closed: any error
 # here exits 2, which blocks (hooks.json also sets onFailure: block, for a timeout). Every other command exits 0 at once, with no decision,
 # and so does every command outside coordinated work (coordinated(), below).
 # gh counts as a call where a command starts; its words must be plain (no variable, $(…), alias or xargs), or it is
@@ -86,8 +88,25 @@ decide() {
   [ "$1" = allow ] || fault "approved-action-$1" block "" "hooks/approved-action.sh:${BASH_LINENO[${#BASH_LINENO[@]}-2]}"   # the top-level line whose call decided
   exit 0
 }
-attended() { local d=deny; if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ]; then d=ask; fi; decide "$d" "$1"; }
+# app: this hook runs for a session the coordinator app hosts: SO_HOST=app, and the CLI running this hook (its first
+# ancestor that isn't a shell) is a child of SO_APP_PID, the app's own node process. A claude a session starts from
+# its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so such a child,
+# whose ask may have no one to click it, is denied as before.
+# shortcut: a program a session writes (node spawning claude with both set) still passes; the upgrade is the app
+# answering the hook itself (a per-session secret the session's env never holds).
+app() {
+  local p=$PPID c
+  [ "${SO_HOST:-}" = app ] && [[ ${SO_APP_PID:-} =~ ^[0-9]+$ ]] || return 1
+  # Node 24 on Linux names its main thread, so ps shows MainThread there
+  c=$(ps -o comm= -p "$SO_APP_PID" 2>/dev/null) && [[ ${c##*/} =~ ^(node|MainThread)$ ]] || return 1
+  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash)$ ]]; do
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
+  [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]
+}
+attended() { local d=deny; if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ] || app; then d=ask; fi; decide "$d" "$1"; }
 ask_for() {
+  ! app || decide ask "Reserved: ${hit:+$hit }$1 needs the user's Approve in the coordinator app, naming exactly this: $2."
   attended "Blocked: ${hit:+$hit }$1 needs the user's approval, relayed by the coordinator and naming exactly this. Don't retry it, and don't route it another way. Send the coordinator your blocked status report with the line: needs your approval: $2. Then end your turn. When the relay arrives (Action naming $3), run the same command again; this hook verifies it."
 }
 # first_prompt TRANSCRIPT: its first prompt as lib.sh first_prompt reads it (not sourced here), and only when it isn't a
