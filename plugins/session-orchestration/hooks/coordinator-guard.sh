@@ -137,38 +137,53 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
 fi
 # grant_text_only: whether a Bash command naming both session-status and grants only reads them or passes them as
 # text (a launch brief, a commit message, a feedback add): no command substitution outside single quotes; with quoted
-# strings taken out, no redirection into a path naming grants or a variable, and every command a reader or messenger (a cd only beside plain readers). Anything else is
-# refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`, `curl -o`, `tar -C` …).
+# strings and escapes turned into a placeholder ($Q: no command, no redirection target), no redirection into a path
+# naming grants or a variable, and every command a reader or messenger (a cd only beside plain readers), never an
+# assignment first. Anything else is refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`,
+# `curl -o`, `tar -C` …).
 grant_text_only() {
   local s t r w a b wr= cdw= nr= fd='^&[[:space:]]*([0-9]+-?|-)$' gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
-  local c d qre='(?<s>'\''[^'\'']*'\'')|(?<d>"(\\.|[^"\\])*")' esc='\\['\''"]|\$'\'''
+  # an escape and a $'…' string are lexed too, so `\'` never opens a string that hides a redirection or a command
+  # (an escaped newline included: `.` stops at one, so a line continuation in "…" would shift the pairing)
+  local c d u x qre='(?<e>\\[\s\S]|\$'\''(\\[\s\S]|[^'\''\\])*'\'')|(?<s>'\''[^'\'']*'\'')|(?<d>"(\\[\s\S]|[^"\\])*")' esc='\\['\''"]|\$'\'''
+  # flags that run a program, ended by anything that can't continue a flag name: rg's, and those of ugrep, which the
+  # Bash tool runs as grep (no abbreviations in either); and a flag the shell assembles (`--p$z"re"`, `--pr?`: an
+  # expansion or glob before its `=`, quoted text left out so `-g'*.json'` passes)
+  # shortcut: a flag assembled from a quoted expansion beside other text (`--p"$z"r'e'`) isn't seen; grant_backed holds
+  local rgx='--(pre|hostname-bin)([^a-z-]|$)' grx='--(filter|pager|view|config|save-config)([^a-z-]|$)|---'
+  local rgsh='[[:space:]]-[^[:space:]=]*[]$*?[]'
   c=$(jq -r '.tool_input.command // ""' <<<"$input") || return 1
   # a substitution beside an escaped quote or a $'…' string: qre may pair the wrong quotes, so refused outright
   [[ $c =~ $sub && $c =~ $esc ]] && return 1
   # a substitution runs inside double quotes too: test with only single-quoted strings taken out
   s=$(jq -r --arg r "$qre" '.tool_input.command // "" | gsub($r; .d // "")' <<<"$input") || return 1
   [[ $s =~ $sub ]] && return 1
-  s=$(jq -r --arg r "$qre" '.tool_input.command // "" | gsub($r; "")' <<<"$input") || return 1
+  s=$(jq -r --arg r "$qre" '.tool_input.command // "" | gsub($r; "$Q")' <<<"$input") || return 1
   # git's --output writes a file, grep's -O (--open-files-in-pager, any prefix down to --op, after bundled flags or a
   # number) runs a command: looked for in the whole command with quote marks dropped, so a quoted option
   # (`'--output=…'`, `$'--output=…'`, `-"O"`) shows too. Fails closed: a commit message holding ` -O` is refused too.
   local gitw='[[:space:]]\$*(--out|--op|-[A-Za-z0-9]*O)'
-  d=${c//[\'\"\\]/}
+  d=${c//\$\'/\'}; d=${d//[\'\"\\]/}; u=${s//\$Q/}
   while IFS= read -r r; do
     r=${r##*>}
     # `>&1`, `>&-` copy or close a descriptor; `>&word`, `>& word` and `>|word` write the file word
     [[ $r =~ $fd ]] && continue
-    r=${r#[|&]}; r=${r#"${r%%[![:space:]]*}"}
+    # zsh's `>!`, `>>!`, `&>!` clobber the file like `>|`
+    r=${r#[|&!]}; r=${r#"${r%%[![:space:]]*}"}
     [[ $r == /dev/null ]] && continue
     [[ $r == *grants* || $r == *'$'* || -z $r ]] && return 1
     wr=1
-  done < <(grep -oE '[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
-  t=$(sed -E 's/[0-9&]*>>?[|&]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
+  done < <(grep -oE '[0-9&]*>>?[|&!]?[[:space:]]*[^[:space:];&|<>()]*' <<<"$s")
+  t=$(sed -E 's/[0-9&]*>>?[|&!]?[[:space:]]*[^[:space:];&|<>()]*//g' <<<"$s" | tr ';&|(){}' '\n\n\n\n\n\n\n')
   while read -r w a b; do
+    # `Z=/cat touch …` runs touch: an assignment is never read as the command word
+    [[ $w == *=* ]] && return 1
     case ${w##*/} in
-      ''|ls|cat|head|tail|grep|jq|wc|stat|echo|printf|true|test|'[') ;;
-      # rg's --pre runs a program on each file searched, --hostname-bin runs one for the hostname
-      rg) [[ ! " $d" =~ [[:space:]]\$*--(pre|hostname-bin)([=[:space:]]|$) ]] || return 1 ;;
+      ''|ls|cat|head|tail|jq|wc|stat|echo|printf|true|test|'[') ;;
+      # rg's --pre runs a program on each file searched, --hostname-bin one for the hostname; ugrep's --filter,
+      # --pager and --view run one, --config loads options from a file and --save-config writes one
+      rg|grep) x=$rgx; [[ ${w##*/} == grep ]] && x=$grx
+        [[ ! $d =~ $x && ! $u =~ $x && ! " $u" =~ $rgsh ]] || return 1 ;;
       claude|session-status|feedback) nr=1 ;;
       cd) cdw=1 ;;
       git) [[ $a =~ $gitro && ! " $d" =~ $gitw ]] || return 1; nr=1 ;;
