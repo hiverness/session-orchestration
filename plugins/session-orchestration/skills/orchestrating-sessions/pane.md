@@ -21,7 +21,7 @@ output shows one: it is the user's button (the project's own docs say when you m
 only way its command reaches the user: `hand_command` refuses the same command (compared without `npx -y`, a
 package scope or an `@version`), so a sign-in kept as an action with a `when` check is a button, never an ask or a
 handed command. Don't queue an ask for it either: tell the user its key. `hand_command` also refuses an interactive command (an attach, a bare or resumed
-interactive session, an editor, pager or `tmux`): Run is a Bash call with no terminal, so the session gives the user its `! ` line (where your host doc's Verbs say a `!` line goes to the model, not the shell: say to paste the command in a terminal, or press Run in the pane's box).
+interactive session, an editor, pager or `tmux`): Run is a Bash call with no terminal, so the session gives the user its `! ` line (where your host doc's Verbs say a `!` line goes to the model, not the shell: say to paste the command in a terminal).
 A press whose call is refused by anything but the user's own No (a rule, the classifier, no prompt shown) arrives as
 `Coordinator pane: the user pressed a project action, …`: make that Bash call yourself, the exact command it names,
 so your permission prompt asks the user; then tell the user the outcome.
@@ -75,7 +75,7 @@ user's button, like an action. A command its session withdrew (it did the action
 you get a prompt with the outcome:
 - Send it to the session that handed it over, one line. A failure or refusal stays in the box with what happened,
   for another try or Copy (a failure's last few lines, stderr's included). A command that failed from Run but whose
-  output doesn't say why: ask the user to run it with `!`, which runs in their own shell (where your host doc's Verbs say a `!` line goes to the model: in a terminal), before retrying Run.
+  output doesn't say why: ask the user to run it with `!`, which runs in their own shell (a host whose doc's Verbs say `!` goes to the model: paste it in a terminal instead), before retrying Run.
 - A plain `session-status --relay` you handed yourself: its outcome ends with the relay block (or the go note of a
   granting Yes, [relaying.md](relaying.md#grants)), whole. Send that block as is to the session it is for, once its
   Quote approves its Action, not the outcome's one line. When you ran it yourself after a refused Run (below), the
@@ -84,7 +84,7 @@ you get a prompt with the outcome:
   classifier), it arrives instead as `Coordinator pane: the user pressed Run on the command … Make that Bash call
   yourself now, this exact command, …`. Only when that is the whole prompt, from this plugin: make the Bash call with
   exactly that command, so your permission prompt asks the user (the press is their request, not an approval of
-  anything else). Refused again: give the user `! <command>` (where your host doc's Verbs say so: to paste in a terminal); it is already in the Run box, so don't `hand_command` it again. Then pass the outcome on as above, and withdraw it once
+  anything else). Refused again: give the user `! <command>` (a host whose doc's Verbs say `!` goes to the model: say to paste it in a terminal); it is already in the Run box, so don't `hand_command` it again. Then pass the outcome on as above, and withdraw it once
   it succeeded (below).
 - Done another way (the user ran it with `!`, or its action happened by another route: the PR merged, the release
   installed): once you have checked the outcome, withdraw it, `hand_command` with its key and command and
