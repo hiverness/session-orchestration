@@ -64,6 +64,7 @@ typed() { jq -nc --arg ts "$2" --arg t "$1" '{type: "user", origin: {kind: "huma
   typed "yes, merge MY_PROJ-6 (app#296)" "$now"
 } > "$proj/$cid.jsonl"
 export CLAUDE_CODE_SESSION_ATTENDED=0 # unattended (a --bg session) unless a check says otherwise
+unset SO_HOST SO_APP_PID              # not in the coordinator app, even when this suite runs in one
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 chmod +x "$tmp/bin/claude"
 # gh pr view (a used merge relay's recheck) answers $GH_STUB, gh api user $GH_USER, gh pr diff $GH_DIFF, gh pr list
@@ -1214,6 +1215,33 @@ CLAUDE_CODE_SESSION_ATTENDED=1 check "BB='$bb'; \$BB pr merge 272 --repo app" de
 CLAUDE_CODE_SESSION_ATTENDED=yes check "$bb pr merge 272 --repo app" deny "attended signal not 1"
 CLAUDE_CODE_SESSION_ATTENDED= check "$bb pr merge 272 --repo app" deny "attended signal empty"
 (unset CLAUDE_CODE_SESSION_ATTENDED; check "$bb pr merge 272 --repo app" deny "attended signal unset")
+# A coordinator-app session (interfaces/app.md): an unapproved reserved action asks, so the app's canUseTool holds it
+# for the user's click; the attended signal is 0 there. The hook runs as the app runs it: node (the app, which sets
+# SO_HOST and SO_APP_PID) → the CLI (python3 here) → the hook. A claude a session starts from its Bash (a shell
+# between) inherits both and is denied, so is one a shell starts with SO_APP_PID=$$, and SO_HOST=app alone.
+cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+app_run() { # $1 app | nested | shell | env, $2 command → "decision reason"
+  local hook=(python3 -I -c "$cli" bash "$here/approved-action.sh")
+  jq -nc --arg c "$2" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
+    (cd "$root" && export HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH
+     case $1 in
+       app) node -e "$appjs" "${hook[@]}" ;;
+       nested) node -e "$appjs" bash -c '"$@"; exit $?' _ "${hook[@]}" ;;
+       shell) bash -c 'export SO_HOST=app SO_APP_PID=$$; "$@"; exit $?' _ "${hook[@]}" ;;
+       env) SO_HOST=app "${hook[@]}" ;;
+     esac) 2>/dev/null | jq -r '.hookSpecificOutput | "\(.permissionDecision) \(.permissionDecisionReason)"'
+}
+app_check() { got=$(app_run "$1" "$2"); [ "${got%% *}" = "$3" ] || { echo "FAIL ($4): '$2' ($1): got $got, want $3"; exit 1; }; }
+app_check app "$bb pr merge 272 --repo app" ask "app session, unapproved merge"
+grep -qF "Approve in the coordinator app, naming exactly this: merge app#272" <<<"$got" || { echo "FAIL (app session's ask names the action): $got"; exit 1; }
+app_check app "gh api -X POST repos/acme/app/merges" ask "app session, gh api write"
+app_check app "$bb pr merge 296 --repo app" allow "app session, approved merge"
+app_check app "$jd issue comment create PROJ-2 --body 'x'" deny "app session, inline body"
+app_check nested "$bb pr merge 272 --repo app" deny "a claude an app session starts from its Bash"
+app_check shell "$bb pr merge 272 --repo app" deny "a shell that sets SO_APP_PID to itself"
+app_check env "$bb pr merge 272 --repo app" deny "SO_HOST=app alone"
 for c in "0 $w deny" "1 $w ask" "1 $tmp/no-such.jsonl ask" "0 $tmp/no-such.jsonl deny"; do # attended, transcript, want
   set -- $c
   got=$(jq -nc --arg c "$bb pr merge 272 --repo app" --arg cwd "$root" --arg tp "$2" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
