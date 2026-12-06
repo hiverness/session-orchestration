@@ -77,7 +77,8 @@ Going up when the same failure repeats: [sessions.md](../orchestrating-sessions/
   cover (`<session-name>` is the `-n` value; its usage text says what a name may hold), and paste the
   `--model M --effort E` it prints onto the start line. Exit 2 means a wrong kind or name: fix it, and don't start without the flags. Exit 3: the task isn't the user's to
   start (someone else's ticket or branch): don't start, queue the ask its stderr names. It logs the start for retro,
-  so run it once per task: a handover or fresh restart of the same task reuses the flags. `session-status` is in this
+  so run it once per task: a handover or fresh restart of the same task reuses the flags. To only look a kind's flags
+  up, run `session-status --kind <kind>` with no name: it logs nothing (a stand-in name logs a start). `session-status` is in this
   plugin's `skills/orchestrating-sessions/` (`../orchestrating-sessions/session-status` from this skill's folder) and
   isn't on a task session's PATH: run it by that path.
 - **A proposal line** (the coordinator's propose-first list): name the kind and the reason on each line.

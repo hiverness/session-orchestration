@@ -38,8 +38,9 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   distinct, duplicate, not merged, merge command -> merged, open -> merged, session
                                   start -> merge command, the host's merged/opened in the window, $ per PR; then a
                                   `quality` row per merged PR: #N, the merging session's kind (host, unknown), CI runs
-                                  failed or re-run between open and merge, first-try green 1/0, CHANGES_REQUESTED
-                                  reviews, follow-up PRs (same branch later, or fixes/reverts/follow-up next to #N); `-`
+                                  failed between open and merge, CI flakes (re-runs that passed), first-try green 1/0,
+                                  review rounds sent back (CHANGES_REQUESTED, or review-REPO-N-rK sessions'
+                                  rounds past the first, with OWNER/REPO), follow-up PRs (same branch later, or fixes/reverts/follow-up next to #N); `-`
                                   when none or unmeasured. PRS_JSON adds headRefName, isCrossRepository, reviews, title,
                                   body; RUNS_JSON: headBranch, conclusion, attempt, createdAt. A `quality KIND n=…` line
                                   per kind ends with the merging sessions' median $ per PR they merged
@@ -446,8 +447,8 @@ def context(days=7, split="", project=""):
 
 # The CLI (`…-cli[@version]`, `gh` or `glab`) where a command starts (after npx, env, rtk proxy or VAR=x), so a
 # grep, a message or a heredoc body that only mentions one doesn't count (unit_hits drops bodies no shell runs).
-# The PR number may follow a `-R OWNER/REPO`. Posts: Bitbucket's and Forgejo's `pr comment create`, gh's `pr comment`
-# or `pr review`, glab's `mr note`.
+# The PR number may follow a `-R OWNER/REPO`; a merge may name the PR by its URL (unit_hits keys it OWNER/REPO#N).
+# Posts: Bitbucket's and Forgejo's `pr comment create`, gh's `pr comment` or `pr review`, glab's `mr note`.
 CLI = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|sudo|rtk proxy|npx(?:\s+-y)?)\s+)*"
        r"(?:\S*-cli(?:@\S+)?|(?:\S*/)?gh|(?:\S*/)?glab)\s+")
 REPO = r"(?:(?:-R|--repo)[ =]\S+\s+)?"
@@ -455,7 +456,7 @@ REPO = r"(?:(?:-R|--repo)[ =]\S+\s+)?"
 # the same for every landing, so it can't key a unit.)
 LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy)\s+)*\S*session-status\s+--land\s+"
          r"[\"']?([\w.-]+/[\w.-]+#\d+)")
-UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"(\d+)|" + LANDS + ")",
+UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"((?:https?://\S+/)?\d+)|" + LANDS + ")",
          "done": CLI + r"issue transition (\S+) --to \"?Ready for Test",
          "post": CLI + r"(?:pr comment create|pr comment|pr review|mr note)\s+" + REPO + r"(\d+)"}
 
@@ -463,7 +464,7 @@ UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"(\d+)|" + LAND
 def units(days=7, *opts):
     """Units of work whose command ran (its result is neither an error nor a denial): `merge`, `done` (a ticket
     finished) and `post` (a review comment posted from a review session: its start line's kind is review, or with no start line its name or first prompt says
-    review; a --parent-id reply left out), one
+    review; a --parent-id reply left out; a PR review session that posted nothing counts its done reply instead), one
     row per unit id, first time. --merge/--done/--post RX override the regexes (one capture group: the id);
     --project (a global option) keeps one project's transcripts. The totals line on stderr gives USD per merge and per
     finished ticket over those sessions, and per post over the review sessions among them."""
@@ -535,6 +536,7 @@ def unit_hits(f, rx, starts=None):
     [(t, kind)]) one of its names hashes to, the latest before it began as kinds() joins them, else (no start line)
     its name or first prompt says review."""
     sid, uses, name, first, hits, names, ts0 = os.path.basename(f)[:8], {}, "", "", [], set(), ""
+    dones, replied = {}, ""   # the reply tool's done calls (id: ts), and when the first went through
     for _, o in lines(f):
         ts = o.get("timestamp") or ""
         ts0 = ts0 or ts
@@ -549,6 +551,10 @@ def unit_hits(f, rx, starts=None):
         for b in c if isinstance(c, list) else []:
             if b.get("type") == "tool_use" and b.get("name") == "Bash":
                 uses[b.get("id")] = (ts, (b.get("input") or {}).get("command", ""))
+            if b.get("type") == "tool_use" and str(b.get("name")).endswith("__reply") and (b.get("input") or {}).get("done"):
+                dones[b.get("id")] = ts
+            if b.get("type") == "tool_result" and b.get("tool_use_id") in dones and not b.get("is_error"):
+                replied = replied or dones[b["tool_use_id"]]
             if b.get("type") != "tool_result" or b.get("tool_use_id") not in uses:
                 continue
             ts, cmd = uses.pop(b["tool_use_id"])  # a result line may carry no timestamp: the call's
@@ -561,7 +567,8 @@ def unit_hits(f, rx, starts=None):
                     # a --parent-id reply answers a thread (often a reviewer on one's own PR): not a review posted
                     if k == "post" and re.match(r"[^;&|\n]*\s--parent-id\b", cmd[mt.end():]):
                         continue
-                    uid = next(g for g in mt.groups() if g)   # merge: a CLI's number or --land's ref
+                    uid = next(g for g in mt.groups() if g)   # merge: a CLI's number or URL, or --land's ref
+                    uid = re.sub(r"^https?://[^/]+/([^/]+/[^/]+)/(?:pull|-/merge_requests)/(\d+)$", r"\1#\2", uid)
                     uid = f"{repo.group(1)}#{uid}" if repo and k != "done" and "#" not in uid else uid  # PR numbers repeat across repos
                     hits.append(((k, uid, sid) if k == "post" else (k, uid), ts, cmd))  # a later review round is another post
     t0 = P(ts0).timestamp() if ts0 else float("inf")
@@ -569,7 +576,20 @@ def unit_hits(f, rx, starts=None):
           (hashlib.sha256(n.encode()).hexdigest()[:12] for n in names) if h in (starts or {})]
     ks = [k for k in ks if k]
     review = "review" in ks if ks else bool(re.search("review", name + first, re.I))
+    # A PR review that replies done instead of posting is a review unit too: its PR from the brief's `Review
+    # OWNER/REPO#N` line (review-watch.md), else its name review-REPO-N[-rK].
+    # shortcut: per transcript, so a handed-over round whose predecessor posted and successor replied done counts
+    # twice; join the Supersedes: chain if handovers mid-review show up in units.
+    pr = next((f"{m.group(1)}#{m.group(2)}" for m in [re.search(r"^Review ([\w.-]+/[\w.-]+)#(\d+)\b", first, re.M)] if m), None) or \
+        next((f"{m.group(1)}#{m.group(2)}" for n in sorted(names) if (m := REVIEW_NAME.search(n))), None)
+    if review and replied and pr and not any(x[0][0] == "post" for x in hits):
+        hits.append((("post", pr, sid), replied, "reply done (review replied, not posted)"))
     return [x for x in hits if review or x[0][0] != "post"], review, first
+
+
+# A PR review session's name (review-watch.md: [PREFIX-]review-REPO-N, a re-review round K's -rK; a handed-over
+# one's -prev-J, which alone isn't a PR: docs-review-prev-1)
+REVIEW_NAME = re.compile(r"review-(?!prev-\d+$)([\w.-]+?)-(\d+)(?:-r(\d+))?(?:-prev-\d+)?$")
 
 
 # The approved-action hook's heredoc rule (hooks/approved-action.sh, lex, safe with CAT), so units counts what the
@@ -745,6 +765,14 @@ def stat(f):
     s.update(task=rs and "retro-" + rs or mark(r"^Session task: ([\w./-]*\w)") or mark(r"^(?:Work on|Task) ([A-Za-z][\w]*-\d+)\b"), chunk=mark(r"^Chunk: (\S+)"), sup=mark(SUP.pattern),
              model=max(s["models"], key=s["models"].get, default="?"))
     s["ts0"] = s["ts0"] or s["ts1"]
+    # A split retro's section session replies nothing by design (SKILL.md, Split run): its done is DIR/sections/G.status
+    # saying done, at its last request.
+    sec = re.search(r"^Session task: retro run, scope \w+, section group ([^,]+), run (\S+?)\.(?:\s|$)", s["first"], re.M)
+    if sec and not s["done_at"]:
+        st = os.path.join(sec.group(2), "sections", sec.group(1) + ".status")
+        if os.path.isfile(st):
+            with open(st, encoding="utf-8", errors="replace") as fh:
+                s["done_at"] = s["ts1"] if fh.read().startswith("done") else s["done_at"]
     return s
 
 
@@ -1081,10 +1109,24 @@ def task():
     return _task[0]
 
 
+_keys = {}
+
+
+def key_of(root):
+    """task(), or with no --project ROOT (every project, the plugin scope) the key regex of the project at ROOT, a
+    session's own (a project whose keys are session names), worked out once per root."""
+    if ROOT or not root:
+        return task()
+    if root not in _keys:
+        _keys[root] = project_key(root) or TASK
+    return _keys[root]
+
+
 def replies(days=7):
     """Lost replies: task sessions (first prompt "Work on KEY", or "Session task: KEY") idle > 6 h that never wrote
     replies/<KEY>* (Write/Edit on it, a Bash command that names it after `>`, mv, cp, tee, sed -i or python, or the
-    reply tool's report with key KEY). KEY is the task key or the key without the project's prefix (the folder name
+    reply tool's report with key KEY, or its done reply with key KEY, which files the text). Without --project ROOT
+    each session's key is by its own project's key pattern (key_of). KEY is the task key or the key without the project's prefix (the folder name
     and a dash: proj-fix-x writes replies/fix-x.md), not another task's longer key (x-s2 for x) nor a folder; the write
     may be any session's of the same project folder during this one's life, or come from a successor (Supersedes: its id, transitively), and a session is open while any of that chain is."""
     window(days)
@@ -1103,14 +1145,15 @@ def replies(days=7):
             s["last"] = ts or s["last"]
             s["name"] = o.get("agentName") or s["name"]
             if not s["root"] and isinstance(o.get("cwd"), str):
-                s["root"] = os.path.basename(re.sub(r"/\.(?:claude/)?worktrees/.*", "", o["cwd"]))
+                s["path"] = re.sub(r"/\.(?:claude/)?worktrees/.*", "", o["cwd"])
+                s["root"] = os.path.basename(s["path"])
             m = o.get("message") or {}
             if s["key"] is None and o.get("type") == "user" and not o.get("isSidechain") and not o.get("isMeta"):
                 c = m.get("content")
                 txt = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c or [] if isinstance(b, dict))
                 if txt.startswith("<") and "<cross-session-message" not in txt:
                     continue  # a slash command or caveat line, not the first prompt
-                if "<cross-session-message" not in txt and (k := task().search(txt[:400])):
+                if "<cross-session-message" not in txt and (k := key_of(s.get("path")).search(txt[:400])):
                     s["key"] = k.group(1)
                 elif txt.strip():
                     s["key"] = ""  # the first prompt names no task: not a task session
@@ -1120,11 +1163,15 @@ def replies(days=7):
                 for b in m.get("content") if isinstance(m.get("content"), list) else []:
                     if isinstance(b, dict) and b.get("tool_use_id") in rep and not b.get("is_error"):
                         writes.append((ts, "key", rep[b["tool_use_id"]], "", s))
-            if o.get("type") == "assistant" and ("replies/" in line or '"report"' in line):
+            if o.get("type") == "assistant" and ("replies/" in line or '"report"' in line or '"done"' in line):
                 for b in m.get("content") if isinstance(m.get("content"), list) else []:
                     i = (b.get("input") or {}) if isinstance(b, dict) and b.get("type") == "tool_use" else {}
-                    # the reply tool's report writes replies/<key>.md (no key: the session's task key) once it is sent
-                    if i and str(b.get("name")).endswith("__reply") and i.get("report") and i.get("key", s["key"]):
+                    # the reply tool's report writes replies/<key>.md (no key: the session's task key) once it is sent;
+                    # a done reply with key and no report files its text there (register.tsx, implicit) unless to a peer
+                    to = str(i.get("to") or "").strip()   # register.tsx trims to and key
+                    implicit = i.get("done") and str(i.get("key") or "").strip() and "artifact" not in i and \
+                        (not to or re.search(r"-coordinator(-next)?$", to))
+                    if i and str(b.get("name")).endswith("__reply") and (i.get("report") or implicit) and i.get("key", s["key"]):
                         rep[b.get("id")] = i.get("key", s["key"])
                     fp, cmd = str(i.get("file_path", "")), str(i.get("command", ""))
                     if "replies/" in fp + cmd:
@@ -2281,12 +2328,14 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
     gm = [p for p in prs.values() if inwin(p.get("mergedAt"))]
     print(f"host: merged in window {len(gm)} opened {sum(inwin(p.get('createdAt')) for p in prs.values())}")
     print(f"$ per merged PR: ran {usd_all / max(1, len(nums) - len(notm)):.2f} host {usd_all / max(1, len(gm)):.2f}")
-    quality(ms, prs, s, runs_json)
+    quality(ms, prs, s, runs_json, repo)
 
 
-def quality(ms, prs, s, runs_json=""):
-    """Per merged PR of the merge rows: CI runs on its branch from its opening to its merge that failed or were re-run
-    (first-try green when none; `-` without RUNS_JSON, runs, or for a fork's PR), CHANGES_REQUESTED reviews, and
+def quality(ms, prs, s, runs_json="", repo=""):
+    """Per merged PR of the merge rows: CI runs on its branch from its opening to its merge that failed (re-runs that
+    failed too), CI flakes (re-runs that passed on the same commit), first-try green when neither (`-` without
+    RUNS_JSON, runs, or for a fork's PR), review rounds sent back (CHANGES_REQUESTED reviews, or a sessions.tsv
+    review session's round K, review-REPO-N-rK, past the first; only with OWNER/REPO, whose REPO it must be), and
     follow-ups opened by the window's end: a later PR on the same branch (the task reopened) or one whose title or body
     says fixes/reverts/follow-up next to #N. Its kind is the merging session's, as spend reads it (`host`: a reviewer
     merged; `unknown`: no transcript). Then one line per kind, with n and the merging sessions' median $ per PR merged."""
@@ -2294,6 +2343,10 @@ def quality(ms, prs, s, runs_json=""):
     for r in json.load(open(runs_json)) if runs_json else []:
         runs[r.get("headBranch")].append(r)
     usd = {r["session"]: float(r["usd"] or 0) for r in s}
+    rerev = {}   # PR number: its highest review round a session was named for
+    for m in (REVIEW_NAME.search(r.get("name") or "") for r in s):
+        if m and repo and m.group(1) == repo.split("/")[-1]:
+            rerev[int(m.group(2))] = max(rerev.get(int(m.group(2)), 1), int(m.group(3) or 1))
     sids = {r["session"] for r in ms}
     kinds = {os.path.basename(f)[:8]: scan(f)["kind"] for f in transcripts() if os.path.basename(f)[:8] in sids}
     rows, seen = [], set()
@@ -2308,25 +2361,30 @@ def quality(ms, prs, s, runs_json=""):
         prev = max([q["mergedAt"] for q in prs.values() if q.get("headRefName") == br and q.get("mergedAt")
                     and q["mergedAt"] < done] + [p.get("createdAt") or ""])
         rs = [] if fork else [x for x in runs.get(br, []) if prev <= (x.get("createdAt") or "") <= done]
-        # gh lists a run's last attempt only: a re-run means an earlier attempt didn't pass
-        fails = sum((x.get("conclusion") in ("failure", "timed_out", "startup_failure")) + max(0, (x.get("attempt") or 1) - 1)
-                    for x in rs)
-        rounds = sum(v.get("state") == "CHANGES_REQUESTED" for v in p.get("reviews") or [])
+        # gh lists a run's last attempt only: a re-run means an earlier attempt didn't pass. One that then passed (same
+        # commit) is a CI flake, not a red the PR caused.
+        reruns = lambda x: max(0, (x.get("attempt") or 1) - 1)
+        flakes = sum(reruns(x) for x in rs if x.get("conclusion") == "success")
+        fails = sum((x.get("conclusion") in ("failure", "timed_out", "startup_failure")) + reruns(x)
+                    for x in rs if x.get("conclusion") != "success")
+        # review rounds: the host's CHANGES_REQUESTED, or a re-review session (review-REPO-N-rK: K-1 rounds sent back)
+        rounds = max(sum(v.get("state") == "CHANGES_REQUESTED" for v in p.get("reviews") or []), rerev.get(n, 1) - 1)
         fix = re.compile(rf"(?i)\b(fix(es)?|reverts?|follow-?up( to| for| of)?)\W+(\S+\W+)?#{n}\b|#{n}\b\W+follow-?up\b")
         fu = [q["number"] for q in prs.values() if done < (q.get("createdAt") or "") <= END_ISO + "Z"
               and ((q.get("headRefName") == br and not fork and not q.get("isCrossRepository"))
                    or fix.search(f"{q.get('title', '')}\n{q.get('body') or ''}"))]
         sid = r["session"]
         kind = kinds.get(sid) or ("host" if sid == "host" else "unknown")
-        rows.append([kind, n, fails if rs else None, rounds, fu, sid])
-        print("\t".join(map(str, ["quality", f"#{n}", kind, "-" if not rs else fails, "-" if not rs else int(not fails),
-                                  rounds, ",".join(f"#{x}" for x in fu) or "-"])))
+        rows.append([kind, n, fails if rs else None, rounds, fu, sid, flakes])
+        print("\t".join(map(str, ["quality", f"#{n}", kind, "-" if not rs else fails, "-" if not rs else flakes,
+                                  "-" if not rs else int(not fails and not flakes), rounds, ",".join(f"#{x}" for x in fu) or "-"])))
     merged = collections.Counter(x[5] for x in rows)
     for k in sorted({x[0] for x in rows}):
         g = [x for x in rows if x[0] == k]
         ci = [x for x in g if x[2] is not None]
         cost = [usd[x[5]] / merged[x[5]] for x in g if x[5] in usd and x[5] in kinds]
-        print(f"quality {k} n={len(g)}: first-try green {sum(not x[2] for x in ci)}/{len(ci)}, CHANGES_REQUESTED "
+        print(f"quality {k} n={len(g)}: first-try green {sum(not x[2] and not x[6] for x in ci)}/{len(ci)}, green on a "
+              f"flake's rerun {sum(not x[2] and x[6] > 0 for x in ci)}, red {sum(x[2] > 0 for x in ci)}, changes requested "
               f"{sum(x[3] for x in g)} in {sum(x[3] > 0 for x in g)} PRs, follow-up {sum(bool(x[4]) for x in g)}, "
               f"merging session's $ per PR merged median {f'{med(cost):.2f}' if cost else '-'}")
 

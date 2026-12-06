@@ -49,7 +49,8 @@ still records `Head:`, so it clears.
   Outside contributors are always asked.
 - **On Yes**: write the brief below to a file and run `session-status --launch NAME --kind review --brief-file FILE`.
   NAME is `review-<repo>-<id>`, with the project's prefix in front when its task keys are session names
-  (`claude-plugins-review-session-orchestration-207`).
+  (`claude-plugins-review-session-orchestration-207`); a re-review's round K adds `-rK` (`…-207-r2`), which retro
+  counts as K-1 rounds sent back.
 
 The brief:
 

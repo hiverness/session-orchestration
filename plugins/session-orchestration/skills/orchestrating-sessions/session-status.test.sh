@@ -4099,13 +4099,13 @@ n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
 (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state bash -c '. "$0"; usage build chunk opus loud 60 1; usage build chunk opus medium 6x; usage build chunk opus medium 60 1 extra
   usage PROJ-9 chunk opus medium 60; usage build chunk /home/u medium 60' "$here/../../lib.sh")
 [ "$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")" = "$n0" ] || { echo "usage took a malformed chunk line"; tail -2 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }
-# --kind KIND: plan.models.KIND as --model/--effort flags (fable in the config falls back to the default), logged as a
-# start line; a bad kind is refused, and usage refuses a malformed start line.
+# --kind KIND: plan.models.KIND as --model/--effort flags (fable in the config falls back to the default), a lookup
+# that logs nothing; with NAME, logged as a start line; a bad kind is refused, and usage refuses a malformed start line.
 echo '{"telemetry": "local", "plan": {"models": {"scan": "claude-fable-5-1/low", "review": "sonnet/high"}}}' > "$tmp/.config/session-orchestration/config.json"
+n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
 [ "$(kind build)" = '--model opus --effort medium' ] && [ "$(kind scan 2>/dev/null)" = '--model haiku --effort low' ] &&
   [ "$(kind review)" = '--model sonnet --effort high' ] && [ "$(kind research)" = '--model opus --effort high' ] &&
-  [ "$(kind retro)" = '--model opus --effort xhigh' ] &&
-  [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/')" = '{"t":T,"k":"start","what":"retro","model":"opus","effort":"xhigh"}' ] &&
+  [ "$(kind retro)" = '--model opus --effort xhigh' ] && [ "$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")" = "$n0" ] &&
   [ "$(kind mechanical claude-plugins-fix-doc)" = '--model sonnet --effort medium' ] &&
   [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/')" = "{\"t\":T,\"k\":\"start\",\"what\":\"mechanical\",\"model\":\"sonnet\",\"effort\":\"medium\",\"sess\":\"96bb4fcd0a71\"}" ] &&
   ! run --kind build 'two words' 2>/dev/null && ! run --kind build a b 2>/dev/null &&
@@ -4153,8 +4153,8 @@ echo '{"telemetry": "local", "plan": {"advisor": {"build": "opus", "mechanical":
 [ "$(kind build kind-adv)" = '--model opus --effort medium --advisor opus' ] &&
   [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/;s/"sess":"[0-9a-f]+"/"sess":H/')" = '{"t":T,"k":"start","what":"build","model":"opus","effort":"medium","sess":H,"advisor":"opus"}' ] &&
   [ "$(kind mechanical)" = '--model sonnet --effort medium --advisor sonnet' ] &&
-  [ "$(kind research 2>&1)" = "$(printf 'plan.advisor.research=sonnet doesn'"'"'t pair with opus (an advisor ranks at or above the model, none on fable): no --advisor\n--model opus --effort high')" ] &&
-  [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/')" = '{"t":T,"k":"start","what":"research","model":"opus","effort":"high"}' ] &&
+  [ "$(kind research kind-adv 2>&1)" = "$(printf 'plan.advisor.research=sonnet doesn'"'"'t pair with opus (an advisor ranks at or above the model, none on fable): no --advisor\n--model opus --effort high')" ] &&
+  [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/;s/"sess":"[0-9a-f]+"/"sess":H/')" = '{"t":T,"k":"start","what":"research","model":"opus","effort":"high","sess":H}' ] &&
   [ "$(kind scan 2>&1)" = "$(printf 'plan.advisor.scan=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor\n--model haiku --effort low')" ] &&
   [ "$(kind retro 2>/dev/null)" = '--model opus --effort xhigh' ] && [ "$(kind review)" = '--model opus --effort xhigh' ] ||
   { echo "--kind with plan.advisor"; tail -2 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }

@@ -88,7 +88,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   planner arm against the off arm.
 - `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
   by hashed name (and the successors it handed over to), and gives per kind, model and effort: starts, joined, cost,
-  share reaching `reply … done`, handovers, nudges (every cross-session message in, answers and approvals too),
+  share reaching `reply … done` (a split run's section session: its `sections/G.status` saying done), handovers, nudges (every cross-session message in, answers and approvals too),
   minutes to done and escalations (`--handover --escalate`); an S or L start (`--kind build:L`) is its own row, and
   so is a start with an advisor (config `plan.advisor.KIND`, as `build+fable`), with `advisor_calls_median` and
   `advisor_usd` (its subagents' calls too, which `usd` leaves out: it isn't a share of `usd`).
