@@ -153,8 +153,8 @@
 #                       account or another person's, through a shared private GitHub repo (features/remote.md, Links)
 #        session-status --purpose 'LINE'   writes this project's config coordinator.purpose (what its coordinator is
 #                       for; --coordinators lists it), to the project's .claude/coordination.local.json
-#        session-status --owner KEY…   who owns each task and why: the row's session, then each candidate
-#                       (first prompt, marker, review, maybe) with its state, first prompt line and markers
+#        session-status --owner KEY|NAME…   who owns each task and why: the row's session, then each candidate
+#                       (first prompt, marker, launch-name, review, maybe) with its state, first prompt line and markers
 #        session-status --handover ID|--self [--model M] [--effort E] [--mode P] [--escalate] [--] 'WHAT NEXT'   a task or chunk
 #                       session too big to resume is stopped and a fresh one takes its task over, under its name, from the replies
 #                       folder's KEY.md (a chunk: KEY-build.md's handoff), the handoff and the lines it names pasted
@@ -2602,7 +2602,8 @@ COORD=; [ "${1:-}" = --coordinator ] && { COORD=1; shift; }
 OWNER=; [ "${1:-}" = --owner ] && { OWNER=1; shift; }
 BY_KEY=
 [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qvxE "$KEYRE" && BY_KEY=1
-[ -z "$OWNER" ] || [ -n "$BY_KEY" ] || { echo "usage: session-status --owner KEY [KEY…]"; exit 2; }
+# --owner takes a NAME the key pattern doesn't match too: a tracker-less task's --launch name (named_owner)
+[ -z "$OWNER" ] || { [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qvxE '[A-Za-z0-9][A-Za-z0-9._-]*'; } || { echo "usage: session-status --owner KEY|NAME [KEY|NAME…]"; exit 2; }
 TASKS=   # set when the adapter answered `tasks`
 # messages_job: the configured messages module's notices (contract: messages/msgraph.sh's header).
 messages_job() {
@@ -3381,6 +3382,9 @@ fi
 #     and a session whose first prompt names another key are skipped. ponytail: breaks if two share a key evenly.
 # Coordinators (they ran the status command with --start, --changes, --watch, --owner or --successor, or opened the pane) mention every
 # key: never owners. A worker running it for its own task, or only reading the docs, stays a worker.
+# named_start NAME LINE: LINE (a first prompt's first non-empty line, leading blanks trimmed) starts a task keyed by
+# its -n name NAME, whatever the key pattern: `Work on NAME` (--launch's brief) or `Task NAME (KIND)`.
+named_start() { [[ $2 == [Ww]"ork on $1" || $2 == [Ww]"ork on $1"[!A-Za-z0-9_-]* || $2 == "Task $1 ("* ]]; }
 find "$TRANSCRIPTS" -maxdepth 1 -name '*.jsonl' -mtime -30 2>/dev/null > "$TMP/files"
 names=$(adapter status-names 2>/dev/null) || names=
 CRE=$(coord_re "$names")
@@ -3408,7 +3412,7 @@ if [ -n "$COORD" ]; then
         [ -n "$l" ] && wf=$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50) && ! sub_key "$wf" >/dev/null &&
         wn=$(cut -f2 <<<"$l") && wl=$(grep -m1 . <<<"$wf" || :) && wl=${wl#"${wl%%[![:space:]]*}"} &&
         { { [ -z "$(first_key "$wf")" ] && ! chunk_of "$wf" >/dev/null && ! grep -q '^Session task: ' <<<"$wf" &&
-            [[ $wl != [Ww]"ork on $wn" && $wl != [Ww]"ork on $wn"[!A-Za-z0-9_-]* && $wl != "Task $wn ("* ]]; } ||
+            ! named_start "$wn" "$wl"; } ||
           grep -qE "$(coord_pane_re)" "$TRANSCRIPTS/$id.jsonl"; } && echo "$l"
     done > "$TMP/coords"
   # A ready successor goes before an old one still holding NAME: that one is retiring, and a message to it costs a
@@ -3630,9 +3634,26 @@ verdict() {  # ID
   } > "$c"
   cat "$c"
 }
+# named_owner KEY: with no exact owner (a key the key pattern doesn't match: a tracker-less project's adapter rows,
+# --watch NAME…), the session named KEY whose first prompt is a named start (named_start: --launch KEY's), live first,
+# then the newest; never a coordinator, a reviewer or a superseded one, nor a coordinator's name (issue 356).
+named_owner() {  # KEY
+  local id f wl
+  ! grep -qxE -- "$CNRE" <<<"$1" || return 0
+  awk -F'\t' -v k="$1" '$2 == k {print $1}' "$TMP/agents" | while read -r id; do
+    ! grep -qxF "$id" "$TMP/superseded.ids" "$TMP/reviewers" && ! grep -qF "/$id.jsonl" "$TMP/watchers" &&
+      f=$(transcript_of "$id") && [ -n "$f" ] || continue
+    wl=$(first_prompt "$f" 50 | grep -m1 . || :); wl=${wl#"${wl%%[![:space:]]*}"}
+    ! named_start "$1" "$wl" || printf '%s\t%s\t%s\n' "$(grep -qxF "$id" "$TMP/live.ids" && echo 1 || echo 0)" "$(mtime "$f")" "$id"
+  done | sort -t$'\t' -k1,1rn -k2,2rn | head -1 | cut -f3
+}
+owner_of() {  # KEY: its exact owner, else its named one
+  local id; id=$(awk -v k="$1" '$1==k {print $2}' "$TMP/owners.exact")
+  [ -n "$id" ] || id=$(named_owner "$1"); echo "$id"
+}
 session_for() {  # KEY [EXTRA WT]
   local id name st status maybe
-  id=$(awk -v k="$1" '$1==k {print $2}' "$TMP/owners.exact")
+  id=$(owner_of "$1")
   if [ -z "$id" ]; then
     maybe=$(awk -v k="$1" '$1==k {print " (maybe " substr($2, 1, 8) ": " $3 " mentions)"}' "$TMP/owners.guess")
     echo "sess:—$maybe"; return
@@ -3669,6 +3690,7 @@ if [ -n "$OWNER" ]; then
     # A superseded one last: the owner (owners.exact's pick) prints first.
     { awk -v k="$k" -v ssf="$TMP/superseded.ids" 'BEGIN { while ((getline l < ssf) > 0) s[l] }
         $1==k {print ($4 in s), $4, ($2 == 2 ? "subcoordinator" : $2 ? "first-prompt" : "marker")}' "$TMP/owners.all" | sort -s -k1,1n | cut -d' ' -f2-
+      grep -q "^$k " "$TMP/owners.exact" || { n=$(named_owner "$k"); [ -z "$n" ] || echo "$n launch-name"; }
       awk -v k="$k" '$1==k {print $2, "review"}' "$TMP/reviews"
       awk -v k="$k" '$1==k && n++ < 3 {print $3, "maybe:" $2 "-mentions"}' "$TMP/guess.all"
     } | awk '!s[$1]++' | while read -r id rule; do
@@ -3796,7 +3818,7 @@ keys=$(cut -f1 "$TMP/tasks")
 # pushed head: its upstream, else origin/BRANCH; never an unpushed commit), EXTRA, STATUS, per row naming a PR.
 pr_owner() {  # KEY EXTRA STATUS [HELD: `sub`, its per-PR events are a sub's]
   local id name= r wt b sha shas=
-  id=$(awk -v k="$1" '$1==k {print $2}' "$TMP/owners.exact")
+  id=$(owner_of "$1")
   [ -z "$id" ] || name=$(awk -F'\t' -v id="$id" '$1==id {print $2}' "$TMP/agents.all")
   while IFS=$'\t' read -r r wt; do
     b=$(git -C "$wt" symbolic-ref --short HEAD 2>/dev/null)
