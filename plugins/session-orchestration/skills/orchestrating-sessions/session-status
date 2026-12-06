@@ -1478,7 +1478,7 @@ if [ "${1:-}" = --await ]; then
 fi
 
 # --start [args]: what a coordinator reads at Start, in one run, so it needn't pick files: the status (args as for a
-# sweep), the handoff file (the adapter's pending), the last handover note, the replies written since that note (else
+# sweep), the handoff file (the adapter's pending; its entries marked done or past one short line flagged), the last handover note, the replies written since that note (else
 # in the last day; 20 at most, newest first, each with its first line) and the coordination config (setup's check:
 # the config in effect, its warnings, each enabled feature's start step). Exits with the status's code.
 # --start and --resume-ended (before the sweep's helpers): a session that ended while the background service was off.
@@ -1636,6 +1636,25 @@ if [ "${1:-}" = --start ]; then
   pf=$(config pending.file 2>/dev/null); printf '\n## Handoff file%s\n' "${pf:+ ($pf)}"
   prc=0; pend=$("$SELF" --pending) || prc=$?; [ -z "$pend" ] || printf '%s\n' "$pend"
   [ "$prc" = 0 ] || echo '(none: the adapter gives no pending text)'
+  # Entries past one short line (memory-rules.md): one marked done (the word, any case, before `.`, `:`, `!` or the
+  # end: "merged, Done." but not "not done yet"), over 300 bytes, or run onto an indented line. Entries and LABEL as
+  # pending's entries() and drop_lines read them: a plain or blank line ends an entry, a heading the entries.
+  fix='delete a finished one; cut the rest to one short line: what waits, on whom'
+  [ -z "$pf" ] || fix='archive a finished one: session-status --pending-done LABEL -- REASON; cut the rest to one short line: what waits, on whom'
+  [ -z "$pend" ] || LC_ALL=C awk -v fix="$fix" '
+    function flush(  why) { if (t == "") return
+      if (tolower(t) ~ /(^|[^a-z])done([.:!]|$)/) why = "says done"
+      if (length(t) > 300) why = why (why ? ", " : "") length(t) " bytes"
+      if (n > 1) why = why (why ? ", " : "") n " lines"
+      # A long LABEL cut at 60 bytes, back to a character start (no UTF-8 continuation byte after the cut).
+      if (length(l) > 60) { c = 60; while (c > 0 && substr(l, c + 1, 1) ~ /^[\200-\277]/) c--; l = substr(l, 1, c) "..." }
+      if (why) out = out "  * \"" l "\": " why "\n"; t = "" }
+    h { next }
+    /^- / { flush(); e = 1; n = 1; t = $0; l = substr($0, 3); sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
+      i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1); next }
+    /^[[:space:]]+[^[:space:]]/ { if (t != "") { t = t "\n" $0; n++ }; next }
+    { flush() } e && /^#/ { h = 1 }
+    END { flush(); if (out != "") printf "Handoff entries past one short line (%s):\n%s", fix, out }' <<<"$pend"
   # Sessions of this project that ended while the background service was off, or crashed (`claude agents` shows both
   # as state failed, no process), and still have an open task: a status row whose session column is that closed
   # session, or its key (first prompt, else name) or short id in the handoff file; ended_free. Shown only when there
