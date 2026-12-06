@@ -128,7 +128,8 @@ and `--changes`. A leftover it leaves stays the user's call: ask before removing
   finished, what's blocked and what waits on them.
 - **Check a session's wording against the project docs before repeating it** to the user.
 - **Run `gh` alone, or piped only into jq, grep, head, tail, wc, cut, tr, uniq or cat**: the approval hook refuses a
-  pipe into sed, awk or xargs, which could run gh's output ([README](../../README.md), Approval gate).
+  pipe into sed, awk or xargs, which could run gh's output ([README](../../README.md), Approval gate), and asks for
+  `$(…)` in gh's own words. A read of several PRs is one plain `gh` call per PR.
 - **Open each report page a reply names** (an HTML file) yourself, once, unless the reply says `opened: yes` (an
   older plugin's worker opened it); only you do, not a worker or sub-coordinator. Give the user its path.
 - **With `features.answers` on, an answer to the user's question also goes to a file**
