@@ -53,7 +53,8 @@ by a parent. Configured adds:
   rnd-weekly …`, `[m6 ask] a start mode in memory …` (a start-mode line in memory while `start.mode` is unset),
   `[m9 auto] .claude/session-status-adapter names files already moved to <P> …` (an earlier move left the local
   adapter's unquoted or double-quoted paths behind: a missing path whose name is in P) and `[m10 ask] FILE has lines
-  from an older setup template …` (the section or local adapter as an older template wrote it), `[m11 ask]
+  from an older setup template …` (the section or local adapter as an older template wrote it; each `- OLD`/`+ NEW`
+  pair and each line m10 leaves alone indented under it, until m10 is declined), `[m11 ask]
   .claude/session-status-adapter has no owner or claim …` (a GitHub adapter written before ownership on start);
 - `[m12 ask] cleanupPeriodDays is N|unset (30) in ~/…/settings.json, under the 30 days …`: an account (each
   `features.accounts` names) keeps transcripts fewer than 30 days, or doesn't set it. The host deletes older ones,

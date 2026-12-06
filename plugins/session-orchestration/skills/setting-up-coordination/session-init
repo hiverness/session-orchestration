@@ -500,10 +500,14 @@ if [ "$mode" = check ]; then
                 elif [ -n "$out" ]; then echo "[m7 auto] coordinator files outside $P ($out): run session-status --init --write --move"; fi
                 # an earlier move (before it rewrote unquoted adapter words) left the local adapter naming the old paths
                 [ -z "$(stale_ad)" ] || echo "[m9 auto] .claude/session-status-adapter names files already moved to $P: session-status --init --migrate points it there"
-                # lines an older template wrote (the section, an adapter): asks, as a doc edit, with the diff
+                # lines an older template wrote (the section, an adapter): asks, as a doc edit, with each old → new pair
+                # under it, and the lines it leaves alone (a line edited by hand alone asks nothing: it may be on
+                # purpose). Declined: the line only, so --start doesn't carry the diff each time.
+                m10dec=$(jq -r '.declined // [] | index("m10") // empty' "$P/setup.json" 2>/dev/null)
                 while IFS= read -r f; do
-                  [ -z "$f" ] || ! drift "$f" check | grep -q '^+ ' ||
-                    echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
+                  [ -n "$f" ] && d=$(drift "$f" check) && grep -q '^+ ' <<<"$d" || continue
+                  echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
+                  [ -n "$m10dec" ] || sed 's/^/  /' <<<"$d"
                 done <<<"$(drift_files)"
                 ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
                 while IFS=$'\t' read -r f v; do
