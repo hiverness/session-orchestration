@@ -334,7 +334,7 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
   deadline=$((SECONDS + ${SESSION_STATUS_LAND_MAX:-10800}))
   trap - EXIT   # every outcome here (refused, a conflict, red, gave up) is an answer on the last line, not a fault
   say() { local t; t=$(one_line "${1:0:200}"); echo "${t:-$1}"; }
-  on() { echo "continue read-only: gh pr view $n -R $repo --json state,mergeCommit, gh run list -R $repo -c SHA, gh run watch ID -R $repo --exit-status --interval 60"; }
+  on() { echo "continue read-only: gh pr view $n -R $repo --json state,mergeCommit, gh run list -R $repo -c SHA, gh run watch ID -R $repo --exit-status --interval 60, then gh run view ID -R $repo --json status,conclusion (completed?)"; }
   plain= superseded=
   for try in 1 2 3 4; do
     out=$(gh pr merge "$n" -R "$repo" --auto --rebase 2>&1) && break
@@ -372,8 +372,9 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
     id=$1 rerun=1; shift
     while :; do
       [ "$SECONDS" -lt "$deadline" ] || { echo "merged: $sha, its run $id still running: $(on)"; exit 1; }
-      # gh run watch also fails on its own (HTTP 403, the network): only a completed run's conclusion decides.
-      gh run watch "$id" -R "$repo" --exit-status --interval "$poll" >/dev/null 2>&1 && break
+      # gh run watch also fails on its own (HTTP 403, the network), and exits 0 early on a rerun run while a job still
+      # runs: whatever it exits, only a completed run's conclusion decides.
+      gh run watch "$id" -R "$repo" --exit-status --interval "$poll" >/dev/null 2>&1 || :
       v=$(gh run view "$id" -R "$repo" --json status,conclusion --jq '.status + " " + .conclusion' 2>/dev/null)
       case $v in "completed "success|"completed "skipped|"completed "neutral) break ;; completed*) ;; *) sleep "$poll"; continue ;; esac
       # One rerun of a job cancelled for want of a runner, then wait until the rerun shows before watching again.

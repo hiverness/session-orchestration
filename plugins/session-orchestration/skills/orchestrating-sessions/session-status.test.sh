@@ -38,6 +38,10 @@ echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Should I 
 echo '{"type":"assistant","input":{"command":"session-status --changes"}} ABC-12 ABC-12 ABC-12 ABC-12 ABC-12 ABC-12 ABC-12 ABC-12 ABC-12 ABC-12' > "$proj/$cid.jsonl"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"blocked\"},{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"}]'" > "$tmp/bin/claude"
 chmod +x "$tmp/bin/claude"
+# The run's day, pinned: `date +%F` in the tools and $runday here agree on a run that crosses midnight
+# (migrate-backup/<date>, setup-<date>); every other date call is the real one.
+runday=$(date +%F)
+printf '#!/bin/sh\n[ "$*" = +%%F ] && { echo %s; exit 0; }\nexec %s "$@"\n' "$runday" "$(command -v date)" > "$tmp/bin/date"; chmod +x "$tmp/bin/date"
 
 run() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" "$@"); }
 # kind ARGS: run --kind ARGS without its --disallowedTools flag (the plan section checks that flag), its exit kept.
@@ -3333,7 +3337,7 @@ jq '.plan.note = "/home/u/notes.md"' "$tmp/sj" > "$sj"
 out=$(init "$s" --write --shared) && { echo "init (s1) --shared took a home path: $out"; exit 1; }
 grep -qF 'refused: --shared: these lines would put personal details in a team file' <<<"$out" &&
   grep -qE '^  \.claude/coordination/coordination\.json \(as committed\):[0-9]+: a home path: .*/home/u/notes\.md' <<<"$out" &&
-  ! git -C "$s" rev-parse -q --verify "refs/heads/coordination/setup-$(date +%F)" >/dev/null || { echo "init (s1) home path: $out"; exit 1; }
+  ! git -C "$s" rev-parse -q --verify "refs/heads/coordination/setup-$runday" >/dev/null || { echo "init (s1) home path: $out"; exit 1; }
 jq '.pending.file = "p.md"' "$tmp/sj" > "$sj"
 out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never go in a team file: pending.file (move them' <<<"$out" ||
   { echo "init (s1) person key: $out"; exit 1; }
@@ -3345,8 +3349,8 @@ cp "$tmp/sj" "$sj"
 # the team section is scrubbed too: a fact with a home path never reaches the committed CLAUDE.md
 out=$(init "$s" --write --shared 'branch_pattern=~/b/<key>') || :
 grep -qE '^  CLAUDE\.md \(team section\):[0-9]+: a home path: .*~/b/<key>' <<<"$out" &&
-  ! git -C "$s" rev-parse -q --verify "refs/heads/coordination/setup-$(date +%F)" >/dev/null || { echo "init (s1) team section home path: $out"; exit 1; }
-sb=coordination/setup-$(date +%F); swt=$s/.worktrees/$sb
+  ! git -C "$s" rev-parse -q --verify "refs/heads/coordination/setup-$runday" >/dev/null || { echo "init (s1) team section home path: $out"; exit 1; }
+sb=coordination/setup-$runday; swt=$s/.worktrees/$sb
 # the person's own policy.* (their project file and their config.json) never reaches the team file
 pl=$s/.claude/coordination.local.json uc=$tmp/.config/session-orchestration/config.json; cp "$pl" "$tmp/pl"; mkdir -p "${uc%/*}"
 jq '.policy = {"modes": ["default", "manual", "acceptEdits"], "max_effort": "high"}' "$tmp/pl" > "$pl"; echo '{"policy":{"models":["sonnet"]}}' > "$uc"
@@ -3380,7 +3384,7 @@ out=$(init "$n6") && grep -qF 'Shared coordination found: .claude/coordination/c
 init "$n6" --write >/dev/null && mkdir -p "$n6/.worktrees/x" && echo y > "$n6/.worktrees/x/f" && [ -z "$(git -C "$n6" status --short --untracked-files=all)" ] &&
   grep -q '^configured: ' <<<"$(init "$n6" --check)" || { echo "init (s6) write: $(git -C "$n6" status --short --untracked-files=all) / $(init "$n6" --check)"; exit 1; }
 rm -rf "$n6/.worktrees"
-sb=coordination/setup-$(date +%F); swt=$s/.worktrees/$sb
+sb=coordination/setup-$runday; swt=$s/.worktrees/$sb
 grep -qF 'Option: add --plugin' <<<"$(init "$s" --shared)" || { echo "init (s6) plugin option not offered"; exit 1; }
 out=$(init "$s" --write --shared --plugin) && [ -z "$(git -C "$s" status --short --untracked-files=all)" ] &&
   [ "$(git -C "$s" diff --name-only origin/main "$sb")" = .claude/settings.json ] &&
@@ -3708,7 +3712,7 @@ grep -qxF "[m4 auto] old brief name .claude/orchestration/rnd-brief.md: session-
 before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate --dry-run)
 [ "$(grep -c '^would fix: \[m[478] auto\]' <<<"$out")" = 3 ] && grep -qxF "stamp: would write layout $L to $ps" <<<"$out" &&
   [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g1) --dry-run: $out"; exit 1; }
-out=$(init "$m" --migrate) && d=$pm/migrate-backup/$(date +%F) &&
+out=$(init "$m" --migrate) && d=$pm/migrate-backup/$runday &&
   grep -qxF '[m4 auto] done' <<<"$out" && grep -qxF '[m8 auto] done' <<<"$out" && grep -qxF '[m7 auto] done' <<<"$out" &&
   [ "$(sed -n 's/^\[\(m[0-9]\) auto\] done$/\1/p' <<<"$out" | paste -sd' ' -)" = "m4 m8 m7" ] &&
   [ -f "$pm/retro-brief.md" ] && [ -f "$pm/memory.md" ] && [ -f "$m/.claude/orchestration/pending.md" ] && [ -d "$pm/replies" ] && [ ! -e "$m/.claude/orchestration/memory.md" ] &&   # a configured pending.file stays
@@ -3757,7 +3761,7 @@ printf '%s\n' 'r=.claude/orchestration/replies/' 'h=".claude/orchestration/pendi
 grep -qxF "[m9 auto] .claude/session-status-adapter names files already moved to $pm: session-status --init --migrate points it there" <<<"$(init "$m" --check)" ||
   { echo "migrate (g4) check: $(init "$m" --check)"; exit 1; }
 out=$(init "$m" --migrate) && grep -qxF '[m9 auto] done' <<<"$out" && grep -qxF "r=$pm/replies/" "$a" && grep -qxF "h=\"$pm/pending.md\"" "$a" &&
-  [ "$(tail -3 "$a")" = "$(printf '%s\n' "${keep[@]}")" ] && [ -x "$a" ] && grep -q '^r=.claude/orchestration/replies/$' "$pm/migrate-backup/$(date +%F)/.claude/session-status-adapter" &&
+  [ "$(tail -3 "$a")" = "$(printf '%s\n' "${keep[@]}")" ] && [ -x "$a" ] && grep -q '^r=.claude/orchestration/replies/$' "$pm/migrate-backup/$runday/.claude/session-status-adapter" &&
   ! grep -q '^\[m' <<<"$(init "$m" --check)" && [ "$(jq -r .layout "$pm/setup.json")" = "$L" ] || { echo "migrate (g4): $out / $(cat "$a")"; exit 1; }
 # migration fixture: m1
 # migration fixture: m3
@@ -3796,7 +3800,7 @@ rc=0; out=$(init "$m" --migrate --apply=h1) || rc=$?; [ "$rc" = 2 ] && grep -q '
 out=$(init "$m" --migrate --apply=m4); grep -qxF 'm4: not open (--check doesn'\''t name it)' <<<"$out" || { echo "migrate (g5) apply not open: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m5 --dry-run); [ "$(head -1 <<<"$out")" = 'crontab: rnd-weekly → retro-run' ] && grep -qxF "+ 0 9 * * 1 $rr $m" <<<"$out" &&
   [ "$(lst "$m"; lst "$pm"; cat "$tmp/crontab")" = "$before" ] || { echo "migrate (g5) apply --dry-run: $out"; exit 1; }
-d=$pm/migrate-backup/$(date +%F)
+d=$pm/migrate-backup/$runday
 for i in m1 m3 m5 m6; do out=$(init "$m" --migrate --apply=$i); grep -qxF "[$i apply] done" <<<"$out" && ! grep -q "^\[$i " <<<"$(sed 1d <<<"$out" | grep -v "^\[$i apply\]")" || { echo "migrate (g5) apply $i: $out"; exit 1; }; done
 [ "$(jq -c '[.approvals.delegate, .history.dirs, .start.mode]' "$pf")" = '[true,["notes"],"propose"]' ] && [ "$(jq -c . "$m/.claude/settings.local.json")" = '{}' ] &&
   [ "$(cat "$tmp/crontab")" = "$(printf '%s\n' '# m' "0 9 * * 1 $rr $m")" ] && grep -q rnd-weekly "$d/crontab" && grep -qF "$hk" "$d/.claude/settings.local.json" &&
@@ -3853,7 +3857,7 @@ mv "$tmp/claude.default" "$tmp/bin/claude"
 # stamps; a second --migrate changes nothing. A hand-edited line stays and is named; half of the adapter pair stays;
 # a paragraph approvals.delegate contradicts stays and is named; a delegated paragraph waits for m1.
 m=$(mkdir -p "$tmp/init/g8" && cd "$tmp/init/g8" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write >/dev/null
-c=$m/CLAUDE.md a=$m/.claude/session-status-adapter pf=$m/.claude/coordination.local.json; cp "$c" "$tmp/g8.md"; d=$pm/migrate-backup/$(date +%F)
+c=$m/CLAUDE.md a=$m/.claude/session-status-adapter pf=$m/.claude/coordination.local.json; cp "$c" "$tmp/g8.md"; d=$pm/migrate-backup/$runday
 # sw FILE PREFIX NEW: FILE's line starting with PREFIX becomes NEW (NEW empty: dropped)
 sw() { P=$2 N=$3 awk 'index($0, ENVIRON["P"]) == 1 { if (ENVIRON["N"] != "") print ENVIRON["N"]; next } 1' "$1" > "$1.x" && mv "$1.x" "$1"; }
 k=$(sed -n 's/^- A task is its session.s name, `\([^`]*\)`.*/\1/p' "$c"); rd=$(sed -n 's/^- Replies folder .*: `\(.*\)`\.$/\1/p' "$c")
@@ -3932,7 +3936,7 @@ printf '%s\n' "$old11" > "$a"; chmod +x "$a"
 grep -q '^\[m11 ask\] .claude/session-status-adapter has no owner or claim' <<<"$(init "$m" --check)" || { echo "migrate (g10) check: $(init "$m" --check)"; exit 1; }
 arms=$(sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/../setting-up-coordination/templates/github-adapter" | sed '$d')
 [ "$(grep -c '^  \(owner\|claim\))$' <<<"$arms")" = 2 ] || { echo "migrate (g10): the template's arms: $arms"; exit 1; }
-out=$(init "$m" --migrate --apply=m11); d=$pm/migrate-backup/$(date +%F)
+out=$(init "$m" --migrate --apply=m11); d=$pm/migrate-backup/$runday
 grep -qxF '[m11 apply] done' <<<"$out" && grep -q '^stamp: layout ' <<<"$out" && [ "$(sed -n '/^  owner)$/,/^  \*)/p' "$a" | sed '$d')" = "$arms" ] &&
   [ -x "$a" ] && bash -n "$a" && [ "$(cat "$d/.claude/session-status-adapter")" = "$old11" ] && ! grep -q '^\[m11 ' <<<"$(init "$m" --check)" ||
   { echo "migrate (g10) apply: $out / $(cat "$a")"; exit 1; }
@@ -3963,7 +3967,7 @@ out=$(init "$m" --migrate --decline=m12); grep -qxF 'm12: declined (--check stil
 # a second account, features.accounts on, its settings.json missing: unset
 mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects"; echo '{"features":{"accounts":true}}' > "$m/.claude/coordination.local.json"
 grep -q '^\[m12 ask\] cleanupPeriodDays is unset (30) in ~/.claude-work/settings.json, ' <<<"$(init "$m" --check)" || { echo "migrate (g11) unset: $(init "$m" --check)"; exit 1; }
-out=$(init "$m" --migrate --apply=m12); d=$pm/migrate-backup/$(date +%F)
+out=$(init "$m" --migrate --apply=m12); d=$pm/migrate-backup/$runday
 grep -qxF '[m12 apply] done' <<<"$out" && grep -qxF '  cleanupPeriodDays=400 → ~/cfg/settings.json' <<<"$out" && ! grep -q '^\[m12 ' <<<"$(init "$m" --check)" &&
   [ -L "$s" ] && [ "$(jq -c . "$tmp/dot.json")" = '{"cleanupPeriodDays":400,"model":"opus"}' ] &&
   [ "$(jq .cleanupPeriodDays "$tmp/.claude-work/settings.json")" = 400 ] && [ "$(jq -c . "$d$tmp/cfg/settings.json")" = '{"cleanupPeriodDays":29,"model":"opus"}' ] ||
@@ -4851,7 +4855,7 @@ out=$(run --launch ABC-77-fix --kind docs -- a b c 2>&1) || :; [[ $out == *'unkn
 rc=0; run --launch ABC-77-fix --kind build --at '2020-01-01 10:00' -- a b c >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "a past --at exited $rc"; exit 1; }
 rc=0; run --launch ABC-77-fix --kind build -- a b >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] && [ -z "$(calls)" ] && [ ! -s "$lf" ] || { echo "a refused --launch started or queued something ($rc)"; exit 1; }
 # --at: queued, in --list and the plain sweep's footer, no news to --changes; a bare HH:MM that is past is tomorrow's
-tomd=$(. "$here/../../lib.sh" && dayfmt "$(date +%F)" %F +1); tom=${tomd#*-} line="ABC-78-later · build:L · $tom 12:00"
+tomd=$(. "$here/../../lib.sh" && dayfmt "$runday" %F +1); tom=${tomd#*-} line="ABC-78-later · build:L · $tom 12:00"
 out=$(run --launch ABC-78-later --kind build:L --at "$tomd 12:00" -- 'do z' 'why' 'done') && [[ $out == "scheduled \"ABC-78-later\" · build:L · $tom 12:00: a running watcher"* ]] &&
   [ -z "$(calls)" ] && [ "$(run --launch --list)" = "$line" ] && out=$(run) &&
   grep -qxF 'Scheduled starts (--launch --cancel):' <<<"$out" && grep -qxF "  * $line" <<<"$out" || { echo "--at failed: $out"; exit 1; }
@@ -5192,7 +5196,7 @@ landpr() { (cd "$lr-wt" && SESSION_STATUS_LAND_POLL=0 SESSION_STATUS_LAND_MAX=${
 # modified: retried; open, then merged; the run listed late, cancelled for want of a runner: rerun once, then green.
 gscript pr-merge '1 GraphQL: Pull request is in clean status|1 GraphQL: Base branch was modified. Review and try the merge again.|0 ok' \
   pr-view '0 OPEN BLOCKED - true false|0 MERGED CLEAN abc123 false false' run-list '0 |0 42' run-watch '1 x|0 x' \
-  run-view '0 completed failure|0 The job was not acquired by Runner of type hosted|0 in_progress' run-rerun '0 '
+  run-view '0 completed failure|0 The job was not acquired by Runner of type hosted|0 in_progress|0 completed success' run-rerun '0 '
 out=$(landpr) && [ "$out" = "merged and green: abc123" ] && grep -qx 'pr merge 5 -R acme/app --rebase' "$lg/log" &&
   [ "$(grep -c '^pr merge' "$lg/log")" = 3 ] && grep -qx 'run rerun 42 -R acme/app --failed' "$lg/log" ||
   { echo "--land PR, the happy path with every retry: $out"; cat "$lg/log"; exit 1; }
@@ -5213,7 +5217,7 @@ out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but i
 # A run cancelled with a later run of its workflow on the same branch (the next push's release run took over): that
 # run is watched in its place; green there is green, red there is red, and with none it is red.
 gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42|0 50' run-watch '1 x|0 x' \
-  run-view '0 completed cancelled|0 The run was canceled|0 7 main'
+  run-view '0 completed cancelled|0 The run was canceled|0 7 main|0 completed success'
 out=$(landpr) && [ "$out" = "merged and green: abc123 (cancelled, then green in a later run of its workflow: 42 by 50)" ] &&
   grep -q '^run list -R acme/app -w 7 -b main ' "$lg/log" && grep -qx 'run watch 50 -R acme/app --exit-status --interval 0' "$lg/log" ||
   { echo "--land PR, a superseded run: $out"; cat "$lg/log"; exit 1; }
@@ -5226,8 +5230,13 @@ gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but its run 42 is red'* ]] ||
   { echo "--land PR, a cancelled run with no later one: $rc $out"; exit 1; }
 # gh run watch failing on its own (HTTP 403) while the run goes on: watched again, not red.
-gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42' run-watch '1 HTTP 403|0 x' run-view '0 in_progress'
+gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42' run-watch '1 HTTP 403|0 x' run-view '0 in_progress|0 completed success'
 out=$(landpr) && [ "$out" = "merged and green: abc123" ] || { echo "--land PR, a failed watch: $out"; exit 1; }
+# gh run watch exiting 0 early on a rerun run, a job still running: watched again until it completes, here red.
+gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 42' run-watch '0 x' \
+  run-view '0 in_progress|0 completed failure|0 a test failed'
+out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merged: abc123, but its run 42 is red'* ]] && [ "$(grep -c '^run watch' "$lg/log")" = 2 ] ||
+  { echo "--land PR, a watch that exits 0 early: $rc $out"; exit 1; }
 gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '0 '
 out=$(landpr) && [ "$out" = "merged: abc123 (no CI run on it)" ] || { echo "--land PR, no CI run: $out"; exit 1; }
 gscript pr-merge '0 ok' pr-view '0 MERGED CLEAN abc123 false false' run-list '1 HTTP 403'

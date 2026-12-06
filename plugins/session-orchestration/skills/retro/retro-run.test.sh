@@ -161,7 +161,8 @@ c=$tmp/.claude-work/plugins/cache/mk/session-orchestration/9.9.9
 mkdir -p "${c%/*}"; cp -R "$here/../.." "$c"
 CLAUDE_CONFIG_DIR=$tmp/.claude-work "$c/skills/retro/retro-run" --install "$root" >/dev/null
 p=$(cat "$pf")
-! grep -q 9.9.9 <<<"$p" && grep -q '<string>/bin/bash</string>' <<<"$p" || fail "cache install: no versioned path" "$p"
+# -F: as a regex, 9.9.9 matched the label's random hex (proj-9a9f9c) about once in 2000 runs
+! grep -qF /9.9.9 <<<"$p" && grep -q '<string>/bin/bash</string>' <<<"$p" || fail "cache install: no versioned path" "$p"
 script=$(sed -n 's/^    <string>\(d=.*\)<\/string>$/\1/p' <<<"$p" | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
 echo "{\"plugins\":{\"session-orchestration@mk\":[{\"installPath\":\"$c\"}]}}" > "$tmp/.claude-work/plugins/installed_plugins.json"
 out=$(CLAUDE_CONFIG_DIR=$tmp/.claude-work bash -c "$script" retro-run --dry-run --now "$root")

@@ -1203,10 +1203,14 @@ check "echo 'gh pr merge 99 -R acme/app' >&2hook && git commit -m x" deny ">&WOR
 check "echo 'gh pr merge 5 -R a/b' >&2; git status >/dev/null" pass ">&2 and >/dev/null"
 check "git log --grep 'gh pr merge 5 -R a/b' 2>&1 | head" pass "2>&1"
 check "git --no-pager log --grep 'gh pr merge 5 -R a/b'" pass "git --no-pager log"
-# A long heredoc stays fast (bash 3.2's ${x//pat/rep} took minutes on this, and the hook's timeout blocks).
-big="python3 - <<'EOF'"$'\n'$(printf 'x = "a b gh pr view" # it'"'"'s\n%.0s' $(seq 2000))$'\nEOF'
-s=$SECONDS; check "$big" pass "a 50 KB heredoc"
-[ $((SECONDS - s)) -lt 15 ] || { echo "FAIL: a 50 KB heredoc took $((SECONDS - s)) s"; exit 1; }   # a busy machine takes 5 s; the regression took minutes
+# A long heredoc stays linear (bash 3.2's ${x//pat/rep} took minutes on this, and the hook's timeout blocks): timed
+# against one a tenth its size in the same run, not in seconds, which a busy macOS runner stretched past 15.
+hd() { printf "python3 - <<'EOF'\n"; printf 'x = "a b gh pr view" # it'"'"'s\n%.0s' $(seq "$1"); printf EOF; }
+ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+t0=$(ms); check "$(hd 200)" pass "a 5 KB heredoc"; t1=$(ms); check "$(hd 2000)" pass "a 50 KB heredoc"; t2=$(ms)
+# Red only when it is both slow (15 s) and out of line with the small one (8 times): a slow runner stretches both, a
+# fast machine whose scan cost shows (up to 10 times, linear) stays quick; the regression took minutes against seconds.
+[ $((t2 - t1)) -lt 15000 ] || [ $((t2 - t1)) -lt $((8 * (t1 - t0))) ] || { echo "FAIL: a 50 KB heredoc took $((t2 - t1)) ms, a 5 KB one $((t1 - t0)) ms"; exit 1; }
 fi
 
 if section attended; then
