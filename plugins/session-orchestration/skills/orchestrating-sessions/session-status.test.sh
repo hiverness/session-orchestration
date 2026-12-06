@@ -31,6 +31,7 @@ sid=11111111-2222-3333-4444-555555555555 cid=99999999-2222-3333-4444-55555555555
 git -C "$root" init -q && git -C "$root" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 git -C "$root" worktree add -q -b feature/ABC-12-fix "$root/wt" && touch "$root/wt/dirty"
 proj=$tmp/cfg/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root"); mkdir -p "$proj" "$tmp/bin"
+echo '{"cleanupPeriodDays":400}' > "$tmp/cfg/settings.json"   # transcripts kept: no [m12 ask] unless a section asks for one
 echo '{"type":"user","message":{"content":"Work on ABC-12"}}' > "$proj/$sid.jsonl"
 echo '{"type":"assistant","input":{"command":"bash x/session-status --coordinator"}}' >> "$proj/$sid.jsonl"  # still a worker
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Should I use A or B?"}]}}' >> "$proj/$sid.jsonl"  # asks: on you
@@ -3801,7 +3802,7 @@ grep -qxF "$nw" <<<"$(init "$m" --check)" && [ "$rc" = 1 ] && grep -qxF "refused
 # migration fixture: m2
 # (g6) a second account sharing the transcripts while features.accounts is off: --apply=m2 turns it on.
 m=$(mkdir -p "$tmp/init/g6" && cd "$tmp/init/g6" && pwd -P); git -C "$m" init -q; init "$m" --write >/dev/null; pf=$m/.claude/coordination.local.json
-mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects"
+mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects" && cp "$tmp/cfg/settings.json" "$tmp/.claude-work/"
 out=$(init "$m" --migrate); grep -q '^\[m2 ask\] second account found, accounts off' <<<"$out" && grep -qxF '  features.accounts=true → .claude/coordination.local.json' <<<"$out" ||
   { echo "migrate (g6) m2 list: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m2); grep -qxF '[m2 apply] done' <<<"$out" && [ "$(jq .features.accounts "$pf")" = true ] && grep -q '^stamp: layout ' <<<"$out" ||
@@ -3901,6 +3902,36 @@ grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" 
 rm -f "$pm/setup.json"; printf '%s\n' "${old11/exit 2 ;;/exit 3 ;;}" > "$a"
 rc=0; out=$(init "$m" --migrate --apply=m11) || rc=$?
 [ "$rc" = 1 ] && grep -q '^\[m11 apply\] failed: refused: ' <<<"$out" && [ "$(cat "$a")" = "${old11/exit 2 ;;/exit 3 ;;}" ] || { echo "migrate (g10) hand-edited: $out"; exit 1; }
+# migration fixture: m12
+# (g11) transcripts kept under the readers' 30 days: --check names [m12 ask] for a value under 30 and for one unset
+# (in each account features.accounts names), not for 30 or more. A no (--decline=m12) leaves the value alone; a yes
+# (--apply=m12) writes 400 into every named account's settings.json, keeping its other keys and a symlink, backed up,
+# and stamps; a second --migrate changes nothing.
+m=$(mkdir -p "$tmp/init/g11" && cd "$tmp/init/g11" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write >/dev/null
+s=$tmp/cfg/settings.json; cp "$s" "$tmp/g11.orig"
+for v in 30 1000.0 1e5; do
+  echo "{\"cleanupPeriodDays\":$v}" > "$s"; ! grep -q '^\[m12 ' <<<"$(init "$m" --check)" || { echo "migrate (g11) $v warned: $(init "$m" --check)"; exit 1; }
+done
+: > "$s"; grep -q '^\[m12 ask\] cleanupPeriodDays is unset (30) in ~/cfg/settings.json, ' <<<"$(init "$m" --check)" || { echo "migrate (g11) empty: $(init "$m" --check)"; exit 1; }
+echo '[]' > "$s"; c=$(init "$m" --check); ! grep -q '^\[m12 ' <<<"$c" && grep -qxF "m12: ~/cfg/settings.json couldn't be read as a JSON object, so its cleanupPeriodDays isn't checked" <<<"$c" ||
+  { echo "migrate (g11) not an object: $c"; exit 1; }
+rm "$s"
+echo '{"cleanupPeriodDays":29,"model":"opus"}' > "$tmp/dot.json"; ln -sf "$tmp/dot.json" "$s"
+grep -qxF '[m12 ask] cleanupPeriodDays is 29 in ~/cfg/settings.json, under the 30 days the retro and project memory read transcripts back: session-status --init --migrate --apply=m12 sets it to 400' <<<"$(init "$m" --check)" ||
+  { echo "migrate (g11) under 30: $(init "$m" --check)"; exit 1; }
+out=$(init "$m" --migrate --decline=m12); grep -qxF 'm12: declined (--check still names it; --apply=m12 applies it)' <<<"$out" &&
+  [ "$(jq -c . "$tmp/dot.json")" = '{"cleanupPeriodDays":29,"model":"opus"}' ] || { echo "migrate (g11) no: $out / $(cat "$tmp/dot.json")"; exit 1; }
+# a second account, features.accounts on, its settings.json missing: unset
+mkdir -p "$tmp/.claude-work" && ln -s "$tmp/cfg/projects" "$tmp/.claude-work/projects"; echo '{"features":{"accounts":true}}' > "$m/.claude/coordination.local.json"
+grep -q '^\[m12 ask\] cleanupPeriodDays is unset (30) in ~/.claude-work/settings.json, ' <<<"$(init "$m" --check)" || { echo "migrate (g11) unset: $(init "$m" --check)"; exit 1; }
+out=$(init "$m" --migrate --apply=m12); d=$pm/migrate-backup/$(date +%F)
+grep -qxF '[m12 apply] done' <<<"$out" && grep -qxF '  cleanupPeriodDays=400 → ~/cfg/settings.json' <<<"$out" && ! grep -q '^\[m12 ' <<<"$(init "$m" --check)" &&
+  [ -L "$s" ] && [ "$(jq -c . "$tmp/dot.json")" = '{"cleanupPeriodDays":400,"model":"opus"}' ] &&
+  [ "$(jq .cleanupPeriodDays "$tmp/.claude-work/settings.json")" = 400 ] && [ "$(jq -c . "$d$tmp/cfg/settings.json")" = '{"cleanupPeriodDays":29,"model":"opus"}' ] ||
+  { echo "migrate (g11) yes: $out / $(cat "$tmp/dot.json")"; exit 1; }
+before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
+grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g11) again: $out"; exit 1; }
+rm -rf "$tmp/.claude-work"; rm -f "$s"; mv "$tmp/g11.orig" "$s"
 # migration fixture: team files (m8 on a committed repo file, m10 on a committed CLAUDE.md)
 # (g9) a team repo (a local bare origin behind the GitHub URL): a fix to a file git tracks goes to a team PR, never the
 # checkout. A's --apply=m8 moves history.dirs into its own file and commits the repo file's change (history.dirs out,
