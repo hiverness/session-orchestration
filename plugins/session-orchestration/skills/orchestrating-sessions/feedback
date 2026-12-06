@@ -48,6 +48,7 @@
 #        feedback label          the label an `issue`-mode case is filed with
 #        feedback issues         open issues on the plugin's repo with no closing PR and no case naming their URL:
 #                                `#N by LOGIN (URL)`, never their text (it is outside users' data); cached 15 minutes
+#                                (a failed call too: the last list, then one `(failed) feedback issues: <gh's error>`, exit 1)
 set -uo pipefail
 . "$(dirname "$0")/../../lib.sh" || exit 1
 DIR=${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/feedback
@@ -202,11 +203,20 @@ issues)
   # a new issue shows up to 15 minutes late. --limit 100: past 100 open issues the oldest are left out.
   # Issue text comes from outside users: only the number and the login's safe characters are kept, never a title or
   # body, so nothing an outsider wrote reaches a session's context through this line.
+  # A gh older than closedByPullRequestsReferences (Unknown JSON field) gets GitHub's own -linked:pr search instead.
+  # Both failing keeps the last list and records gh's first error line in $c.failed (cleared by the next good call),
+  # so the failure shows as one `(failed) …` line after the list, and exit 1, for the whole 15 minutes.
   if [ -z "$(find "$c" -mmin -15 2>/dev/null)" ]; then
+    e=$(mktemp) || exit 1
     if o=$(gh issue list -R "$r" --state open --limit 100 --json number,author,closedByPullRequestsReferences \
-      --jq '.[] | select(.closedByPullRequestsReferences | length == 0) | "\(.number)\t\(.author.login)"' 2>/dev/null); then
-      printf '%s\n' "$o" > "$c.$$" && mv "$c.$$" "$c"
-    else touch "$c"; fi
+      --jq '.[] | select(.closedByPullRequestsReferences | length == 0) | "\(.number)\t\(.author.login)"' 2>"$e") ||
+      o=$(gh issue list -R "$r" --state open --limit 100 --search '-linked:pr' --json number,author \
+      --jq '.[] | "\(.number)\t\(.author.login)"' 2>>"$e"); then
+      printf '%s\n' "$o" > "$c.$$" && mv "$c.$$" "$c" && rm -f "$c.failed"
+    else
+      touch "$c"; { grep -m1 . "$e" || echo "gh issue list failed"; } | cut -c1-200 > "$c.failed"
+    fi
+    rm -f "$e"
   fi
   # Linked: a case (any status) that names the issue's URL (any case: GitHub's URLs ignore it).
   linked=$(grep -rhoiE --include='*.md' "github\\.com/${r//./\\.}/issues/[0-9]+" "$DIR" 2>/dev/null | sed 's#.*/##' | sort -u)
@@ -215,7 +225,8 @@ issues)
     grep -qx "$n" <<<"$linked" && continue
     printf '#%s by %s (https://github.com/%s/issues/%s)\n' "$n" "${a//[^A-Za-z0-9_\[\]-]/}" "$r" "$n"
   done < "$c" 2>/dev/null
-  exit 0 ;;
+  [ -s "$c.failed" ] || exit 0
+  echo "(failed) feedback issues: $(cat "$c.failed")"; exit 1 ;;
 scrub)
   shift; [ $# -gt 0 ] || die "usage: feedback scrub FILE…"
   # The deny list, from this machine: literal strings (whole words, any case) and patterns.

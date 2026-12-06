@@ -5,7 +5,7 @@ FB=$(cd "$(dirname "$0")" && pwd)/feedback
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home" "$T/bin" "$T/acme-widgets/.claude" "$T/plugin-clone"
 printf '#!/bin/sh\n[ "$1" != agents ] || echo "${AGENTS_JSON:-[]}"\n' > "$T/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\ncase "$1 $2" in "pr view") printf "%%b" "${GH_PR:-}" ;; "issue view") printf "%%b" "${GH_VIEW:-}" ;; issue*) printf "%%b" "${GH_OUT:-}" ;; esac\nexit "${GH_RC:-1}"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
+printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\ncase "${GH_OLD:-}$*" in 1*closedByPullRequestsReferences*) echo "Unknown JSON field: closedByPullRequestsReferences" >&2; exit 1 ;; esac\ncase "$1 $2" in "pr view") printf "%%b" "${GH_PR:-}" ;; "issue view") printf "%%b" "${GH_VIEW:-}" ;; issue*) printf "%%b" "${GH_OUT:-}" ;; esac\nexit "${GH_RC:-1}"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
 export HOME=$T/home XDG_STATE_HOME=$T/state PATH=$T/bin:$PATH
 export GIT_CONFIG_GLOBAL=$T/home/.gitconfig   # it outranks HOME: never touch the real one
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR
@@ -294,8 +294,18 @@ c=$("$FB" add features 'Upstream thing reported' --where lib.sh --found f --evid
 "$FB" mark "$c" dropped
 [ "$("$FB" issues)" = "#8 by evilrm (https://github.com/$r/issues/8)" ] || fail "issue named by a case still listed: $("$FB" issues)"
 touch -t 202601010000 "$D/.issues-${r//\//_}"
-[ "$(GH_RC=1 GH_OUT='9\tz\n' "$FB" issues)" = "#8 by evilrm (https://github.com/$r/issues/8)" ] || fail "failed call dropped the list"
-[ "$(GH_RC=0 GH_OUT='70\tz\n' "$FB" issues)" = "#8 by evilrm (https://github.com/$r/issues/8)" ] || fail "a failed call wasn't cached"
+o=$(GH_RC=1 GH_OUT='9\tz\n' "$FB" issues); rc=$?
+[ "$rc" = 1 ] && [ "$o" = "#8 by evilrm (https://github.com/$r/issues/8)"$'\n(failed) feedback issues: gh issue list failed' ] || fail "failed call: rc=$rc $o"
+o=$(GH_RC=0 GH_OUT='70\tz\n' "$FB" issues); rc=$?
+[ "$rc" = 1 ] && [ "$o" = "#8 by evilrm (https://github.com/$r/issues/8)"$'\n(failed) feedback issues: gh issue list failed' ] || fail "a failed call wasn't cached: rc=$rc $o"
+# A gh too old for closedByPullRequestsReferences: the -linked:pr search answers instead, and the failure clears.
+touch -t 202601010000 "$D/.issues-${r//\//_}"; : > "$T/gh.log"
+o=$(GH_OLD=1 GH_RC=0 GH_OUT='9\tz\n' "$FB" issues); rc=$?
+[ "$rc" = 0 ] && [ "$o" = "#9 by z (https://github.com/$r/issues/9)" ] && grep -q -- '--search -linked:pr' "$T/gh.log" || fail "old gh: rc=$rc $o $(cat "$T/gh.log")"
+# Both calls failing names gh's first error line, not nothing.
+touch -t 202601010000 "$D/.issues-${r//\//_}"
+o=$(GH_OLD=1 GH_RC=1 "$FB" issues); rc=$?
+[ "$rc" = 1 ] && [ "$o" = "#9 by z (https://github.com/$r/issues/9)"$'\n(failed) feedback issues: Unknown JSON field: closedByPullRequestsReferences' ] || fail "old gh, failed: rc=$rc $o"
 touch -t 202601010000 "$D/.issues-${r//\//_}"
 [ "$(GH_RC=0 GH_OUT='70\tz\n' "$FB" issues)" = "#70 by z (https://github.com/$r/issues/70)" ] || fail "issue 70 matched by #7's case"
 
