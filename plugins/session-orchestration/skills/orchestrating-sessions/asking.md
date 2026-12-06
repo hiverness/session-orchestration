@@ -3,7 +3,7 @@
 The coordinator's rules for putting a decision to the user: an approval or any other choice, on the pane or without
 it. The answer, and relaying it to a session: [relaying.md](relaying.md).
 
-When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`), decide and
+When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`, the default), decide and
 give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
 - **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved

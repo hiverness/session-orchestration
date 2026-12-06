@@ -32,7 +32,8 @@ the approval gate's parsing, the reply card, reports, project memory and the res
 - **App sessions**: every session is one (App sessions).
 - **Approvals**: the approval hook runs before each Bash command; a reserved action it can't pass asks (it denies
   in a `--bg` session), and the app shows the ask in its Decisions column until the user clicks (Permission prompts
-  and trust). No relay is needed, so keep `approvals.delegate` off.
+  and trust). `approvals.delegate` (on by default) holds here too: it lets the coordinator decide what isn't
+  reserved, and a reserved action still asks the user in the app, so turning it off only adds asks.
 
 ## Verbs
 

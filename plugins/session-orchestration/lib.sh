@@ -24,7 +24,7 @@ LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The project layout this plugin migrates to (session-status --init --migrate, stamped in P/setup.json): the highest
 # migration id (m1…) whose detector session-init's --check has, 10 once h1 and h2 joined m9. A release that adds a
 # migration adds 1.
-LAYOUT=15
+LAYOUT=16
 
 # pm_dir: the project-memory plugin's folder (plugin.json lists it as a dependency): the sibling in a checkout of the
 # marketplace, else the installed copy of this account (installed_plugins.json) that has the scripts, this
@@ -298,7 +298,7 @@ detect_host() {
 #   host                github | bitbucket | forgejo | none           default from the origin remote
 #   key_pattern         an ERE matching a task key                    default empty (session-status's own)
 #   approvals.delegate  true | false: a coordinator's message counts as the user's approval, except what the
-#                       project's CLAUDE.md reserves                    default false
+#                       project's CLAUDE.md reserves (person only)    default true
 #   approvals.pr_create true | false: a session opens its own task's PR (gh|forgejo-cli|bitbucketdc-cli pr create) without an ask (person only)
 #                       default true in the plugin coordinator's project (plugin_root), else false
 #   feedback.send       ask | auto: auto lets an apply session open its plugin-feedback PR or issue on the plugin's own repo
@@ -581,7 +581,8 @@ config() {
     # the plugin's own doc, watched from the plugin repo's project only
     docs_watch.files) local pr; pr=$(plugin_root) && [ "$pr" = "$(find_root)" ] && [ -f "$pr/$DOCS_WATCH_PLUGIN_DOC" ] && echo "$DOCS_WATCH_PLUGIN_DOC" ;;
     docs_watch.pattern) echo "$DOCS_WATCH_PATTERN" ;;
-    approvals.delegate|features.*|start.sidebar) echo false ;; terminal) echo plain ;; messages) echo none ;;
+    approvals.delegate) [ -n "$v" ] && echo false || echo true ;;   # a mistyped value fails closed
+    features.*|start.sidebar) echo false ;; terminal) echo plain ;; messages) echo none ;;
     start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;;
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out

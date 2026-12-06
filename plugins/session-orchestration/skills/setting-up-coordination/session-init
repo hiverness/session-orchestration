@@ -14,7 +14,7 @@
 #                                   committed CLAUDE.md's "Coordinated sessions (team)" section (section) (DIR,
 #                                   relative to the root, in a workspace's team repo), read before the person's
 #   session-status --init           the proposal: what it found and what it would write, numbered for one reply
-#   session-status --init --write [--delegate] [--own] [--shared [--plugin]] [--trust=REL@SHA…] [--review-brief] [--retro-brief]
+#   session-status --init --write [--delegate|--no-delegate] [--own] [--shared [--plugin]] [--trust=REL@SHA…] [--review-brief] [--retro-brief]
 #                                 [KEY=VALUE…]
 #                                   writes the missing files from templates/ (never over an existing one; the
 #                                   CLAUDE.md section is appended to a CLAUDE.md/CLAUDE.local.md that lacks one),
@@ -23,8 +23,8 @@
 #                                   reviewer sessions, the retro's units) are written only when asked, also into a
 #                                   folder set up already. The config (lib.sh), each key only when it's unset:
 #                                   .claude/coordination/coordination.json (tracker, host, features.review_inbox) and
-#                                   .claude/coordination.local.json (features.accounts, terminal, approvals.delegate: true with
-#                                   --delegate, which also turns it on when set); both excluded up front, also in a
+#                                   .claude/coordination.local.json (features.accounts, terminal, approvals.delegate: true, false with
+#                                   --no-delegate; --delegate or --no-delegate also changes a value set); both excluded up front, also in a
 #                                   folder set up already. --shared (shared mode) also commits the team files (the
 #                                   repo file's keys, a .gitattributes merge=union line for team memory, in one repo
 #                                   the CLAUDE.md team section: claude-section.md's rule lines, while the personal
@@ -64,13 +64,13 @@ tpl=$here/templates
 . "$here/../../lib.sh" || exit 1
 root=$(pwd -P)
 
-mode=propose own= delegate= shared= plugin= review_brief= retro_brief= over=() trust=() team_over= move= link= rest=() dry= apply= decline=
+mode=propose own= delegate= nodelegate= shared= plugin= review_brief= retro_brief= over=() trust=() team_over= move= link= rest=() dry= apply= decline=
 for a; do
   case $a in --move) move=1; continue ;; --link) link=1; continue ;; esac
   rest+=("$a")
   case $a in
     --check) mode=check ;; --write) mode=write ;; --migrate) mode=migrate ;; --team-memory) mode=team_memory ;; --dry-run) dry=1 ;;
-    --own) own=1 ;; --delegate) delegate=1 ;; --shared) shared=1 ;; --plugin) plugin=1 ;;
+    --own) own=1 ;; --delegate) delegate=1 ;; --no-delegate) nodelegate=1 ;; --shared) shared=1 ;; --plugin) plugin=1 ;;
     --trust=?*@?*) trust+=("${a#--trust=}") ;;
     --review-brief) review_brief=1 ;; --retro-brief) retro_brief=1 ;;
     --apply=?*) apply=${a#--apply=} ;; --decline=?*) decline=${a#--decline=} ;;   # above *=*, which takes KEY=VALUE
@@ -80,6 +80,7 @@ for a; do
   esac
 done
 
+[ -z "$delegate" ] || [ -z "$nodelegate" ] || { echo "--delegate or --no-delegate, not both"; exit 2; }
 [ -z "$plugin" ] || [ -n "$shared" ] || { echo "--plugin goes with --shared (it adds .claude/settings.json to the team PR)"; exit 2; }
 # --- State -------------------------------------------------------------------------------------------------------
 cfg_person=$root/.claude/coordination.local.json
@@ -210,7 +211,8 @@ stale_ad() {
 # m10: lines an older template rendered (the CLAUDE.md section, the adapters) → the current template's line.
 # GROUP<tab>ANCHOR<tab>OLD<tab>NEW: a GROUP other than - is rewritten only when every OLD line of it is there (a pair
 # split in two would break: the github adapter's review words). The approvals paragraph (deleg, nodeleg) is rewritten
-# only when approvals.delegate agrees with it (deleg: true, which m1 sets; nodeleg: not true), and never in a tracked
+# only when approvals.delegate agrees with it (deleg: true, which m1 sets; nodeleg: false, which m13 sets; unset reads
+# true, so the "not delegated" line stays until m13 settles it), and never in a tracked
 # file: there it's the team's, and one person's config doesn't decide it. {{k}} is the text up to the character after it (a key, a path). A line
 # that starts with an ANCHOR but is neither an OLD nor the NEW was edited by hand: left alone and named.
 drift_tbl=$(
@@ -235,7 +237,7 @@ drift_tbl=$(
     '      + (if any($r[]; startswith("approved by ")) then "" else " no-human-approval" end)'
 )
 # drift FILE [check]: FILE with its old template lines made current; check: `- OLD`/`+ NEW` per line it would change,
-# `edited by hand, left alone: line N: …` and `waits for m1 (approvals.delegate unset): line N: …` per line it keeps.
+# `edited by hand, left alone: line N: …` and `waits for m1|m13 (approvals.delegate unset): line N: …` per line it keeps.
 drift() {
   local tr=; git -C "${1%/*}" ls-files --error-unmatch -- "${1##*/}" >/dev/null 2>&1 && tr=1
   TBL=$drift_tbl DV=$deleg_val TR=$tr CK=${2:-} awk '
@@ -255,10 +257,10 @@ drift() {
       for (i = 1; i <= NR; i++) {
         if ((r = m[i])) {
           x = g[r]; ap = x == "deleg" || x == "nodeleg"
-          ok = x == "-" || (found[x] == need[x] && (!ap || (tr == "" && (x == "deleg") == (dv == "true"))))
+          ok = x == "-" || (found[x] == need[x] && (!ap || (tr == "" && dv == (x == "deleg" ? "true" : "false"))))
           if (ok) { if (ck == "") print nl[i]; else { print "- " L[i]; print "+ " nl[i] }; continue }
           if (ck != "") print (found[x] != need[x] ? "edited by hand, left alone (its other line was)" : tr != "" ? "left alone: a tracked file, its approvals paragraph is the team one (edit it by hand)" : \
-            x == "deleg" && dv == "" ? "waits for m1 (approvals.delegate unset)" : "left alone: approvals.delegate is " (dv == "" ? "unset" : dv) ", not what it says") ": line " i ": " L[i]
+            dv == "" ? "waits for " (x == "deleg" ? "m1" : "m13") " (approvals.delegate unset)" : "left alone: approvals.delegate is " (dv == "" ? "unset" : dv) ", not what it says") ": line " i ": " L[i]
         } else if (ck != "") {
           for (r = 1; r <= n; r++) if (an[r] != "" && index(L[i], an[r]) == 1) { cur = 0; for (q = 1; q <= n; q++) if (an[q] == an[r] || g[q] == g[r] && g[r] != "-") if (is(L[i], nw[q])) cur = 1
             if (!cur) print "edited by hand, left alone: line " i ": " L[i]; break }
@@ -307,6 +309,8 @@ for b in "$named_brief" "$mb/review-brief.md" "$mb/retro-brief.md" \
 deleg_line=; (cd "$root" && grep -qiE 'delegates approvals' CLAUDE.md CLAUDE.local.md 2>/dev/null) && deleg_line=1
 deleg_set=; jq -e '.approvals.delegate != null' "$person_src" >/dev/null 2>&1 && deleg_set=1
 deleg_val=$(jq -r 'if .approvals.delegate == null then "" else .approvals.delegate | tostring end' "$person_src" 2>/dev/null)   # true, false or empty (m10)
+# the person-wide value (lib.sh user_config), which an unset project key inherits
+uc_deleg=$(jq -r 'if .approvals.delegate == null then "" else .approvals.delegate | tostring end' "$(user_config)" 2>/dev/null) || uc_deleg=
 name=$(slug "$(basename "$root")")
 # Claude accounts sharing this transcript store, whatever features.accounts says (its loop, in a subshell).
 accounts_n=$( . "$LIB_DIR/features/accounts.sh" && list_accounts | grep -c .)
@@ -480,6 +484,10 @@ if [ "$mode" = check ]; then
                   echo "host=$h, but the origin remote is on $dh (moved?): set host to $dh in .claude/coordination/coordination.json"
                 [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
                 [ -z "$deleg_line" ] || [ -n "$deleg_set" ] || echo "[m1 ask] delegation found in CLAUDE.md: run setup to move it (session-status --init --write --delegate)"
+                # unset read false before delegation went on by default: named on every check until set (a decline
+                # only stops open_pane asking), not flipped silently. A committed person file is ignored, so unset too.
+                [ -n "$deleg_line$deleg_set$uc_deleg" ] ||
+                  echo "[m13 ask] approvals.delegate is unset, which now reads true (it read false): a coordinator's message counts as your approval, the Reserved list still yours: session-status --init --migrate --apply=m13 keeps it off (sets false$([ "$person_src" = /dev/null ] && printf '; git rm --cached .claude/coordination.local.json first')), --decline=m13 takes the new default"
                 # replies, memory and handoff belong in the state folder (a worktree-isolated session can't write
                 # into a checkout); --move takes them there and rewrites the lines. It runs in this folder: no cd.
                 # Named only when --move would change something: see its loop.
@@ -726,6 +734,9 @@ if [ "$mode" = migrate ]; then
       m1) ! tracked "$cfg_person" || { out="refused: the committed .claude/coordination.local.json can't take approvals.delegate"; return 1; }
           out="approvals.delegate=true → .claude/coordination.local.json"
           [ -n "$pv" ] || { backup "$cfg_person" && jset "$cfg_person" '.approvals.delegate = true'; } || return 1 ;;
+      m13) ! tracked "$cfg_person" || { out="refused: the committed .claude/coordination.local.json can't take approvals.delegate: git rm --cached it first"; return 1; }
+          out="approvals.delegate=false → .claude/coordination.local.json"
+          [ -n "$pv" ] || { backup "$cfg_person" && jset "$cfg_person" '.approvals.delegate = false'; } || return 1 ;;
       m2) # one id, up to three keys: each one --check found
           ! grep -q '^\[m2 ask\] detected ' <<<"$chk" || ks+=("$cfg_person	terminal	\"$term_found\"")
           ! grep -q '^\[m2 ask\] second account found' <<<"$chk" || ks+=("$cfg_person	features.accounts	true")
@@ -900,8 +911,8 @@ if [ "$mode" = migrate ]; then
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
   failed= open= dec= waiting= tfd=
-  # every id, in run order: m8 before m7 (m9 to m12 last), so the move sees (and rewrites) the pending.file m8 brings over
-  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 m12 h1 h2; do
+  # every id, in run order: m8 before m7 (m9 to m13 last), so the move sees (and rewrites) the pending.file m8 brings over
+  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 m12 m13 h1 h2; do
     lines=$(grep "^\[$i " <<<"$chk") || continue
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
     if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
@@ -1358,9 +1369,11 @@ review_inbox=false
 [ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket or forgejo)" ;; esac; }
 accounts=false; [ "$accounts_n" -lt 2 ] || accounts=true
 cfg_repo_json=$(jq -cn --arg t "$tracker" --arg h "$cfg_host" --argjson r "$review_inbox" '{tracker: $t, host: $h, features: {review_inbox: $r}}')
-# approvals.delegate: true with --delegate (over a value set too, below); false when unset, unless CLAUDE.md still
-# delegates in words: then it stays unset without --delegate, as false would revoke that unasked.
-deleg=null; [ -n "$deleg_line" ] || deleg=false; [ -z "$delegate" ] || deleg=true
+# approvals.delegate: true (the default) in a new setup, false with --no-delegate; --delegate and --no-delegate also
+# change a value set (below). Unset in a folder set up already, it stays unset without a flag: m13 tells the user.
+# Set person-wide (user_config), it stays unset without a flag too: the project inherits it.
+deleg=true; { [ "$state" != configured ] || [ -n "$deleg_line" ]; } && [ -z "$uc_deleg" ] || deleg=null
+[ -z "$delegate" ] || deleg=true; [ -z "$nodelegate" ] || deleg=false
 cfg_person_json=$(jq -cn --argjson a "$accounts" --argjson d "$deleg" --arg t "$term_found" --arg team "$team" '{features: {accounts: $a}} + if $t == "plain" then {} else {terminal: $t} end + if $d == null then {} else {approvals: {delegate: $d}} end + if $team == "" then {} else {team: $team} end')
 # FILE JSON [--write]: the keys of JSON the file doesn't have yet (an existing value is the user's), as `k=v …`;
 # --write adds them.
@@ -1401,15 +1414,14 @@ fi
 [ -z "$plug_need" ] || shared_lines+="   Plugin: ${srel}$sjs enables session-orchestration@session-orchestration and adds its marketplace, in the same team PR."$'\n'
 cfg_line="tracker=$tracker host=$cfg_host features.review_inbox=$review_inbox features.accounts=$accounts terminal=$term_found$cfg_note$term_note"
 if [ "$state" = configured ] && [ "$mode" = propose ]; then
-  if [ -z "$miss_repo$miss_person$shared_lines" ] && [ -n "$deleg_set" ]; then
+  if [ -z "$miss_repo$miss_person$shared_lines" ]; then
     echo "This folder is set up for coordination already ($root, ${name}-coordinator): nothing to propose."
   else
     echo "This folder is set up for coordination already ($root, ${name}-coordinator), but its config isn't recorded:"
     [ -z "$miss_repo" ] || echo "  $miss_repo$cfg_note → .claude/coordination/coordination.json"
     [ -z "$miss_person" ] || echo "  $miss_person → .claude/coordination.local.json"
-    [ -n "$deleg_set" ] || [ -z "$deleg_line" ] || echo "  approvals.delegate=true (CLAUDE.md delegates; write with --delegate) → .claude/coordination.local.json"
     printf '%s' "$shared_lines"
-    echo "  Write: session-status --init --write$([ -n "$deleg_line" ] && printf ' --delegate')${shared:+ --shared} [--trust=…] [KEY=VALUE…]"
+    echo "  Write: session-status --init --write${shared:+ --shared} [--trust=…] [KEY=VALUE…]"
   fi
   [ -z "$briefs" ] || { echo "Optional, on request (session-status --init --write FLAG):"; sed 's/^/  /' <<<"$briefs"; }
   exit 0
@@ -1451,17 +1463,24 @@ if [ "$mode" = propose ]; then
   ! nocli=$(no_cli) || extra+="   $nocli"$'\n'
   [ "$term_found" = plain ] || extra+="   Terminal: $term_found found, so the pane's Attach in tab and Logs in split open there (terminal=$term_found). Say \"plain\" to copy the commands instead."$'\n'
   [ -z "$briefs" ] || extra+="6. Optional, off unless you say:"$'\n'"$(sed 's/^/   /' <<<"$briefs")"$'\n'
+  # item 4: the value this setup leaves in effect (the person-wide one, when that sets it)
+  ap="4. Approvals: delegated (approvals.delegate=true): my messages count as yours (merges into $default_branch, deploys and
+   messages as you stay reserved either way). Say \"don't delegate\" to keep every approval yours."
+  ap_yes="\"yes, don't delegate\" to keep approvals yours" ap_flag=--no-delegate
+  [ "$uc_deleg" != false ] || { ap_yes="\"yes, delegate\" to delegate approvals too" ap_flag=--delegate
+    ap="4. Approvals: not delegated (approvals.delegate=false in your person-wide config): a coordinator's message alone
+   approves nothing. Say \"delegate\" to let my messages count as yours (merges into $default_branch, deploys and messages as
+   you stay reserved either way)."; }
   cat <<EOF
 This folder isn't set up for coordination yet${adapter:+ (it has an adapter but no CLAUDE.md section)}${replies:+ (its CLAUDE.md section is there, the adapter is not)}. From the repo I found:
 1. Task keys: $key_note.${tracker_url:+ Tickets: $tracker_url.} Branches $branch_pattern from $default_branch.
 2. Code host: ${url:-none} ($host, $layout)$([ -n "$gh" ] && printf ', gh installed')$([ "$host" = github ] && [ -z "$gh" ] && printf ', gh not installed')$([ "$adapter_tpl" = github-adapter ] && [ -z "$adapter$noexec" ] && printf ' → GitHub adapter: open PRs, approvals, conflicts and CI in the pane').
 3. Files: $(paste -sd, - <<<"$targets" | sed 's/,/, /g')$([ -n "$top" ] && printf '; the new ones added to .git/info/exclude'). Config: $cfg_line.
-4. Approvals: not delegated (approvals.delegate=false): a coordinator's message alone approves nothing. Say "delegate" to let
-   my messages count as yours (merges into $default_branch, deploys and messages as you stay reserved either way).
+$ap
 5. Worktrees: $worktree_cmd.
-${extra}Reply "yes" to write all of this, "yes, delegate" to delegate approvals too, or corrections.
+${extra}Reply "yes" to write all of this, $ap_yes, or corrections.
 Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$([ "$adapter_tpl" = github-adapter ] && printf ' repo_slug=%s' "$repo_slug") merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
-Write: session-status --init --write [--delegate]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
+Write: session-status --init --write [$ap_flag]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
 EOF
   exit 0
 fi
@@ -1538,12 +1557,12 @@ memw=; [ -n "$mem_out" ] || memw=$(cd "$root" && "$meminit" "${mem_args[@]}") ||
 while IFS= read -r l; do [ -z "$l" ] || wrote+=("$l"); done <<<"$memw"
 [ -d "$(at "$replies_dir")" ] || { mkdir -p "$(at "$replies_dir")" && wrote+=("$replies_dir/"); }
 # The config: each key only when unset (an existing value is the user's); approvals.delegate also when --delegate
-# turns it on.
+# or --no-delegate changes it.
 [ -z "$miss_repo" ] || { missing_keys "$cfg_repo" "$cfg_repo_json" --write >/dev/null || exit 1; wrote+=(".claude/coordination/coordination.json ($miss_repo$cfg_note)"); }
 [ -z "$miss_person" ] || { missing_keys "$cfg_person" "$cfg_person_json" --write >/dev/null || exit 1; wrote+=(".claude/coordination.local.json ($miss_person)"); }
-if [ -n "$delegate" ] && [ "$(jq -r .approvals.delegate "$cfg_person")" != true ]; then
-  jq '.approvals.delegate = true' "$cfg_person" > "$cfg_person.tmp" && mv "$cfg_person.tmp" "$cfg_person" || exit 1
-  wrote+=(".claude/coordination.local.json (approvals.delegate=true)")
+if [ -n "$delegate$nodelegate" ] && [ "$(jq -r .approvals.delegate "$cfg_person")" != "$deleg" ]; then
+  jq --argjson d "$deleg" '.approvals.delegate = $d' "$cfg_person" > "$cfg_person.tmp" && mv "$cfg_person.tmp" "$cfg_person" || exit 1
+  wrote+=(".claude/coordination.local.json (approvals.delegate=$deleg)")
 fi
 # Keep them out of git: the repo's own .git/info/exclude (shared .gitignore untouched).
 if [ -n "$top" ]; then

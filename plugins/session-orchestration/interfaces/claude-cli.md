@@ -24,7 +24,7 @@ Each of [README.md](README.md#capabilities)'s:
 - **Messages**: `SendMessage`, by a session's name or its `uds:` address.
 - **Tabs**: through the configured terminal module (`terminals/`); `plain` copies the command instead.
 - **App sessions**: None here: every task is a background session, and the successor opens in a terminal (Handover).
-- **Approvals**: the approval hook runs before each Bash command, so `approvals.delegate` holds as configured.
+- **Approvals**: the approval hook runs before each Bash command, so `approvals.delegate` holds as configured (on unless the person file sets it false).
 
 ## Verbs
 

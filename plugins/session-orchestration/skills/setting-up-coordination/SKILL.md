@@ -59,10 +59,14 @@ by a parent. Configured adds:
 - `[m12 ask] cleanupPeriodDays is N|unset (30) in ~/…/settings.json, under the 30 days …`: an account (each
   `features.accounts` names) keeps transcripts fewer than 30 days, or doesn't set it. The host deletes older ones,
   and the retro's windows and project memory's citation counts read them back 30 days.
+- `[m13 ask] approvals.delegate is unset, which now reads true (it read false) …`: a project set up before delegation
+  was on by default, with no value in its person file or the person-wide config (and no delegation line in `CLAUDE.md`:
+  that's m1). Apply keeps it off (writes `false`); Decline takes the new default. Both settle delegation, so a session
+  never runs them: the coordinator guard refuses them, like `--delegate`.
 
 Each line that names an older layout starts with `[mN CLASS] ` (m1 delegation, m2 terminal, second account or review
 inbox, m3 Stop hook, m4 brief name, m5 crontab, m6 start mode, m7 files outside P, m8 repo-file keys, m9 adapter
-paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
+paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
 the repo file is tracked, m7 while other sessions of the project run; m7 is `hand` when the tracked `CLAUDE.md` holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
 `--migrate [--dry-run]` runs the check, then fixes each auto one in the order m1–m6, m8, m7, m9, backing up the
 files it rewrites to `P/migrate-backup/<date>/` and logging each step to `P/migrate.log` (a run after one that
@@ -88,14 +92,15 @@ tracks goes to a team PR on `coordination/migrate-<id>`, never the checkout: han
   1. **Tracker**: `none` (a task is a short name), `github` (issues and PRs through `gh`), `jira` (task keys only:
      the adapter setup writes, GitHub's for code on GitHub with `gh` (PRs, CI) or else a stub, makes no Jira calls,
      so the board shows no ticket status until the user adds those for their own Jira CLI; status-reference.md, the adapter contract). Say so when proposing `jira`.
-  2. **Approvals**: may a coordinator's message stand in for the user's in task sessions? Default **no**.
+  2. **Approvals**: may a coordinator's message stand in for the user's in task sessions (the `CLAUDE.md` section's
+     Reserved list stays theirs either way)? Default **yes**.
   3. **Purpose**: one line on what this project's coordinator is for (e.g. "this machine's setup", "requests to the
      IT team"); other coordinators route a matter to it by that line (`session-status --coordinators`). Default: none.
   4. **Transcripts**: keep them 400 days (`cleanupPeriodDays` in each account's `settings.json`; with a second
      account, each one `features.accounts` names)? The host deletes them after 30 by default, and the retro and
      project memory read them back that far. It's per account, so it reaches every project on it. Default **yes**.
-- **On "yes"**: `session-status --init --write`, plus `--delegate` only if the user said so (delegation is theirs to
-  give: it makes the coordinator's messages count as theirs), and each correction as `KEY=VALUE` (the names on the
+- **On "yes"**: `session-status --init --write`, plus `--no-delegate` when the user said no to 2 (delegation is
+  theirs to give or keep: it makes the coordinator's messages count as theirs), and each correction as `KEY=VALUE` (the names on the
   proposal's `Facts:` line; `tracker=` and `host=` among them), then `session-status --purpose 'LINE'` when they gave a
   purpose, then `session-status --init --migrate --apply=m12` on a yes to 4 or `--migrate --decline=m12` on a no (so
   the pane doesn't ask again; `m12: not open` means every account keeps them 30 days or more already). It writes only missing files, appends the section to
@@ -225,7 +230,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `tracker` | `none` \| `github` \| `jira` (keys only; ticket status needs your own adapter) | detected at setup: `jira` for Jira-style keys, `github` for a GitHub remote with `#123` refs, else `none` |
 | `host` | `github` \| `bitbucket` \| `forgejo` \| `none` | from the `origin` remote |
 | `key_pattern` | an extended regex matching a task key | not written by setup (your override); unset: the adapter's `key-pattern`, else `[A-Z][A-Z0-9]+-[0-9]+` |
-| `approvals.delegate` | `true` \| `false` | `false` |
+| `approvals.delegate` | `true` \| `false` | `true`; person-only (a committed file never sets it) |
 | `approvals.pr_create` | `true` \| `false`: a session opens its own task's PR (`gh`, `forgejo-cli` or `bitbucketdc-cli pr create`) without an ask; issues and fork PRs still ask (`../orchestrating-sessions/worker.md`, Approvals) | `true` in the plugin coordinator's project (`feedback.repo_dir`'s), else `false`; person-only; setup doesn't write it |
 | `start.mode` | `read_only` \| `propose` \| `at_once`: when the coordinator starts a session for new work without the user's yes (`../orchestrating-sessions/starting.md`) | `read_only`; person-only; `--write` doesn't write it: edit the file when the user names a start mode (below) |
 | `start.kinds.feedback_apply` | the same values, for a plugin feedback apply session (`features/plugin-coordinator.md`) | `start.mode`'s value; person-only; `--write` doesn't write it: edit the file (below). An apply session pushes, so `read_only` proposes it like `propose` |
@@ -281,7 +286,9 @@ To change a value, edit the file (keep it one JSON object). A start mode the use
 once, propose the rest") goes in the person's file of that project, merged into what's there:
 `{"start":{"mode":"propose","kinds":{"feedback_apply":"at_once"}}}`. It is a person key, so in a shared project
 each person's coordinator follows their own; the next `--start` prints it. A plain `--write` in a folder set up already adds only
-the keys a file lacks, never changing one that's there. To turn delegation on in a folder set up already:
-`session-status --init --write --delegate`. A plain `--write` in a folder whose `CLAUDE.md` still delegates in
-words leaves the key unset (and `--check` keeps naming it), so it never revokes a delegation unasked. What stays reserved even with delegation on is the `CLAUDE.md`
+the keys a file lacks, never changing one that's there. To turn delegation off or on in a folder set up already:
+`session-status --init --write --no-delegate` or `--delegate`. A new setup writes `true`; a plain `--write` in a
+folder set up already leaves an unset key unset (m13 asks about it), or writes `true` when its `CLAUDE.md` still
+delegates in words; with the key set in the person-wide config, neither writes it (the project inherits that value).
+A value other than `true` or `false` reads `false`. What stays reserved even with delegation on is the `CLAUDE.md`
 section's **Reserved** list, text the project edits.
