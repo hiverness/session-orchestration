@@ -43,8 +43,8 @@ click.
 ## When answers arrive
 
 The phone inbox works only while you are an interactive coordinator with the pane open: the pane's timer sweeps the
-page every 60 seconds, and a passing answer is then held like a click (30 s with no other answer, or the pane's Send
-now: [relaying.md](relaying.md), Answers), so it reaches you within about a minute and a half, in one prompt with any
+page every 60 seconds, and a passing answer is then held like a click (30 s with no other answer, the pane's Send
+now, or an answer to the last waiting ask: [relaying.md](relaying.md), Answers), so it reaches you within about a minute and a half, in one prompt with any
 clicks held with it, plus the rest of your current turn if you are busy. Only the session holding the coordinator's
 name takes answers: another with the pane open leaves them for you (its Phone line says `Phone: not taken here: …`).
 In a background (`--bg`) session phone answers are not picked up at all, so don't set it up there. A one-shot

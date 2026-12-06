@@ -814,7 +814,8 @@ async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
 }
 
 // Pane answers (and phone answers, which take the same path) go out together: each waits until HOLD_MS pass with no
-// other answer (or the pane's Send now), then all that wait go as one prompt, one answer line each, so a run of clicks
+// other answer (or the pane's Send now, or an answer that claims the last waiting ask: claimAndSubmit), then all that wait go as
+// one prompt, one answer line each, so a run of clicks
 // wakes the coordinator once. Each line is still a Quote of its own: verify-approval.sh, approvals.jq and grants.sh
 // take a pane row's "Approval pane answer for " lines one by one (answerText keeps each to one line). Resolves as the
 // submit does, for every answer in the prompt.
@@ -978,6 +979,9 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   })()
   // A caller that never awaits `sent` mustn't leave an unhandled rejection (awaiting callers still see it).
   sent.catch(() => undefined)
+  // No ask left to answer: nothing more to batch with, so the held answers go now rather than in HOLD_MS. After
+  // `sent`, which handles the hold's rejection.
+  if (!(await liveAsks($)).length) void sendHeld($)
   return { sent }
 }
 
@@ -2112,7 +2116,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'phone_answers',
-    description: 'Coordinator only: read the answers the user\'s paired phone wrote to the phone inbox page now, instead of at the next minute\'s sweep. Each answer is checked (signature, age, the ask still waiting) and, if it passes, submitted exactly as a click in the pane would: held with the pane\'s answers until 30 s pass with no other (or the pane\'s Send now), then sent in one prompt with them. Returns at once; the sweep runs a moment later and each answer that passes arrives once the hold and the current turn end (the Phone line of the pane says how many were taken and refused, and why).',
+    description: 'Coordinator only: read the answers the user\'s paired phone wrote to the phone inbox page now, instead of at the next minute\'s sweep. Each answer is checked (signature, age, the ask still waiting) and, if it passes, submitted exactly as a click in the pane would: held with the pane\'s answers until 30 s pass with no other (or the pane\'s Send now, or none is left waiting), then sent in one prompt with them. Returns at once; the sweep runs a moment later and each answer that passes arrives once the hold and the current turn end (the Phone line of the pane says how many were taken and refused, and why).',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -2600,7 +2604,7 @@ export const register: Register = on => {
     if (off) return { result: off }
     if (!answersVia) return { result: 'phone_answers: open the coordinator pane first (open_pane): its timer is what sweeps.' }
     $.clock.after(PHONE_ANSWERS_DELAY_MS, () => void answersVia?.())
-    return { result: 'Phone: reading the answers now. Those that pass are held with the pane\'s answers and sent about 30 s after the last answer (or at Send now), arriving once this turn ends; the pane\'s Phone line says what came of them.' }
+    return { result: 'Phone: reading the answers now. Those that pass are held with the pane\'s answers and sent about 30 s after the last answer (or at Send now, or at once when no ask is left waiting), arriving once this turn ends; the pane\'s Phone line says what came of them.' }
   })
 
   // The coordinator's own plugin reload after `claude plugin update`, without the user typing it. A command can't
