@@ -33,8 +33,10 @@
 # until the user's click (interfaces/app.md). Fails closed: any error
 # here exits 2, which blocks (hooks.json also sets onFailure: block, for a timeout). Every other command exits 0 at once, with no decision,
 # and so does every command outside coordinated work (coordinated(), below).
-# gh counts as a call where a command starts; its words must be plain (no variable, $(…), alias or xargs), or it is
-# denied (asked, when attended). A post or merge it can't find as a call (inside bash -c, a heredoc a shell reads) is
+# gh counts as a call where a command starts. gh itself must be named plainly (not through a variable, $(…), an alias
+# or xargs), and a gated call's target, its verb and a gh api call hold no variable, or it is denied (asked, when
+# attended); a read-only call may take a variable as an argument (gh pr view $n), but $(…) in gh's words always asks
+# (denied unattended). A post or merge it can't find as a call (inside bash -c, a heredoc a shell reads) is
 # denied too: post from a file. A command that only mentions one (a grep pattern, a commit message, a prompt, a
 # heredoc cat writes to a file or session-status --inbox-add stores) passes when every command in it is on an allowlist of ones that never run their text
 # (SAFE), or as a quoted argument when the command is only those, this plugin's own scripts and plain assignments (inert(), below); read-only calls (gh pr view, gh api GET, an inline graphql query) pass too. A gated call may share its
@@ -234,15 +236,22 @@ fi
 coordinated || pass
 # A force-push (worker.md, "A PR event on your PR"): a task session may force-push its own PR's branch after a rebase,
 # without an ask: the branch named after the session (its agent name), while a PR from it that the gh user opened is
-# open, as one plain command, `git push --force-with-lease [--force-if-includes] origin <name>`, with no push refspec
-# or mirror configured for origin. Any other force-push (main, another person's branch, --force, a +refspec, an
-# abbreviated --for…, one in a chain or a bash -c) asks the user (denied unattended). A push counts where a command
-# starts, behind a quote too (bash -c '…'), past wrappers, keywords and git's global options; text that only mentions
-# one mid-sentence (a commit message, a grep) passes on.
-# shortcut: a text check; a push it can't see (a git alias, a script) is left to the permission mode, as before.
-fpre='(^|[;&|({`"'"'"']|'$'\n'')[[:space:]]*((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|bash|sh|zsh|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*git([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]][^;&|'$'\n'']*)?[[:space:]](--for[a-z-]*|--mi[a-z]*|-[A-Za-z]*f[A-Za-z]*|\+[^[:space:]]*)([=[:space:]"'"'"']|$)'
+# open, as one plain command, `[cd DIR && ]git [-C DIR ]push [-q ]--force-with-lease [--force-if-includes] [-q ]origin
+# <name>[ 2>&1][ | tail [-n] [N]]` (-q and a tail change nothing it pushes; DIR, a plain path, is where its checks
+# read origin and the PR), with no push refspec or mirror configured for origin. Any other force-push (main, another
+# person's branch, --force, a +refspec, an abbreviated --for…, one in any other chain or a bash -c) asks the user
+# (denied unattended). A push counts where a command starts, behind a quote too (bash -c '…'), past wrappers,
+# keywords and git's global options; text that only mentions one mid-sentence (a commit message, a grep) passes on.
+# fwrap's wrappers take a flag with its argument too (exec -a X, env -u V, sudo -u U, watch -n 1; not -c, so bash -c
+# 'echo …' stays a mention).
+# shortcut: a text check; a push it can't see (a git alias, a script, a wrapper not listed) is left to the permission
+# mode, as before.
+fwrap='((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|watch|caffeinate|bash|sh|zsh|-[aguknpsCDU][[:space:]]+[^-;&|[:space:]][^[:space:]]*|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*'
+fgit='git([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]][^;&|'$'\n'']*)?[[:space:]](--for[a-z-]*|--mi[a-z]*|-[A-Za-z]*f[A-Za-z]*|\+[^[:space:]]*)([=[:space:]"'"'"']|$)'
+fpre='(^|[;&|({`"'"'"']|'$'\n'')[[:space:]]*'$fwrap$fgit
 # (fone and fork take [[:blank:]], not [[:space:]]: a newline between its words makes two commands, not one push.)
-fone='^[[:blank:]]*git[[:blank:]]+push[[:blank:]]+--force-with-lease([[:blank:]]+--force-if-includes)?[[:blank:]]+origin[[:blank:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:blank:]]*$'
+fdir='([A-Za-z0-9_./@+][A-Za-z0-9_./@+-]*)'
+fone='^[[:blank:]]*(cd[[:blank:]]+'$fdir'[[:blank:]]*&&[[:blank:]]*)?git([[:blank:]]+-C[[:blank:]]+'$fdir')?[[:blank:]]+push([[:blank:]]+(-q|--quiet))?[[:blank:]]+--force-with-lease([[:blank:]]+--force-if-includes)?([[:blank:]]+(-q|--quiet))?[[:blank:]]+origin[[:blank:]]+([A-Za-z0-9][A-Za-z0-9._-]*)([[:blank:]]+2>&1)?([[:blank:]]*\|[[:blank:]]*tail([[:blank:]]+-n)?([[:blank:]]+-?[0-9]+)?)?[[:blank:]]*$'
 # A PR's head in another repository (a fork that lets maintainers edit it), on a relay naming the PR: `git push
 # --force-with-lease=REF:SHA [--force-if-includes] https://github.com/OWNER/REPO[.git] SRC:REF`, alone, the lease
 # pinned to the PR's head commit. The PR: the one open in origin's GitHub repository from that repository's REF; its
@@ -294,15 +303,18 @@ if [[ $cmd =~ $fpre ]] && [[ $raw =~ $fork ]]; then
 elif [[ $cmd =~ $fpre || $alld =~ $fpre ]]; then
   # (no relay or grant is read on this path: only the user in this session, or the user running it, passes it)
   fask="No relay covers it: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."
-  [[ $raw =~ $fone ]] || attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone, while that branch's PR is open. $fask"
-  fb=${BASH_REMATCH[2]}
+  [[ $raw =~ $fone ]] || attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone (or after cd DIR &&, with git -C DIR, -q, or a trailing 2>&1 | tail), while that branch's PR is open. $fask"
+  fb=${BASH_REMATCH[10]} fd1=${BASH_REMATCH[2]} fd2=${BASH_REMATCH[4]}
+  # where git runs it: the cwd, then cd DIR, then -C DIR
+  fd=$(cd "$cwd" 2>/dev/null && cd "${fd1:-.}" 2>/dev/null && cd "${fd2:-.}" 2>/dev/null && pwd) ||
+    attended "Blocked: force-push to $fb: no folder ${fd2:-$fd1} from $cwd. $fask"
   me=$(jq -r 'select(.type == "agent-name") | .agentName // empty' "$tp" 2>/dev/null | tail -1)
   [ -n "$me" ] && [ "$fb" = "$me" ] || attended "Blocked: force-push to $fb: a session force-pushes only its own branch, the one named after it (${me:-this session is unnamed}). $fask"
-  [ -z "$(cd "$cwd" 2>/dev/null && { git config --get-all remote.origin.push; git config --get remote.origin.mirror; })" ] ||
+  [ -z "$(cd "$fd" 2>/dev/null && { git config --get-all remote.origin.push; git config --get remote.origin.mirror; })" ] ||
     attended "Blocked: origin has a push refspec or mirror configured, so this force-push may update more than $fb. $fask"
   # The PR's author is the gh user: a teammate's open PR from a branch of the same name stays theirs.
-  fs=$(cd "$cwd" 2>/dev/null && gh pr view "$fb" --json state,author --jq '.state + " " + .author.login' 2>/dev/null) || fs=
-  fu=$(cd "$cwd" 2>/dev/null && gh api user --jq .login 2>/dev/null) || fu=
+  fs=$(cd "$fd" 2>/dev/null && gh pr view "$fb" --json state,author --jq '.state + " " + .author.login' 2>/dev/null) || fs=
+  fu=$(cd "$fd" 2>/dev/null && gh api user --jq .login 2>/dev/null) || fu=
   [ -n "$fu" ] && [ "$fs" = "OPEN $fu" ] ||
     attended "Blocked: force-push to $fb: no open PR from it that ${fu:-the gh user} opened (gh pr view $fb: ${fs:-none}). $fask"
   decide allow "This session's own branch $fb, whose PR is open: a force-push after a rebase needs no approval."
@@ -310,8 +322,9 @@ fi
 # A landing by fast-forward (session-status --land BRANCH, worker.md) is gated as a merge: its action is "merge
 # BRANCH", relayed as "merge BRANCH (<this session's name>)". Seen where a command starts, after any of fpre's command
 # words (env, then, bash -c …); it must run alone. (No quote before it: uq below reads bash -c '…' with quotes dropped.)
-lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|bash|sh|zsh|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
-lone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:space:]]+--land[[:space:]]+([A-Za-z0-9._/#-]+)[[:space:]]*$'
+lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
+# (lone takes [[:blank:]], as fone does: a newline between its words makes two commands.)
+lone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+([A-Za-z0-9._/#-]+)[[:blank:]]*$'
 landing=
 if [[ $cmd =~ $lpre || $alld =~ $lpre ]]; then
   [[ $raw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
@@ -1109,7 +1122,7 @@ copy_root() {
 }
 # A relay counts for this command when its Action names the target as a whole word, and the sha256 for a post or
 # "merge"/"approve" with no sha256 for a merge or bare approval (a gh review: its kind and "review" too); then the quote must verify, with the task key the Action names.
-tried= me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) now=$(date +%s)
+tried= amon= me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) now=$(date +%s)
 # The user's Yes on the coordinator pane to an ask that names this session as the one that runs its action: the pane
 # wrote a grant (register.tsx writeGrant), good for a day, to this session's name or an 8+ hex prefix of its id
 # (grants.sh grant_lines), backed by the pane answer it quotes (grant_backed). Last line: tried first.
@@ -1218,6 +1231,17 @@ while IFS= read -r r; do
     # No tracker key (session-name keys): the user's words must name the target itself (REPO#ID; OWNER/ may precede).
     [ -n "$key" ] || key=$short
     [ -n "$key" ] || { tried=${tried:-"the matching relay's Action names no task key"}; fault no-key relay; continue; }
+    # A relay quoting a pane grant's Yes (the quote names its key), the grant used already (its stamp below, "grant"):
+    # that Yes is spent, as session-status --relay says. Quotes compared as verify-approval.sh reads them.
+    rq=$(jq -r .quote <<<"$r") gu=
+    for g in ~/.cache/session-status/grants/act-*.json; do
+      [ -f "$g" ] && [ -e ~/.cache/session-status/approved/"$(printf '%s|grant|grant' "$g" | shasum -a 256 | cut -c1-32)" ] &&
+        jq -e --arg q "$rq" '
+          def n: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub("[‘’]"; "'"'"'") | gsub("^\\s+|\\s+$"; "");
+          .kind == "action" and (.quote | type == "string") and (.quote | n) == ($q | n)' "$g" >/dev/null 2>&1 &&
+        gu=$g && break
+    done
+    [ -z "$gu" ] || { tried=${tried:-"the relay quotes a pane grant's Yes that this hook used once already ($(jq -r .action "$gu" 2>/dev/null)): check whether that run went through; if not, the user needs to say yes on the pane again"}; fault used-grant relay; continue; }
     v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
         bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$key" "$act")
   fi
@@ -1260,7 +1284,12 @@ ${v%%$'\n'*}"; } ||
                uh= ud=; [ ! -e "$used" ] || read -r uh ud < "$used" || :
                [ ! -e "$used" ] || jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '$h != "" and .state == "OPEN" and .autoMergeRequest == null
                    and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 ||
-                 { tried=${tried:-"this relay was used once already: check whether that run landed before asking again"}; fault used-once relay; continue; }
+                 { tried=${tried:-"this relay was used once already: check whether that run landed before asking again"}
+                   # (auto-merge still on for the head the merge ran on, or the same diff rebased: nothing to run again;
+                   # a changed diff needs a new yes, so it keeps the used-once ask)
+                   ! jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '.state == "OPEN" and .autoMergeRequest != null
+                       and $h != "" and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 || amon=1
+                   fault used-once relay; continue; }
                mkdir -p "${used%/*}" && { printf '%s %s\n' "$(jq -r '.headRefOid // empty' <<<"${pr:-null}" 2>/dev/null)" "$pd" | sed 's/ *$//'; } > "$used" || exit 1
                # This exact command, also handed to the user (hand_command): withdrawn, or the pane's Run posts it again.
                w=
@@ -1273,4 +1302,5 @@ ${v%%$'\n'*}"; } ||
   tried=${tried:-${v:-verify-approval.sh failed}$hint}; fault unverified relay   # relays run newest first: the newest one's reason is the deny's
 done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' <<<"$relays")   # newest first (no tail -r on Linux)
 tried=${tried:-$ltried}   # a relay's reason first
+[ -z "$amon" ] || attended "Blocked: $action ran already on its relay, and $what's auto-merge is still on for the head (or the diff) it ran on, so GitHub lands it once its checks pass. Don't run the merge again or ask for a new approval: wait for the PR to merge (gh pr view $target -R $repo --json state,autoMergeRequest)."
 ask_for "$action${tried:+ (the relay found: $tried)}" "$action" "$what"
