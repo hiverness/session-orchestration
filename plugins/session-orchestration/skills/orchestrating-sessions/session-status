@@ -1219,7 +1219,8 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 NAME-next whatever name start_session's title gave it
 #   --await done                  the successor (the earlier steps: named NAME): once NAME.done is there and the old session idle
 #                                 (or renamed with its --await started in its endless wait, NAME.started), closes
-#                                 the old one's terminal (close_tty: its tab, or only its split beside others); in
+#                                 the old one's terminal (close_tty: its tab, or only its split beside others), and
+#                                 stops a background one (claude stop: closing the tab ends only its view); in
 #                                 Desktop it says how to detach from the old one, take its pin and archive it
 #   --name-check NAME             `free|held next|other [HOLDER_ID]`: whether a live session other than the caller holds
 #                                 NAME, and whether the caller is NAME-next (by name, or the id in NAME.next; open_pane
@@ -1239,11 +1240,16 @@ ho_field() { awk -F'\t' -v k="$1" -v v="$2" -v c="$3" '$k == v { print $c; exit 
 ho_transcript() { local d _p; while IFS=$'\t' read -r d _p; do ls "$d"/projects/*/"$1".jsonl 2>/dev/null; done < <(list_accounts) | head -1; }
 # last_msg FILE: the transcript's last message, "TYPE STOP_REASON" ("assistant end_turn": its turn ended), past a slash
 # command's own reminder (a /rename's isMeta line), which starts no turn; a message from another session (isMeta too,
-# origin peer) does.
+# origin peer) does. A turn that ended on an API error (a synthetic row, not a tool call: a session limit, an expired
+# login, a lost connection) or an interrupt (Esc, a rejected prompt) reads as end_turn too (issue 457).
 last_msg() {
   tail -n 50 "$1" | jq -rs '[.[] | select(.type == "user" or .type == "assistant" or .subtype == "local_command")]
     | reduce .[] as $e ({c: false, l: ""}; if $e.subtype == "local_command" then .c = true
-        elif $e.type == "user" and $e.isMeta and .c and $e.origin.kind != "peer" then . else {c: false, l: "\($e.type) \($e.message.stop_reason // "")"} end) | .l' 2>/dev/null
+        elif $e.type == "user" and $e.isMeta and .c and $e.origin.kind != "peer" then .
+        else {c: false, l: (if ($e.message.model == "<synthetic>" and $e.message.stop_reason != "tool_use")
+            or ($e.type == "user" and ([$e.message.content | strings, (arrays | .[].text? | strings)]
+              | any(startswith("[Request interrupted by user")))) then "assistant end_turn"
+          else "\($e.type) \($e.message.stop_reason // "")" end)} end) | .l' 2>/dev/null
 }
 # ho_next NAME: the id a Desktop successor recorded in NAME.next (--successor --started), if any
 ho_next() { cat "$HO_DIR/$1.next" 2>/dev/null; }
@@ -1327,7 +1333,7 @@ if [ "${1:-}" = --successor ]; then
   # the handover note written since this session started (a failed Write leaves the predecessor's: its state, not ours)
   rd=$(replies_path); h=${rd:+$rd/coordinator-handover.md}; st=$(ho_field 1 "$id" 5)
   [ -z "$h" ] || { [ -f "$h" ] && [ "$(mtime "$h")" -ge "${st:-0}" ]; } ||
-    { echo "$(tilde "$h") is missing or older than this session's start: write (or rewrite: a resumed session's start is its resume) your handover note there (handover.md), then run this again. Nothing started."; exit 3; }
+    { echo "$(tilde "$h") is missing or older than this session's start: Read it if it exists, then Write your handover note there (a Write to a file you haven't Read fails; a resumed session's start is its resume; handover.md), and run this again once that Write succeeded. Nothing started."; exit 3; }
   # SESSION_STATUS_CLAUDE: the claude command, for a dev build's successor (`claude --plugin-dir DIR`)
   # the model and effort this coordinator runs on (fable too: the user chose it), else config plan.models.coordinator
   # for the account the successor starts under (fable only where fable.accounts lists it)
@@ -1424,7 +1430,8 @@ if [ "${1:-}" = --await ]; then
       # Another session holds NAME (the ready stamp alone won't do: --await name's done step removes it within a poll),
       # or NAME-next finished its Start: the successor came up, and this wait never exits, since any exit wakes the old
       # one (issue 368); the successor closing its terminal ends it.
-      # shortcut: an old one no terminal closes (background, Desktop archive unverified) keeps a sleeping shell; harmless.
+      # A background old one is stopped by --await done (claude stop). shortcut: in Desktop (archive unverified) one keeps
+      # a sleeping shell; upgrade if it shows up listed busy.
       started) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live"); s=$(cat "$HO_DIR/$n.ready" 2>/dev/null)
         # NAME.started: this endless wait keeps the old one listed busy; --await done closes it on this, not on idle
         if [ -n "$h" ] || { [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; }; then echo "$id $$" > "$HO_DIR/$n.started"; while :; do sleep 3600; done; fi
@@ -1448,7 +1455,8 @@ if [ "${1:-}" = --await ]; then
         if [ "$o" = "$id" ]; then echo "the done stamp names you (${id:0:8}), not the old coordinator: nothing closed.$nm"; inbox_note; exit 2
         elif [ -n "$o" ] && { [ "$st" != busy ] && [ "$st" != waiting ] || [ -n "$sw" ]; }; then
           # a background one (or one no longer listed) shows in the tab it was moved out of, not its own pid's
-          t=; if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]]; then
+          t=; bg=; [ "$(ho_field 1 "$o" 7)" != background ] || [ -z "$(ho_field 1 "$o" 9)" ] || bg=1
+          if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]]; then bg=
             # exited or not (no longer listed), its sidebar row stays, pinned, until archived; stop_session only
             # interrupts a turn, and archiving it takes its side sessions (this one, until detached) with it; its other
             # side sessions go too, so the successor looks first
@@ -1465,7 +1473,14 @@ if [ "${1:-}" = --await ]; then
             esac
           elif [ -n "$t" ]; then msg="several tabs may show the old coordinator ($t): left open; tell the user to close its one"
           elif [ -z "$(ho_field 1 "$o" 1)" ]; then msg="the old coordinator (${o:0:8}) has exited: nothing to close"
+          elif [ -n "$bg" ]; then msg="no tab shows the old coordinator (${o:0:8})"
           else msg="the old coordinator (${o:0:8}) has no terminal: left running; tell the user to close it"
+          fi
+          # closing its tab ends only the view: a background one runs on, busy for good in its endless --await started,
+          # which --stop refuses (issue 455), so it is stopped here
+          if [ -n "$bg" ]; then
+            if bash -c "$(ho_field 1 "$o" 4) stop ${o:0:8}" >/dev/null 2>&1; then msg="$msg; its background session was told to stop (claude stop), so a tab left open shows only its end"
+            else msg="$msg; its background session didn't stop: tell the user to run \`claude stop ${o:0:8}\`"; fi
           fi
           # NAME.next stays until name_session lands: --name-check knows a Desktop successor only by it (--successor clears it)
           # open_pane gave it NAME already (its rename lands at its turn's end, after this wait was armed): none owed

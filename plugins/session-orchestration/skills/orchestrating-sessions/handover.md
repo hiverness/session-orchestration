@@ -5,13 +5,15 @@ before a restart, after a plugin update your session can't reload ([sessions.md]
 The successor's side: [successor.md](successor.md). The status command here is
 `session-status`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
 
-Overwrite `<replies>/coordinator-handover.md` with the state that's in no file: live sessions worth knowing and what
+Read `<replies>/coordinator-handover.md` if it exists (your predecessor's note: Write refuses a file you haven't read), then
+overwrite it with the state that's in no file: live sessions worth knowing and what
 each waits on, and why the restart. Pane asks and their answers carry over by themselves, but your successor's `--start`
 lists an answer clicked before your note only when the note or the handoff file names its key: name each one you
 haven't acted on yet ([relaying.md](relaying.md#the-relay-block)). An approval the user gave you in chat or
 the question box that a session will still need: ask it again on the pane first. No rules and no files to read: the next
 coordinator's Start reads those, and each restated rule is re-sent on its every wake. A `path:N-M` spot you name is
-pasted under the note in its `--start` (within 8000 characters with the note), so it reads none. Then start your successor:
+pasted under the note in its `--start` (within 8000 characters with the note), so it reads none. Once that Write has
+succeeded (not in the same batch of calls), start your successor:
 
 1. `session-status --successor` (`--account DIR` for the weekly-limit move): it opens a split of your own tab (a new
    tab when the terminal can't, or your tab isn't found) running an interactive
@@ -26,7 +28,7 @@ pasted under the note in its `--start` (within 8000 characters with the note), s
    watcher, forward what came meanwhile, arm `--await started` (Bash, background), then, last, call `name_session`
    with what `session-status --prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn.
    The rename lands then. Replies queue in the coordinator inbox until the successor runs `--start`, and reach it
-   from then on; it takes `NAME` and closes your terminal once your turn has ended, which ends the wait unwoken. A message
+   from then on; it takes `NAME` and closes your terminal once your turn has ended (or, in the background, stops you), which ends the wait unwoken. A message
    that still reaches you: forward it and end your turn. **`--await started` wakes you** only when no session took
    `NAME` in 15 minutes (the successor sits on a prompt, or never started): tell the user, then run
    `session-status --successor` again as `NAME-prev-K`. It starts a new one (step 2 again), or, when `NAME-next`

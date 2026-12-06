@@ -851,6 +851,17 @@ out=$(retro spend 7 "$tmp/sp" 2>&1)
 grep -q '^1 handover calls (0 escalations, 1 coordinator --successor, 0 failed)' <<<"$out" ||
   fail "spend: a Desktop --successor is a handover, not a failure" "$(grep handover <<<"$out")"
 grep -q $'^-x-proj\tc0de0002\tboss\t.*\tc0de0001\t' "$tmp/sp/spend-sess.tsv" || fail "spend: You succeed is a Supersedes" "$(grep c0de0 "$tmp/sp/spend-sess.tsv")"
+# A failed --successor keeps its reason: the first line of its output, its path cut to the file (issue 459)
+cat > "$a/c0de000a-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T09:40:00.000Z","message":{"content":"Act as a coordinator"}}
+{"type":"assistant","timestamp":"2026-10-12T09:40:01.000Z","requestId":"cda","message":{"usage":{"output_tokens":10},"content":[{"type":"tool_use","id":"cdab","name":"Bash","input":{"command":"/p/session-status --successor"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:40:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"cdab","is_error":true,"content":"Exit code 3\n~/a/very/long/state/path/replies/coordinator-handover.md is missing or older than this session's start: Read it"}]}}
+EOF
+out=$(retro spend 7 "$tmp/sp" 2>&1)
+grep -q $'^c0de000a\t.*\thandover\tsuccessor\t.*\tcoordinator-handover.md is missing or older than this session' "$tmp/sp/spend-ev.tsv" &&
+  grep -q 'coordinator-handover.md is missing or older than this session.*| 1' <<<"$out" ||
+  fail "spend: a failed handover keeps its reason" "$(grep c0de000a "$tmp/sp/spend-ev.tsv"; grep -A4 'by reason' <<<"$out")"
+rm "$a/c0de000a-1111.jsonl"
 # A coordinator chain longer than 50 (~20 a week): one chain, its whole length; chunks --session sums every session (60 turns)
 for i in $(seq 10 69); do
   m=$(printf %02d $((i - 10)))

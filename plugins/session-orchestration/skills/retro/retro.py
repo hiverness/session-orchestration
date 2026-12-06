@@ -2563,8 +2563,12 @@ def spend_extract(d):
                         if not (mm and typ == "test"):   # a background test is logged when its notice comes
                             # Desktop's --successor exits 2 by design: it prints the start_session call to make
                             e2 = 0 if cls == "successor" and "start_session" in rt else err
+                            # a failed handover keeps its first line of output, paths cut to their file, so 80
+                            # characters still say why it failed (issue 459)
+                            why = clip80(re.sub(r"\S*/", "", next((x for x in rt.splitlines() if x.strip() and not x.startswith("Exit code")), ""))) \
+                                if typ == "handover" and e2 else ""
                             evs.append([sid, call["ts"], typ, cls, dur, e2, len(rt), int(call["bg"]), call["cmd"],
-                                        call["what"] if typ == "test" else ""])
+                                        call["what"] if typ == "test" else why])
                     rl = RATE.search(rt)
                     if rl and inwin and (call["gh"] or re.search(r"github|GraphQL", rt)):
                         evs.append([sid, ts, "ratelimit", call["gh"] or "-", dur, err, len(rt), int(call["bg"]), call["cmd"],
@@ -2994,6 +2998,9 @@ def spend(*a):
     say(f"{len(ho)} handover calls ({sum(e['class'] == 'escalate' for e in ho)} escalations, "
         f"{sum(e['class'] == 'successor' for e in ho)} coordinator --successor, {len(ho) - len(ok)} failed) in "
         f"{len({e['sid'] for e in ho})} sessions. Failed calls by kind: {dict(collections.Counter(skind(e['sid']) for e in ho if e['err'] == '1'))}.")
+    fr = collections.Counter(re.sub(r"\b[0-9a-f]{8}\b|\d+", "N", e.get("what") or "(no reason kept)") for e in ho if e["err"] == "1")
+    if fr:
+        table("Failed handover calls by reason (first line of output)", ["reason", "calls"], [[k, n] for k, n in fr.most_common(8)])
     hp = collections.Counter((skind(e["sid"]), proj(sess.get(e["sid"], {}).get("project", "?"))) for e in ho)
     table("Handover calls by session kind and project", ["kind", "project", "calls"], [[*k, n] for k, n in hp.most_common()])
     mreq = collections.defaultdict(list)

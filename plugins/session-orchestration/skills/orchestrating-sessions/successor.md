@@ -11,7 +11,8 @@ renamed itself, which it does in the turn that started you from its terminal): i
 name` as written (no `--successor`, no NAME: it finds both itself; Bash, background), your one wait, beside the
 watcher. It wakes you when `NAME` is free and the old coordinator's done stamp is there and its turn has ended (idle, or renamed with only its own `--await started` running), having closed
 its tab (only its split, when the tab has others, as when you opened as a
-split of its tab; when it runs in the background, the tab it was moved out of, or an attach to it). On its wake with
+split of its tab; when it runs in the background, the tab it was moved out of, or an attach to it, and it stops that
+background session). On its wake with
 exit 0, call `name_session` with `NAME` when its output says to (not when you hold `NAME` already) and Read its output
 in one batch, then tell the user what was left open, if
 anything. Any other exit (1 timeout, 2 the done stamp names you): Read the output first. On a host with app sessions

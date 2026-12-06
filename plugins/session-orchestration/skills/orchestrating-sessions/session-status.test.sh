@@ -2582,7 +2582,27 @@ printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"typ
 out=$(as "$x" --await done --timeout 2)
 [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
   { echo "--await done, renamed old one, its turn ended: $out"; exit 1; }
+# Its turn ended on an API error (a synthetic row, not a tool call), a rejected prompt or Esc: closed too (issue 457);
+# a synthetic tool call goes on (its result follows).
+for end in '{"type":"assistant","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"Login expired"}]}}' \
+  '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}' \
+  '{"type":"user","message":{"content":"[Request interrupted by user]"}}' \
+  '{"type":"assistant","message":{"model":"<synthetic>","stop_reason":"tool_use"}}'; do
+  echo "$o_stamp" > "$hd/p-coordinator.done"; echo "$o $live_pid" > "$hd/p-coordinator.started"
+  printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command"}' \
+    '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' '{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"a report"}}' \
+    '{"type":"assistant","message":{"stop_reason":"tool_use"}}' "$end" > "$ot"; touch -t "$ago2" "$ot"
+  out=$(as "$x" --await done --timeout 2) && rc=0 || rc=$?
+  case $end in *tool_use\"*) [ "$rc" = 1 ] ;; *) [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ;; esac ||
+    { echo "--await done, renamed old one, its turn ending in $end: $rc $out"; exit 1; }
+done
 rm -f "$ot"; [ ! -e "$ot.bak" ] || mv "$ot.bak" "$ot"
+# A background one with no tab showing it: stopped, since it would run on, busy for good (issue 455).
+echo "$o_stamp" > "$hd/p-coordinator.done"; echo "$o $live_pid" > "$hd/p-coordinator.started"
+setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 background),$(sess "$x" p-coordinator idle 1 interactive)"; calls >/dev/null
+out=$(as "$x" --await done --timeout 2)
+[ "$out" = "handover done: no tab shows the old coordinator (0a0a0a0a); its background session was told to stop (claude stop), so a tab left open shows only its end." ] &&
+  calls | grep -qx 'cfg stop 0a0a0a0a' || { echo "--await done, background old one: $out"; exit 1; }
 # No transcript found (another account's store): the live stamp alone closes it.
 for st in busy idle; do
   echo "$o_stamp" > "$hd/p-coordinator.done"; echo "$o $live_pid" > "$hd/p-coordinator.started"
