@@ -144,7 +144,8 @@ find_root() {
     is_root "$d" && { echo "$d"; return; }
     d=${d%/*}; d=${d:-/}   # no dirname: a fork per level adds up in a 5 s hook on a loaded machine
   done
-  git rev-parse --show-toplevel 2>/dev/null || pwd
+  # cd and pwd -P: git prints C:/... on Windows (Git Bash) where the walk prints /c/...
+  if d=$(git rev-parse --show-toplevel 2>/dev/null); then (cd "$d" 2>/dev/null && pwd -P) || echo "$d"; else pwd -P; fi
 }
 # replies_path [ROOT]: the replies folder ROOT's CLAUDE.md section names (ROOT: $ROOT, else find_root), absolute; empty when it
 # names none.
