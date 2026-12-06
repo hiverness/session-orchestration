@@ -121,6 +121,9 @@ Installing the plugin adds these to every session, in every project:
   is committed only to the outer repo, unless a repo of its own lies between them; a folder git tracks (the team
   folder; one tracked file is enough) is skipped. Never pushed, files over 1 MB left out. `session-status --git-history replies|handoff` reads it.
   A project with none of them configured gets nothing.
+- **Reply due** (`hooks/reply-due.sh`, Stop): holds each turn end of a background keyed task or chunk session that
+  hasn't reported yet (no `reply` call), asking it to send its report (done, blocked, or the decision it waits on) or,
+  when it waits on a background task, to end the turn again. Once it has reported, and in any other session, nothing.
 
 The background-session guards (no question box, plan mode or stray host worktree in a background session; a compound
 Bash command split instead of raising a prompt) come with [project-memory](../project-memory/README.md), which this

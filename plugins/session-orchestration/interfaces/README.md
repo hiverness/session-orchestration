@@ -51,7 +51,7 @@ What the hooks run on each event the host fires, and what is lost on a host that
 | Before a session start, an edit or a message | `coordinator-guard.sh`: a coordinator edits no project file and starts tasks only by `--launch`; a task starts no session | its refusals are rules the session keeps itself |
 | A permission prompt, a notice, a denial | `blocked.sh`: what a session waits on, for the status and the pane's Allow this call | a waiting session shows only as idle |
 | After an edit or a Bash command | `pending hook`: the handoff file's per-entry history and archive, when it changed | the handoff file keeps no history of its entries |
-| Turn end | `history-git commit`: the local history of the state and replies folders | no local history |
+| Turn end | `history-git commit`: the local history of the state and replies folders; `reply-due.sh`: a background task session that hasn't called `reply` is held to send its report | no local history; a task that ends without a report is found only by the status |
 | A resumed or compacted session's start | `context-watch.sh`: the marks reset (a resume may bring another window), the card again after a compaction, and a chunk compacted mid-chunk writes its handoff and stops | the marks keep the old window's thresholds |
 
 ## Capabilities

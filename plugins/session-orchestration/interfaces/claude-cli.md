@@ -55,7 +55,7 @@ Each of [README.md](README.md#capabilities)'s:
 | Before a session start, an edit or a message | `PreToolUse` on Bash, the edit tools, `SendMessage`, `reply` and the app's session starts (`coordinator-guard.sh`) |
 | A permission prompt, a notice, a denial | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation_dialog), `PermissionDenied` (`blocked.sh`) |
 | After an edit or a Bash command | `PostToolUse` on the edit tools and Bash (`pending hook`) |
-| Turn end | `Stop` (`history-git commit`) |
+| Turn end | `Stop` (`history-git commit`, `reply-due.sh`) |
 | A resumed or compacted session's start | `SessionStart` on compact and resume (`context-watch.sh`) |
 
 project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `EnterPlanMode` and `EnterWorktree`
