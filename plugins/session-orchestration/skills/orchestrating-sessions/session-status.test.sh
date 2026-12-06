@@ -698,6 +698,26 @@ git -C "$root" worktree add -q -b ABC-34-2 "$root/wt3" && echo 2 > "$root/wt3/pa
 out=$(run); ! grep -q 'ABC-34 Done' <<<"$out" || { echo "ABC-34 finished while ABC-34-2 runs: $out"; exit 1; }
 git -C "$root" worktree remove "$root/wt3" && git -C "$root" branch -q -D ABC-34-2
 run | grep -qF "$left" || { echo "ABC-34 not finished again once ABC-34-2 is gone"; exit 1; }
+# `merged #7` (acme/app, branch feature/ABC-34-old): its worktree at that PR's head (squash-merged, so not landed) is a
+# leftover; the branch restarted from the base with a new commit is a new task under the reused name: ABC-34 stays
+# open. Not when PR #7's head is another branch, or a commit this clone lacks (unread): finished, as before.
+[ ! -e "$tmp/bin/gh" ] || mv "$tmp/bin/gh" "$tmp/gh.saved"
+printf '#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "pr view 7 -R acme/app" ] && cat %s\n' "$tmp/oid" > "$tmp/bin/gh" && chmod +x "$tmp/bin/gh"
+git -C "$root" config remote.origin.url git@github.com:acme/app.git   # not `remote add`: `remote remove` drops origin/main
+sed -i.bak 's/tDone/tmerged #7/' "$root/.claude/session-status-adapter"; h0=$(git -C "$root/wt2" rev-parse HEAD)
+echo 1 > "$root/wt2/sq" && git -C "$root/wt2" add sq && gc "$root/wt2" -m 'ABC-34: squashed' && s=$(git -C "$root/wt2" rev-parse HEAD)
+echo "feature/ABC-34-old $s" > "$tmp/oid"
+run | grep -q '^  ABC-34 merged #7 — worktree' || { echo "ABC-34 at its merged PR's head not finished: $(run)"; exit 1; }
+git -C "$root/wt2" reset -q --hard "$h0" && echo 2 > "$root/wt2/new" && git -C "$root/wt2" add new && gc "$root/wt2" -m 'ABC-34: new task'
+! run | grep -q 'ABC-34 merged #7' || { echo "ABC-34 finished on a branch reused for a new task: $(run)"; exit 1; }
+echo "ABC-34-x $s" > "$tmp/oid"
+run | grep -q '^  ABC-34 merged #7 — worktree' || { echo "ABC-34 held by a branch PR #7 isn't on: $(run)"; exit 1; }
+echo "feature/ABC-34-old 0123456789012345678901234567890123456789" > "$tmp/oid"
+run | grep -q '^  ABC-34 merged #7 — worktree' || { echo "ABC-34 held by a PR head this clone lacks: $(run)"; exit 1; }
+git -C "$root/wt2" reset -q --hard "$h0" && touch -t 202001010000 "$root/wt2" && rm "$tmp/bin/gh" "$tmp/oid"
+git -C "$root" config --unset remote.origin.url
+mv "$root/.claude/session-status-adapter.bak" "$root/.claude/session-status-adapter"; [ ! -e "$tmp/gh.saved" ] || mv "$tmp/gh.saved" "$tmp/bin/gh"
+run | grep -qF "$left" || { echo "ABC-34 not finished again after the reused-branch checks"; exit 1; }
 # Under --watch a committing run stops a finished task's background session at rest and lists it under Stopped, once;
 # a peek stops nothing but names it (so the watcher confirms). Left alone: one on a prompt (status waiting: it stays a
 # leftover), an interactive one, and an open task's session. STOP_AFTER_S 0: no transcripts here to age.
