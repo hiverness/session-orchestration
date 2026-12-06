@@ -198,6 +198,18 @@ mkdir -p "$T/other-proj/.claude" && echo '{}' > "$T/other-proj/.claude/coordinat
 (cd "$T/other-proj" && "$FB" add features 'Привіт' --where lib.sh --found f --evidence e --new) | grep -q -- '-case\.md$' || fail "empty slug"
 printf '# x\n- in other-proj\n' > "$dirty"
 grep -qF ': names a local name:' <<<"$("$FB" scrub "$dirty")" || fail "scrub missed a project a case was added in"
+# A project named a dictionary word hits only as a path, host or session-name part, not in prose (#463).
+# A config string that is a dictionary word (a colleague, an employer) still hits in prose; so does the folder with no word list.
+printf 'lantern\nsquare\n' > "$T/words"
+mkdir -p "$T/lantern/.claude" && echo '{"chat": "square"}' > "$T/lantern/.claude/coordination.local.json"
+(cd "$T/lantern" && "$FB" add features 'Lantern case' --where x --found f --evidence e --new) >/dev/null || fail "add in lantern"
+printf '# x\n- the Lantern slept through it; lantern: done.\n' > "$dirty"
+FEEDBACK_WORDS=$T/words "$FB" scrub "$dirty" >/dev/null || fail "scrub flagged a dictionary word in prose: $(FEEDBACK_WORDS=$T/words "$FB" scrub "$dirty")"
+grep -qF ': names a local name:' <<<"$(FEEDBACK_WORDS=$T/none "$FB" scrub "$dirty")" || fail "scrub with no word list let a project name pass"
+printf '# x\n- session lantern-fix\n- on lantern.local\n- see x/lantern\n- at lantern:8080\n- Square saw it\n' > "$dirty"
+[ "$(FEEDBACK_WORDS=$T/words "$FB" scrub "$dirty" | grep -c ': names a local name:')" = 5 ] ||
+  fail "scrub missed a dictionary-word project or config string: $(FEEDBACK_WORDS=$T/words "$FB" scrub "$dirty")"
+echo '{}' > "$T/lantern/.claude/coordination.local.json"
 # Fixed-set config values are common words, not names; a free string beside them still is, adapter or not.
 echo '{"telemetry":"local","pane":{"sections":{"idle":"line"}},"start":{"kinds":{"feedback_apply":"at_once"}},"trusted":["zorbleco"],"plan":{"models":{"build":"opus/medium"}},"retro":{"groups":{"plugin":{"x":["spend"]}}}}' > "$T/other-proj/.claude/coordination.local.json"
 printf '# x\n- status: local line at_once opus/medium spend\n' > "$dirty"

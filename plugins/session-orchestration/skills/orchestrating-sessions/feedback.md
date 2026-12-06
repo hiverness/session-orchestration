@@ -112,7 +112,10 @@ footer's `— apply?` is then answered already.
 3. `feedback scrub FILE…`. Its deny list comes from every project root a case was added in or your sessions ran in (their names, remotes,
    key patterns, adapter hosts and config strings, but not fixed-set values such as `pane.sections` states or `telemetry`) plus your home, user and git identity; the plugin's own repo URL,
    name and state paths never count, nor a folder in the plugin, a plugin cache or a marketplace clone (no project root). A linked git worktree (`.claude/worktrees/<feature>`) adds its main checkout,
-   and its own folder name isn't a hit (its config still is, and so is a task key in it). Any hit keeps that case local: show the user the line, and reword the case (in
+   and its own folder name isn't a hit (its config still is, and so is a task key in it). A project folder named a
+   dictionary word (`/usr/share/dict/words`) hits only as a path, host or session-name part: after `/`, `~`, `@`, `.`
+   or `_`, or before `/`, `@`, `_`, `-`, or `.` or `:` and a letter or digit; not in prose. Every other entry (an owner,
+   a config string, your login and name parts) hits as a whole word. Any hit keeps that case local: show the user the line, and reword the case (in
    plugin terms) or drop it (`feedback mark FILE dropped`). Never send a case with a hit.
 4. Send, by mode:
 
