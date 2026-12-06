@@ -201,13 +201,13 @@ The gated commands, edits included, and the action the hook names for each (ask 
   Started on the user's Yes in the coordinator pane (your brief says so): that Yes granted you the landing
   ([relaying.md](relaying.md#grants)), so ask for no relay: run `gh pr merge ID -R OWNER/REPO --auto --rebase`
   alone (gh refusing `--auto` on a clean PR: the same with `--rebase` only), then watch it land with `gh pr view` and
-  `gh run watch`. Denied: report `blocked`, and the coordinator relays as above.
+  `gh run watch` (it can exit 0 early on a rerun run: landed is `gh run view` saying `completed`). Denied: report `blocked`, and the coordinator relays as above.
   A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, as a Bash
   background run (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
   `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
   workflow on the branch: that run instead, named in the line) and ends with one line:
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
-  up, after the merge queued: finish with the read-only `gh pr view` and `gh run watch` calls its line names; don't
+  up, after the merge queued: finish with the read-only `gh pr view`, `gh run watch` and `gh run view` calls its line names; don't
   ask for a new relay. A run (`--land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
   didn't use the relay at that head or a rebase of it with the same diff: `--land` again on it once the PR can merge.
   A project that lands by fast-forwarding the branch its main checkout has out, not by a PR: from your worktree,
