@@ -30,7 +30,8 @@
 #                                listing failed. --start: one that doesn't run is opened in a terminal tab (config
 #                                terminal; plain prints the command to run)
 #        feedback scrub FILE…    lines that could name the person or their projects (FILE:LINE: why: text); exit 1
-#                                on any hit. The deny list covers every project root your sessions ran in
+#                                on any hit. The deny list covers every project root your sessions ran in; a
+#                                folder named a dictionary word hits only as a path, host or session-name part
 #        feedback mark FILE sent URL | fixed WHAT | dropped
 #                                (seen and mark: a relative FILE not here is read from the stores, bugfixes/<file>.md)
 #        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
@@ -219,7 +220,7 @@ issues)
 scrub)
   shift; [ $# -gt 0 ] || die "usage: feedback scrub FILE…"
   # The deny list, from this machine: literal strings (whole words, any case) and patterns.
-  lit=$(mktemp) keys=$(mktemp) v=$(mktemp); trap 'rm -f "$lit" "$keys" "$v"' EXIT
+  lit=$(mktemp) soft=$(mktemp) keys=$(mktemp) v=$(mktemp); trap 'rm -f "$lit" "$soft" "$keys" "$v"' EXIT
   # Cases come from every project, so every project root a case was added in or this person's sessions ran in adds to it.
   roots=$({ pwd -P; cat "$DIR/.roots" 2>/dev/null; list_sessions --all 2>/dev/null | cut -f6; } | sort -u | while read -r d; do
     [ -d "$d" ] && (cd "$d" && { in_plugin "$(pwd -P)" || find_root; }); done | sort -u)
@@ -258,6 +259,14 @@ scrub)
     done <<<"$roots"
   # The plugin's own words a config value can be (a replies folder, a model, a docs host): public, and in every report.
   } | grep -E '^.{3,}$' | grep -vxiE 'session-orchestration|claude-plugins|github\.com|none|true|false|main|master|src|repo|replies|haiku|sonnet|opus|fable|(code|platform|docs)\.claude\.com|claude\.ai' | sort -u > "$lit"
+  # A project folder named a dictionary word (machine) names nothing in prose: that word hits only as a path, host or
+  # session-name part. Only folder names: an owner or config string (an employer, a colleague) stays a whole word, and
+  # so does every entry without a word list. FEEDBACK_WORDS: another word list (the suite's).
+  words=${FEEDBACK_WORDS:-/usr/share/dict/words}
+  [ ! -f "$words" ] || while read -r d; do [ -n "$d" ] && { cut -f1 <<<"$wts" | grep -qxF -- "$d" || basename "$d"; }; done <<<"$roots" |
+    awk 'NR == FNR { if (length($0) > 2) w[tolower($0)]; next } tolower($0) in w' - "$words" | sort -fu > "$soft"
+  [ ! -s "$soft" ] || { grep -vxiF -f "$soft" "$lit" > "$v"; cp "$v" "$lit"
+    sed 's/.*/[\/~@._]&\\b|\\b&([\/@_-]|[.:][[:alnum:]])/' "$soft" > "$v"; cp "$v" "$soft"; }
   # Login and each part of the name, however short: "Pat saw it" names the person too.
   { id -un; git config user.name | tr -s ' ' '\n'; } | grep . >> "$lit"
   k=$(grep -E . "$keys" | sort -u); printf '%s\n' "$k" > "$keys"   # no empty line: it would match every line
@@ -273,6 +282,7 @@ scrub)
       printf '%s\n' "$l"
     done < "$f" > "$v"
     { [ ! -s "$lit" ] || grep -niwF -f "$lit" -- "$v" | sed 's/:/\tnames a local name\t/'
+      [ ! -s "$soft" ] || grep -niE -f "$soft" -- "$v" | sed 's/:/\tnames a local name\t/'
       grep -nE -f "$keys" -- "$v" | sed 's/:/\ta task key\t/'
       grep -nE "(^|[[:space:](\`\"$q=])(/|~/)[A-Za-z0-9._-]+/[A-Za-z0-9._-]+" "$v" | sed 's/:/\tan absolute path\t/'
       grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$v" | sed 's/:/\tan email address\t/'
