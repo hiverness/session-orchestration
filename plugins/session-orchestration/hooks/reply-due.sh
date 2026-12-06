@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Stop: holds the turn end of a background keyed task or chunk session that hasn't reported yet, so it sends its report
+# (done, blocked, or the decision it waits on). Sessions that finished the work often ended without one, leaving the
+# coordinator to find out from the board.
+# - Kind and key: context-watch.sh's cached .kind (none yet, a coordinator, a review, a section or a keyless task: skip).
+#   Past the context mark (.soft) it is handing over: skip. Attended (CLAUDE_CODE_SESSION_ATTENDED=1; a --bg session
+#   gets 0 even while attached): skip, the user sees its turn end.
+# - Reported: a reply tool call, or a SendMessage to a coordinator (`uds:…` or `…-coordinator`, worker.md's fallback
+#   without the module; not one to a subagent). Once found, the .replied stamp ends the check for later turn ends.
+# - Every turn end until then, not only the first: one that waits on CI or a background task ends again (the reason says
+#   so), and the turn after the wake is checked too. Never the turn this hook continued (stop_hook_active): no loop.
+# Self-test: bash reply-due.test.sh
+{ read -r sid; read -r tp; read -r held; } < <(jq -r '.session_id // "", .transcript_path // "", .stop_hook_active // false' 2>/dev/null)
+[[ ${sid:-} =~ ^[A-Za-z0-9_-]+$ ]] && [ -f "${tp:-}" ] && [ "$held" != true ] && [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 1 ] || exit 0
+s=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid
+[ ! -e "$s.replied" ] && [ ! -e "$s.soft" ] && [ -f "$s.kind" ] || exit 0
+read -r kind key _ < "$s.kind"
+case $kind in task|chunk) [ "${key:--}" != - ] || exit 0 ;; *) exit 0 ;; esac
+# tool_use rows only: a text naming the tool (the card, a ToolSearch query) holds it escaped or spaced
+if LC_ALL=C grep -qF '"name":"mcp__session-orchestration__reply"' "$tp" || LC_ALL=C grep -F '"name":"SendMessage"' "$tp" |
+  jq -Rne '[inputs | fromjson? | .message.content[]? | select(.type? == "tool_use" and .name == "SendMessage") | .input.to
+    | strings | select(test("^uds:|-coordinator$"))] | length > 0' >/dev/null 2>&1; then
+  : > "$s.replied"; exit 0
+fi
+w=$(cd "$(dirname "$0")/.." && pwd)/skills/orchestrating-sessions/worker.md
+jq -nc --arg r "You haven't reported since this task session started (no reply call). If the task is done, blocked, or waits on a decision, send that report now with reply and no to (ToolSearch mcp__session-orchestration__reply), passing done on the one that says it's finished ($w, Replying and Done). If you're waiting on a background task, CI or a message that will wake you, or you just handed yourself over, end the turn again with no report." \
+  '{decision: "block", reason: $r}'
