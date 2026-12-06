@@ -2862,12 +2862,36 @@ held_open() {
       all_landed "$wt" "$base" || echo "$k"
   done <<<"$pairs" | sort -u
 }
-# adapter_done KEY…: `adapter done`'s lines and exit code, less the keys held_open keeps open.
+# reused_open < `done` lines: each KEY labelled `merged #N` whose worktree on PR #N's own head branch holds a commit
+# past both that PR's head and the base (no merge commit, nor a rebased copy of the PR's commits): a new task started
+# under the branch name the merged PR used, still open. PR #N is read in the worktree's github.com origin repo, once
+# per run; a PR head this clone doesn't have is unread, as is any other failure: the key stays finished, as before.
+# shortcut: committed work only (a reused branch with nothing committed yet still reads finished), GitHub only, and a
+# repo without origin/HEAD is skipped; upgrade when a fresh restart gets stopped or another host needs it.
+reused_open() {
+  local k l n r wt url repo br base pr hb oid
+  command -v gh >/dev/null || return 0
+  while IFS=$'\t' read -r k l; do
+    [[ $l =~ merged\ \#([0-9]+) ]] || continue; n=${BASH_REMATCH[1]}
+    worktrees_for "$k" | while IFS=$'\t' read -r r wt; do
+      base=$(git -C "$wt" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || continue
+      ! all_landed "$wt" "$base" || continue   # nothing past the base: no gh call
+      url=$(git -C "$wt" remote get-url origin 2>/dev/null) && [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] || continue
+      repo=${BASH_REMATCH[2]%.git}; br=$(git -C "$wt" symbolic-ref --short -q HEAD) || continue
+      pr=$TMP/pr.$(tr / _ <<<"$repo").$n   # `BRANCH OID`, or empty when unread
+      [ -e "$pr" ] || perl -e 'alarm 10; exec @ARGV' gh pr view "$n" -R "$repo" --json headRefName,headRefOid \
+        --jq '.headRefName + " " + .headRefOid' </dev/null > "$pr" 2>/dev/null || : > "$pr"
+      read -r hb oid < "$pr" && [ "$hb" = "$br" ] && git -C "$wt" cat-file -e "$oid^{commit}" 2>/dev/null || continue
+      [ -z "$(git -C "$wt" rev-list -1 --no-merges --cherry-pick --right-only "$oid...HEAD" --not "$base")" ] || { echo "$k"; break; }
+    done
+  done
+}
+# adapter_done KEY…: `adapter done`'s lines and exit code, less the keys held_open and reused_open keep open.
 adapter_done() {
   local out rc
   out=$(adapter done "$@"); rc=$?
   # The leading echo keeps the held list non-empty, or NR == FNR would hold for stdin too and drop every line.
-  [ -z "$out" ] || awk -F'\t' 'NR == FNR { h[$1]; next } !($1 in h)' <(echo; held_open $(cut -f1 <<<"$out")) - <<<"$out"
+  [ -z "$out" ] || awk -F'\t' 'NR == FNR { h[$1]; next } !($1 in h)' <(echo; held_open $(cut -f1 <<<"$out"); reused_open <<<"$out") - <<<"$out"
   return $rc
 }
 
