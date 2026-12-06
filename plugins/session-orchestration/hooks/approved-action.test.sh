@@ -2,12 +2,15 @@
 # Self-check for approved-action.sh: a fake coordinator transcript holding the user's approvals, a worker transcript
 # holding the coordinator's relays, a stubbed `claude agents`. Run: bash approved-action.test.sh [SECTION…]  (prints
 # "ok: SECTIONS" or each failed section's output). Each `if section NAME; then … fi` below runs alone, in its own
-# process on a fresh fixture (its own $tmp): all of them with no argument, the named ones otherwise; TEST_JOBS at a
-# time (default the CPU count, 1 = one after another).
+# process on a fresh fixture (its own $tmp): the named ones; with no argument, all of them under CI or TEST_ALL=1,
+# else it refuses. TEST_JOBS at a time (default the CPU count, 1 = one after another).
 set -euo pipefail; unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME   # the person-wide config, usage log, caches: never the real ones
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${TEST_SECTION:-}" ]; then
-  all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
+  all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0")
+  # The whole suite is CI's (minutes of every core): locally, name the sections your change touches, or TEST_ALL=1.
+  [ $# -gt 0 ] || [ -n "${CI:-}${TEST_ALL:-}" ] || { echo "name the sections your change touches (.claude/rules/shell-tests.md), or TEST_ALL=1 for all; sections:" $all; exit 2; }
+  [ $# -gt 0 ] || set -- $all
   for s; do grep -qx -- "$s" <<<"$all" || { echo "no section $s; sections:" $all; exit 2; }; done
   out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
   printf '%s\n' "$@" | xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -I{} \
@@ -645,7 +648,15 @@ check "{ /x/session-status --land main; }" deny "a --land in braces"
 check "if true; then /x/session-status --land main; fi" deny "a --land after then"
 check "bash -c '/x/session-status --land main'" deny "a --land in bash -c"
 check "/x/session-status '--land' main" deny "a quoted --land"
+for wr in 'exec -a x' 'env -u FOO' 'sudo -u bob' 'watch -n 1' 'caffeinate'; do
+  check "$wr /x/session-status --land main" deny "a --land behind $wr"
+done
+check "git commit -m 'docs: run session-status --land main alone'" pass "a commit message naming --land"
+check "rg -n 'session-status --land ' plugins | sort" pass "a grep for --land, piped"
+check "awk '/session-status --land main/' f" pass "an awk pattern naming --land"
 relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge main (claude-plugins-x)" >> "$w"
+check "/x/session-status --land"$'\n'"main" deny "--land and its branch split by a newline: two commands"
+check "exec -a x /x/session-status --land main" deny "a relayed --land behind exec -a still runs only alone"
 check "true && bash /x/session-status --land main" deny "--land in a chain"
 check "/x/session-status --land main" allow "--land relayed as the task's landing"
 check "/x/session-status --land main" deny "--land relay used once already"
@@ -659,6 +670,8 @@ export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'; che
 check "bash /x/session-status --land acme/app#70" allow "--land again, the used run didn't land or queue"
 GH_STUB='{"state":"OPEN","autoMergeRequest":{"mergeMethod":"REBASE"},"headRefOid":"a1"}'
 check "gh pr merge 70 -R acme/app --auto --rebase" deny "gh merge on the relay --land used"
+r=$(run_reason "gh pr merge 70 -R acme/app --auto --rebase")
+[[ $r == *"auto-merge is still on"* && $r != *"needs your approval"* ]] || { echo "FAIL (a used merge relay, auto-merge on, says to wait): $r"; exit 1; }
 check "bash /x/session-status --land acme/app#70" deny "--land again, auto-merge queued"
 check "gh pr merge 71 -R acme/app --auto --rebase" allow "gh merge, relayed"
 check "/x/session-status --land acme/app#71" deny "--land on the relay a gh merge used"
@@ -1431,9 +1444,24 @@ check "git push --force-with-lease" deny "no branch named"
 check "git push --force-with-lease origin claude-plugins-x main" deny "a second branch"
 check "git rebase origin/main && $fp claude-plugins-x" deny "in a chain"
 check "cd /x && $fp main" deny "main after cd"
-check "git -C /x push --force-with-lease origin claude-plugins-x" deny "git -C"
+check "git -C /x push --force-with-lease origin claude-plugins-x" deny "git -C a folder that isn't there"
+check "git push -q --force-with-lease origin claude-plugins-x" allow "own branch, -q"
+check "git push --force-with-lease --force-if-includes --quiet origin claude-plugins-x 2>&1 | tail -5" allow "own branch, --quiet, 2>&1 | tail"
+check "$fp claude-plugins-x | tail -n 3" allow "own branch, | tail -n 3"
+check "git -C $root push --force-with-lease --force-if-includes origin claude-plugins-x" allow "own branch, git -C its worktree"
+check "cd $root && $fp claude-plugins-x" allow "own branch, after cd its worktree"
+check "cd $root && $fp main" deny "main after cd its worktree"
+check "$fp claude-plugins-x | sh" deny "own branch piped into sh"
+check "$fp claude-plugins-x 2>&1 | tail -3; git push -f origin main" deny "own branch, then another force-push"
+check "cd \$HOME && $fp claude-plugins-x" deny "cd to a variable"
+for wr in 'exec -a x' 'env -u FOO' 'sudo -u bob' 'watch -n 1' 'caffeinate'; do
+  check "$wr git push -f origin main" deny "a force-push behind $wr"
+done
 check "git push origin claude-plugins-x" pass "a plain push"
 check "git commit -m 'allow git push --force-with-lease origin main'" pass "a commit message naming a force-push"
+check "echo run git push -f origin main later" pass "an echo naming a force-push"
+check "sed -n '/git push -f /p' worker.md" pass "a sed pattern naming a force-push"
+check "bash -c 'echo git push -f origin main'" pass "bash -c echoing a force-push"
 GH_STUB='MERGED ann'; check "$fp claude-plugins-x" deny "own branch, its PR merged"
 unset GH_STUB; check "$fp claude-plugins-x" deny "own branch, no PR"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "$fp main" ask "force-push to main, attended"
@@ -1592,6 +1620,10 @@ reason=$(run_reason "gh pr merge 60 -R acme/app --rebase")
 # its used stamp is the one session-status --relay checks: keyed by the grant file alone
 [ -e "$home/.cache/session-status/approved/$(printf '%s|grant|grant' "$gd/act-a-1.json" | shasum -a 256 | cut -c1-32)" ] ||
   { echo "FAIL (a pane grant's used stamp, keyed by its file)"; exit 1; }
+# A hand-written relay quoting that used grant's Yes (verifiable in the coordinator's transcript) is spent too.
+gq="Approval pane answer for app-fix: Yes. Asked: Go? Action: merge acme/app#60 (app-fix)"
+pane_row "$gq" "$proj/$cid.jsonl"; relay "$gq" "merge acme/app#60 (app-fix)" >> "$w"
+check "gh pr merge 60 -R acme/app --rebase" deny "a relay quoting a used pane grant's Yes"
 # A grant used under the old stamp key (its action and JSON): still used once.
 grant act-o-1.json app-fix "merge acme/app#63 (app-fix)"
 o=$(jq -c '{grant: 1, name: .session, quote, action, key, by}' "$gd/act-o-1.json")
