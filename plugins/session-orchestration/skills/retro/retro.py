@@ -3066,7 +3066,7 @@ SECTIONS = {"units": BOTH, "context": BOTH, "waste": BOTH, "spend": PLUG, "feedb
 # Default section groups per scope (config retro.groups overrides a scope's): each group is one session's work.
 GROUPS = {"project": {"units": ["units", "context", "coordinator"], "waste": ["waste"], "feedback": ["feedback", "memory"]},
           "plugin": {"units": ["units", "context"], "waste": ["waste"], "spend": ["spend"], "protocol": ["protocol"],
-                     "features": ["features", "sizing"]}}
+                     "features": ["features"], "sizing": ["sizing"]}}
 
 
 def lib(fn, warn=False):

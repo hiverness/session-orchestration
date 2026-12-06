@@ -27,7 +27,7 @@ calls() { [ -f "$tmp/claude.calls" ] && wc -l < "$tmp/claude.calls" | tr -d ' ' 
 run() { "$here/retro-run" "$@"; }
 
 # Due: the newest report (rnd-run-3, 11-09) is older than Monday 11-16 12:00, so the first load catches up at once
-# and `both` starts two runs: one session per section group (3 project, 5 plugin).
+# and `both` starts two runs: one session per section group (3 project, 6 plugin).
 touch -t 202611090900 "$replies/replies/rnd-run-3.md"
 export RETRO_NOW; RETRO_NOW=$(at '2026-11-16 13:00')
 out=$(run "$root" --dry-run)
@@ -36,7 +36,7 @@ grep -q '^due: project' <<<"$out" && grep -q '^due: plugin' <<<"$out" && grep -q
 # ... with the run's folder, the group plan, each group's start and the writer's, and no folder made
 grep -qx "run: $replies/replies/retro/project-4 (baseline rnd-run-3.md)" <<<"$out" && grep -qx 'units: units context coordinator' <<<"$out" &&
   grep -q -- '-n retro-project-....-..-..-units Session\\ task:.*scope\\ project.*section\\ group\\ units.*run\\ ' <<<"$out" &&
-  grep -qx 'writer: feedback, when 5 groups are done' <<<"$out" && grep -q -- '-n retro-plugin-....-..-.. Session\\ task:.*write\\ the\\ report' <<<"$out" &&
+  grep -qx 'writer: feedback, when 6 groups are done' <<<"$out" && grep -q -- '-n retro-plugin-....-..-.. Session\\ task:.*write\\ the\\ report' <<<"$out" &&
   [ ! -e "$replies/replies/retro" ] || fail "--dry-run: the group plan" "$out"
 # The dry run shows --kind's --advisor too (plan.advisor.retro), only where it pairs.
 cp "$root/.claude/coordination.local.json" "$tmp/cfg.bak"
@@ -46,37 +46,37 @@ echo '{"features":{"retro":true},"retro":{"scope":"both","schedule":"mon 12:00"}
 out=$(run "$root" --dry-run); grep -q 'claude --bg --model opus --effort xhigh --disallowedTools=Agent.*ScheduleWakeup -n retro-plugin-' <<<"$out" || fail "--dry-run: no advisor below the model" "$out"
 cp "$tmp/cfg.bak" "$root/.claude/coordination.local.json"
 run "$root" --scheduled
-[ "$(calls)" = 8 ] && grep -q '^--bg --model opus --effort xhigh --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n retro-project-.*-units Session task: retro run, scope project, section group units, run ' "$tmp/claude.calls" &&
+[ "$(calls)" = 9 ] && grep -q '^--bg --model opus --effort xhigh --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n retro-project-.*-units Session task: retro run, scope project, section group units, run ' "$tmp/claude.calls" &&
   grep -q -- '-n retro-plugin-.*-features .*scope plugin, section group features' "$tmp/claude.calls" || fail "due: one session per group of both scopes" "$(cat "$tmp/claude.calls")"
 [ "$(cat "$replies/retro-project.stamp")" = "$RETRO_NOW" ] && [ "$(cat "$replies/retro-plugin.stamp")" = "$RETRO_NOW" ] || fail "a start stamps its scope" ""
 # Not due: a second call (RunAtLoad, a wake, a leftover cron line) in the same week starts nothing.
 RETRO_NOW=$(at '2026-11-20 08:00') run "$root" --scheduled
-[ "$(calls)" = 8 ] && grep -q 'not due: plugin .* next 2026-11-23 12:00' "$tmp/log" || fail "not due: no second run" "$(cat "$tmp/log")"
+[ "$(calls)" = 9 ] && grep -q 'not due: plugin .* next 2026-11-23 12:00' "$tmp/log" || fail "not due: no second run" "$(cat "$tmp/log")"
 # Due again the next Monday after 12:00, not before.
-RETRO_NOW=$(at '2026-11-23 11:59') run "$root" --scheduled; [ "$(calls)" = 8 ] || fail "not due before the time" ""
+RETRO_NOW=$(at '2026-11-23 11:59') run "$root" --scheduled; [ "$(calls)" = 9 ] || fail "not due before the time" ""
 RETRO_NOW=$(at '2026-11-23 12:00') run "$root" --scheduled --scope project
-[ "$(calls)" = 11 ] && tail -1 "$tmp/claude.calls" | grep -q 'retro-project-.*/project-5\.'|| fail "due at the time; --scope picks one" "$(cat "$tmp/claude.calls")"
+[ "$(calls)" = 12 ] && tail -1 "$tmp/claude.calls" | grep -q 'retro-project-.*/project-5\.'|| fail "due at the time; --scope picks one" "$(cat "$tmp/claude.calls")"
 # --now skips the check, and stdout says what started (a caller seeing nothing started a duplicate).
-out=$(RETRO_NOW=$(at '2026-11-23 12:01') run "$root" --now --scope plugin); [ "$(calls)" = 16 ] || fail "--now" ""
-[ "$(grep -c '^started "retro-plugin-....-..-..-[a-z]*" (1234abcd) · retro opus/xhigh$' <<<"$out")" = 5 ] &&
-  [ "$(tail -1 <<<"$out")" = "writer: starts when 5 groups are done (retro-run --status $root)" ] || fail "--now prints the started lines" "$out"
+out=$(RETRO_NOW=$(at '2026-11-23 12:01') run "$root" --now --scope plugin); [ "$(calls)" = 18 ] || fail "--now" ""
+[ "$(grep -c '^started "retro-plugin-....-..-..-[a-z]*" (1234abcd) · retro opus/xhigh$' <<<"$out")" = 6 ] &&
+  [ "$(tail -1 <<<"$out")" = "writer: starts when 6 groups are done (retro-run --status $root)" ] || fail "--now prints the started lines" "$out"
 # A failed start: its didn't-start line, exit 1, and the stamp given back.
 cp "$replies/retro-plugin.stamp" "$tmp/stamp.bak"; touch "$tmp/claude.fail"
 rc=0; out=$(RETRO_NOW=$(at '2026-11-23 12:02') run "$root" --now --scope plugin) || rc=$?
 rm "$tmp/claude.fail"
-[ "$rc" = 1 ] && [ "$(grep -c '^"retro-plugin-....-..-..-[a-z]*" didn'"'"'t start: error: no account$' <<<"$out")" = 5 ] && [ "$(wc -l <<<"$out")" -eq 5 ] &&
+[ "$rc" = 1 ] && [ "$(grep -c '^"retro-plugin-....-..-..-[a-z]*" didn'"'"'t start: error: no account$' <<<"$out")" = 6 ] && [ "$(wc -l <<<"$out")" -eq 6 ] &&
   cmp -s "$tmp/stamp.bak" "$replies/retro-plugin.stamp" && [ ! -e "$replies/replies/retro/plugin-3" ] ||
   fail "a failed start: didn't-start lines, exit 1, stamp kept, no run folder" "rc=$rc $out"
 # Another call holding the lock: a busy line and exit 1, not silence.
 mkdir "$replies/retro-plugin.stamp.lock"
 rc=0; out=$(run "$root" --now --scope plugin) || rc=$?
 rmdir "$replies/retro-plugin.stamp.lock"
-[ "$rc" = 1 ] && [ "$(calls)" = 16 ] && grep -q "didn't start: busy" <<<"$out" || fail "busy: a didn't-start line, exit 1" "rc=$rc $out"
+[ "$rc" = 1 ] && [ "$(calls)" = 18 ] && grep -q "didn't start: busy" <<<"$out" || fail "busy: a didn't-start line, exit 1" "rc=$rc $out"
 
 # A new project (no report, no stamp) waits for its first scheduled time.
 rm "$replies"/*.stamp "$replies/replies/rnd-run-3.md"
-RETRO_NOW=$(at '2026-11-25 10:00') run "$root" --scheduled; [ "$(calls)" = 16 ] || fail "new project: not due at once" ""
-RETRO_NOW=$(at '2026-11-30 12:05') run "$root" --scheduled; [ "$(calls)" = 24 ] || fail "new project: due at its first time" ""
+RETRO_NOW=$(at '2026-11-25 10:00') run "$root" --scheduled; [ "$(calls)" = 18 ] || fail "new project: not due at once" ""
+RETRO_NOW=$(at '2026-11-30 12:05') run "$root" --scheduled; [ "$(calls)" = 27 ] || fail "new project: due at its first time" ""
 # A report of the scope's own series counts as well (retro-project-<N>).
 rm "$replies"/*.stamp; touch -t 202611240900 "$replies/replies/retro-project-4.md"
 out=$(RETRO_NOW=$(at '2026-12-01 10:00') run "$root" --status)
@@ -90,7 +90,7 @@ grep -qE '^  project: retro overdue: newest report [89] days old$' <<<"$out" || 
 mkdir -p "$replies/replies/retro/project-3-partial-2136"; echo '{"n":2136}' > "$replies/replies/retro/project-3-partial-2136/run.json"
 echo '{"features":{"retro":true},"retro":{"scope":"project"}}' > "$root/.claude/coordination.local.json"
 out=$(RETRO_NOW=$(at '2026-12-01 10:00') run "$root")
-[ "$(calls)" = 27 ] && [ "$(grep -c '^started "retro-project-....-..-..-[a-z]*" (1234abcd) · retro opus/xhigh$' <<<"$out")" = 3 ] &&
+[ "$(calls)" = 30 ] && [ "$(grep -c '^started "retro-project-....-..-..-[a-z]*" (1234abcd) · retro opus/xhigh$' <<<"$out")" = 3 ] &&
   [ "$(tail -1 <<<"$out")" = "writer: starts when 3 groups are done (retro-run --status $root)" ] || fail "split: one start per group" "$out"
 d=$(tail -1 "$tmp/claude.calls" | sed -n 's/.*, run \(.*\)\. Use the .*/\1/p')
 [ "$d" = "$replies/replies/retro/project-7" ] &&
@@ -101,13 +101,13 @@ grep -qF "  run project-7: units running (1234abcd) · waste running (1234abcd) 
   ! grep -q 'partial' <<<"$out" || fail "split: --status lists the open run" "$out"
 # A group's join while others run: says which, starts nothing.
 echo done > "$d/sections/units.status"
-out=$(run --join "$d"); [ "$(calls)" = 27 ] && grep -q '^writer waits for: waste running (1234abcd), feedback running (1234abcd)$' <<<"$out" || fail "split: join waits" "$out"
+out=$(run --join "$d"); [ "$(calls)" = 30 ] && grep -q '^writer waits for: waste running (1234abcd), feedback running (1234abcd)$' <<<"$out" || fail "split: join waits" "$out"
 # The sessions ended: a group without a status file is missing.
 echo done > "$d/sections/waste.status"; echo '[]' > "$tmp/agents.json"
 out=$(run "$root" --status); grep -qF 'run project-7: units done · waste done · feedback missing (session ended) · writer not started' <<<"$out" || fail "split: a missing group" "$out"
 # A group with no id yet (its start still running) or a listed session that stopped: never read as ended or running.
 cp "$d/run.json" "$tmp/run.bak"; jq '.groups.feedback.id = null' "$tmp/run.bak" > "$d/run.json"
-out=$(run --join "$d"); [ "$(calls)" = 27 ] && grep -q '^writer waits for: feedback unknown (no session id)$' <<<"$out" || fail "split: no id yet" "$out"
+out=$(run --join "$d"); [ "$(calls)" = 30 ] && grep -q '^writer waits for: feedback unknown (no session id)$' <<<"$out" || fail "split: no id yet" "$out"
 cp "$tmp/run.bak" "$d/run.json"; sed 's/"busy"/"stopped"/g' <<<"$alive" > "$tmp/agents.json"
 out=$(run "$root" --status); grep -qF 'feedback missing (session ended)' <<<"$out" || fail "split: a stopped session" "$out"
 echo '[]' > "$tmp/agents.json"
@@ -115,7 +115,7 @@ echo '[]' > "$tmp/agents.json"
 touch "$tmp/claude.slow"
 run --join "$d" > "$tmp/j1" & run --join "$d" > "$tmp/j2" & wait
 rm "$tmp/claude.slow"
-[ "$(calls)" = 28 ] && tail -1 "$tmp/claude.calls" | grep -q -- "-n retro-project-....-..-.. Session task: retro run, scope project, write the report, run .*/retro/project-7\. " &&
+[ "$(calls)" = 31 ] && tail -1 "$tmp/claude.calls" | grep -q -- "-n retro-project-....-..-.. Session task: retro run, scope project, write the report, run .*/retro/project-7\. " &&
   [ "$(cat "$tmp/j1" "$tmp/j2" | grep -c '^started "retro-project-....-..-.." (1234abcd)')" = 1 ] && [ "$(cat "$tmp/j1" "$tmp/j2" | grep -c 'started already')" = 1 ] &&
   [ "$(cat "$d/writer.started")" = 1234abcd ] || fail "split: two joins, one writer" "$(cat "$tmp/j1" "$tmp/j2")"
 out=$(run "$root" --status); grep -qF 'run project-7: units done · waste done · feedback missing (session ended) · writer started (1234abcd), no report yet' <<<"$out" ||
@@ -126,13 +126,13 @@ out=$(run "$root" --status); ! grep -q 'run project-7' <<<"$out" || fail "split:
 # The next run joins the older open runs whose sessions all ended (project-5, project-6): their writers start.
 rm -f "$replies/retro-project.stamp"
 out=$(RETRO_NOW=$(at '2026-12-01 10:05') run "$root")
-[ -e "$replies/replies/retro/project-5/writer.started" ] && [ -e "$replies/replies/retro/project-6/writer.started" ] && [ "$(calls)" = 33 ] ||
+[ -e "$replies/replies/retro/project-5/writer.started" ] && [ -e "$replies/replies/retro/project-6/writer.started" ] && [ "$(calls)" = 36 ] ||
   fail "split: auto-join of ended runs" "$out"
 echo "$alive" > "$tmp/agents.json"; rm "$replies/retro-project.stamp"
 
 # The LaunchAgent: off or without a schedule it starts nothing.
 echo '{"features":{"retro":false},"retro":{"schedule":"mon 12:00"}}' > "$root/.claude/coordination.local.json"
-RETRO_NOW=$(at '2026-12-01 10:00') run "$root" --scheduled; [ "$(calls)" = 33 ] && grep -q "skip $root: features.retro off" "$tmp/log" || fail "--scheduled: feature off" ""
+RETRO_NOW=$(at '2026-12-01 10:00') run "$root" --scheduled; [ "$(calls)" = 36 ] && grep -q "skip $root: features.retro off" "$tmp/log" || fail "--scheduled: feature off" ""
 run --install "$root" 2>/dev/null && fail "--install refuses with the feature off" ""
 
 # --install: the plist's content, loaded with bootstrap, and the cron-line hint.
@@ -176,7 +176,7 @@ run --uninstall "$root" >/dev/null
 echo '{}' > "$root/.claude/coordination.local.json"
 "$here/retro-weekly" "$root" >/dev/null
 if [ "$(uname)" = Darwin ]; then hint="retro-run --install $root"; else hint="point the cron line at .*retro-run"; fi
-[ "$(calls)" = 36 ] && tail -1 "$tmp/claude.calls" | grep -q 'retro-project-' && grep -q "called as retro-weekly: .*$hint" "$tmp/log" ||
+[ "$(calls)" = 39 ] && tail -1 "$tmp/claude.calls" | grep -q 'retro-project-' && grep -q "called as retro-weekly: .*$hint" "$tmp/log" ||
   fail "retro-weekly shim starts a project run and logs the install" "$(cat "$tmp/log")"
 "$here/retro-weekly" "$tmp/nope" 2>/dev/null && fail "a missing root fails" ""
 grep -q "no project root $tmp/nope" "$tmp/log" || fail "a missing root is logged" ""
