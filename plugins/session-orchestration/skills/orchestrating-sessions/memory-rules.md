@@ -16,7 +16,8 @@ or act on a retro's approved proposals.
   the end of the file (`>>`) doesn't show.
 - Resolve an entry once it's done (PR merged, session replied, ticket moved): delete it, or, with config
   `pending.file` set, run `session-status --pending-done LABEL -- REASON` (below). At Start, check each entry
-  against the status and the replies. A decision still waiting on the user stays.
+  against the status and the replies, and fix each one `--start` lists under "Handoff entries past one short line"
+  (marked done, over 300 bytes, or run onto an indented line). A decision still waiting on the user stays.
 - **A PR waiting for a human reviewer is "waiting on review", not "on you"**, until a human approved it and the
   merge call is due. Before passing on an "on you" entry a day or more old, recheck it: the task may have moved.
 

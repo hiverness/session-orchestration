@@ -1770,7 +1770,7 @@ grep -qx "## Replies written in the last day ($root/replies), newest first" <<<"
   { echo "--start, no handover: $out"; exit 1; }
 # cut by characters, not bytes (GNU cut -c counts bytes and would split the ·)
 a76=$(printf 'a%.0s' $(seq 76)); printf '## %s·x\n' "$a76" >> "$root/replies/ABC-49.md"; out=$(run --start)
-grep -qx "[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done · last section: $a76·" <<<"$out" || { echo "--start, a multibyte heading: $out"; exit 1; }
+grep -qx "[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done · last section: ${a76}·" <<<"$out" || { echo "--start, a multibyte heading: $out"; exit 1; }
 # --start keeps 5 lines of Other sessions and counts the rest; the plain status lists all 7.
 setacct cfg "$(for i in 1 2 3 4 5 6 7; do printf '%s,' "$(sess "c$i$i$i$i$i$i$i-2222-3333-4444-555555555555" "ABC-9$i-review" '' 1)"; done | sed 's/,$//')"
 out=$(run --start); o=$(sed -n '/^Other sessions:/,/^$/p' <<<"$out")
@@ -1798,6 +1798,18 @@ out=$(run --start)
 [ "$(sed -n '/^## Ended while/,/^## /p' <<<"$out" | grep -v '^## \|^$')" = "$(printf '  "one" (e1e1e1e1) · status row ABC-60\n  "ABC-62-x" (e2e2e2e2) · handoff file (ABC-62)\nOne ask for them all, key resume-after-restart (resuming.md, After a restart); on its yes: session-status --resume-ended e1e1e1e1 e2e2e2e2')" ] ||
   { echo "--start, ended sessions: $out"; exit 1; }
 setacct cfg "$(failed "$e3" three)"; [ -z "$(run --start | grep '^## Ended')" ] || { echo "--start listed an ended session with no open task row"; exit 1; }
+# --start flags a handoff entry marked done (any case), over 300 bytes or run onto an indented line. These pass: a
+# short one, "not done yet", an indented line after a plain one (it ends the entry), one under a heading after them.
+long=$(printf 'x%.0s' $(seq 310))
+printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "- 2026-12-01 ABC-63 (abc): merged. Done." "- ABC-68: merged, done" "- ABC-64: waits on you" "- ABC-70: not done yet" "- ABC-65: log" "  step two" "- ABC-71: waits" "Notes:" "  detail" "- ABC-66: %s" "## Rules" "- ABC-67: Done" ;; *) exit 2 ;; esac\n' "$long" > "$root/.claude/session-status-adapter"
+out=$(run --start)
+[ "$(sed -n '/^Handoff entries past one short line/,/^$/p' <<<"$out" | grep '^  \* ')" = "$(printf '  * "ABC-63": says done\n  * "ABC-68": says done\n  * "ABC-65": 2 lines\n  * "ABC-66": 320 bytes')" ] &&
+  grep -q '^Handoff entries past one short line (delete a finished one; ' <<<"$out" || { echo "--start, long handoff entries: $out"; exit 1; }
+# With pending.file set, the fix names --pending-done.
+echo '{"pending": {"file": "pend.md"}}' > "$root/.claude/coordination.local.json"; : > "$root/pend.md"
+grep -q '^Handoff entries past one short line (archive a finished one: session-status --pending-done LABEL -- REASON; ' <<<"$(run --start)" ||
+  { echo "--start, long handoff entries with pending.file: $(run --start)"; exit 1; }
+rm "$root/.claude/coordination.local.json" "$root/pend.md"
 mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
 # e2's name is taken by a copy resumed by hand that has retired since (no process): still a duplicate.
 setacct cfg "$(failed "$e1" one),$(failed "$e2" ABC-62-x),$(sess "$e5" ABC-62-x '' null),$(sess "$e3" three idle 1)"; calls >/dev/null
