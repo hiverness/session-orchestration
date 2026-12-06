@@ -39,7 +39,9 @@ cat > "$b/bbbbbbbb-2222.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-10T09:00:01.000Z","requestId":"q1","message":{"usage":{"output_tokens":40000}}}
 EOF
 
-retro() { TZ=UTC HOME=$home CLAUDE_CONFIG_DIR=$home/.claude-work python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 "$@"; }
+# pmset: the power log waits reads, $tmp/pmset.log when a check writes one (none on Linux, nothing of this Mac's)
+printf '#!/bin/sh\ncat "%s/pmset.log" 2>/dev/null\n' "$tmp" > "$tmp/bin/pmset"; chmod +x "$tmp/bin/pmset"
+retro() { PATH=$tmp/bin:$PATH TZ=UTC HOME=$home CLAUDE_CONFIG_DIR=$home/.claude-work python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 "$@"; }
 fail() { echo "FAIL: $1"; echo "$2"; exit 1; }
 row() { awk -F'\t' -v s="$1" '$2 == s' <<<"$out"; }
 
@@ -341,6 +343,17 @@ grep -qx $'press\tattach\t1\t2026-09-01\t' <<<"$out" && grep -qx $'press\tcompac
   && grep -q $'^press\tcopy-command\t0\t'"$(date -u +%F)"$'\t$' <<<"$out" && grep -q $'^flag\t--peek\t.*[0-9-]\t$' <<<"$out" \
   && grep -qx $'error\tsession-status --land 2\t3\t-\t' <<<"$out" && grep -qx $'refuse\tbash\t1\t-\t' <<<"$out" \
   && [ "$(wc -l < "$st/usage.jsonl" | tr -d ' ')" = 5 ] && [ -e "$st/inventory/$(date -u +%F).json" ] || fail "usage" "$out"
+grep -q $'^tool\treply\t' <<<"$out" && grep -q $'^tool\tphone_answers\t' <<<"$out" || fail "usage: the TOOLS array's tools" "$(grep '^tool' <<<"$out")"
+# --project ROOT: a row per skill of ROOT's .claude/skills, loaded by the Skill tool or its slash command
+ps=$tmp/ps; pd=$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$ps")
+for s in used typed idle; do mkdir -p "$ps/.claude/skills/$s"; touch "$ps/.claude/skills/$s/SKILL.md"; done; mkdir -p "$pd"
+printf '%s\n' "{\"type\":\"user\",\"cwd\":\"$ps\",\"timestamp\":\"2026-10-12T08:00:00.000Z\",\"message\":{\"content\":\"<command-name>/typed</command-name>\"}}" \
+  '{"type":"assistant","timestamp":"2026-10-12T08:00:01.000Z","message":{"content":[{"type":"tool_use","id":"k1","name":"Skill","input":{"skill":"used"}},{"type":"tool_use","id":"k2","name":"Skill","input":{"skill":"x:idle"}}]}}' > "$pd/ps000001-0001.jsonl"
+out=$(XDG_STATE_HOME=$tmp/state retro usage --project "$ps")
+[ "$(grep '^project-skill' <<<"$out" | cut -f2,3 | tr '\t\n' ' ;')" = 'idle 0;typed 1;used 1;' ] || fail "usage: the project's own skills" "$out"
+XDG_STATE_HOME=$tmp/state retro usage >/dev/null   # a plugin-scope run the same day keeps them in today's snapshot
+grep -q '"project-skill", "idle"' "$st/inventory/$(date -u +%F).json" || fail "usage: today's snapshot keeps project skills" "$(cat "$st/inventory/$(date -u +%F).json")"
+rm -r "$pd"
 # every config() key line, not only the tracker one
 grep -q $'^config\ttracker\t' <<<"$out" && grep -q $'^config\tplan.max_parallel\t' <<<"$out" && grep -q $'^config\thandoff.at.chunk\t' <<<"$out" ||
   fail "usage: config keys" "$(grep '^config' <<<"$out")"
@@ -545,11 +558,12 @@ rm -r "$sr" "$sp" "$home/.claude/projects/-x-sroot"
 
 # start and loads: a coordinator's Start (the skill: 6000; the --start digest and approvals.md, 4 and 12 chars: 3900
 # split 1:3; a project doc; a schema load; the watcher, whose request after it ends Start, before the typed prompt;
-# output 500 is rest), and a review worker with a card after its first request, a message at a turn's start and one
+# output 500 is rest; a Start context part's hook cancelled), and a review worker with a card after its first request, a message at a turn's start and one
 # mid-turn, a reply schema load and call, and a worker.md read.
 p=/home/u/.claude/plugins/cache/session-orchestration/session-orchestration/1.0.0/skills/orchestrating-sessions
 cat > "$a/ssssssss-1111.jsonl" <<EOF
 {"type":"user","timestamp":"2026-10-12T17:00:00.000Z","message":{"content":"Act as a coordinator"}}
+{"type":"attachment","timestamp":"2026-10-12T17:00:00.500Z","attachment":{"type":"hook_cancelled","hookName":"UserPromptSubmit","hookEvent":"UserPromptSubmit","command":"bash \"\${CLAUDE_PLUGIN_ROOT}/hooks/start-inject.sh\" 2"}}
 {"type":"assistant","timestamp":"2026-10-12T17:00:01.000Z","requestId":"s1","message":{"usage":{"input_tokens":40000,"output_tokens":100},"content":[{"type":"tool_use","id":"s1a","name":"Skill","input":{"skill":"session-orchestration:orchestrating-sessions"}}]}}
 {"type":"user","timestamp":"2026-10-12T17:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"s1a","content":""}]}}
 {"type":"user","isMeta":true,"timestamp":"2026-10-12T17:00:02.000Z","message":{"content":[{"type":"text","text":"Base directory for this skill: $p\n# Coordinating"}]}}
@@ -582,11 +596,11 @@ cat > "$a/rrrrrrrr-1111.jsonl" <<EOF
 EOF
 sed -i.bak '1s/"type":"user",/"type":"user","entrypoint":"claude-desktop",/' "$a/ssssssss-1111.jsonl"; rm "$a/ssssssss-1111.jsonl.bak"
 out=$(retro start 7)
-[ "$(grep '^target' <<<"$out" | cut -f3- | tr '\t\n' ' ;')" = 'increment 13900 23000 ok 60%;reqs 6 6 ok 100%;skill+coord_docs 8925 6500 over 137%;feature_docs 0 500 ok 0%;project_docs 2000 6000 ok 33%;schemas 1000 2600 ok 38%;status+rest 1975 7000 ok 28%;' ] ||
+[ "$(grep '^target' <<<"$out" | cut -f3- | tr '\t\n' ' ;')" = 'increment 13900 23000 ok 60%;reqs 6 6 ok 100%;skill 6000 5000 over 120%;coord_docs 2925 3500 ok 84%;feature_docs 0 500 ok 0%;project_docs 2000 6000 ok 33%;schemas 1000 2600 ok 38%;status+rest 1975 7000 ok 28%;start_ctx_cancelled 1 0 over;' ] ||
   fail "start: each median against its target" "$out"
 [ "$(grep -E '^(rest|calls)' <<<"$out" | tr '\t\n' ' ;')" = 'rest output 500;rest prompt 0;rest Skill 0;rest unrecorded 0;calls (none) 1.0 1.0;calls Bash session-status --start 1.0 1.0;calls Bash session-status --watch 1.0 1.0;calls Read approvals.md 1.0 1.0;calls Read coordinator.md 1.0 1.0;calls Skill 1.0 1.0;calls ToolSearch 1.0 1.0;' ] ||
   fail "start: rest by tool call and the calls each request made" "$out"
-[ "$(grep -v -e '^session' -e '^target' -e '^rest' -e '^calls' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500' ] ||
+[ "$(grep -v -e '^session' -e '^target' -e '^rest' -e '^calls' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\tcancelled\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500' ] ||
   fail "start: the coordinator's Start by part, ended by the watcher" "$out"
 # A cli coordinator (base 10K lower): medians per entrypoint too.
 sed 's/"claude-desktop"/"cli"/; s/"input_tokens":\([0-9]*\)/"input_tokens":\1-10000/' "$a/ssssssss-1111.jsonl" |
@@ -698,6 +712,14 @@ out=$(retro waits 7 5 2>&1)
 for s in wt000001 ot000001 lk000001; do grep -q "^$s"$'\t.*\tsleep$' <<<"$out" || fail "waits: $s woke with the others: sleep" "$out"; done
 grep -q $'^aaaaaaaa\t.*\t$' <<<"$out" && grep -q "{'waits': 1, 'minutes': 20, 'sleep': 3, 'sleep_minutes': 30}" <<<"$out" ||
   fail "waits: a lone wait isn't sleep; sleep totals apart" "$out"
+# the power log: aaaaaaaa's lone 20-minute wait slept 18 minutes of it (DarkWakes stay asleep): sleep; waits ending
+# before the log starts keep the same-minute test
+printf '%s\n' $'2026-10-12 10:01:00 +0000 Sleep               \tEntering Sleep state due to \'Clamshell Sleep\'' \
+  $'2026-10-12 10:10:00 +0000 DarkWake            \tDarkWake from Deep Idle' $'2026-10-12 10:10:05 +0000 Sleep               \tMaintenance Sleep' \
+  $'2026-10-12 10:19:00 +0000 Wake Requests       \t[process=x]' $'2026-10-12 10:19:00 +0000 Wake                \tWake from Deep Idle' > "$tmp/pmset.log"
+out=$(retro waits 7 5 2>&1); rm "$tmp/pmset.log"
+grep -q $'^aaaaaaaa\t.*\tsleep$' <<<"$out" && grep -q "{'waits': 0, 'minutes': 0, 'sleep': 4, 'sleep_minutes': 50}" <<<"$out" ||
+  fail "waits: a wait the power log says the machine slept through is sleep" "$out"
 out=$(retro waits 7 5 --project /x/proj 2>&1)
 grep -q $'^wt000001\t.*\tsleep$' <<<"$out" && ! grep -qE 'ot000001|lk000001' <<<"$out" ||
   fail "waits --project: woke with other projects' sessions: sleep, their rows left out" "$out"

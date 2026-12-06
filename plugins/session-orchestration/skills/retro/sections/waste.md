@@ -23,6 +23,6 @@ wrong relayed claims (`self` rows plus corrections), lost reports (bg tasks SILE
 `NO NOTICE YET` task was still running at the window's end: not lost), relayed approvals verified against rejected
 (`waste.txt`'s `relays` lines: by reason and per session, from the hook's `relay verified:`/`relay rejected:` lines; a
 session that rejected one asked the user again), waits over 5 minutes, those tagged `sleep` (the
-machine woke: the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
+machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
 figures stay comparable run to run): subagent transcripts (`<session>/subagents/*.jsonl`), and history a fork copied
 from its parent is counted again in the fork's row. Name them when a figure hinges on them.
