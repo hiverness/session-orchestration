@@ -111,11 +111,12 @@ fi
 # start.sidebar, start.handover), so a session that wrote them could grant itself one. An Edit/Write of either, or a Bash command that
 # writes one, asks the user in an attended session and is refused in a background one. A write is a redirection to it,
 # or a command word (at the start or after ; & | ( ) tee, rm, truncate, sed -i (-i.bak, -Ei, --in-place) naming it, or
-# mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate` or `--trust`
-# (session-init writes approvals.delegate and .trusted without naming the file). session-status's other writers
-# (--purpose, --pane-section) don't touch approvals.
+# mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate`, `--no-delegate` or `--trust`,
+# and `--migrate --apply=m1|m13` or `--decline=m13` (session-init writes approvals.delegate and .trusted without naming
+# the file; declining m13 settles delegation on). session-status's other writers (--purpose, --pane-section) don't
+# touch approvals.
 # shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen; upgrade if a session does that
-if [[ $input == *coordination.local.json* || $input == *session-orchestration/config.json* || $input == *--delegate* || $input == *--trust* ]]; then
+if [[ $input == *coordination.local.json* || $input == *session-orchestration/config.json* || $input == *--delegate* || $input == *--no-delegate* || $input == *--trust* || $input == *--apply=m1* || $input == *--decline=m1* ]]; then
   { read -r t0; read -r cwd; read -r p0; } < <(jq -r '.tool_name // "", .cwd // "", (.tool_input.file_path // .tool_input.notebook_path // "")' <<<"$input")
   f='(coordination\.local|session-orchestration/config)\.json'
   w='(^|[;&|(])[[:space:]]*(sudo[[:space:]]+)?'
@@ -124,7 +125,7 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
     Edit|MultiEdit|Write|NotebookEdit) [[ $p0 =~ (^|/)$f$ ]] && hit=$p0 ;;
     Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input")
       hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate|sed[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*i|--in-place)[^[:space:]]*)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
-      [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*--(delegate|trust)" <<<"$c0" || hit="setup's --delegate/--trust (.claude/coordination.local.json)" ;;
+      [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$c0" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
   esac
   if [ -n "$hit" ]; then
     r="Person config: ${hit/#"$HOME"/\~} holds the user's own settings, approvals among them (approvals.*, feedback.send, start.sidebar, start.handover), so only the user changes it; a session never does, or it could grant itself an approval. Don't route the change another way: give the user the exact change and why (in your report, or hand_command with the command), and go on without it."

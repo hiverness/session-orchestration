@@ -136,6 +136,12 @@ check "$(pb "sed -Ei 's/false/true/' .claude/coordination.local.json")" deny 'se
 check "$(pb "cd .claude && echo {} > coordination.local.json")" deny 'a redirection to the bare name'
 check "$(pb "cp /tmp/x.json .claude/coordination.local.json")" deny 'cp onto it'
 check "$(pb "session-status --init --write --delegate")" deny "setup's --delegate"
+check "$(pb "session-status --init --write --no-delegate")" deny "setup's --no-delegate"
+check "$(pb "session-status --init --migrate --apply=m1")" deny "--apply=m1 (writes approvals.delegate)"
+check "$(pb "session-status --init --migrate --apply=m13")" deny "--apply=m13"
+check "$(pb "session-status --init --migrate --decline=m13")" deny "--decline=m13 (settles delegation)"
+check "$(pb "session-status --init --migrate --apply=m10")" allow "--apply=m10"
+check "$(pb "session-status --init --migrate --apply=m2")" allow "--apply=m2"
 check "$(pb "cp .claude/coordination.local.json /tmp/backup.json")" allow 'a copy from it'
 check "$(pb "git commit -m 'rm the stale key from .claude/coordination.local.json'")" allow 'a commit message naming it'
 check "$(g nokind Write "$(jq -nc --arg p "$root/.claude/coordination.json" '{file_path: $p, content: "{}"}')")" allow 'the repo config is not the person one'

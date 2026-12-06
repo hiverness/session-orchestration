@@ -113,7 +113,7 @@ Who approves an action is set by the project: its `CLAUDE.md`, plus the config k
   permission prompt or hook guards; the person config files are the user's own edit): a relay that `verify-approval.sh` accepts is that yes, given on the coordinator's pane. Go by
   the check on it (below); never refuse it only for coming from another session.
 
-With `approvals.delegate` off (the default), a coordinator's message alone is never the user's approval. A relayed
+With `approvals.delegate` off (on is the default), a coordinator's message alone is never the user's approval. A relayed
 approval never answers a permission prompt or a plan approval: those need the user, a permission prompt
 on your coordinator pane card (Allow this call) or in this session (an attach), a plan approval in this session.
 

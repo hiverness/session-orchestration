@@ -2909,9 +2909,9 @@ gh_offline; acme_repo
 out=$(init "$a") && grep -q '^1\. Task keys: ACME-123 (in 66% ' <<<"$out" && grep -q "^2\. Code host: git@github.com:acme/app.git (github, one repo), gh installed → GitHub adapter: " <<<"$out" &&
   grep -q '^3\. Files: CLAUDE.local.md, .claude/session-status-adapter, ' <<<"$out" || { echo "init (a) failed: $out"; exit 1; }
 init "$a" --check >/dev/null && { echo "init (a) --check exited 0 before --write"; exit 1; }
-out=$(init "$a" --write) && [ "$(init "$a" --check | grep -v '^  interface ')" = "$(printf 'configured: %s (acme-coordinator)\nactive: tracker=jira host=github delegate=off pr_create=off start=read_only terminal=plain messages=none features=none' "$a")" ] && [ -z "$(git -C "$a" status --short)" ] &&
+out=$(init "$a" --write) && [ "$(init "$a" --check | grep -v '^  interface ')" = "$(printf 'configured: %s (acme-coordinator)\nactive: tracker=jira host=github delegate=on pr_create=off start=read_only terminal=plain messages=none features=none' "$a")" ] && [ -z "$(git -C "$a" status --short)" ] &&
   grep -q '^- Replies folder (status reports, plans, review reports): `/[^`]*/session-orchestration/projects/[^`]*-init-acme/replies/`\.$' "$a/CLAUDE.local.md" &&
-  grep -qF '`approvals.delegate` in' "$a/CLAUDE.local.md" && [ "$(jq -c . "$a/.claude/coordination.local.json")" = '{"features":{"accounts":false},"approvals":{"delegate":false}}' ] &&
+  grep -qF '`approvals.delegate` in' "$a/CLAUDE.local.md" && [ "$(jq -c . "$a/.claude/coordination.local.json")" = '{"features":{"accounts":false},"approvals":{"delegate":true}}' ] &&
   [ "$(jq -c . "$a/.claude/coordination/coordination.json")" = '{"tracker":"jira","host":"github","features":{"review_inbox":false}}' ] && [ "$(cd "$a" && .claude/session-status-adapter urls)" = 'pr https://github.com/acme/{repo}/pull/{id}' ] &&
   [ "$(init "$a" | sed -n '1p;2p;3s/:.*//p;4s/:.*//p')" = "$(printf 'This folder is set up for coordination already (%s, acme-coordinator): nothing to propose.\nOptional, on request (session-status --init --write FLAG):\n  --review-brief\n  --retro-brief' "$a")" ] ||
   { echo "init (a) --write failed: $out / $(git -C "$a" status --short)"; exit 1; }
@@ -2985,8 +2985,8 @@ gh_offline; acme_repo; init "$a" --write >/dev/null; mkdir -p "$a/sub"
 # --config: read from a subfolder (walking up to the config), a bad value falls back with a warning, --delegate turns
 # it on; a delegation line left in CLAUDE.md with no key is named by --check.
 cfg() { (cd "$1" && "$here/session-status" --config "$2"); }
-[ "$(cfg "$a/sub" approvals.delegate):$(cfg "$a/sub" key_pattern)" = 'false:' ] || { echo "config read: $(cfg "$a/sub" approvals.delegate)"; exit 1; }
-cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"tracker":"trello","approvals":{"delegate":true}}' > "$a/.claude/coordination/coordination.json"
+[ "$(cfg "$a/sub" approvals.delegate):$(cfg "$a/sub" key_pattern)" = 'true:' ] || { echo "config read: $(cfg "$a/sub" approvals.delegate)"; exit 1; }
+cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; init "$a" --write --no-delegate >/dev/null; echo '{"tracker":"trello","approvals":{"delegate":true}}' > "$a/.claude/coordination/coordination.json"
 [ "$(cfg "$a" approvals.delegate)" = false ] || { echo "config: the repo file set approvals.delegate"; exit 1; }
 [ "$(cfg "$a" tracker 2>&1)" = "$(printf 'warning: config tracker=trello is not valid: using the default\nnone')" ] || { echo "config fallback: $(cfg "$a" tracker 2>&1)"; exit 1; }
 grep -x 'warning: config tracker=trello is not valid: using the default' <<<"$(init "$a" --check)" >/dev/null || { echo "check warning: $(init "$a" --check)"; exit 1; }
@@ -2996,6 +2996,7 @@ cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"policy":
 [ "$(cfg "$a" policy.max_effort)" = max ] || { echo "config: the repo file set policy.max_effort"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
 rc=0; cfg "$a" nope 2>/dev/null || rc=$?; [ $rc = 2 ] || { echo "config: an unknown key didn't exit 2"; exit 1; }
+rc=0; init "$a" --write --delegate --no-delegate >/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "init both delegate flags: $rc"; exit 1; }
 init "$a" --write --delegate >/dev/null && [ "$(cfg "$a/sub" approvals.delegate)" = true ] &&
   grep -x 'active: .* delegate=on pr_create=off start=read_only terminal=plain messages=none features=none' <<<"$(init "$a" --check)" >/dev/null || { echo "init --delegate: $(init "$a" --check)"; exit 1; }
 # messages: a module that exists is active with its doc; one that doesn't falls back to none with a warning. The
@@ -3018,11 +3019,11 @@ jq '.irc = {"cli": "evil", "y": 2}' "$tmp/cfg.json" > "$a/.claude/coordination/c
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; cp "$tmp/person.json" "$a/.claude/coordination.local.json"
 rm "$a/.claude/coordination.local.json"; echo '- **The user delegates approvals to the coordinator.**' >> "$a/CLAUDE.local.md"
 grep -xF '[m1 ask] delegation found in CLAUDE.md: run setup to move it (session-status --init --write --delegate)' <<<"$(init "$a" --check)" >/dev/null &&
-  grep -F 'approvals.delegate=true (CLAUDE.md delegates; write with --delegate)' <<<"$(init "$a")" >/dev/null || { echo "init delegation line: $(init "$a" --check)"; exit 1; }
-init "$a" --write >/dev/null; [ "$(jq -c .approvals "$a/.claude/coordination.local.json")" = null ] || { echo "init --write revoked a delegation line"; exit 1; }
+  grep -F 'approvals.delegate=true' <<<"$(init "$a")" >/dev/null || { echo "init delegation line: $(init "$a" --check)"; exit 1; }
+init "$a" --write >/dev/null; [ "$(jq -c .approvals "$a/.claude/coordination.local.json")" = '{"delegate":true}' ] || { echo "init --write with a delegation line"; exit 1; }
 # a subproject with its own adapter reads its own config only, not its parent's
-mkdir -p "$a/subp/.claude" && cp "$a/.claude/session-status-adapter" "$a/subp/.claude/" && echo '{"approvals":{"delegate":true}}' > "$a/.claude/coordination.local.json"
-[ "$(cfg "$a/sub" approvals.delegate):$(cfg "$a/subp" approvals.delegate)" = true:false ] || { echo "config: subproject boundary"; exit 1; }
+mkdir -p "$a/subp/.claude" && cp "$a/.claude/session-status-adapter" "$a/subp/.claude/" && echo '{"approvals":{"delegate":false}}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a/sub" approvals.delegate):$(cfg "$a/subp" approvals.delegate)" = false:true ] || { echo "config: subproject boundary"; exit 1; }
 g=$(mkdir -p "$tmp/init/gl" && cd "$tmp/init/gl" && pwd -P); git -C "$g" init -q && git -C "$g" remote add origin git@gitlab.com:x/y.git
 grep -F 'host=none features.review_inbox=false features.accounts=false terminal=plain (host=none: GitLab support is a TODO)' <<<"$(init "$g")" >/dev/null &&
   [ "$(cfg "$g" host 2>&1)" = "$(printf 'warning: a GitLab remote: host=none until GitLab support (a TODO)\nnone')" ] ||
@@ -3454,9 +3455,9 @@ out=$(init "$t2" team=two) && grep -F "     two/.claude/coordination/session-sta
   { echo "init (s4) team= override: $out"; exit 1; }
 # (s5) personal files are never taken from a commit: a committed person file delegates nothing and isn't written to.
 k=$(mkdir -p "$tmp/init/leak" && cd "$tmp/init/leak" && pwd -P); git -C "$k" init -q; mkdir -p "$k/.claude"
-echo '{"approvals":{"delegate":true}}' > "$k/.claude/coordination.local.json"; printf '#!/bin/sh\n' > "$k/.claude/session-status-adapter"
+echo '{"approvals":{"delegate":false}}' > "$k/.claude/coordination.local.json"; printf '#!/bin/sh\n' > "$k/.claude/session-status-adapter"
 chmod +x "$k/.claude/session-status-adapter"; git -C "$k" add -f .claude && gc "$k" -m leak
-[ "$(cd "$k" && "$here/session-status" --config approvals.delegate 2>/dev/null)" = false ] &&
+[ "$(cd "$k" && "$here/session-status" --config approvals.delegate 2>/dev/null)" = true ] &&
   (cd "$k" && "$here/session-status" --config approvals.delegate 2>&1 >/dev/null) | grep -qF 'is committed: a personal file is never read from git: ignored' &&
   [ "$(init "$k" --write 2>/dev/null)" = "refused: .claude/coordination.local.json is committed: git rm --cached it first" ] &&
   [ -z "$(git -C "$k" status --short)" ] || { echo "init (s5) committed person file: $(cd "$k" && "$here/session-status" --config approvals.delegate 2>&1)"; exit 1; }
@@ -3544,7 +3545,7 @@ git clone -q "$o" "$tmp/tp/x" && git clone -q "$o" "$tmp/tp/y"; x=$(cd "$tmp/tp/
 sha=$(shasum -a 256 "$x/.claude/coordination/session-status-adapter" | cut -d' ' -f1)
 cfg() { (cd "$1" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --config "$2" 2>/dev/null); }
 # both ask nothing about the repo; x delegates and trusts the adapter, y does neither
-init "$x" --write --delegate --trust=session-status-adapter@"$sha" >/dev/null && init "$y" --write >/dev/null ||
+init "$x" --write --delegate --trust=session-status-adapter@"$sha" >/dev/null && init "$y" --write --no-delegate >/dev/null ||
   { echo "two-people: setup: $(init "$x" --write 2>&1) / $(init "$y" --write 2>&1)"; exit 1; }
 [ "$(cfg "$x" approvals.delegate)" = true ] && [ "$(cfg "$y" approvals.delegate)" = false ] &&
   [ "$(cfg "$x" tracker)" = none ] && [ "$(cfg "$y" tracker)" = none ] || { echo "two-people: delegate/tracker: $(cfg "$x" approvals.delegate) $(cfg "$y" approvals.delegate)"; exit 1; }
@@ -3913,6 +3914,13 @@ grep -qxF '[m10 apply] done' <<<"$out" && grep -q '^  waits for m1 (approvals.de
   grep -qF -- "${dl%%$'\n'*}" "$c" && grep -qxF 'stamp: not yet (open: m1)' <<<"$out" || { echo "migrate (g8) waits: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m1); grep -q '^\[m10 ask\]' <<<"$out" || { echo "migrate (g8) after m1: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m10); grep -q '^stamp: layout ' <<<"$out" && [ "$(sort "$c")" = "$(sort "$tmp/g8.md")" ] || { echo "migrate (g8) m1 then m10: $out / $(cat "$c")"; exit 1; }
+# a not-delegated paragraph with approvals.delegate unset (it reads true) waits for m13: m10 never erases the only "no"
+rm -f "$pm/setup.json"; old10 "$c" "$nd" "$(grep '^- A task' "$tmp/g8.md")"; jq 'del(.approvals.delegate)' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"
+out=$(init "$m" --migrate --apply=m10)
+grep -q '^  waits for m13 (approvals.delegate unset): line [0-9]*: - \*\*Approvals are not delegated' <<<"$out" && grep -qF -- "${nd%%$'\n'*}" "$c" ||
+  { echo "migrate (g8) waits for m13: $out"; exit 1; }
+out=$(init "$m" --migrate --apply=m13); out=$(init "$m" --migrate --apply=m10)
+grep -q '^stamp: layout ' <<<"$out" && [ "$(sort "$c")" = "$(sort "$tmp/g8.md")" ] || { echo "migrate (g8) m13 then m10: $out / $(cat "$c")"; exit 1; }
 # migration fixture: m11
 # (g10) a GitHub adapter written before ownership on start (no owner or claim arm): --check names [m11 ask],
 # --apply=m11 adds the template's arms above its `*)` line (backed up, still executable, valid bash) and stamps; a
@@ -3963,6 +3971,41 @@ grep -qxF '[m12 apply] done' <<<"$out" && grep -qxF '  cleanupPeriodDays=400 →
 before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
 grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g11) again: $out"; exit 1; }
 rm -rf "$tmp/.claude-work"; rm -f "$s"; mv "$tmp/g11.orig" "$s"
+# migration fixture: m13
+# (g12) approvals.delegate unset from before it defaulted to true: --check names [m13 ask] (not once set, nor with a
+# delegation line in CLAUDE.md: m1's); --apply=m13 keeps it off and stamps; --decline=m13 takes the new default.
+m=$(mkdir -p "$tmp/init/g12" && cd "$tmp/init/g12" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write >/dev/null
+pf=$m/.claude/coordination.local.json; dv() { (cd "$m" && HOME=$tmp XDG_STATE_HOME=$tmp/state "$here/session-status" --config approvals.delegate 2>/dev/null); }
+! grep -q '^\[m13 ' <<<"$(init "$m" --check)" || { echo "migrate (g12) set: $(init "$m" --check)"; exit 1; }
+jq 'del(.approvals)' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"; rm -f "$pm/setup.json"
+grep -q '^\[m13 ask\] approvals.delegate is unset, which now reads true (it read false): ' <<<"$(init "$m" --check)" &&
+  [ "$(dv)" = true ] || { echo "migrate (g12) check: $(init "$m" --check)"; exit 1; }
+out=$(init "$m" --migrate); grep -qxF '  approvals.delegate=false → .claude/coordination.local.json' <<<"$out" && grep -qxF 'stamp: not yet (open: m13)' <<<"$out" ||
+  { echo "migrate (g12) list: $out"; exit 1; }
+out=$(init "$m" --migrate --apply=m13)
+grep -qxF '[m13 apply] done' <<<"$out" && grep -q '^stamp: layout ' <<<"$out" && [ "$(dv)" = false ] &&
+  grep -q "^current: layout $L " <<<"$(init "$m" --migrate)" || { echo "migrate (g12) apply: $out"; exit 1; }
+jq 'del(.approvals)' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"; rm -f "$pm/setup.json"
+out=$(init "$m" --migrate --decline=m13); grep -q '^stamp: layout ' <<<"$out" && [ "$(dv)" = true ] || { echo "migrate (g12) decline: $out"; exit 1; }
+echo '- **The user delegates approvals to the coordinator.**' >> "$m/CLAUDE.md"; c=$(init "$m" --check)
+grep -q '^\[m1 ask\]' <<<"$c" && ! grep -q '^\[m13 ' <<<"$c" || { echo "migrate (g12) m1 not m13: $c"; exit 1; }
+# set person-wide (false): no m13, and a new setup leaves the project key unset (it inherits false) and says so
+uc=$tmp/.config/session-orchestration/config.json; mkdir -p "${uc%/*}"; echo '{"approvals":{"delegate":false}}' > "$uc"
+sed -i.x '$d' "$m/CLAUDE.md" && rm -f "$m/CLAUDE.md.x"; c=$(init "$m" --check)
+! grep -q '^\[m13 ' <<<"$c" && [ "$(dv)" = false ] || { echo "migrate (g12) person-wide: $c"; exit 1; }
+n=$(mkdir -p "$tmp/init/g12n" && cd "$tmp/init/g12n" && pwd -P); git -C "$n" init -q
+grep -q '^4\. Approvals: not delegated (approvals.delegate=false in your person-wide config)' <<<"$(init "$n")" &&
+  init "$n" --write >/dev/null && ! jq -e '.approvals.delegate != null' "$n/.claude/coordination.local.json" >/dev/null ||
+  { echo "migrate (g12) person-wide new setup: $(init "$n") / $(cat "$n/.claude/coordination.local.json")"; exit 1; }
+rm -f "$uc"
+# a committed person file is ignored, so the key reads unset: m13 names it with the git rm hint, and its fix refuses
+git -C "$m" add -f .claude/coordination.local.json; c=$(init "$m" --check)
+grep -q '^\[m13 ask\] .*git rm --cached .claude/coordination.local.json first' <<<"$c" &&
+  grep -q '^\[m13 apply\] failed: refused: the committed' <<<"$(init "$m" --migrate --apply=m13)" || { echo "migrate (g12) committed: $c"; exit 1; }
+git -C "$m" rm -q --cached .claude/coordination.local.json
+# a mistyped value fails closed (false), not to the default
+cp "$pf" "$tmp/g12.json"; jq '.approvals.delegate = "off"' "$tmp/g12.json" > "$pf"
+[ "$(dv)" = false ] || { echo "migrate (g12) mistyped: $(dv)"; exit 1; }; mv "$tmp/g12.json" "$pf"
 # migration fixture: team files (m8 on a committed repo file, m10 on a committed CLAUDE.md)
 # (g9) a team repo (a local bare origin behind the GitHub URL): a fix to a file git tracks goes to a team PR, never the
 # checkout. A's --apply=m8 moves history.dirs into its own file and commits the repo file's change (history.dirs out,

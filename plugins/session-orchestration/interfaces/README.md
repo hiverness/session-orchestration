@@ -77,9 +77,9 @@ What a host has, and what is lost without each. A host doc lists its own.
 ## Approvals
 
 The reserved actions (a merge, a post under the user's name, a release) run only once the approval hook passes them,
-before each Bash command. A host without that event enforces nothing, and nothing turns `approvals.delegate` off
-there for you: its doc says, in its Start line, to keep it off, so a coordinator's message never stands in for the
-user's approval.
+before each Bash command. A host without that event enforces nothing, and `approvals.delegate` is on unless the
+person file sets it false: its doc says, in its Start line, to set `{"approvals":{"delegate":false}}` there, so a
+coordinator's message never stands in for the user's approval.
 
 ## Terms
 
