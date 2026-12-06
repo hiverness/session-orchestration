@@ -3426,6 +3426,12 @@ jq -n --arg s "$sha" '{team: "team", trusted: {"session-status-adapter": $s}}' >
   { echo "init (s2) workspace find_root: $(cd "$ws/team" && XDG_CONFIG_HOME=$tmp/none && . "$here/../../lib.sh" && find_root)"; exit 1; }
 mv "$ws/team" "$c"; rm -r "$ws"
 git -C "$c" worktree remove --force "$c/.worktrees/w"; rmdir "$c/sub"; rm -r "$tmp/xc"; mv "$tmp/c-person.json" "$c/.claude/coordination.local.json"
+# find_root's git fallback prints the top as the walk would (Windows: git's C:/... against pwd's /c/...; a symlink
+# stands in for the other spelling) (issue 467)
+g=$(mkdir -p "$tmp/g/sub" && cd "$tmp/g" && pwd -P); ln -s "$g" "$g-link"
+[ "$(cd "$g/sub" && XDG_CONFIG_HOME=$tmp/none && git() { echo "$g-link"; } && . "$here/../../lib.sh" && find_root)" = "$g" ] ||
+  { echo "init (s2) find_root git fallback: $(cd "$g/sub" && XDG_CONFIG_HOME=$tmp/none && git() { echo "$g-link"; } && . "$here/../../lib.sh" && find_root)"; exit 1; }
+rm -r "$g" "$g-link"
 # --check names the team files sessions read before the person's, only those git tracks
 mkdir -p "$c/.claude/coordination/memory"; echo '# Team memory' > "$c/.claude/coordination/memory.md"; echo x > "$c/.claude/coordination/memory/misc.md"
 echo '# Team review' > "$c/.claude/coordination/review-brief.md"
