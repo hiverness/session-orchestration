@@ -82,7 +82,7 @@ Action as the act): don't reword it or call it again unasked, `hand_command` it 
 Run's outcome brings the block whole ([pane.md](pane.md), Handed-over commands, which also says what to do when the
 Run is refused). `session-status --approvals` lists the live pane answers with the hours left and
 their relays, and `--start` shows those still to act on. A typed or question-box answer: `session-status --relay KEY
-ACTION --quote -`, the user's exact words on stdin (a quoted heredoc), checked and printed the same way. The
+ACTION --quote -`, the user's exact words on stdin (a quoted heredoc), checked and printed the same way (words a pane grant holds get its go note, or exit 1 once it is used). The
 session's hook checks the block with `verify-approval.sh` as it arrives ([worker.md](worker.md), Relayed approvals). Its checks decide what you can relay: the Quote must be words the user
 gave you in one of the ways [asking.md](asking.md) names, naming the task key or answering your last message, which named it. As a
 successor, words the user gave the coordinator you succeed count as yours (Source stays you): the check finds them in

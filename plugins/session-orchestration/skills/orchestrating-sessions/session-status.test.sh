@@ -1319,11 +1319,12 @@ rc=0; out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermission
   { echo "set: bypassPermissions needs a grant (none): $rc $out"; exit 1; }
 # exit 5 is an answer, not a fault: telemetry logs the failed copy's exit 1 above, never these. --set's flag goes alone
 # (it runs in set.sh, another file); an exit in session-status itself adds its line (issue 390):
-# --send-when-idle's to the superseded id above
+# --send-when-idle's usage error. Its exit 5 to the superseded id above is an answer too (issue 432).
 U=$tmp/state/session-orchestration/usage.jsonl
-l=$(sed -nE 's/.*"n":5,"at":"--send-when-idle:([0-9]+)".*/\1/p' "$U" | head -1)
-grep -q '"n":1,"at":"--set"' "$U" && ! grep -q '"n":5,"at":"--set' "$U" &&
-  [ -n "$l" ] && sed -n "${l}p" "$here/session-status" | grep -q 'is superseded by .*exit 5' || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
+run --send-when-idle x >/dev/null || true
+l=$(sed -nE 's/.*"n":2,"at":"--send-when-idle:([0-9]+)".*/\1/p' "$U" | head -1)
+grep -q '"n":1,"at":"--set"' "$U" && ! grep -qE '"n":5,"at":"--(set|send-when-idle)' "$U" &&
+  [ -n "$l" ] && sed -n "${l}p" "$here/session-status" | grep -q 'usage: session-status --send-when-idle' || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
 paneyes "$CID" "$(ptext 'set 22222222 to mode bypassPermissions')"; grantf 'set 22222222 to mode bypassPermissions'
 out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) && c=$(calls | grep -v ' agents ') &&
   [[ $c == *"cfg --bg --resume $rid "*" --permission-mode bypassPermissions -n rev Settings changed by the user: mode bypassPermissions. You are a copy of "* ]] &&
@@ -4359,11 +4360,19 @@ out=$(ap --relay ABC-13 2>&1) && [ "$out" = 'Approved on the pane, granted to ab
   { echo "--relay, a granted Yes: $out"; exit 1; }
 out=$(ap --relay ABC-13 'merge acme/app#9 (ABC-13)' 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: merge acme/app#9 (ABC-13)\n'* ]] ||
   { echo "--relay, a granted Yes, another action: $out"; exit 1; }
+# Its quote given as --quote - finds the grant too (issue 430).
+out=$(ap --relay ABC-13 'merge acme/app#7 (ABC-13)' --quote - 2>&1 <<<'Approval pane answer for ABC-13: Yes, land it. Asked: Land ABC-13? Action: merge acme/app#7 (ABC-13)') &&
+  [ "$out" = 'Approved on the pane, granted to abc-fix: merge acme/app#7 (ABC-13). Run the same command again: your approval hook takes the grant (once).' ] ||
+  { echo "--relay --quote -, a granted Yes: $out"; exit 1; }
 # A grant the hook took already (its used stamp, approved-action.sh): no go note, a new Yes is needed.
 u=$tmp/.cache/session-status/approved/$(printf '%s|grant|grant' "$g/act-x-1.json" | shasum -a 256 | cut -c1-32)
 mkdir -p "${u%/*}" && : > "$u"
 rc=0; out=$(ap --relay ABC-13 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-13's pane grant (merge acme/app#7 (ABC-13)) was used once already"* ]] || { echo "--relay, a used grant: $rc $out"; exit 1; }
+# So is its quote given as --quote - (issue 430), respaced and under another ACTION: the hook would take that one Yes
+# a second time.
+rc=0; out=$(ap --relay ABC-13 'merge acme/app#7 (ABC-13).' --quote - 2>&1 <<<'  Approval pane answer for ABC-13: Yes, land it. Asked: Land ABC-13? Action: merge acme/app#7 (ABC-13)') || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-13's pane grant (merge acme/app#7 (ABC-13)) was used once already"* ]] || { echo "--relay --quote -, a used grant: $rc $out"; exit 1; }
 rm "$u" "$g/act-x-1.json"
 # A Yes to an ask whose own Action isn't a merge (an issue create) approves no merge; one whose answer says merge does.
 pane 0.08 'ABC-16: Yes. Asked: File it? Action: create issue on acme/app from /x/b.md' >> "$proj/$cid.jsonl"
