@@ -27,7 +27,8 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
      `date -v`, main vs master, `VAR=x` before an outer `$(…)`).
 4. **Act.**
    - A flake or a runner-less cancel: `gh run rerun <RUN> -R OWNER/REPO --failed`, then
-     `gh run watch <RUN> -R OWNER/REPO --exit-status --interval 60`. A flake seen a second time is a bug: file it as a
+     `gh run watch <RUN> -R OWNER/REPO --exit-status --interval 60`; on a rerun it can exit 0 with a job still
+     running, so it's done only once `gh run view <RUN> -R OWNER/REPO --json status,conclusion` says `completed`. A flake seen a second time is a bug: file it as a
      feedback case (`feedback add bugfixes …`, the section and the failing line) rather than rerunning again.
    - Yours: reproduce with only that section (`bash <suite>.test.sh SECTION`), fix, commit, `git fetch -q origin &&
      git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone, and watch
