@@ -1212,7 +1212,7 @@ test('a good answer gives exactly one prompt with the pane-answer text and marks
   expect(h.submitted[0]!.text).toBe('Approval pane answer for PROJ-1: Yes, merge app#1. Asked: merge app#1')
   expect(h.submitted[0]!.origin).toMatchObject({ kind: 'plugin', asUser: true })
   expect(h.result('r1')).toBe('delivered')
-  expect(h.rows.get('r1')!.data.resultAt).toBe(NOW + HOLD_MS) // marked when the held answers went
+  expect(h.rows.get('r1')!.data.resultAt).toBe(NOW) // no other ask waits: sent at once, not in HOLD_MS
   expect(h.writes('r1').map(c => [c.action, (c.data as { result: string }).result, c.if_version])).toEqual([['update', 'queued', 1], ['update', 'delivered', 2]])
   const q = h.calls.find(c => c.collection === 'answers' && c.action === 'query')!
   expect(q).toMatchObject({ url: URL1, query: { where: [['root', '==', h.root]], order_by: { field: 'createdAt', direction: 'desc' }, limit: 100 } })
@@ -2521,7 +2521,7 @@ test('two phone answers for two asks with one key, in one sweep, are both delive
 })
 
 // The hold (main's): a phone answer takes the pane answers' path, held, gated, and sent with the batch.
-test("a phone answer is held with the pane's: a click after it joins it, and Send now sends both as one prompt", async ($, on) => {
+test("a phone answer is held with the pane's: a click after it joins it, and answering the last ask sends both as one prompt", async ($, on) => {
   const h = await ansHarness($, on)
   expect(String((await $.tool.call({ tool: `${TOOL}ask_approval`, key: 'PROJ-2', question: 'merge app#2', options: ['Yes', 'No'] })).result)).toMatch(/\(id 2\)/)
   h.add('r1')
@@ -2531,9 +2531,7 @@ test("a phone answer is held with the pane's: a click after it joins it, and Sen
   expect(h.result('r1')).toBe('queued')
   expect(h.submitted).toEqual([]) // held
   const ui = await mountPane($) // PROJ-1's ask is being sent: PROJ-2's group is the only one, drawn open
-  await ui.press({ key: 'ask-2-0' })
-  expect(h.submitted).toEqual([])
-  await ui.press({ key: 'held-send' })
+  await ui.press({ key: 'ask-2-0' }) // no ask left waiting: both go at once
   await ui.unmount()
   await settle()
   expect(h.submitted.map(s => s.text)).toEqual([
@@ -2576,6 +2574,7 @@ test('a name check that fails leaves the rows waiting and says the next sweep tr
 
 test('a held phone answer withdrawn by cancel_approval is not sent: its row reads refused, not delivered: withdrawn', async ($, on) => {
   const h = await ansHarness($, on)
+  await $.tool.call({ tool: `${TOOL}ask_approval`, key: 'PROJ-2', question: 'merge app#2', options: ['Yes', 'No'] }) // still waiting, so PROJ-1's answer is held
   h.add('r1')
   expect(String((await $.tool.call({ tool: `${TOOL}phone_answers` })).result)).toMatch(/^Phone: reading the answers now\./)
   await h.clock.advance(500) // the sweep takes it; it is held

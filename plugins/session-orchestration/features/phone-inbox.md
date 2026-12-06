@@ -80,7 +80,7 @@ Two tools, both coordinator only:
 - `phone_answers` takes no input. The engine refuses a prompt submitted while a tool call's hook is running, so the
   tool can't sweep inside its own call. It schedules the sweep on the pane's timer and returns at once with `Phone:
   reading the answers now. Those that pass are held with the pane's answers and sent about 30 s after the last answer
-  (or at Send now), arriving once this turn ends; the pane's Phone line says what came of them.` The counts, `Phone: N
+  (or at Send now, or at once when no ask is left waiting), arriving once this turn ends; the pane's Phone line says what came of them.` The counts, `Phone: N
   taken (KEYS), M refused (reasons)` or `Phone: nothing new`, appear in the coordinator pane's Phone status line, not
   in the tool result. Taken means accepted and held: each answer's outcome, Delivered or Refused with why, shows on
   the phone. With no pane open it refuses with `phone_answers: open the coordinator pane first (open_pane): its timer
@@ -95,7 +95,7 @@ name takes answers. Another one with the pane open (the old coordinator in a han
 in a task session) leaves the rows for the coordinator's sweep, and its Phone line says `Phone: not taken here: …`. If the check itself fails, the line says the answers wait and
 the next sweep tries again.
 An answer that passes then goes the way a pane click does: it is held until 30 seconds pass with no other answer (or
-the pane's Send now) and arrives in one prompt with the clicks held with it. If by then another session holds the
+the pane's Send now, or an answer to the last waiting ask) and arrives in one prompt with the clicks held with it. If by then another session holds the
 name, it is refused `not delivered: …` and the ask stays in the pane. A busy coordinator gets that prompt when its
 current turn ends. So an answer reaches the coordinator within about a minute and a half, plus the rest of a busy
 turn.
