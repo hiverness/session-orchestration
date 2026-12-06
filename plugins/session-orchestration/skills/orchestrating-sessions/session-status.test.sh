@@ -5099,6 +5099,9 @@ git -C "$lr" worktree add -q -b feat "$lr-wt" && echo b >> "$lr-wt/f" && git -C 
   [ "$(cat "$lr/f")" = "$(printf 'a\nb')" ] && [ -z "$(git -C "$lr" status --porcelain)" ] || { echo "--land didn't fast-forward main"; exit 1; }
 ! (cd "$lr-wt" && "$here/session-status" --land mian 2>/dev/null) && ! git -C "$lr" rev-parse -q --verify mian >/dev/null &&
   ! (cd "$lr-wt" && "$here/session-status" --land feat 2>/dev/null) || { echo "--land took a missing or its own branch"; exit 1; }
+# its own branch: the refusal names the target branch and the relay it needs
+out=$(cd "$lr-wt" && "$here/session-status" --land feat 2>&1) || true
+[[ $out == *'session-status --land main, approved as merge main (<session name>); a relay naming feat does not match it'* ]] || { echo "--land feat's refusal: $out"; exit 1; }
 echo c >> "$lr-wt/f" && git -C "$lr-wt" -c user.name=t -c user.email=t@t commit -qam c && echo x >> "$lr/f"
 ! (cd "$lr-wt" && "$here/session-status" --land main >/dev/null 2>&1) && [ "$(git -C "$lr" log -1 --format=%s main)" = b ] ||
   { echo "--land moved main over a dirty checkout"; exit 1; }
