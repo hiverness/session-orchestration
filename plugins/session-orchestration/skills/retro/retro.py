@@ -22,7 +22,9 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   keys count too (a reviewer pressed merge); merge_ran on stderr is the ones a session
                                   ran. --keys: also write the sessions' task keys to FILE, one line, for `yesterday`
   waits [days=7] [min=5]          tool calls whose result came back >= min minutes later (prompts, hangs); `sleep`
-                                  marks one ending in the same minute in 3+ sessions (the machine woke); totals on stderr
+                                  marks one the machine slept through half of (pmset -g log: a Sleep to the next full
+                                  Wake) or, before that log starts, one ending in the same minute in 3+ sessions; totals
+                                  on stderr
   bgtasks REGEX [days=7]              background Bash launches vs. their completion notices (SILENT = died with
                                   its session); totals on stderr
   replies [days=7]                task sessions idle > 6 h that never wrote replies/<KEY>* (by hand, or the reply
@@ -51,7 +53,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   triggers SESSION_PREFIX|NAME [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other;
                                   a NAME sums every session that held it, NAME-next or NAME-prev-K
   usage [days=30]                 one row per plugin feature (pane button, tool, skill, doc, session-status flag,
-                                  config key): uses in the window, first seen, `unused` when 0 uses all window;
+                                  config key; with --project ROOT each project-skill of ROOT's .claude/skills, loaded
+                                  by the Skill tool or its slash command): uses in the window, first seen, `unused` when 0 uses all window;
                                   presses from the local usage log (telemetry=local or full), which it trims to 180
                                   days; with telemetry=full (the default) also one row per fault the log holds
                                   (block, refuse, relay, wake, error: what [at] [n], counted, first_seen `-`)
@@ -77,7 +80,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   entries whose history a session read against the rest
   start [days=7]                  one row per coordinator started in the window: its entrypoint, Start's requests, context
                                   at the first request (base) and after Start, Start's increment, and its tokens by
-                                  part (skill, coord_docs, feature_docs, project_docs, schemas, status, rest); then the
+                                  part (skill, coord_docs, feature_docs, project_docs, schemas, status, rest) and its
+                                  start_ctx (the hook's Start context: injected, cancelled, none); then the
                                   medians, per entrypoint too, the targets, and means per Start: `rest LABEL tokens` by
                                   tool call, hook text, messages and model output; `calls LABEL calls requests`
   loads [days=7]                  one row per session kind (sessions started in the window): messages (mid-turn too),
@@ -980,6 +984,28 @@ def trial(days=28):
         print(f"{m}\t{rows[0][i]}\t{rows[1][i]}")
 
 
+def sleep_spans():
+    """(log start, [(slept, woke)…]) from macOS's power log: a Sleep until the next full Wake, DarkWakes in it
+    still asleep (the lid stays closed). No pmset (Linux): (inf, [])."""
+    import subprocess
+    try:
+        out = subprocess.run(["pmset", "-g", "log"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             timeout=120).stdout
+    except (OSError, subprocess.SubprocessError):
+        return float("inf"), []
+    since, spans, start = float("inf"), [], None
+    for m in re.finditer(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}) (\w+(?: \w+)*) *\t", out, re.M):
+        t = datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S %z").timestamp()
+        since = min(since, t)
+        if m[2] == "Sleep" and start is None:
+            start = t
+        elif m[2] in ("Wake", "Start") and start is not None:   # Start: a boot after it powered off asleep
+            spans.append((start, t)); start = None
+    if start is not None:
+        spans.append((start, END))
+    return since, spans
+
+
 def waits(days=7, min_minutes=5):
     window(days)
     MIN = float(min_minutes)
@@ -1004,20 +1030,21 @@ def waits(days=7, min_minutes=5):
                     mins = (P(ts) - P(t0)).total_seconds() / 60
                     pd = o.get("permissionDecision") or {}
                     if mins >= MIN and name not in ("Monitor", "ScheduleWakeup", "Agent"):
-                        rows.append((ts[:16], mins, keep, [sid, t0[:16], f"{mins:.0f}", name, f"{pd.get('source')}/{pd.get('reasonType')}", re.sub(r"\s+", " ", arg)[:160]]))
-    # A wait ending in the same minute as waits in 2+ other sessions is the machine waking from sleep, not a wait.
-    # shortcut: two sessions waking together, three answered in one minute by hand, or a wake whose results straddle a
-    # minute boundary are misread; upgrade with the power log (pmset -g log) or a no-line-in-any-session test when that
-    # shows up.
+                        rows.append((ts[:16], mins, keep, P(ts).timestamp(), [sid, t0[:16], f"{mins:.0f}", name, f"{pd.get('source')}/{pd.get('reasonType')}", re.sub(r"\s+", " ", arg)[:160]]))
+    # A wait half of which the machine slept (pmset's log) is sleep, not a wait. Past that log (macOS keeps about a
+    # week; none elsewhere) one ending in the same minute as waits in 2+ other sessions is the machine waking.
+    # shortcut: the minute test misreads two sessions waking together or three answered in one minute by hand.
+    since, spans = sleep_spans()
     woke = {}
-    for end, _, _, r in rows:
+    for end, _, _, _, r in rows:
         woke.setdefault(end, set()).add(r[0])
     tot = {"waits": 0, "minutes": 0, "sleep": 0, "sleep_minutes": 0}
     print("session\tts\tminutes\ttool\tdecision\tinput\tsleep")
-    for end, mins, keep, r in rows:
+    for end, mins, keep, t1, r in rows:
         if not keep:
             continue
-        sl = len(woke[end]) >= 3
+        slept = sum(max(0, min(b, t1) - max(a, t1 - mins * 60)) for a, b in spans)
+        sl = slept >= mins * 30 or t1 < since and len(woke[end]) >= 3
         tot["sleep" if sl else "waits"] += 1; tot["sleep_minutes" if sl else "minutes"] += round(mins)
         print("\t".join(r + ["sleep" if sl else ""]))
     print(tot, file=sys.stderr)
@@ -1488,7 +1515,7 @@ def scan(f):
     the first one, the request after the status watcher was armed, and whether it's a `-p` run."""
     reqs, items, pending, calls, bg, seen, n, made = [], [], [], {}, set(), set(), {}, {}
     first = name = ""
-    coord, typed, watch, test, entry = False, None, None, False, ""
+    coord, typed, watch, test, entry, ctx, lost = False, None, None, False, "", "", False
     add = lambda part, chars, what="": pending.append([part, chars, what])
     count = lambda k, v=1: n.__setitem__(k, n.get(k, 0) + v)
     for _, o in lines(f):
@@ -1516,7 +1543,10 @@ def scan(f):
             elif at == "hook_additional_context":
                 body = json.dumps(a.get("content", ""))
                 count("card", CARD in body)
+                ctx = ctx or "Start context, part" in body and "injected"   # start-inject.sh's text
                 add("rest", len(body), "card" if CARD in body else "hook")
+            elif at == "hook_cancelled" and "start-inject.sh" in str(a.get("command", "")):
+                lost = True   # a part of the Start context never arrived (its hook was cancelled)
             elif at == "queued_command" and "<cross-session-message" in str(a.get("prompt", "")):
                 count("msgs"); count("mid_turn")
                 add("rest", len(str(a.get("prompt", ""))), "msg")
@@ -1590,7 +1620,8 @@ def scan(f):
         # The card rides on a task's early tool call, whose growth carries context no line records (reminders,
         # attachments): its share took that too (3.6K for a ~0.7K card). Capped at its size (≥ 3 chars a token).
         it.append(min(share, it[1] // 3) if it[2] == "card" else share)
-    return dict(kind=kind_of(first, name, coord), reqs=reqs, items=items, made=made, n=n, typed=typed, watch=watch, test=test, entry=entry or "-")
+    return dict(kind=kind_of(first, name, coord), reqs=reqs, items=items, made=made, n=n, typed=typed, watch=watch, test=test, entry=entry or "-",
+                start_ctx="cancelled" if lost else ctx or "none")
 
 
 def started(days):
@@ -1614,9 +1645,11 @@ def start(days=7):
     Then the targets, then what fills rest and reqs, as means per Start (so the rest rows add up to the mean rest):
     `rest LABEL tokens` by tool call (call_label), hook text, card, msg, notification, prompt, text, the model's
     output and `unrecorded` (growth no line names), most first; `calls LABEL calls requests` for every tool call
-    Start made and `(none)` for a request with none (a turn's end: the next request is a wake)."""
-    print("session\tstarted\tentry\treqs\tbase\tafter_start\tincrement\t" + "\t".join(START_PARTS) + "\trest")
-    rows, rest, made = [], {}, {}
+    Start made and `(none)` for a request with none (a turn's end: the next request is a wake). start_ctx: the
+    Start context start-inject.sh gives the first prompt `injected`, `cancelled` (a part's hook was cancelled: Start
+    ran without it), or `none` (not injected: a project with its own status command, or an old plugin)."""
+    print("session\tstarted\tentry\treqs\tbase\tafter_start\tincrement\t" + "\t".join(START_PARTS) + "\trest\tstart_ctx")
+    rows, rest, made, ctxs = [], {}, {}, []
     for sid, s in started(days):
         if s["kind"] != "coordinator":
             continue
@@ -1626,7 +1659,8 @@ def start(days=7):
         parts = [sum(x[4] for x in s["items"] if x[0] == p and x[3] <= end) for p in START_PARTS]
         row = [end + 1, reqs[0][0], reqs[end][0], reqs[end][0] - reqs[0][0]] + parts + [reqs[end][0] - reqs[0][0] - sum(parts)]
         rows.append((s["entry"], row))
-        print("\t".join(map(str, [sid, reqs[0][2][:16], s["entry"]] + row)))
+        ctxs.append((s["entry"], s["start_ctx"]))
+        print("\t".join(map(str, [sid, reqs[0][2][:16], s["entry"]] + row + [s["start_ctx"]])))
         mine = {"output": sum(r[1] for r in reqs[:end])}
         for x in s["items"]:
             if x[0] == "rest" and x[3] <= end:
@@ -1652,6 +1686,8 @@ def start(days=7):
         for name, part, limit in START_TARGETS:
             v = med([part(r) for r in rs])
             print("\t".join(map(str, ["target", e, name, v, limit, f"{'over' if v > limit else 'ok'} {round(100 * v / limit)}%"])))
+        lost = sum(1 for x, c in ctxs if e in ("all", x) and c == "cancelled")   # a count, not a median: none may lose it
+        print("\t".join(map(str, ["target", e, "start_ctx_cancelled", lost, 0, "over" if lost else "ok"])))
     k = len(rows) or 1
     for name, v in sorted(rest.items(), key=lambda kv: -kv[1]):
         print(f"rest\t{name}\t{round(v / k)}")
@@ -1660,7 +1696,8 @@ def start(days=7):
 
 
 # Start's targets: (name, the row's value, at most). Row: reqs base after_start increment, START_PARTS, rest.
-START_TARGETS = [("increment", lambda r: r[3], 23000), ("reqs", lambda r: r[0], 6), ("skill+coord_docs", lambda r: r[4] + r[5], 6500),
+START_TARGETS = [("increment", lambda r: r[3], 23000), ("reqs", lambda r: r[0], 6), ("skill", lambda r: r[4], 5000),
+                 ("coord_docs", lambda r: r[5], 3500),  # asking.md, read at Start by design
                  ("feature_docs", lambda r: r[6], 500), ("project_docs", lambda r: r[7], 6000), ("schemas", lambda r: r[8], 2600),
                  ("status+rest", lambda r: r[9] + r[10], 7000)]
 
@@ -1925,7 +1962,8 @@ def inventory():
     inv = {("press", slug(s)) for s in labels}
     secs = re.search(r"USAGE_SECTIONS = \[([^\]]*)\]", reg)
     inv |= {("press", f"{p}-{slug(s)}") for s in re.findall(r"'([^']+)'", secs.group(1) if secs else "") for p in ("fold", "unfold", "card")}
-    inv |= {("tool", t) for t in re.findall(r"tool\.register\(\{\s*name: '([a-z_]+)'", reg)}
+    tools = re.search(r"const TOOLS\b[^=]*= \[([\s\S]*?)\n\]", reg)  # registered in a loop: their name lines
+    inv |= {("tool", t) for t in re.findall(r"^\s+name: '([a-z_]+)'", tools.group(1) if tools else "", re.M)}
     inv |= {("skill", d) for d in os.listdir(f"{PLUGIN}/skills") if os.path.isfile(f"{PLUGIN}/skills/{d}/SKILL.md")}
     inv |= {("doc", os.path.basename(f)) for f in glob.glob(f"{PLUGIN}/**/*.md", recursive=True)
             if os.path.basename(f) not in ("SKILL.md", "README.md")}
@@ -1947,11 +1985,20 @@ def usage(days=30):
     log to 180 days."""
     window(days)
     inv = inventory()
+    own = os.path.join(ROOT or "", ".claude", "skills")  # --project ROOT's own skills: is a promoted one used?
+    # shortcut: first_seen is by name, so two projects' skills of one name share it; key it by root if that misleads.
+    inv |= {("project-skill", d) for d in (os.listdir(own) if ROOT and os.path.isdir(own) else [])
+            if os.path.isfile(f"{own}/{d}/SKILL.md")}
     snaps = os.path.join(STATE, "inventory")
     os.makedirs(snaps, exist_ok=True)
     today = time.strftime("%Y-%m-%d", time.gmtime())  # the real date even with --until: it's what exists now
-    with open(os.path.join(snaps, f"{today}.json"), "w") as fh:
-        json.dump(sorted(map(list, inv)), fh)
+    snap = os.path.join(snaps, f"{today}.json")
+    try:  # keep today's earlier runs' project skills: another project's run, or plugin scope, has none of them
+        kept = {tuple(x) for x in json.load(open(snap)) if x[0] == "project-skill"}
+    except Exception:
+        kept = set()
+    with open(snap, "w") as fh:
+        json.dump(sorted(map(list, inv | kept)), fh)
     first = {}
     for f in sorted(glob.glob(f"{snaps}/*.json")):
         try:
@@ -1994,7 +2041,10 @@ def usage(days=30):
                 continue
             c = (o.get("message") or {}).get("content")
             if o.get("type") == "user" and isinstance(c, str):  # a skill started by its slash command
-                for s in re.findall(r"<command-name>/?(?:[\w-]+:)?([\w-]+)</command-name>", c):
+                for p, s in re.findall(r"<command-name>/?([\w-]+:)?([\w-]+)</command-name>", c):
+                    if not p and ("project-skill", s) in count:
+                        count[("project-skill", s)] += 1
+                        continue
                     s = "retro" if s == "rnd" else s  # the old name of the skill counts as retro
                     if ("skill", s) in count:
                         count[("skill", s)] += 1
@@ -2007,6 +2057,8 @@ def usage(days=30):
                 hit = []
                 if name.startswith("mcp__session-orchestration__"):
                     hit = [("tool", name.split("__")[-1])]
+                elif name == "Skill" and ("project-skill", inp.get("skill")) in count:  # no plugin: prefix
+                    hit = [("project-skill", inp["skill"])]
                 elif name == "Skill":
                     hit = [("skill", {"rnd": "retro"}.get(sk := str(inp.get("skill", "")).split(":")[-1], sk))]
                 elif name == "Read":
