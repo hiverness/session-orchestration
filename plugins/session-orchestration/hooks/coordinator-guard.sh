@@ -142,7 +142,7 @@ fi
 # assignment first. Anything else is refused (fail closed: a list of writers leaks, `{ cp …; }`, `| xargs touch`,
 # `curl -o`, `tar -C` …).
 grant_text_only() {
-  local s t r w a b wr= cdw= nr= fd='^&[[:space:]]*([0-9]+-?|-)$' gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
+  local s t r w a b o wr= cdw= nr= fd='^&[[:space:]]*([0-9]+-?|-)$' gitro='^(commit|log|status|diff|grep)$' ghro='^(pr|issue|search)$' sub='\$\(|`|[<>]\('
   # an escape and a $'…' string are lexed too, so `\'` never opens a string that hides a redirection or a command
   # (an escaped newline included: `.` stops at one, so a line continuation in "…" would shift the pairing)
   local c d u x qre='(?<e>\\[\s\S]|\$\$|\$'\''(\\[\s\S]|[^'\''\\])*'\'')|(?<s>'\''[^'\'']*'\'')|(?<d>"(\\[\s\S]|[^"\\])*")' esc='\\['\''"]|\$'\'''
@@ -179,7 +179,16 @@ grant_text_only() {
     # `Z=/cat touch …` runs touch: an assignment is never read as the command word
     [[ $w == *=* ]] && return 1
     case ${w##*/} in
-      ''|ls|cat|head|tail|jq|wc|stat|echo|printf|true|test|'[') ;;
+      ''|ls|cat|head|tail|jq|wc|stat|echo|printf|true|test|'['|cut|tr) ;;
+      # uniq writes a second operand; sort -o writes a file, -T makes temp files, --compress-program runs one. So only
+      # listed flags, and operands with no glob, quoted word ($Q) or `-`; uniq takes one operand (fails closed on -f N)
+      uniq|sort) o=0; read -ra x <<<"$a $b"
+        for r in "${x[@]}"; do
+          if [[ $w == *uniq && $r =~ ^-[cdiu]+$ || $w == *sort && $r =~ ^-([bdfgiMnrRuV]+|[kt][^\$]+)$ ]]; then :
+          elif [[ $r == -* || $r == *[]\$*?[]* ]]; then return 1
+          else ((++o)); fi
+        done
+        [[ $w == *sort ]] || ((o < 2)) || return 1 ;;
       # rg's --pre runs a program on each file searched, --hostname-bin one for the hostname; ugrep's --filter,
       # --pager and --view run one, --config loads options from a file and --save-config writes one
       rg|grep) x=$rgx; [[ ${w##*/} == grep ]] && x=$grx
