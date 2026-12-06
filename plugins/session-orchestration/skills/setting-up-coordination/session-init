@@ -338,6 +338,21 @@ elif [ -z "$adapter$noexec" ] && [ -n "$parent" ] && [ -z "$own" ]; then state=p
 elif [ -n "$adapter$replies$noexec" ]; then state=partial
 else state=unconfigured; fi
 team_head='## Coordinated sessions (team)'   # the team section's heading in a committed CLAUDE.md (shared mode)
+# short_keep (m12): `SETTINGS<TAB>VALUE` per account list_accounts names whose settings.json keeps transcripts under 30
+# days (VALUE `unset (30)` when it doesn't set cleanupPeriodDays), `?` for one that isn't a JSON object (an empty file
+# is {}). The host deletes transcripts older than that; the longest window a reader uses is 30 days: the retro's
+# features window, project-memory's graduation count, `unused` (archived at 30). Unset is asked too: the default drops
+# each day as it's read. Compared in jq: it prints 1000.0 or 1E+5 as written.
+short_keep() {
+  local d f v
+  while IFS=$'\t' read -r d _; do
+    f=$d/settings.json v=
+    [ ! -e "$f" ] || v=$(jq -rs '(.[0] // {}) | if type != "object" then error else .cleanupPeriodDays end
+      | if . == null then "unset (30)" elif type == "number" and . >= 30 then empty else tojson end' "$f" 2>/dev/null) || v='?'
+    [ ! -e "$f" ] && v='unset (30)'
+    [ -z "$v" ] || printf '%s\t%s\n' "$f" "$v"
+  done < <(list_accounts)
+}
 
 if [ "$mode" = check ]; then
   # doc_line NAME DOC: `  NAME: <start step> Read DOC when <events>`, from the `> **Start**:` and `> **Read when**:`
@@ -490,6 +505,10 @@ if [ "$mode" = check ]; then
                     echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
                 done <<<"$(drift_files)"
                 ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
+                while IFS=$'\t' read -r f v; do
+                  [ "$v" != '?' ] || { echo "m12: $(tilde "$f") couldn't be read as a JSON object, so its cleanupPeriodDays isn't checked"; continue; }
+                  echo "[m12 ask] cleanupPeriodDays is $v in $(tilde "$f"), under the 30 days the retro and project memory read transcripts back: session-status --init --migrate --apply=m12 sets it to 400"
+                done < <(short_keep)
                 # a hand-made Stop hook that git-commits a folder: history-git does that (config history.dirs)
                 for f in "$root"/.claude/settings.json "$root"/.claude/settings.local.json; do
                   jq -r '.hooks.Stop[]?.hooks[]?.command? // empty' "$f" 2>/dev/null
@@ -827,6 +846,15 @@ if [ "$mode" = migrate ]; then
             out=".claude/session-status-adapter: + the template's owner and claim arms, above its '*)' line"
             [ -n "$pv" ] || { backup "$f" && cp -p "$f" "$f.tmp" && A=$(ga_arms) awk '!d && $0 == "  *) exit 2 ;;" { print ENVIRON["A"]; d = 1 } 1' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || { rm -f "$f.tmp"; rc=1; }
           fi ;;
+      m12) # each account's settings.json --check named; written in place, so a symlinked one (dotfiles) stays a link
+          while IFS=$'\t' read -r f v; do
+            [ "$v" != '?' ] || continue   # --check named it as unread, not as an ask
+            out+="cleanupPeriodDays=400 → $(tilde "$f")"$'\n'
+            [ -n "$pv" ] && continue
+            backup "$f" && { [ -e "$f" ] || { mkdir -p "${f%/*}" && echo '{}' > "$f"; }; } && x=$(jq -s '(.[0] // {}) | .cleanupPeriodDays = 400' "$f") &&
+              printf '%s\n' "$x" > "$f" && [ "$(jq .cleanupPeriodDays "$f")" = 400 ] || { out+="refused: $(tilde "$f") couldn't be read or written"$'\n'; rc=1; }
+          done < <(short_keep)
+          [ -n "$out" ] || out="nothing left to set" ;;
       *) out="no fix for $i in this plugin (a session does it by hand)"; return 1 ;;
     esac
     return "$rc"
@@ -867,8 +895,8 @@ if [ "$mode" = migrate ]; then
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
   failed= open= dec= waiting= tfd=
-  # every id, in run order: m8 before m7 (m9, m10, m11 last), so the move sees (and rewrites) the pending.file m8 brings over
-  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 h1 h2; do
+  # every id, in run order: m8 before m7 (m9 to m12 last), so the move sees (and rewrites) the pending.file m8 brings over
+  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 m12 h1 h2; do
     lines=$(grep "^\[$i " <<<"$chk") || continue
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
     if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
