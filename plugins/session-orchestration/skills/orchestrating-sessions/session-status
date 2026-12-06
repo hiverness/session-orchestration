@@ -272,6 +272,7 @@ exit_fault() {
   [ "$SS_FLAG:$1" != --report-publish:1 ] || return   # its "publish: no" is an answer; a usage error (2) is logged
   [ "$SS_FLAG:$1" != --answers:1 ] || return   # features.answers off, the pane's every sweep
   [ "$SS_FLAG:$1" != --set:5 ] && [ "$SS_FLAG:$1" != --set:6 ] || return   # needs the user's approval, or the caller may not: an answer, not a fault
+  [ "$SS_FLAG:$1" != --send-when-idle:5 ] || return   # superseded: nothing sent, and its line names the successor to send to
   local at=${SS_FLAG:-skills/orchestrating-sessions/session-status}
   [ "${SS_AT%:*}" != "$0" ] || at+=:${SS_AT##*:}   # an exit in set.sh or lib.sh, or a set -u abort: the flag alone
   [ -n "${SESSION_STATUS_PEEK:-}${SESSION_STATUS_FORWARD:-}" ] ||
@@ -1506,7 +1507,7 @@ ended_free() {
 # --relay KEY [ACTION]: the approval block (relaying.md) for KEY's newest live pane answer, checked first as the worker
 # will (verify-approval.sh, from this session's listed cwd), to send as is; exit 1 with why when there's none, it is a
 # No, or the check fails. A Yes that granted its action on the pane prints the go note instead. --relay KEY ACTION
-# --quote -: the block for the user's own words on stdin. Both run in the coordinator's own session.
+# --quote -: the block for the user's own words on stdin (words a pane grant holds: its go note, or exit 1 once used). Both run in the coordinator's own session.
 # approval_answers AGE_S: approvals.jq's answers (one JSON line each) in this session's transcript chain, nothing
 # without one; fails when a transcript can't be read.
 approval_answers() {
@@ -1538,27 +1539,36 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     # The newest answer stands: a "No, …" option (relaying.md, The relay block) leaves nothing to relay, not even an older yes.
     [[ ${q#"Approval pane answer for $key: "} != [Nn][Oo][![:alnum:]]* ]] ||
       { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
-    # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
-    # hook takes it itself, so what it is sent is a go note, not a quote to verify. Only for an action the hook gates
-    # (its "needs your approval" forms): for any other (a deletion, an MCP tool's send: the hook gates Bash only) no
-    # hook takes the grant, so the relay block goes.
-    # A post, create or send the hook builds names its body file's sha256; a free-text one (an MCP send) doesn't. A
-    # force-push grant is taken only for a fork PR's head named by its full sha (approved-action.sh's fpush path).
-    # shortcut: the hook's action verbs as a list; add one when approved-action.sh gates a new kind.
-    gu=; for f in "$HOME"/.cache/session-status/grants/act-*.json; do
-      [ -f "$f" ] && g=$(jq -r --arg q "$q" --arg k "$key" --arg a "$action" --argjson since $(( now - 86400 )) '
-        select(.kind == "action" and .quote == $q and .key == $k and ($a == "" or .action == $a) and (.at | type == "number") and .at >= $since)
+  fi
+  # Both paths: a --quote - that a pane grant holds is that grant's Yes, which can't be relayed for a second run (issue 430).
+  # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
+  # hook takes it itself, so what it is sent is a go note, not a quote to verify. Only for an action the hook gates
+  # (its "needs your approval" forms): for any other (a deletion, an MCP tool's send: the hook gates Bash only) no
+  # hook takes the grant, so the relay block goes.
+  # A post, create or send the hook builds names its body file's sha256; a free-text one (an MCP send) doesn't. A
+  # force-push grant is taken only for a fork PR's head named by its full sha (approved-action.sh's fpush path).
+  # shortcut: the hook's action verbs as a list; add one when approved-action.sh gates a new kind.
+  # The quote is compared as verify-approval.sh reads one (its quotes and trim), so a respaced or re-quoted copy of a
+  # grant's Yes still finds it.
+  gu=; for f in "$HOME"/.cache/session-status/grants/act-*.json; do
+    [ -f "$f" ] && jq -e --arg q "$q" --arg k "$key" --argjson since $(( now - 86400 )) '
+      def n: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub("[‘’]"; "'"'"'") | gsub("^\\s+|\\s+$"; "");
+      .kind == "action" and (.quote | n) == ($q | n) and .key == $k and (.at | type == "number") and .at >= $since' "$f" >/dev/null 2>&1 || continue
+    # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, that Yes is spent
+    # whatever ACTION is relayed under it, and a new Yes is needed.
+    if ! [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ]; then
+      g=$(jq -r --arg a "$action" 'select($a == "" or .action == $a)
         | select(.action | test("^(merge|approve|renew link) "; "i")
             or test("^force-push [^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-f]|$)"; "i")
             or test("^(post (comment|inline comment|[a-z-]+ review)|create (pr|issue) on|(send|update) teams message|send (mail|link message)|reply to mail|forward mail) .*\\(sha256 [0-9a-f]{64}\\)"; "i"))
-        | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null) &&
-        [ -n "$g" ] || continue
-      # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, a new Yes is needed.
-      [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ] ||
-        { echo "$g"; exit 0; }
-      gu="$key's pane grant ($(jq -r .action "$f")) was used once already by its session's approval hook: check whether that run went through; if not, ask on the pane again (a new Yes, a new grant), unless GitHub refused the merge (--auto on a clean PR, Base branch was modified) and the PR is still open at that head or a rebase of it with the same diff (its hook lets that rerun)"
-    done
-    [ -z "${gu:-}" ] || { echo "$gu" >&2; exit 1; }
+        | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null)
+      [ -z "$g" ] || { echo "$g"; exit 0; }
+      continue
+    fi
+    gu="$key's pane grant ($(jq -r .action "$f")) was used once already by its session's approval hook: check whether that run went through; if not, ask on the pane again (a new Yes, a new grant), unless GitHub refused the merge (--auto on a clean PR, Base branch was modified) and the PR is still open at that head or a rebase of it with the same diff (its hook lets that rerun)"
+  done
+  [ -z "${gu:-}" ] || { echo "$gu" >&2; exit 1; }
+  if [ -z "$typed" ]; then
     # No ACTION given: the ask's own, which its answer prompt ends with (ask_approval's action, after the question).
     if [ -z "$action" ]; then
       [[ $q == *" Asked: "*" Action: "?* ]] || { echo "$key's answer carries no Action (its ask had none, or the user typed their own words: relay what they approve): session-status --relay $key ACTION" >&2; exit 2; }
