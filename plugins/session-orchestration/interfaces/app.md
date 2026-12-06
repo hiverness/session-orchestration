@@ -3,9 +3,11 @@
 > **Start**: the coordinator app owns the sessions here: the coordinator starts, messages and stops tasks with the
 > app's own tools (`start_session`, `send`, `stop`, `list_sessions`, `ask_user`), never `--launch`, `SendMessage` or
 > `--stop`; there is no pane, so ask the user with the app's `ask_user` (the coordinator) or in plain text; a reserved
-> action the approval hook asks about waits for the user's click in the app's Decisions column, with no relay.
+> action the approval hook asks about waits for the user's click in the app's Decisions column, with no relay. A
+> `claude --bg` session the app adopted is an app session from then on: the same rules hold for it.
 > **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`
-> or `open_pane` failing, no `SendMessage` target), the approval hook asks instead of denying, or you hand over.
+> or `open_pane` failing, no `SendMessage` target), the approval hook asks instead of denying, you hand over, or a
+> project switches from the CLI coordinator to the app.
 
 The coordinator app (a separate project): one local Node process that hosts every session through the
 Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
@@ -24,7 +26,10 @@ the approval gate's parsing, the reply card, reports, project memory and the res
   `ask_approval` and `open_pane` reach no one. The coordinator asks with the app's `ask_user`; a worker in plain text.
 - **Hooks**: as claude-cli.md: the SDK runs the CLI, so every plugin hook fires (checked: a `SessionStart` hook's
   output is in an SDK session's transcript).
-- **Background sessions**: None here: the app starts each task as its own session (App sessions), not `claude --bg`.
+- **Background sessions**: the app starts each task as its own session (App sessions), not `claude --bg`. A `--bg`
+  session of this project shows on its board under Other sessions, and the app adopts one that is idle or asleep, of
+  one of its accounts, under 200k tokens and not waiting on a prompt (App sessions, Adopting). Adopting is the only
+  way to work with a `--bg` session from the app: no messages or relays to one it hasn't adopted.
 - **Messages**: the app's: the coordinator's `send` puts text into a session's next turn (or at once, after an
   interrupt), and a worker's finished turn reaches the coordinator as a `[digest]` message. No `SendMessage` between
   the app's sessions.
@@ -41,9 +46,9 @@ the approval gate's parsing, the reply card, reports, project memory and the res
 |------|-----------|
 | Start a worker | The app's `start_session` (name, kind, brief): a worktree `.worktrees/NAME` on branch NAME, model and effort from `session-status --kind`. In the page: Start |
 | Message a session | The coordinator: the app's `send`. A worker: `reply` with `report` (the replies-folder report the app's board reads) |
-| Wake a session | The app's `send`; a stopped one: Resume in the page (the same session id) |
+| Wake a session | The app's `send`; a stopped one: Resume in the page (the same session id); an asleep `--bg` one: Adopt |
 | Stop a session | The app's `stop` |
-| List sessions | The app's `list_sessions`, or its board; History lists closed ones |
+| List sessions | The app's `list_sessions`, or its board; its Other sessions lists this project's sessions the app didn't start (live ones from `session-status --activity`, asleep `--bg` ones from each account's `claude agents`), read-only; History lists closed ones |
 | Watch a session | Its chat in the app's page |
 | Rename yourself | None here: the app names each session when it starts it |
 | Ask the user | The coordinator: the app's `ask_user` (a card in the Decisions column). A worker: plain text in its report |
@@ -72,7 +77,8 @@ the approval gate's parsing, the reply card, reports, project memory and the res
 - `SO_HOST`, read by session-init's `interface app` line and the approval hook.
 - `claude agents` lists a live app session as `interactive`, under a name the CLI made up, not the app's; a closed
   one not at all. They aren't `--bg` tasks, so the status has no task row for them (*inferred*): the app's board is
-  the listing here.
+  the listing here. An adopted session is one of them: no longer a `--bg` job, it lists as `interactive` too, under
+  its old name (a session resumed by id keeps the name it had).
 - Transcripts: as claude-cli.md, under `~/.claude/projects/<cwd>/`, with `entrypoint` `sdk-cli`.
 - The app's own state: `sessions.json` (each name's session id, earlier ids, live or not) and `decisions.jsonl` (every
   answered prompt, with the input's sha256), in its state folder.
@@ -99,8 +105,16 @@ again resumes the ones that were live.
 
 ## Accounts
 
-The app runs every session under the account it starts under (the default, `~/.claude`). Other accounts: not in this
-version.
+One app hosts sessions under several accounts: each config dir in its `HIVEMIND_ACCOUNTS` (default: the one it
+starts under). A session runs with its account's `CLAUDE_CONFIG_DIR` (`~/.claude` with the variable unset, as
+features/accounts.md's prefixes), keeps it through a resume or handover, and shows it on its board row; the header
+shows each account's usage. The page's Start picks the account; the coordinator's `start_session` takes `account`,
+default its own, and features/accounts.md's rule holds: keep a task under your account unless the user names
+another. Adopt resumes a `--bg` session under the account it ran under. A live session of an account not in the list
+is a read-only row under Other sessions (an asleep one isn't listed: only the app's accounts' `claude agents` are
+read). To work with it, add the account and restart the app, or move it: `--send-when-idle --here ID TEXT`
+(features/accounts.md; needs `features.accounts`), run under one of the app's accounts, resumes it there with TEXT;
+adopt it once that turn ends.
 
 ## Remote Control
 
@@ -113,12 +127,48 @@ Every task and the coordinator are app sessions: named by the app (the coordinat
 with state, context %, its PR and CI by branch, and its report's first line. None is a `claude --bg` session, so
 `session-status --launch`, `--stop`, `--peek`, `--send-when-idle` and the watcher don't reach them.
 
+### Adopting
+
+Adopt (a button on an Other sessions row, the user's click: the coordinator has no tool for it and asks with
+`ask_user`) lists the project's sessions again and checks the row afresh, then stops the session (`session-status
+--stop`, which waits until its process ends; one gone busy since is refused, so try again once it's idle), removes its
+job record with `claude rm` (a worktree the session made with `git worktree add` and its transcript stay; if rm
+refuses, the session stays stopped and isn't adopted), and resumes the same session id in the app under its own name
+(or `adopted-<id8>` when that is taken), account, model, effort and disallowed tools (the job's start flags), with its
+transcript's last messages in the chat. With the job gone, `claude agents` no longer offers it to wake; a
+`--send-when-idle` naming the id, or a watcher event, still resumes it as a new `--bg` job while the app is closed, so
+stop those first (Switching).
+
+Refused, each with its way on:
+- Waiting on a prompt (a stop would drop it): the user answers it where it runs (`claude attach`), then adopt.
+- Over 200k tokens of context (an asleep one's is read from its transcript): start a fresh task with its replies
+  file as the brief (`start_session`), and stop the old one.
+- Running in a worktree `claude --bg` made for it (its job's `worktreePath`), which `claude rm` deletes: let it finish
+  where it runs.
+- A terminal session: it is the user's. History lists every transcript of the project, so once it is closed, History
+  resumes it (under the app's first account).
+
+If you are the adopted session (your transcript shows `claude --bg`, and now `SO_HOST=app`): this doc holds from
+here on. A reserved action that was blocked waiting for a relayed approval asks now: run it again and the user
+approves it in Decisions; never one the user declined. Don't call `ask_approval` or ask for a relay.
+
 ## Handover
 
 The app hands over at its context mark (`HIVEMIND_HANDOVER_PCT`, default 60%): it asks the session for a handoff
 through its `handoff` tool, starts a fresh session under the same name and worktree with it, and keeps the old id. When
 asked for the handoff, write it as handover.md says for the handoff text, call the tool, and end your turn. Don't run
 `session-status --handover` or `--successor`.
+
+### Switching a project to the app
+
+A project has one coordinator. To move from the CLI coordinator to the app:
+
+1. The CLI coordinator writes its handoff (`pending.md`, as handover.md says) and stops its watcher (handover.md's
+   step), so none wakes a session the app is about to adopt. Then the user stops it (the pane's Stop, or `session-status
+   --stop` on its id): an idle one still counts as the live coordinator, and `reply`s would keep going to it.
+2. Start `coordinator` in the app with that handoff as its brief.
+3. The coordinator asks the user (`ask_user`) to Adopt each idle or asleep task session, and each busy one once it
+   goes idle; one Adopt refuses takes the way on Adopting gives.
 
 ## Succeeding
 
