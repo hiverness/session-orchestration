@@ -124,9 +124,17 @@ trusted() {
   return 1
 }
 
-# is_root DIR: DIR is a project root: it has an adapter, or the person file (a team workspace uses the team repo's
-# committed adapter).
-is_root() { [ -x "$1/.claude/session-status-adapter" ] || [ -f "$1/.claude/coordination.local.json" ]; }
+# is_root DIR: DIR is a project root: it has an adapter, the person file (a team workspace uses the team repo's
+# committed adapter), or a trusted committed adapter as adapter_path takes it (trust can sit in the person-wide config
+# alone). A linked worktree (.git a file) holds the committed adapter too but isn't a root: its walk goes on up; nor is
+# a team repo inside a workspace whose person file (above it) trusts it.
+# shortcut: a submodule (.git a file too) with its own committed adapter is skipped like a worktree; tell them apart by
+# gitdir once one needs to be a root.
+is_root() {
+  [ -x "$1/.claude/session-status-adapter" ] || [ -f "$1/.claude/coordination.local.json" ] ||
+    { [ -x "$1/.claude/coordination/session-status-adapter" ] && [ ! -f "$1/.git" ] &&
+      (cd "$1" && coord_memo= && ! person_file >/dev/null && trusted session-status-adapter) >/dev/null 2>&1; }
+}
 # find_root: the project root up from the cwd.
 find_root() {
   local d

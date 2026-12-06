@@ -3408,6 +3408,23 @@ out=$(init "$c" --write --trust=session-status-adapter@"$sha") && [ ! -e "$c/.cl
   [ "$(jq -r '.trusted["session-status-adapter"]' "$c/.claude/coordination.local.json")" = "$sha" ] &&
   grep -q "^configured: " <<<"$(init "$c" --check)" && [ "$(cd "$c" && HOME=$tmp "$here/session-status" --urls)" = team-urls ] &&
   [ -z "$(git -C "$c" status --short)" ] || { echo "init (s2) trusted: urls=$(cd "$c" && HOME=$tmp "$here/session-status" --urls 2>&1) / $(git -C "$c" status --short)"; exit 1; }
+# find_root takes the trusted committed adapter as --check does, with the trust in the person-wide config alone (no
+# person file); a linked worktree holding the same adapter isn't a root of its own (issue 433)
+mv "$c/.claude/coordination.local.json" "$tmp/c-person.json"; mkdir -p "$tmp/xc/session-orchestration"
+jq -n --arg s "$sha" '{trusted: {"session-status-adapter": $s}}' > "$tmp/xc/session-orchestration/config.json"
+git -C "$c" worktree add -q "$c/.worktrees/w" && mkdir -p "$c/sub"
+[ "$(cd "$c/.worktrees/w" && XDG_CONFIG_HOME=$tmp/xc && . "$here/../../lib.sh" && find_root)" = "$c" ] ||
+  { echo "init (s2) find_root, committed adapter: $(cd "$c/sub" && XDG_CONFIG_HOME=$tmp/xc && . "$here/../../lib.sh" && find_root)"; exit 1; }
+[ "$(cd "$c/sub" && XDG_CONFIG_HOME=$tmp/xc && . "$here/../../lib.sh" && is_root "$c" && ! is_root "$c/.worktrees/w" && echo y)" = y ] &&
+  [ -z "$(cd "$c/sub" && XDG_CONFIG_HOME=$tmp/none && . "$here/../../lib.sh" && is_root "$c" && echo y)" ] ||
+  { echo "init (s2) is_root, committed adapter"; exit 1; }
+# a team repo inside a workspace whose person file trusts it isn't a root: the workspace is
+ws=$(mkdir -p "$tmp/ws/.claude" && cd "$tmp/ws" && pwd -P); mv "$c" "$ws/team"
+jq -n --arg s "$sha" '{team: "team", trusted: {"session-status-adapter": $s}}' > "$ws/.claude/coordination.local.json"
+[ "$(cd "$ws/team" && XDG_CONFIG_HOME=$tmp/none && . "$here/../../lib.sh" && find_root)" = "$ws" ] ||
+  { echo "init (s2) workspace find_root: $(cd "$ws/team" && XDG_CONFIG_HOME=$tmp/none && . "$here/../../lib.sh" && find_root)"; exit 1; }
+mv "$ws/team" "$c"; rm -r "$ws"
+git -C "$c" worktree remove --force "$c/.worktrees/w"; rmdir "$c/sub"; rm -r "$tmp/xc"; mv "$tmp/c-person.json" "$c/.claude/coordination.local.json"
 # --check names the team files sessions read before the person's, only those git tracks
 mkdir -p "$c/.claude/coordination/memory"; echo '# Team memory' > "$c/.claude/coordination/memory.md"; echo x > "$c/.claude/coordination/memory/misc.md"
 echo '# Team review' > "$c/.claude/coordination/review-brief.md"
