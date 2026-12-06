@@ -402,7 +402,7 @@ if [ "${1:-}" = --land ]; then
 fi
 # --kind KIND [NAME]: `--model M --effort E` from plan.models.KIND for a plain task start's `claude --bg` line, logged as
 # a usage start line (lib.sh usage) with NAME (the -n session name) hashed, so `retro.py kinds` ties a kind to its
-# session's cost and outcome. KIND:S | KIND:M | KIND:L sizes it: S one effort step down, L one up (low…max, held at
+# session's cost and outcome. Without NAME it is a lookup: no start line (one would count a start nothing joins). KIND:S | KIND:M | KIND:L sizes it: S one effort step down, L one up (low…max, held at
 # the ends), M as configured; a size needs NAME, and is logged with it. config plan.advisor.KIND set (the advisor
 # trial): ` --advisor A` too, logged on the start line, only where it pairs with the model (lib.sh advisor_ok); else
 # left off with one stderr line saying why. In Desktop with config start.sidebar true, a stderr line gives the pair as
@@ -425,7 +425,7 @@ if [ "${1:-}" = --kind ]; then
   elif ! FABLE_OK=1 advisor_ok "$m" "$a"; then echo "plan.advisor.$k=$a doesn't pair with $m (an advisor ranks at or above the model, none on fable): no --advisor" >&2
   elif ! advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
   else adv=$a; fi
-  ADVISOR=$adv usage "$k" start "$m" "$e" ${3:+"$3"} ${sz:+"$sz"}
+  [ $# -lt 3 ] || ADVISOR=$adv usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
   echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")"   # %q: a [1m] model would glob where it's pasted
   # Desktop with sidebar tasks: the pair as start_session's arguments too (stderr: stdout stays the flags to paste)
   [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || [ "$(config start.sidebar 2>/dev/null)" != true ] ||

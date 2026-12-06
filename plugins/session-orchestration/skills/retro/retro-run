@@ -100,7 +100,7 @@ scopes() {
 }
 iso() { python3 -I -c 'import sys,time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(sys.argv[1]))))' "$1"; }
 # words NAME: sets me to the start's model, effort, advisor and tool words, as session-status --kind gives them (a dry
-# run reads the config instead: --kind logs a start)
+# run reads the config instead: --kind with a NAME logs a start)
 words() {
   local m a
   if [ -n "$dry" ]; then

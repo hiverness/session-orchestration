@@ -16,12 +16,14 @@ it reads it for $ per PR).
 
 ## Measure
 
-$ and tokens (output + cache write + cache read) per merged PR, per finished ticket and per review posted: `units.tsv`
+$ and tokens (output + cache write + cache read) per merged PR, per finished ticket and per review (posted, or a PR
+review session's done reply when it posted nothing: `post` rows whose command is `reply done`): `units.tsv`
 and its totals line, counted from the sessions' own transcripts (only commands that ran), not a tracker sweep. Time to
 done: review written → posted, "merge it" → merged. Weekly $ only as context, one line.
 
-Quality beside cost, from `merges.txt`'s `quality` lines: per kind, with n, first-try CI green, PRs with changes
-requested, and follow-ups (the branch came back as a new PR, or a later PR fixes or reverts it), next to the merging
+Quality beside cost, from `merges.txt`'s `quality` lines: per kind, with n, first-try CI green, green only on a CI
+flake's rerun (the runner's fault, not the PR's: count it apart from red), red, PRs with changes requested (the host's,
+or a re-review round `review-REPO-N-rK` sent back by the round before), and follow-ups (the branch came back as a new PR, or a later PR fixes or reverts it), next to the merging
 session's $ per PR it merged (the merger's cost: where a reviewer or the coordinator merges, `host` or the
 coordinator's kind, not the author's). A cheaper kind whose PRs need more CI rounds, reviews or follow-ups is not cheaper: say so, and
 rank a proposal on cost and quality together. Under 5 PRs a kind, or one CI flake, is noise: give n and don't rank on

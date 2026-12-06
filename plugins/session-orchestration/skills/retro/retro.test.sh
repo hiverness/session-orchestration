@@ -132,12 +132,24 @@ cat > "$a/rrrrrrrr-0007.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-11T08:00:05.000Z","requestId":"f15","message":{"content":[{"type":"tool_use","id":"f16","name":"mcp__session-orchestration__reply","input":{"text":"x","report":"x","key":"STU-1","done":"pr"}}]}}
 {"type":"user","timestamp":"2026-10-11T08:00:06.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"f16","is_error":true,"content":"reply: not sent, done pr doesn't hold yet"}]}}
 EOF
+# A done reply with a key and no report files its text as replies/KEY.md too; not one sent to a peer session.
+cat > "$a/rrrrrrrr-0008.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-11T08:00:00.000Z","message":{"content":"Work on JKL-10"}}
+{"type":"assistant","timestamp":"2026-10-11T08:00:05.000Z","requestId":"f17","message":{"content":[{"type":"tool_use","id":"f18","name":"mcp__session-orchestration__reply","input":{"text":"JKL-10 done","done":"pr","key":"JKL-10"}}]}}
+{"type":"user","timestamp":"2026-10-11T08:00:06.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"f18","content":"sent"}]}}
+EOF
+cat > "$a/rrrrrrrr-0009.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-11T08:00:00.000Z","message":{"content":"Work on PQR-9"}}
+{"type":"assistant","timestamp":"2026-10-11T08:00:05.000Z","requestId":"f19","message":{"content":[{"type":"tool_use","id":"f20","name":"mcp__session-orchestration__reply","input":{"text":"x","done":"report","key":"PQR-9","to":"PQR-2-other"}}]}}
+{"type":"user","timestamp":"2026-10-11T08:00:06.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"f20","content":"sent"}]}}
+EOF
 out=$(retro replies 7 2>&1)
-grep -q 'JKL-' <<<"$out" && fail "replies: a reply written by sed -i, python3 or the reply tool's report isn't lost" "$out"
+grep -q 'JKL-' <<<"$out" && fail "replies: a reply written by sed -i, python3, the reply tool's report or its done reply with a key isn't lost" "$out"
 grep -q $'\tMNO-6\t' <<<"$out" || fail "replies: a cp on another line or a python3 read isn't a write" "$out"
 grep -q $'\tPQR-8\t' <<<"$out" && grep -q $'\tSTU-1\t' <<<"$out" || fail "replies: a report under another key, or refused, isn't written" "$out"
-grep -q "'wrote': 5," <<<"$out" || fail "replies: Bash writes and the reply tool's report count as written" "$out"
-rm "$a"/rrrrrrrr-000[1-7].jsonl
+grep -q $'\tPQR-9\t' <<<"$out" || fail "replies: a done reply to a peer session writes no KEY.md" "$out"
+grep -q "'wrote': 6," <<<"$out" || fail "replies: Bash writes and the reply tool's report or done reply count as written" "$out"
+rm "$a"/rrrrrrrr-000[1-9].jsonl
 # Written by its successor (Supersedes: its id), under the key without the project's prefix (folder ZZ: replies/7.md),
 # or by another session during its life; not by one after it ended.
 cat > "$a/a0000001-0001.jsonl" <<'EOF'
@@ -231,6 +243,24 @@ grep -q $'^merge\tacme/app#21\tkkkkkkkk' <<<"$out" && grep -q $'^merge\t22\tkkkk
 grep -q $'^merge\tacme/app#24\tkkkkkkkk' <<<"$out" && ! grep -qE 'app#25|^merge\tmain' <<<"$out" ||
   fail "units: session-status --land OWNER/REPO#N counts (quoted too), a grep naming one or a branch landing doesn't" "$out"
 grep -q 'merge=4 .*post=2 per_post=2.5' <<<"$out" || fail "units: totals, per post over review sessions" "$out"
+# A merge by the PR's URL keys OWNER/REPO#N; a review session (review-REPO-N-rK) whose done reply went through and that
+# posted nothing counts one post for its PR; one whose done reply was refused, none; a handed-over docs review
+# (docs-review-prev-1) names no PR, none. Removed again for later counts.
+cat > "$a/mmmmmmm1-0001.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T12:50:00.000Z","message":{"content":"Work on ABC-13"}}
+{"type":"assistant","timestamp":"2026-10-12T12:50:01.000Z","message":{"content":[{"type":"tool_use","id":"m1","name":"Bash","input":{"command":"gh pr merge https://github.com/acme/app/pull/26 --rebase"}}]}}
+{"type":"user","timestamp":"2026-10-12T12:50:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"m1","content":"merged"}]}}
+EOF
+for x in 2:review-app-27-r2:false 3:review-app-28-r2:true 4:docs-review-prev-1:false; do IFS=: read -r i p e <<<"$x"
+  printf '%s\n' "{\"type\":\"agent-name\",\"agentName\":\"p-$p\"}" \
+    '{"type":"user","timestamp":"2026-10-12T12:55:00.000Z","message":{"content":"Review the PR"}}' \
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-10-12T12:55:01.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"m$i\",\"name\":\"mcp__session-orchestration__reply\",\"input\":{\"text\":\"approve\",\"done\":\"report\",\"key\":\"p-$p\"}}]}}" \
+    "{\"type\":\"user\",\"timestamp\":\"2026-10-12T12:55:02.000Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"m$i\",\"is_error\":$e,\"content\":\"x\"}]}}" \
+    > "$a/mmmmmmm$i-0001.jsonl"; done
+out=$(retro units 7 2>&1); rm "$a"/mmmmmmm[1-4]-0001.jsonl
+grep -q $'^merge\tacme/app#26\tmmmmmmm1' <<<"$out" || fail "units: a merge by the PR's URL" "$out"
+grep -q $'^post\tapp#27\tmmmmmmm2\t2026-10-12T12:55\treply done' <<<"$out" && ! grep -qE 'app#28|mmmmmmm4' <<<"$out" ||
+  fail "units: a review session's done reply counts its PR's review; a refused one, or a -prev-J name alone, doesn't" "$out"
 # --merged: the adapter's `yesterday` merges of a session's key count, whoever merged; one a session ran isn't
 # counted twice (app#22 was run as a bare `merge 22`); another key's, or one before the window, isn't counted; another repo's same number (lib#21 beside acme/app#21) is.
 printf 'ABC-9\tIn Review\tt\n  1791804600\tapp#30 merged by Rev\n  1791804600\tapp#11 merged\n  1791804600\tapp#22 merged\n  1791804600\tlib#21 merged\n  1000\tapp#31 merged\nZZZ-1\tOpen\tt\n  1791804600\tapp#32 merged\n' > "$tmp/merged.txt"
@@ -460,6 +490,14 @@ echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"opus\",\"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
 grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t11.0$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
   fail "kinds: an advisor start is its own arm; fable rates; advisor calls and cost, subagents' once each" "$out"
+# A split retro's section session replies nothing: it is done when its group's status file says done. Removed again.
+mkdir -p "$tmp/sr/sections"; echo done > "$tmp/sr/sections/g1.status"
+printf '%s\n' '{"type":"custom-title","customTitle":"kind-sec"}' \
+  "{\"type\":\"user\",\"timestamp\":\"2026-10-12T17:00:10.000Z\",\"message\":{\"content\":\"Session task: retro run, scope plugin, section group g1, run $tmp/sr. Use the plan.\"}}" \
+  '{"type":"assistant","timestamp":"2026-10-12T17:20:00.000Z","requestId":"d8","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":1000}}}' > "$a/dddddd06-1111.jsonl"
+echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"retro\",\"model\":\"sonnet\",\"effort\":\"high\",\"sess\":\"$(h kind-sec)\"}" >> "$st/usage.jsonl"
+out=$(XDG_STATE_HOME=$tmp/state retro kinds 7); rm "$a/dddddd06-1111.jsonl"
+grep -q $'^retro\tsonnet\thigh\t1\t1\t[^\t]*\t[^\t]*\t1.00\t' <<<"$out" || fail "kinds: a section session is done by its group's status file" "$out"
 # kinds with no usage log, or one that starts after the window: unmeasured (exit 2, why on stderr), not empty rows.
 rc=0; out=$(XDG_STATE_HOME=$tmp/nostate retro kinds 7 2>&1) || rc=$?
 [ "$rc" = 2 ] && [ "$out" = "unmeasured: no usage log (telemetry off, or nothing logged yet)" ] || fail "kinds, no log: rc $rc" "$out"
@@ -686,6 +724,10 @@ printf '%s\n' "{\"type\":\"user\",\"cwd\":\"$kp\",\"timestamp\":\"2026-10-11T08:
   > "$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$kp")/kp000001-0001.jsonl"
 out=$(retro replies 7 --project "$kp" 2>&1)
 grep -q $'\tkp-fix-thing\t' <<<"$out" && grep -q "'task': 1," <<<"$out" || fail "replies --project ROOT: the project's key_pattern" "$out"
+# without a ROOT (a regex, or none: plugin scope) each session's keys are its own project's (key_of, by its cwd)
+out=$(retro replies 7 --project '-kp$' 2>&1)
+grep -q $'\tkp-fix-thing\t' <<<"$out" && grep -q "'task': 1," <<<"$out" || fail "replies: a session's own project's key_pattern without ROOT" "$out"
+sed -i.bak 's#"cwd":"[^"]*",##' "$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$kp")/kp000001-0001.jsonl"
 out=$(retro replies 7 --project '-kp$' 2>&1)
 grep -q "'task': 0," <<<"$out" && grep -q '^note: 1 sessions .*Pass --project ROOT' <<<"$out" || fail "replies: no task by the default keys, a note" "$out"
 
@@ -830,14 +872,16 @@ out=$(retro merges "$tmp/w" "$tmp/w/prs.json" 7 o/r 2>&1)
 grep -q '^merge rows 3 distinct 2 dup \[5\] not merged \[6\]' <<<"$out" && grep -q '^host: merged in window 1 opened 2' <<<"$out" ||
   fail "merges: distinct, dup, not merged, host counts" "$out"
 # merges quality. #5 (task session dddddddd): a CI failure after it opened (one before it, and one after its merge, don't
-# count), changes requested, its branch came back as #8. #7 (a reviewer merged it): a re-run, follow-up fix #9; #10's
-# "fixture" and #13 (after the window) are no follow-ups. #11 (dddddddd too): a fork's PR, CI unmeasured; dddddddd's $4
-# splits over its two PRs. zzzzzzzz has no transcript.
+# count), changes requested once on the host and a re-review session at round 3 (2 rounds; another repo's at round 2
+# doesn't count), its branch came back as #8. #7 (a reviewer merged it): green on a flake's rerun, follow-up fix #9;
+# #10's "fixture" and #13 (after the window) are no follow-ups. #11 (dddddddd too): a fork's PR, CI unmeasured;
+# dddddddd's $4 splits over its two PRs. zzzzzzzz has no transcript.
 mkdir -p "$tmp/q"
 printf '%s\n' $'kind\tid\tsession\tts\tcommand' $'merge\to/r#5\tdddddddd\t2026-10-12T10:00:00\tgh pr merge 5' \
   $'merge\to/r#7\thost\t2026-10-12T11:00:00\to/r: merged on the code host' \
   $'merge\to/r#11\tdddddddd\t2026-10-12T11:00:00\tgh pr merge 11' $'merge\to/r#12\tzzzzzzzz\t2026-10-12T11:00:00\tgh pr merge 12' > "$tmp/q/units.tsv"
-printf '%s\n' $'session\tname\tstart\tusd\tfirst_prompt' $'dddddddd\ta\t2026-10-12T08:00\t4\tWork on ABC-1' > "$tmp/q/sessions.tsv"
+printf '%s\n' $'session\tname\tstart\tusd\tfirst_prompt' $'dddddddd\ta\t2026-10-12T08:00\t4\tWork on ABC-1' \
+  $'rrrr0001\tx-review-r-5-r3\t2026-10-12T09:30\t0\tReview o/r#5' $'rrrr0002\tx-review-other-7-r2\t2026-10-12T09:30\t0\tReview o/other#7' > "$tmp/q/sessions.tsv"
 cat > "$tmp/q/prs.json" <<'EOF'
 [{"number":5,"createdAt":"2026-10-12T09:00:00Z","mergedAt":"2026-10-12T10:30:00Z","headRefName":"t-a","title":"a","reviews":[{"state":"CHANGES_REQUESTED"},{"state":"APPROVED"}]},
  {"number":7,"createdAt":"2026-10-12T09:00:00Z","mergedAt":"2026-10-12T11:30:00Z","headRefName":"t-b","title":"b","reviews":[]},
@@ -855,13 +899,13 @@ cat > "$tmp/q/runs.json" <<'EOF'
  {"headBranch":"main","conclusion":"failure","createdAt":"2026-10-12T09:30:00Z"}]
 EOF
 out=$(retro merges "$tmp/q" "$tmp/q/prs.json" 7 o/r "$tmp/q/runs.json" 2>&1)
-grep -q $'^quality\t#5\ttask\t1\t0\t1\t#8$' <<<"$out" && grep -q $'^quality\t#7\thost\t1\t0\t0\t#9$' <<<"$out" &&
-  grep -q $'^quality\t#11\ttask\t-\t-\t0\t-$' <<<"$out" && grep -q $'^quality\t#12\tunknown\t-\t-\t0\t-$' <<<"$out" &&
-  grep -q '^quality task n=2: first-try green 0/1, CHANGES_REQUESTED 1 in 1 PRs, follow-up 1, merging session.s \$ per PR merged median 2.00$' <<<"$out" &&
-  grep -q '^quality host n=1: first-try green 0/1, CHANGES_REQUESTED 0 in 0 PRs, follow-up 1, merging session.s \$ per PR merged median -$' <<<"$out" ||
-  fail "merges: per-PR quality (CI fails, review rounds, follow-up) and per kind" "$out"
+grep -q $'^quality\t#5\ttask\t1\t0\t0\t2\t#8$' <<<"$out" && grep -q $'^quality\t#7\thost\t0\t1\t0\t0\t#9$' <<<"$out" &&
+  grep -q $'^quality\t#11\ttask\t-\t-\t-\t0\t-$' <<<"$out" && grep -q $'^quality\t#12\tunknown\t-\t-\t-\t0\t-$' <<<"$out" &&
+  grep -q '^quality task n=2: first-try green 0/1, green on a flake.s rerun 0, red 1, changes requested 2 in 1 PRs, follow-up 1, merging session.s \$ per PR merged median 2.00$' <<<"$out" &&
+  grep -q '^quality host n=1: first-try green 0/1, green on a flake.s rerun 1, red 0, changes requested 0 in 0 PRs, follow-up 1, merging session.s \$ per PR merged median -$' <<<"$out" ||
+  fail "merges: per-PR quality (CI fails, flakes, review rounds, follow-up) and per kind" "$out"
 out=$(retro merges "$tmp/q" "$tmp/q/prs.json" 7 o/r 2>&1)
-grep -q $'^quality\t#7\thost\t-\t-\t0\t#9$' <<<"$out" && grep -q 'task n=2: first-try green 0/0' <<<"$out" ||
+grep -q $'^quality\t#7\thost\t-\t-\t-\t0\t#9$' <<<"$out" && grep -q 'task n=2: first-try green 0/0' <<<"$out" ||
   fail "merges: quality without RUNS_JSON leaves CI unmeasured" "$out"
 
 # writer: a split run whose units group is done (drafts: one already an open case, one also drafted by spend, one like
