@@ -201,9 +201,8 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   expect(await ui.find({ type: 'Button', text: 'Yes, merge ABC-1' })).toBeDefined()
   await ui.press({ key: 'ask-1-0' })
-  expect(submitted).toEqual([]) // held for more clicks
-  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last answer `)
-  await clock.advance(HOLD_MS)
+  await clock.advance(0)
+  // The last ask answered: nothing left to batch with, so it goes at once, not in HOLD_MS.
   expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1 (PR #5)?'])
   expect(await ui.find({ type: 'Text', text: /answer held/ })).toBeUndefined()
   await ui.unmount()
@@ -235,11 +234,15 @@ test('clicks within the hold go out as one prompt, one answer line each; Send no
   expect(submitted).toEqual([])
   await clock.advance(1000)
   expect(submitted).toEqual(['Approval pane answer for A-1: Yes. Asked: Merge A-1?\nApproval pane answer for B-2: No. Asked: Merge B-2?'])
-  await ui.press({ key: 'ask-3-0' }) // alone now: its group is drawn open
+  // More asks waiting, so a click is held until Send now.
+  for (const k of ['D-4', 'E-5']) await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: k, question: `Merge ${k}?`, options: ['Yes', 'No'] })
+  await ui.press({ key: 'askgrp-C-3' })
+  await ui.press({ key: 'ask-3-0' })
+  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last answer `)
   await ui.press({ key: 'held-send' })
   expect(submitted.slice(1)).toEqual(['Approval pane answer for C-3: Yes. Asked: Merge C-3?'])
   // Withdrawn while held: the answer is taken back, never sent.
-  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'D-4', question: 'Merge D-4?', options: ['Yes', 'No'] })
+  await ui.press({ key: 'askgrp-D-4' })
   await ui.press({ key: 'ask-4-0' })
   expect((await ui.find({ type: 'Text', text: /answer held/ }))).toBeDefined()
   expect((await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'D-4' })).result)
@@ -641,7 +644,7 @@ test('a Yes click on an ask with action and session writes its grant before the 
     await ask(key, extra)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
     await ui.press({ key: button })
-    await ui.press({ key: 'held-send' }); await clock.settle() // Send now: the clock and so each grant's at stay put
+    await clock.settle() // the last ask answered goes at once: the clock and so each grant's at stay put
     await ui.unmount()
   }
   await click('PROJ-1', 'ask-1-0', { session: 'PROJ-1-fix' })
@@ -673,7 +676,7 @@ test('a Yes click on an ask with action and session writes its grant before the 
     if (button !== 'ask-7-1') await $.tool.call(start)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
     await ui.press({ key: button })
-    await ui.press({ key: 'held-send' }); await clock.settle()
+    await clock.settle()
     await ui.unmount()
     if (button === 'ask-7-1') order.length = 0
   }

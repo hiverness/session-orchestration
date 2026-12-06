@@ -11,7 +11,7 @@ pane's Attach), a plan approval in that session.
 
 A click on an ask's option arrives in a later prompt as its own line, `Approval pane answer
 for <KEY>: <option>. Asked: <question>` (then ` Action: <action>` when the ask set one). Clicks are held until 30 s
-pass with no other (`HOLD_MS`; the pane's **Send now** sends them at once) and arrive as one prompt, one such line
+pass with no other (`HOLD_MS`; the pane's **Send now**, or answering the last waiting ask, sends them at once) and arrive as one prompt, one such line
 each: act on every line, and each line alone is its answer's Quote. From **In your own words…**, the user's typed text stands in for
 `<option>` (a conditional yes, or a different action): act only on what those words approve. Its **Chat about
 this** asks you to talk it over first ([pane.md](pane.md), Chat about an ask); the ask stays. That whole line is
