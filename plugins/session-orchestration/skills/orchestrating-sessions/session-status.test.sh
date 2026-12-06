@@ -3858,8 +3858,9 @@ for v in 0 1 2 3 4; do
   rm -f "$pm/setup.json"; old10 "$c" "${paras[v]}" "${starts[v]}"
   jq --argjson t "$([ "$v" = 0 ] && echo true || echo false)" '.approvals.delegate = $t' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"
   printf '#!/bin/sh\n%s\n%s\n' "$g1" "$g2" > "$a"
-  grep -qxF '[m10 ask] CLAUDE.md has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current' <<<"$(init "$m" --check)" ||
-    { echo "migrate (g8) check: $(init "$m" --check)"; exit 1; }
+  out=$(init "$m" --check)
+  grep -qxF '[m10 ask] CLAUDE.md has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current' <<<"$out" &&
+    grep -qxF -- "  - ${starts[v]}" <<<"$out" && grep -qxF -- "  + $(grep '^- A task' "$tmp/g8.md")" <<<"$out" || { echo "migrate (g8) check: $out"; exit 1; }
   out=$(init "$m" --migrate)
   grep -qxF '  CLAUDE.md' <<<"$out" && grep -qxF "  - $rs" <<<"$out" && grep -qxF "  + $(grep '^- \*\*Reserved' "$tmp/g8.md")" <<<"$out" &&
     grep -qxF '  .claude/session-status-adapter' <<<"$out" && grep -qxF "  - $g1" <<<"$out" && grep -qxF 'stamp: not yet (open: m10)' <<<"$out" &&
@@ -3876,10 +3877,17 @@ grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" 
 # of the adapter pair alone stays (unnamed: the file has nothing to change)
 rm -f "$pm/setup.json"; old10 "$c" "$nd" "$s1 (ours)"; jq '.approvals.delegate = true' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"
 printf '#!/bin/sh\n%s\n%s\n' "$g1" "$(tail -1 <<<"$gn")" > "$a"
+out=$(init "$m" --check)   # --check names the hand-edited line under the ask, before the apply
+grep -q '^\[m10 ask\] CLAUDE.md ' <<<"$out" && grep -q "^  edited by hand, left alone: line [0-9]*: - A task is its session's name, .* (ours)\$" <<<"$out" ||
+  { echo "migrate (g8) hand check: $out"; exit 1; }
 out=$(init "$m" --migrate --apply=m10)
 grep -q "^  edited by hand, left alone: line [0-9]*: - A task is its session's name, .* (ours)\$" <<<"$out" && grep -qxF -- "$s1 (ours)" "$c" &&
   grep -q '^  left alone: approvals.delegate is true, not what it says: line [0-9]*: - \*\*Approvals are not delegated' <<<"$out" && grep -qF -- "${nd%%$'\n'*}" "$c" &&
   ! grep -qxF -- "$rs" "$c" && grep -qxF "$g1" "$a" && ! grep -q 'session-status-adapter' <<<"$out" || { echo "migrate (g8) hand-edited: $out / $(cat "$c" "$a")"; exit 1; }
+# once only lines edited by hand are left, nothing asks (they may be on purpose); declined, the ask keeps its line, not the diff
+! grep -q '^\[m10 ' <<<"$(init "$m" --check)" || { echo "migrate (g8) hand only: $(init "$m" --check)"; exit 1; }
+old10 "$c" "$nd" "$s2"; init "$m" --migrate --decline=m10 >/dev/null; out=$(init "$m" --check)
+grep -q '^\[m10 ask\] CLAUDE.md ' <<<"$out" && ! grep -qxF -- "  - $s2" <<<"$out" || { echo "migrate (g8) declined check: $out"; exit 1; }
 # a delegated paragraph with approvals.delegate unset waits for m1, then m10 brings it current
 rm -f "$pm/setup.json"; old10 "$c" "$dl" "$(grep '^- A task' "$tmp/g8.md")"; jq 'del(.approvals.delegate)' "$pf" > "$tmp/x.json" && mv "$tmp/x.json" "$pf"
 out=$(init "$m" --migrate --apply=m10)
