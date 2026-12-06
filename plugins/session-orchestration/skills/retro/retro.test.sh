@@ -762,7 +762,7 @@ retro sections both 2>/dev/null && fail "sections: one scope per run" ""
 # sections --groups: the default plan, narrowed like sections; config retro.groups overrides a scope's plan
 [ "$(retro sections --groups project)" = $'units: units context coordinator\nwaste: waste\nfeedback: feedback memory' ] ||
   fail "sections --groups project" "$(retro sections --groups project)"
-[ "$(retro sections --groups plugin | tr '\n' '|')" = 'units: units context|waste: waste|spend: spend|protocol: protocol|features: features sizing|writer: feedback|' ] ||
+[ "$(retro sections --groups plugin | tr '\n' '|')" = 'units: units context|waste: waste|spend: spend|protocol: protocol|features: features|sizing: sizing|writer: feedback|' ] ||
   fail "sections --groups plugin" "$(retro sections --groups plugin)"
 out=$(retro sections --groups project waste memory 2>&1)
 [ "$out" = $'waste: waste\nfeedback: memory' ] || fail "sections --groups: an empty group starts nothing" "$out"
