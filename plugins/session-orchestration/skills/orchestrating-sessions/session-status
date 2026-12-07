@@ -198,6 +198,8 @@
 #                       approved landing in a project that lands by fast-forward), that checkout's files too
 #        session-status --land OWNER/REPO#N   land GitHub PR N (a worker's approved landing): merge, wait until merged,
 #                       watch the CI runs on main; one line at the end. Minutes long: run it in the background
+#        session-status --ci-settled OWNER/REPO#N…   each PR whose checks all finished, or that isn't open (the pane's
+#                       Later "until its CI finishes")
 #        session-status --config KEY   a config value (lib.sh at the plugin root lists the keys), e.g. approvals.delegate
 #        session-status --pane-section SLUG open|line|hidden   how the coordinator pane draws a section (config
 #                       pane.sections), written to the project's .claude/coordination.local.json; a title press runs it
@@ -317,6 +319,19 @@ if [ "${1:-}" = --answers ]; then
   t=$d/archive/$3; [ ! -e "$t" ] || t=$d/archive/${3%.md}-$(date +%s).md
   # -n and the check: a second press in the same second (another pane) leaves its file, never overwrites the first's.
   mkdir -p "$d/archive" && mv -n "$d/$3" "$t" && [ ! -e "$d/$3" ] && echo "archived $3"; exit
+fi
+# --ci-settled OWNER/REPO#N…: prints each PR that has checks and none of them runs any more (queued, in progress,
+# pending or expected; none yet: just pushed, not settled), or that isn't open: the pane's Later "until its CI finishes" returns its row then. One gh failing prints nothing
+# for it (the row stays snoozed; its card's Back now returns it). Capped at 10 s per PR, as head_ci.
+if [ "${1:-}" = --ci-settled ]; then
+  shift
+  for p in "$@"; do
+    [[ $p =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]+)$ ]] || { echo "usage: session-status --ci-settled OWNER/REPO#N…" >&2; exit 2; }
+    s=$(perl -e 'alarm 10; exec @ARGV' gh pr view "${BASH_REMATCH[2]}" -R "${BASH_REMATCH[1]}" --json state,statusCheckRollup \
+      --jq '.state != "OPEN" or ([.statusCheckRollup[]? | .status // .state] | length > 0 and (any(IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED","EXPECTED")) | not))' </dev/null 2>/dev/null) || continue
+    [ "$s" != true ] || echo "$p"
+  done
+  exit 0
 fi
 # --land TARGET: fast-forward branch TARGET to HEAD where TARGET is checked out in another worktree (a project that
 # lands by fast-forwarding its main checkout's branch), from a worktree-isolated session: git refuses a plain
