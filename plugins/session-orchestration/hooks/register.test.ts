@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -2082,6 +2082,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
     if (a[1] === '-c') checked = a.slice(4)
     const r = a[0] === 'git' ? (a[1] === 'status' ? porcelain : a[1] === 'rev-parse' ? { exitCode: 0, stdout: 'abc\n' } : ahead)
       : a[0] === 'gh' ? { exitCode: 0, stdout: `${forkHead}\n` }
+      : a[2] === LINK_FREE ? { exitCode: 0, stdout: a.slice(4).filter(p => p === 'node_modules').map(p => `${p}\n`).join('') }
       : a[1] === '-c' ? { exitCode: 0, stdout: a.slice(4).filter(p => p.includes('gone')).map(p => `${p}\n`).join('') }
       : { exitCode: 0, stdout: a.includes('--coordinator') ? 'proj-coordinator\n' : board }
     return { value: { ...r, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -2091,6 +2092,12 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   const reply = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__session-orchestration__reply', ...input })
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'yes' })).deny).toBe('reply: done is pr, pushed, report.')
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr' })).deny).toBe('reply: not sent, done pr doesn\'t hold yet: 2 uncommitted file(s) in /work/proj/.claude/worktrees/PROJ-1: commit them; done pr needs key: the task key whose PR the board shows. Fix that and reply again (worker.md, Done).')
+  // an untracked symlink (a linked node_modules) isn't uncommitted work (issue 480)
+  porcelain = { exitCode: 0, stdout: '?? node_modules\n' }
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).result).toBe('Sent to proj-coordinator.')
+  expect(ran).toContainEqual([['bash', '-c', LINK_FREE], '/work/proj/.claude/worktrees/PROJ-1'])
+  porcelain = { exitCode: 0, stdout: '?? node_modules\n?? b.ts\n' }
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toContain(': 1 uncommitted file(s)')
   porcelain = { exitCode: 0, stdout: '' }
   ahead = { exitCode: 0, stdout: '2\n' }
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toBe('reply: not sent, done pushed doesn\'t hold yet: 2 commit(s) not pushed: push them. Fix that and reply again (worker.md, Done).')
@@ -2127,7 +2134,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   expect((await reply({ text: 'spike · - · idle\nDone: run /reload-plugins, GET /api/v1/users, see https://x.io/a.md and ~/r/spike.md, and/or ask.', done: 'report' })).result).toBe('Sent to proj-coordinator.')
   expect(checked).toEqual(['~/r/spike.md'])
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toContain('isn\'t a git worktree: pass worktree')
-  expect(sent.length).toBe(7)
+  expect(sent.length).toBe(8)
 })
 
 test('ask_approval with no pane in this session and no project store is refused: no pane would show it', async ($, on) => {

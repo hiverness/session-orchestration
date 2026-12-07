@@ -1286,6 +1286,8 @@ const REPLY_SCHEMA = {
 // The done gate (worker.md, Done): what contradicts a `done` reply of this kind, one line each. git runs in the
 // task's worktree, the board (session-status KEY) in the project root. What it can't see (no adapter, a failed
 // lookup) it doesn't hold against the reply.
+// Prints each path argument (relative to the worktree's top, as porcelain prints it) that is a link to the main checkout's same path; none in the main checkout.
+export const LINK_FREE = 'top=$(git rev-parse --show-toplevel) && c=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$top" != "${c%/.git}" ] || exit 0; for p; do [ -L "$top/$p" ] && [ "$top/$p" -ef "${c%/.git}/$p" ] && echo "$p"; done; true'
 async function doneGaps($: EngineInterface, done: string, key: unknown, text: string, wt: string, root: string) {
   const run = (argv: string[], cwd = wt) => $.process.run(argv, { cwd, timeoutMs: 30_000 }).catch(() => undefined)
   if (done === 'report') {
@@ -1299,7 +1301,12 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
   const gaps: string[] = []
   const st = await run(['git', 'status', '--porcelain'])
   if (st?.exitCode !== 0) return [`${wt} isn't a git worktree: pass worktree, the task's worktree`]
-  const dirty = st.stdout.split('\n').filter(Boolean).length
+  const lines = st.stdout.split('\n').filter(Boolean)
+  // An untracked link to the main checkout's same path (a linked node_modules, which `node_modules/` doesn't ignore)
+  // isn't work to commit: session-status's link_free, the board's `wt dirty:` rule (issue 480).
+  const untracked = lines.filter(l => l.startsWith('?? ')).map(l => l.slice(3))
+  const links = untracked.length ? (await runBash($, ['-c', LINK_FREE, '_', ...untracked], { cwd: wt, timeoutMs: 30_000 }).catch(() => undefined))?.stdout.split('\n') ?? [] : []
+  const dirty = lines.length - untracked.filter(p => links.includes(p)).length
   if (dirty) gaps.push(`${dirty} uncommitted file(s) in ${wt}: commit them`)
   // On no remote branch at all: an upstream can be origin/main, which counts every commit of the branch.
   const ahead = (await run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes']))?.stdout.trim()
