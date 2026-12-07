@@ -1,7 +1,8 @@
 import type { On, ToolCallResult } from 'claude-code'
+import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -1052,6 +1053,75 @@ test('a stale prompt is listed apart, not counted on you, with Stop', async ($, 
   expect(toasts).toEqual(['stopped "probe" (91d21a06)'])
   expect(copied).toEqual([])
   await ui.unmount()
+})
+
+test('Later puts a Waiting on you row off, dimmed and not on you, until its time; Back now and the sweep return it', async ($, on) => {
+  const clock = mock.clock(on)
+  const kv = new Map<string, unknown>()
+  on('store.get', async (_, e) => ({ value: kv.get(e.key) }))
+  on('store.set', async (_, e) => { kv.set(e.key, e.value); return { value: undefined } })
+  const stale = '\n\nStale prompts:\n  "probe" (claude attach 91d21a06) — blocked: Bash `curl x` · unanswered 7h; stop: claude stop 91d21a06'
+  sweep(on, `${STATUS}${stale}`)
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  const lead = async (id: string) => (await ui.find({ type: 'Button', key: `wait-${id}:lead` }))?.text
+  const later = async (id: string, label: RegExp) => {
+    await ui.press({ key: `wait-${id}` })
+    await ui.press({ key: `wait-${id}-later` })
+    const b = await ui.find({ type: 'Button', text: label })
+    expect(b).toBeDefined()
+    await ui.press({ key: b!.key! })
+  }
+  await later('61c8fb76', /^for 1h$/)
+  expect(await lead('61c8fb76')).toBe(' LATER        ')
+  expect((await ui.find({ type: 'Button', key: 'wait-61c8fb76' }))?.text).toMatch(/· back in 1h$/)
+  const sk = [...kv.keys()].find(k => k.startsWith('snoozes')) ?? ''
+  const kept = kv.get(sk) as Snooze[]
+  expect(kept.map(s => [s.id, s.key, s.until])).toEqual([['61c8fb76', 'PROJ-4679', 'time']])
+  // a stale prompt put off moves back to Waiting on you, dimmed, and leaves Stale prompts
+  await later('91d21a06', /^for 4h$/)
+  expect(await lead('91d21a06')).toBe(' LATER        ')
+  expect((await ui.find({ type: 'Button', key: 'sec-Waiting on you' }))?.text).toMatch(/WAITING ON YOU 2 /)
+  expect(await ui.find({ type: 'Button', key: 'sec-Stale prompts' })).toBeUndefined()
+  // Back now (its card is still open) returns it at once
+  await ui.press({ key: 'wait-91d21a06-later' })
+  expect(await lead('91d21a06')).toBe(' STALE        ')
+  // the minute's sweep returns the other once its hour is up
+  for (let i = 0; i < 62; i++) await clock.advance(60_000)
+  expect(await lead('61c8fb76')).toBe('● SESSION  ')
+  expect(kv.get(sk)).toEqual([])
+  await ui.unmount()
+})
+
+test('a put-off row comes back when its condition holds; its ask is not notified', () => {
+  const t0 = 1_000_000
+  const s = (until: string, at = t0): Snooze => ({ id: 'aaaaaaaa', key: 'A-1', until, at })
+  const act = (status: string, written: number, state = 'idle') =>
+    parseActivity(`aaaaaaaa-1111\tw\t${state}\t${written}\t\t0\t\t0\t0\t${status}\tbackground\t/r\tclaude`)
+  expect(snoozeBack(s('time', t0 + 60_000), t0, undefined, new Set())).toBe(false)
+  expect(snoozeBack(s('reset', t0), t0, undefined, new Set())).toBe(true)
+  expect(snoozeBack(s('ci:o/r#5'), t0, undefined, new Set(['o/r#6']))).toBe(false)
+  expect(snoozeBack(s('ci:o/r#5'), t0, undefined, new Set(['o/r#5']))).toBe(true)
+  // turn: a turn written after the press that has ended; the session gone; no activity read is not yet
+  expect(snoozeBack(s('turn:aaaaaaaa'), t0, act('waiting', t0 / 1000 - 5), new Set())).toBe(false)
+  expect(snoozeBack(s('turn:aaaaaaaa'), t0, act('busy', t0 / 1000 + 5, 'working'), new Set())).toBe(false)
+  expect(snoozeBack(s('turn:aaaaaaaa'), t0, act('idle', t0 / 1000 + 5), new Set())).toBe(true)
+  expect(snoozeBack(s('turn:aaaaaaaa'), t0, [], new Set())).toBe(true)
+  expect(snoozeBack(s('turn:aaaaaaaa'), t0, undefined, new Set())).toBe(false)
+  expect(snoozeText(s('ci:o/r#5'), t0)).toBe("until o/r#5's CI finishes")
+  expect(snoozeText(s('reset', t0 + 90 * 60_000), t0)).toBe('until the limit resets, back in 1h30m')
+  // notify and the count skip it
+  const a: Ask = { id: '1', key: 'A-1', question: 'q', options: ['y'], at: 0 }
+  expect(overdueAsks([a], t0, 1, [s('time')])).toEqual([])
+  expect(overdueAsks([a], t0, 1, [{ ...s('time'), key: 'A-2' }])).toEqual([a])
+  const st = parseStatus('A-1  Open  | no-wt | sess:"w A-1" idle | T\n\nWaiting on you:\n  "w A-1" (claude attach aaaaaaaa)')
+  expect([...onYouOf([], st, undefined).set]).toEqual(['A-1'])
+  expect([...onYouOf([], st, undefined, [], [s('time')]).set]).toEqual([])
+  // a blocked task whose session's row is put off isn't counted either
+  const bl = parseStatus('A-1  Open  | no-wt | sess:"w A-1" blocked | T\n\nWaiting on you:\n  "w A-1" (claude attach aaaaaaaa)')
+  expect([...onYouOf([], bl, undefined).set]).toEqual(['A-1'])
+  expect([...onYouOf([], bl, undefined, [], [s('time')]).set]).toEqual([])
 })
 
 test('facts read the adapter\'s words', async () => {

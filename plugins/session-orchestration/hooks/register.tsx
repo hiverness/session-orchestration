@@ -20,7 +20,7 @@ import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
 import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
-import type { ActionResult, Actions, Answer, Ask, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState } from '../types'
+import type { ActionResult, Actions, Answer, Ask, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
 
 const PANE = 'coordinator'
 // An ask stays until answered or cancelled; past OLD_MS it is drawn as old (check it still applies). Its answer
@@ -58,6 +58,8 @@ const perms = atom({ plugin: 'session-orchestration', key: 'perms' } as const, [
 const terminal = atom({ plugin: 'session-orchestration', key: 'terminal' } as const, 'plain')
 const inboxWatched = atom({ plugin: 'session-orchestration', key: 'inboxWatched' } as const, null)
 const answers = atom({ plugin: 'session-orchestration', key: 'answers' } as const, [])
+const snoozed = atom({ plugin: 'session-orchestration', key: 'snoozed' } as const, [])
+const laterOpen = atom({ plugin: 'session-orchestration', key: 'laterOpen' } as const, null)
 const heldAnswers = atom({ plugin: 'session-orchestration', key: 'heldAnswers' } as const, 0)
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -308,7 +310,7 @@ const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : BUILTIN_KEY
 // ponytail: one bash + lib.sh config read per press even with telemetry off; presses are human-paced. Cache the
 // setting in pane state if a press ever feels slow.
 // An answer card's buttons take e and k (Archive's and Ask's: what they do there) and log their own names.
-export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain']
+export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now']
 // The sections whose title and row presses are logged as fold-SLUG and card-SLUG (retro.py inventories them); a
 // footer the status command or an adapter adds later isn't logged until it's listed here.
 // The status footer of what this coordinator queued in another project's inbox, until read (session-status).
@@ -726,21 +728,29 @@ export const keyIn = (name: string, keys: Set<string>) =>
   [...name.matchAll(/\b[a-z][a-z0-9]+-\d+\b/gi)].map(m => m[0].toUpperCase()).find(k => keys.has(k))
 const DAY = 86_400_000
 
+// The sessions listed under Waiting on you or Stale prompts, as waitingOf reads them.
+export const waitingRows = (st: Status | undefined) =>
+  (st?.sections.filter(s => s.title === 'Waiting on you' || s.title === STALE).flatMap(s => s.items) ?? []).map(waitingOf).filter(w => !!w)
+// The names of the sessions whose waiting row is put off (Later): not counted on you, as a waiting row nor as a blocked task.
+export const offNames = (st: Status | undefined, off: Snooze[]) =>
+  new Set(waitingRows(st).filter(w => off.some(s => s.id === w.id)).map(w => w.name))
+
 // What needs the user, one per task where a key ties them: approvals, blocked tasks, sessions waiting on the
 // user, pending items on the user. A waiting session is counted under the task whose row names it, a task key
 // in its name, or itself. A waiting session whose task has an ask queued counts as that ask (the pane says `→ ask N`).
-export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<typeof parsePending>, hs: Handed[] = []) {
+export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<typeof parsePending>, hs: Handed[] = [], off: Snooze[] = []) {
   const taskKeys = new Set(st?.tasks.map(t => t.key))
   const waitKey = (name: string) => st?.tasks.find(t => t.sess.name === name)?.key ?? keyIn(name, taskKeys)
   const waitSec = st?.sections.find(s => s.title === 'Waiting on you')
   const set = new Set(list.map(a => `ask ${a.id}`))
   for (const h of hs) set.add(h.key) // a handed-over command counts under its task
+  const offs = offNames(st, off)
   // A blocked or waiting session whose task has an ask queued is that ask's decision: counted once, as the ask.
-  for (const t of st?.tasks ?? []) if (t.sess.state === 'blocked' && !list.some(a => a.key === t.key)) set.add(t.key)
+  for (const t of st?.tasks ?? []) if (t.sess.state === 'blocked' && !offs.has(t.sess.name) && !list.some(a => a.key === t.key)) set.add(t.key)
   for (const i of waitSec?.items ?? []) {
     const w = waitingOf(i)
     const k = w && waitKey(w.name)
-    if (w && !(k && list.some(a => a.key === k))) set.add(k ?? `session ${w.name}`)
+    if (w && !offs.has(w.name) && !(k && list.some(a => a.key === k))) set.add(k ?? `session ${w.name}`)
   }
   for (const p of pend ?? []) {
     const { key, onYou: mine } = pendingOf(p.text)
@@ -759,7 +769,7 @@ async function syncStatus($: EngineInterface) {
   const hs = await read($, handed)
   // 4: nothing known yet (no sweep, no ask): clear a count set before rather than leave it standing.
   if (!b && list.length === 0 && hs.length === 0) return $.ui.status(undefined)
-  const n = onYouOf(list, b ? parseStatus(b.status) : undefined, b ? parsePending(b.pending) : undefined, hs).set.size
+  const n = onYouOf(list, b ? parseStatus(b.status) : undefined, b ? parsePending(b.pending) : undefined, hs, await read($, snoozed)).set.size
   $.ui.status(n > 0 ? `◆ ${n} on you · /coordinator` : '◆ nothing on you')
 }
 // Runs a project action in the project root, keeps its outcome (the last line it printed) for the pane, then
@@ -1119,19 +1129,82 @@ let notifyMin = 0
 // The asks notified, as id@at (another coordinator may reuse an id once the store empties), live ones only.
 // shortcut: in memory, so a reload or a second coordinator can notify an ask once more; store it on the ask if that annoys.
 const notified = new Set<string>()
-export const overdueAsks = (as: Ask[], now: number, min: number) => (min > 0 ? as.filter(a => !a.seen && now - a.at >= min * 60_000) : [])
+// An ask whose task's Waiting on you row is put off (Later) isn't notified either.
+export const overdueAsks = (as: Ask[], now: number, min: number, off: Snooze[] = []) =>
+  (min > 0 ? as.filter(a => !a.seen && now - a.at >= min * 60_000 && !off.some(s => s.key === a.key)) : [])
 async function notifyWaiting($: EngineInterface) {
   if (!notifyMin) return
   const live = await liveAsks($)
   const tag = (a: Ask) => `${a.id}@${a.at}`
   const tags = new Set(live.map(tag))
   for (const t of notified) if (!tags.has(t)) notified.delete(t)
-  const due = overdueAsks(live, await $.clock.now(), notifyMin)
+  const due = overdueAsks(live, await $.clock.now(), notifyMin, await read($, snoozed))
   if (!due.some(a => !notified.has(tag(a)))) return
   for (const a of due) notified.add(tag(a))
   const text = `${due.length} decision${due.length === 1 ? '' : 's'} waiting`
   await $.process.run(['osascript', '-e', `display notification "${text}" with title "Coordinator"`], { timeoutMs: 10_000 }).catch(() => undefined)
 }
+
+// Later: a Waiting on you row put off until a condition holds (Snooze), kept in $.store so a reload or a new
+// coordinator keeps it. Each minute the pane drops those whose condition holds and the row is back as before.
+// The store is the account's: one key per project (`snoozes:` hex16 of its root), so a sweep touches its own only.
+const snoozesKey = async ($: EngineInterface) => { const r = await projectRoot($); return r ? `snoozes:${await hex16(r)}` : 'snoozes' }
+// Whether a put-off row is back: its time passed, its PR's checks all finished (`settled`: session-status
+// --ci-settled), or a turn of its session ended after the press (that session gone counts; no activity read: not yet).
+export function snoozeBack(s: Snooze, now: number, acts: Activity[] | undefined, settled: Set<string>) {
+  if (s.until === 'time' || s.until === 'reset') return now >= s.at
+  if (s.until.startsWith('ci:')) return settled.has(s.until.slice(3))
+  if (s.until.startsWith('turn:')) {
+    if (!acts) return false
+    const a = acts.find(x => x.id.startsWith(s.until.slice(5)))
+    return !a || (a.written * 1000 > s.at && a.status !== 'busy' && !isRunning(a.state))
+  }
+  return true // a form this code doesn't know: back
+}
+export const snoozeText = (s: Snooze, now: number) =>
+  s.until.startsWith('ci:') ? `until ${s.until.slice(3)}'s CI finishes`
+    : s.until.startsWith('turn:') ? 'until its next turn ends'
+      : `${s.until === 'reset' ? 'until the limit resets, ' : ''}back in ${dur(s.at - now)}`
+async function readSnoozes($: EngineInterface, key: string): Promise<Snooze[]> {
+  const v: unknown = await $.store.get(key).catch(() => undefined)
+  return Array.isArray(v) ? v.filter((s): s is Snooze => typeof s?.id === 'string' && typeof s.until === 'string' && typeof s.at === 'number') : []
+}
+// Puts the row of session `id` off (s), or brings it back (undefined).
+async function setSnooze($: EngineInterface, id: string, s: Snooze | undefined) {
+  const key = await snoozesKey($)
+  const kept = [...(await readSnoozes($, key)).filter(x => x.id !== id), ...(s ? [s] : [])]
+  await $.store.set(key, kept)
+  await update($, snoozed, () => kept)
+  await syncStatus($)
+}
+// One at a time (gh can take a while): a tick during one joins it.
+let snoozeSweep: Promise<void> | undefined
+function sweepSnoozes($: EngineInterface) {
+  snoozeSweep ??= (async () => {
+    const key = await snoozesKey($)
+    const all = await readSnoozes($, key)
+    const now = await $.clock.now()
+    const text = await read($, activity)
+    // A failed or empty activity reading says nothing of a session: its turn snooze waits for a good one.
+    const acts = text && !text.startsWith('failed: ') ? parseActivity(text) : []
+    const b = await read($, board)
+    // A row no longer waiting on you (answered, say) drops its snooze, so its next wait shows; a failed sweep says nothing.
+    const listed = b && !b.status.startsWith('failed: ') ? new Set(waitingRows(parseStatus(b.status)).map(w => w.id)) : undefined
+    const prs = [...new Set(all.filter(s => s.until.startsWith('ci:')).map(s => s.until.slice(3)))]
+    // --ci-settled caps each PR at 10 s.
+    const settled = new Set(prs.length ? (await runStatus($, ['--ci-settled', ...prs], { timeoutMs: 15_000 * prs.length })).split('\n') : [])
+    const back = all.filter(s => (listed && !listed.has(s.id)) || snoozeBack(s, now, acts.length ? acts : undefined, settled))
+    const same = (a: Snooze, b: Snooze) => a.id === b.id && a.until === b.until && a.at === b.at
+    // Read again: a Later pressed while gh ran stays.
+    const kept = (await readSnoozes($, key)).filter(s => !back.some(b => same(b, s)))
+    if (back.length) await $.store.set(key, kept)
+    await update($, snoozed, () => kept)
+    await syncStatus($)
+  })().finally(() => { snoozeSweep = undefined })
+  return snoozeSweep
+}
+// The 5-hour limit's reset (ms) as this session last read it (session.measure): Later's "until the limit resets".
+let fiveHourReset = 0
 
 const ASK_SCHEMA = {
   type: 'object',
@@ -2083,6 +2156,9 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
     $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).catch(() => undefined))
+    // Later's put-off rows: their own timer, as gh may be slow (sweepSnoozes runs one at a time).
+    $.clock.every(60_000, () => void sweepSnoozes($).catch(() => undefined))
+    void sweepSnoozes($).catch(() => undefined)
     // The phone's page shows activity too: mirrored again each minute, one sweep at a time.
     answersVia = () => phoneSweep($, true)
     $.clock.every(60_000, () => { if (phoneOn) void phoneSweep($) })
@@ -2345,6 +2421,7 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     const done = await next(e)
     const line = e.changed.includes('rateLimits') ? weeklyLine(e.rateLimits) : undefined
+    if (e.changed.includes('rateLimits')) fiveHourReset = Date.parse(e.rateLimits.find(l => l.kind === 'five_hour')?.resetsAt ?? '') || 0
     if (line && line !== lastWeekly) { // a five_hour move alone rewrites nothing
       const dir = (await accountOf($)) || `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/.claude`
       // shortcut: keyed by the config dir's name (list_accounts finds only ~/.claude and ~/.claude-*); a full-path key if that changes.
@@ -2648,6 +2725,8 @@ export const register: Register = on => {
     const perms_ = await read($, perms)
     const answers_ = await read($, answers)
     const nHeld = await read($, heldAnswers)
+    const off = await read($, snoozed)
+    const later = await read($, laterOpen)
     // Allow this call: the grant blocked.sh request takes (it binds to session and call, as the card showed it). Gone
     // within ~6 s: taken.
     const allowCall = (p: Perm, name: string) => async () => {
@@ -2830,11 +2909,16 @@ export const register: Register = on => {
     const stale = staleOf(st)
     const merges = bulkMerges(list, now, stale.asks)
     // Each task's facts and group, worked out once per drawing.
-    const factsBy = new Map(st?.tasks.map(t => [t, facts(t)]))
+    // A blocked session whose waiting row is put off (Later) isn't on you: its chip says later.
+    const offs = offNames(st, off)
+    const laterFacts = (t: Task, fs: [Fact, ...Fact[]]) => offs.has(t.sess.name)
+      ? fs.map(f => f.onYou ?{ text: 'put off (Later)', chip: 'later', color: 'inactive', chipSaysIt: true } satisfies Fact : f) as [Fact, ...Fact[]]
+      : fs
+    const factsBy = new Map(st?.tasks.map(t => [t, laterFacts(t, facts(t))]))
     const factsOf = (t: Task) => factsBy.get(t) ?? facts(t)
     const groupOfT = new Map(st?.tasks.map(t => [t, groupOf(t, factsOf(t))]))
     const pend = b ? parsePending(b.pending) : undefined
-    const { set: onYou, waitSec, waitKey } = onYouOf(list, st, pend, hs)
+    const { set: onYou, waitSec, waitKey } = onYouOf(list, st, pend, hs, off)
     // A solid chip is drawn once per thing counted, the first place it shows; a repeat gets coloured words.
     const solidOnce = new Set<string>()
     const claim = (id: string) => !solidOnce.has(id) && !!solidOnce.add(id)
@@ -3000,13 +3084,33 @@ export const register: Register = on => {
         const unanswered = title === STALE
         // Its decision is queued in APPROVE already: that ask is what counts, this row points to it.
         const queued = key ? list.filter(a => a.key === key).map(a => a.id) : []
-        const chip = unanswered ? wordChip('stale', 'inactive') : !queued.length && claim(key ?? `session ${w.name}`) ? solidChip('session') : wordChip('session', 'warning')
-        return row(id, accent, chip, [
+        // Put off (Later): listed, dimmed, not on you, until its condition holds or Back now.
+        const sz = off.find(s => s.id === w.id)
+        const chip = sz ? wordChip('later', 'inactive') : unanswered ? wordChip('stale', 'inactive') : !queued.length && claim(key ?? `session ${w.name}`) ? solidChip('session') : wordChip('session', 'warning')
+        const body = [
           ...(key ? [keySeg(id, key), seg(' '), seg(rest, { dimColor: true })] : [keySeg(id, w.name)]),
           ...(queued.length ? [seg(` → ask ${queued.join(', ')}`, { color: 'permission' })] : []),
           ...(wctx.length > 0 ? [seg(' '), ...wctx] : []),
           ...(w.blocked ? [seg(' '), seg(w.blocked, { dimColor: true })] : []),
-        ], () => [
+        ]
+        // Later's choices: CI when its task has an open PR the adapter links on GitHub, the limit once a reading is in.
+        const t = key ? st?.tasks.find(x => x.key === key) : undefined
+        const pr = t && prsOf(t).filter(x => x.state === 'OPEN').map(x => /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(linkFor(b?.urls ?? '', 'pr', x) ?? '')).find(m => m)
+        // at: from the press's time (t), not this drawing's; k: a key that stays across redraws.
+        const choices: { k: string; label: string; until: string; at: (t: number) => number }[] = []
+        if (pr) choices.push({ k: 'ci', label: `until ${pr[1]}#${pr[2]}'s CI finishes`, until: `ci:${pr[1]}#${pr[2]}`, at: t => t })
+        choices.push({ k: 'turn', label: 'until its next turn ends', until: `turn:${w.id}`, at: t => t })
+        if (fiveHourReset > now) choices.push({ k: 'reset', label: `until the limit resets (${dur(fiveHourReset - now)})`, until: 'reset', at: () => fiveHourReset })
+        choices.push({ k: '1h', label: 'for 1h', until: 'time', at: t => t + 3600_000 }, { k: '4h', label: 'for 4h', until: 'time', at: t => t + 4 * 3600_000 })
+        const putOff = (c: (typeof choices)[number]) => async () => {
+          const at = c.at(await $.clock.now())
+          await update($, laterOpen, () => null)
+          await setSnooze($, w.id, { id: w.id, ...(key ? { key } : {}), until: c.until, at })
+        }
+        return row(id, accent, chip, sz ? [...body.map(([x]) => seg(x, { dimColor: true })), seg(` · ${snoozeText(sz, now)}`, { dimColor: true })] : body, () => [
+          ...(sz ? [detail(accent, '│', <Text dimColor wrap="wrap">{`Later: ${snoozeText(sz, now)}; not counted on you, nor notified.`}</Text>)] : []),
+          ...(later === id ? [detail(accent, '│', <Box columnGap={2} flexWrap="wrap"><Text dimColor>Later:</Text>{choices.map(c =>
+            <Button key={`${id}-later-${c.k}`} plain label={c.label} onPress={putOff(c)} />)}</Box>)] : []),
           ...(w.blocked ? [detail(accent, '│', <Text wrap="wrap">{w.blocked}</Text>)] : []),
           ...(p ? [detail(accent, '│', <Text wrap="wrap">{`Allow this call runs exactly: ${p.tool} ${clean(p.call)}`}</Text>)] : []),
           detail(accent, '│', <Text dimColor wrap="truncate-end">{w.command}</Text>),
@@ -3014,6 +3118,11 @@ export const register: Register = on => {
             unanswered ? act('s', 'Stop', stopNow(w.id)) : compactAct(wa, w.id),
             ...rungActs(wa),
             ...viewActs(id, w.id, [...(key ? [key] : []), w.id]),
+            // No hotkey: every free letter may be a project action's already.
+            <Button key={`${id}-later`} plain label={sz ? 'Back now' : 'Later'} onPress={async () => {
+              logPress($, sz ? 'Back now' : 'Later')
+              await (sz ? setSnooze($, w.id, undefined) : update($, laterOpen, v => (v === id ? null : id)))
+            }} />,
             act('k', 'Ask', ask(`the session "${w.name}" that waits on me`))),
           ...peekView(id, accent),
         ], hotkey)
@@ -3139,8 +3248,12 @@ export const register: Register = on => {
     }
     // WAITING ON YOU lists everything the header counts but the approvals: the sessions, then the pending items
     // on the user whose key no session there carries (one per key).
-    const waitItems = waitSec?.items ?? []
-    const seenKeys = new Set(waitItems.map(i => waitKey(waitingOf(i)?.name ?? '')))
+    // A put-off session's prompt gone stale stays here (dimmed), not under Stale prompts.
+    const isOff = (i: string) => { const w = waitingOf(i); return !!w && off.some(s => s.id === w.id) }
+    const staleOff = st?.sections.find(s => s.title === STALE)?.items.filter(isOff) ?? []
+    const waitItems = [...(waitSec?.items ?? []), ...staleOff]
+    // A put-off row doesn't stand for its task's pending items on you: they still show, as they still count.
+    const seenKeys = new Set(waitItems.filter(i => !isOff(i)).map(i => waitKey(waitingOf(i)?.name ?? '')))
     const topPend = (pend ?? []).filter(p => {
       const { key, onYou: mine } = pendingOf(p.text)
       if (!mine || (key && seenKeys.has(key))) return false
@@ -3170,7 +3283,7 @@ export const register: Register = on => {
     }
     const footer = (s: { title: string; items: string[] }) => {
       // Stale: the asks and handoff entries it flags show on their own rows (askItem, pendRow); the rest here.
-      const shown = s.title === STALE_ITEMS ? stale.rest : s.items.filter(i => !(s.title === 'Notices' && hidden.includes(i)))
+      const shown = s.title === STALE_ITEMS ? stale.rest : s.items.filter(i => !(s.title === 'Notices' && hidden.includes(i)) && !(s.title === STALE && staleOff.includes(i)))
       // Other sessions: running first, then idle, then the rest (done).
       const rank = (i: string) => { const st = otherOf(i)?.state ?? ''; return isRunning(st) ? 0 : st === 'idle' ? 1 : 2 }
       const { fold, rest } = foldOf(s.title, s.title === OTHER ? [...shown].sort((a, c) => rank(a) - rank(c)) : shown)
@@ -3543,7 +3656,7 @@ export const register: Register = on => {
 
         {waitItems.length + behind.length > 0 && section('Waiting on you', waitItems.length + behind.length, [
           // 1-9 select them while the pane has focus (ctrl+x tab): the keyboard's way to what needs you.
-          ...waitItems.map(i => ({ id: waitingOf(i)?.name ?? i, draw: (accent: Color) => footerItem('Waiting on you', i, accent, waitingOf(i) ? digit() : undefined) })),
+          ...waitItems.map(i => ({ id: waitingOf(i)?.name ?? i, draw: (accent: Color) => footerItem(staleOff.includes(i) ? STALE : 'Waiting on you', i, accent, waitingOf(i) && !isOff(i) ? digit() : undefined) })),
           ...behind.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) })),
         ])}
         {decisions.length > 0 && section('Decisions', decisions.length, decisions.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) })))}

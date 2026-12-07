@@ -45,6 +45,11 @@ export type Answer = { name: string; at: number; question: string; body: string 
 // last line.
 export type SectionState = 'open' | 'line' | 'hidden'
 
+// A Waiting on you row the user put off with Later (kept in $.store `snoozes`): the session's 8-character id, its
+// task key, what brings it back (`ci:OWNER/REPO#N` its PR's checks finish, `turn:ID` a turn of that session ends,
+// `reset` the 5-hour limit resets, `time`) and the time (ms): when it was put off, or for reset and time when it returns.
+export type Snooze = { id: string; key?: string; until: string; at: number }
+
 // A card's Peek or Diff view: the row it shows under (its base id), which, and session-status's text
 // (--peek or --diff); loading while that runs; patch: the Diff shows the patch, not only the stat.
 export type Peek = { row: string; kind: 'peek' | 'diff'; text: string; loading?: true; patch?: true }
@@ -112,6 +117,9 @@ declare module 'claude-code' {
       heldAnswers: number
       // The phone inbox: its page, paired devices, and the last mirror's outcome.
       phone: PhoneView
+      // The Waiting on you rows put off (Later), mirrored from $.store each minute; the row whose Later choices show.
+      snoozed: Snooze[]
+      laterOpen: string | null
     }
   }
 }

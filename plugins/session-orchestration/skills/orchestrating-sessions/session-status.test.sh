@@ -5320,6 +5320,19 @@ out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == *'gh run list failed'*
 gscript pr-merge '1 not mergeable'
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'merge refused: not mergeable' ]] && ! grep -q 'pr view' "$lg/log" ||
   { echo "--land PR, merge refused: $rc $out"; exit 1; }
+# --ci-settled (the pane's Later until CI): a gh that runs its --jq over $cs/pr-N.json (none: gh fails). PR 1 still
+# runs a check, 2 has all done, 3 is merged mid-run, 4 has no checks yet, 5 fails to read: 2 and 3 print.
+cs=$tmp/csgh; mkdir -p "$cs"
+printf '#!/bin/sh\nf="$(dirname "$0")/pr-$3.json"; [ -e "$f" ] || { echo "HTTP 502" >&2; exit 1; }\nwhile [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done\njq -r "$2" "$f"\n' > "$cs/gh"; chmod +x "$cs/gh"
+echo '{"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]}' > "$cs/pr-1.json"
+echo '{"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"FAILURE"},{"state":"SUCCESS"}]}' > "$cs/pr-2.json"
+echo '{"state":"MERGED","statusCheckRollup":[{"state":"PENDING"}]}' > "$cs/pr-3.json"
+echo '{"state":"OPEN","statusCheckRollup":[]}' > "$cs/pr-4.json"
+out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#1 a/b#2 a/b#3 a/b#4 a/b#5) &&
+  [ "$out" = "$(printf 'a/b#2\na/b#3')" ] || { echo "--ci-settled: $out"; exit 1; }
+echo '{"state":"OPEN","statusCheckRollup":[{"state":"EXPECTED"}]}' > "$cs/pr-2.json"
+out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#2) && [ -z "$out" ] || { echo "--ci-settled, an expected status: $out"; exit 1; }
+! PATH=$cs:$PATH "$here/session-status" --ci-settled 'a/b#2;x' 2>/dev/null || { echo "--ci-settled took a bad PR"; exit 1; }
 fi
 
 if section filter; then

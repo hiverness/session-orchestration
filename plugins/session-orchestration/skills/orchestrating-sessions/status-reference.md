@@ -407,7 +407,14 @@ the user) and **Logs in split** (`l`: its log command beside it); neither on an 
 command and says why, another failure shows as a toast. What the terminal does is in its doc
 (`terminals/<name>.md`). A waiting card whose background session is on a permission prompt its hook still waits on
 leads with **Allow this call** (`h`) under the call it runs, shown in full: the press answers that prompt for that
-one call ([resuming.md](resuming.md#permission-prompts-and-trust)). One Peek or Diff shows at a time; a second press or closing the card hides it. The header's
+one call ([resuming.md](resuming.md#permission-prompts-and-trust)). A waiting card's **Later** puts its row off: until its
+task's open GitHub PR has checks and all have finished (`session-status --ci-settled OWNER/REPO#N`; a failed read keeps it
+off), until a turn of that session ends (or it ends), until this account's 5-hour limit resets (once a reading is in), or for
+1h or 4h. The row stays listed, dimmed (`LATER` and when it comes back; a stale prompt stays here, not under Stale prompts,
+and keeps Stop), and neither it nor its blocked task is counted on you, given a digit or notified for its task's ask
+(features.notify). Kept in the plugin's `$.store` per project (`snoozes:` and the root's hex16), so a reload or the next
+coordinator keeps it; the pane's minute timer returns it once the condition holds or the session no longer waits on you
+(its next wait shows), and its card's **Back now** at once. One Peek or Diff shows at a time; a second press or closing the card hides it. The header's
 **all projects** toggle (`w`) also reads every other project's live sessions, in every account it asks, into an
 **Other projects** section (project folder, what it does, attach with its account prefix, Peek, Diff). The header's **brief** toggle (`y`) swaps the task board for the daily brief
 (`session-status --yesterday --json`, about half a minute with the tracker and the chats; The brief, above): the
