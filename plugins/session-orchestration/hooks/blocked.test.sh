@@ -16,6 +16,9 @@ got=$(jq -c '{type, tool}' "$tmp/.cache/session-status/blocked/s2.json")
 jq -nc '{session_id: "s1", cwd: "/p", tool_name: "Bash", tool_input: {command: "rm -rf /x"}, reason: "[Irreversible]"}' | h denied
 got=$(jq -c '{session, tool, input, reason}' "$tmp/.cache/session-status/denied.jsonl")
 [ "$got" = '{"session":"s1","tool":"Bash","input":"rm -rf /x","reason":"[Irreversible]"}' ] || { echo "FAIL denied: $got"; exit 1; }
+jq -nc '{session_id: "s1", hook_event_name: "Interrupt", source: "system", reason: "stop", via: "client"}' | h interrupt
+got=$(jq -c '{source, reason, via, t: (.time > 0)}' "$tmp/.cache/session-status/blocked/s1.stop")
+[ "$got" = '{"source":"system","reason":"stop","via":"client","t":true}' ] || { echo "FAIL interrupt: $got"; exit 1; }
 
 # A pane grant (register.tsx's Allow this call). run SID [WAIT] [TOOL] [TRANSCRIPT]: the request hook of a CLI
 # session in the background, its output in $tmp/out-SID. hash_of SID: the hash its record holds, once written.

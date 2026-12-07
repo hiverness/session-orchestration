@@ -13,6 +13,10 @@
 #          shows it while the session waits (status waiting, or not idle and its transcript no newer).
 #  denied  (PermissionDenied: an auto-mode denial) appends time, session, cwd, tool, input, reason to
 #          ~/.cache/session-status/denied.jsonl.
+#  interrupt (Interrupt: an interrupt ended the main turn) writes ~/.cache/session-status/blocked/<session_id>.stop:
+#          time and who stopped it (source: user, session or system; reason, via), pruning records a week old.
+#          session-status reads a system stop (reason stop) as stalled (stalled_of), a person's or another session's
+#          as their choice.
 d=~/.cache/session-status; mkdir -p "$d/blocked" 2>/dev/null
 in=$(cat)
 call='{tool: .tool_name, input: ((.tool_input.command // (.tool_input | tojson)) | gsub("\\s+"; " ") | .[:300])}'
@@ -65,6 +69,10 @@ case "${1:-}" in
     [ -n "$c" ] || c='{}'
     jq -c --argjson c "$c" '{time: (now | floor), type: .notification_type, message} + $c' <<<"$in" > "$d/blocked/$sid.json.tmp" &&
       mv "$d/blocked/$sid.json.tmp" "$d/blocked/$sid.json" ;;
+  interrupt)
+    find "$d/blocked" -name '*.stop' -mmin +10080 -delete 2>/dev/null   # a week: an older stop's session was resumed or gone
+    { jq -c '{time: (now | floor), source, reason, via}' <<<"$in" > "$d/blocked/$sid.stop.tmp" 2>/dev/null &&
+      mv "$d/blocked/$sid.stop.tmp" "$d/blocked/$sid.stop"; } || rm -f "$d/blocked/$sid.stop.tmp" ;;
   denied)
     jq -c "{time: (now | floor), session: .session_id, cwd} + $call + {reason}" <<<"$in" >> "$d/denied.jsonl" 2>/dev/null
     # telemetry=full: a refuse line naming the tool (lib.sh usage); another server's MCP tool only as mcp, its name may

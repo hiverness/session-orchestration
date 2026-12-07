@@ -222,16 +222,18 @@ export function parsePending(text: string) {
 }
 
 const isRunning = (state: string) => state === 'working' || state === 'busy'
+// stalled: its turn was cut (session-status stalled_of), so it waits on a message to continue, as on an answer
+const isOnYou = (state: string) => state === 'blocked' || state === 'stalled'
 // The order rows show in: blocked on you, then a problem to act on (a solid chip), then running sessions, then
 // by tracker status in first-seen order.
 export function orderTasks(tasks: Task[], factsOf: (t: Task) => Fact[] = facts) {
-  const rank = new Map(tasks.map(t => [t, t.sess.state === 'blocked' ? 'a' : factsOf(t).some(f => f.act) ? 'b' : isRunning(t.sess.state) ? 'c' : 'd']))
+  const rank = new Map(tasks.map(t => [t, isOnYou(t.sess.state) ? 'a' : factsOf(t).some(f => f.act) ? 'b' : isRunning(t.sess.state) ? 'c' : 'd']))
   const statuses = [...new Set(tasks.map(t => t.status))]
   return [...tasks].sort((a, b) => (rank.get(a) ?? '').localeCompare(rank.get(b) ?? '') || statuses.indexOf(a.status) - statuses.indexOf(b.status))
 }
 
 const stateColor = (state: string): Color =>
-  state === 'blocked' ? 'warning' : isRunning(state) ? 'suggestion' : state === 'idle' ? 'success' : 'inactive'
+  isOnYou(state) ? 'warning' : isRunning(state) ? 'suggestion' : state === 'idle' ? 'success' : 'inactive'
 
 // What a task waits on, in plain words, the most pressing first; the first leads its row as a chip.
 // chipSaysIt: as the chip, no words needed. act: someone has to act, so the row sorts up; else the task waits
@@ -249,7 +251,7 @@ export function facts(t: Task): [Fact, ...Fact[]] {
   const x = t.extra
   const out: Fact[] = []
   const names = (re: RegExp) => [...x.matchAll(re)].map(m => m[1] ?? m[2]).join(', ')
-  if (t.sess.state === 'blocked') out.push({ text: 'session blocked on you', chip: 'needs you', color: 'warning', chipSaysIt: true, act: true, onYou: true })
+  if (isOnYou(t.sess.state)) out.push({ text: t.sess.state === 'stalled' ? 'session stalled: message it to continue' : 'session blocked on you', chip: 'needs you', color: 'warning', chipSaysIt: true, act: true, onYou: true })
   if (/(?<![\w-])conflicts?(?![\w-])/i.test(x)) out.push({ text: 'merge conflict', chip: '✗ conflict', color: 'error', chipSaysIt: true, act: true, fix: 'conflict' })
   if (/(?<![\w-])CI-FAILED(?![\w-])/.test(x)) out.push({ text: 'CI failed', chip: '✗ ci failed', color: 'error', chipSaysIt: true, act: true, fix: 'ci' })
   const asked = names(/(?:^|[\s,])!([A-Za-z][\w.-]*)|\bchanges requested by ([A-Za-z0-9][\w.-]*)/g)
@@ -746,7 +748,7 @@ export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<ty
   for (const h of hs) set.add(h.key) // a handed-over command counts under its task
   const offs = offNames(st, off)
   // A blocked or waiting session whose task has an ask queued is that ask's decision: counted once, as the ask.
-  for (const t of st?.tasks ?? []) if (t.sess.state === 'blocked' && !offs.has(t.sess.name) && !list.some(a => a.key === t.key)) set.add(t.key)
+  for (const t of st?.tasks ?? []) if (isOnYou(t.sess.state) && !offs.has(t.sess.name) && !list.some(a => a.key === t.key)) set.add(t.key)
   for (const i of waitSec?.items ?? []) {
     const w = waitingOf(i)
     const k = w && waitKey(w.name)

@@ -1898,7 +1898,8 @@ fetch_quick() {
 # files (no adapter, no `claude`): session-idle.jq reads each one's transcript since it started, and one that neither
 # replied nor waits on a background task it started prints "Idle: NAME (ID8): its last line". Any printed: one wake,
 # exit 0. Skipped: a dead pid, the caller, this project's coordinators (CNRE, -prev-N). $ENC.idle holds the
-# ID<TAB>statusUpdatedAt of every session checked and still idle, so a turn is classified once.
+# ID<TAB>statusUpdatedAt of every session checked and still idle, so a turn is classified once. One idle a TICK or busy
+# STALL_S whose turn was cut (stalled_of) prints "Stalled: NAME (ID8): WHY" instead; busy and not stalled: a long turn.
 # Any coordinator's name (-coordinator, -next) is skipped too: a nested project's coordinator never reads idle here; a
 # sub-coordinator (KEYRE-coordinator, IDLE_KEYRE) is not. Scoped (IDLE_SCOPE: --watch's key args, `|`-joined, a sub's
 # watcher), only the KEYs' sessions show (SCOPE, SCOPE-…), with their own $ENC-<cksum>.idle; unscoped, a live sub's
@@ -1908,16 +1909,18 @@ fetch_quick() {
 # shortcut: a nested project's workers do show here (is_root can't tell it from a worktree of a repo with a committed
 # adapter); skip them once a nested root misfires.
 # live_bg TICK: every live bg session under ROOT, a line each: PID ID UPDATED STARTED NAME IDLE DIR (IDLE 1: idle a
-# TICK), so a live sub is known even while it works.
+# TICK; 2: busy STALL_S, maybe stalled), so a live sub is known even while it works.
 live_bg() {
   local dir f
   while IFS=$'\t' read -r dir _; do
     [ -d "$dir/sessions" ] || continue
     # a jq per file: one caught mid-write mustn't hide the rest. No empty field: tabs are IFS whitespace.
-    for f in "$dir"/sessions/*.json; do jq -r --arg root "$ROOT" --argjson tick "$1" --arg dir "$dir" 'select(.kind == "bg"
+    for f in "$dir"/sessions/*.json; do jq -r --arg root "$ROOT" --argjson tick "$1" --argjson stall "$STALL_S" --arg dir "$dir" 'select(.kind == "bg"
         and .pid != null and (.cwd == $root or (.cwd | startswith($root + "/"))))
+      | (now * 1000 - (.statusUpdatedAt // 0)) as $age
       | [.pid, .sessionId, .statusUpdatedAt // 0, .startedAt // 0, .name // "unnamed",
-         (if .status == "idle" and now * 1000 - (.statusUpdatedAt // 0) >= $tick * 1000 then 1 else 0 end), $dir] | @tsv' "$f" 2>/dev/null; done
+         (if .status == "idle" and $age >= $tick * 1000 then 1 elif .status == "busy" and $age >= $stall * 1000 then 2
+          else 0 end), $dir] | @tsv' "$f" 2>/dev/null; done
   done < <(list_accounts) | while IFS=$'\t' read -r pid l; do kill -0 "$pid" 2>/dev/null && printf '%s\t%s\n' "$pid" "$l"; done
 }
 # limit_reset_at TRANSCRIPT: the resetsAt (epoch s) of Claude Code's 5-hour limit row ("You've hit your 5-hour limit",
@@ -1929,6 +1932,30 @@ limit_reset_at() {
   local t; t=$(tail -n 200 "$1" 2>/dev/null) && [[ $t == *'"five_hour"'* ]] || return 1   # most transcripts: no jq
   jq -Rnr '[inputs | fromjson? | select(.type == "user" or .type == "assistant")] | last // empty | .quotaLimits // empty
     | select(.status == "rejected" and .rateLimitType == "five_hour") | .resetsAt | numbers' <<<"$t" 2>/dev/null | grep .
+}
+# stalled_of ID TRANSCRIPT: `stalled: WHY` when the session's turn was cut and nobody chose that, so it waits on a
+# resume (a message to continue); fails otherwise. No age in it: the board line must stay the same between polls.
+# Either the system stopped its last turn (hooks/blocked.sh interrupt's ID.stop, source system, reason stop; a denied
+# permission isn't a stall, and a person's or another session's stop is their choice), the transcript no newer than
+# that record (the stop writes its own lines just after), or its last message is a transient API error row (a stream
+# cut: computer_slept, a lost connection) with the transcript quiet STALL_S: the engine may keep such a session listed
+# busy for good, and no Interrupt fires for it. Not a limit or consent error: a message to continue can't fix those.
+# shortcut: the transient apiError values seen in transcripts (2026-12); add one when a stall with another is missed.
+STALL_S=${SESSION_STATUS_STALL_S:-300}; case $STALL_S in ''|*[!0-9]*) STALL_S=300 ;; esac   # live_bg's --argjson
+stalled_of() {
+  local s=~/.cache/session-status/blocked/$1.stop f=$2 t m e
+  [ -n "$f" ] && [ -f "$f" ] || return 1
+  m=$(mtime "$f")
+  if [ -f "$s" ] && t=$(jq -r '.time // 0' "$s" 2>/dev/null) && [ "$m" -le $((t + 30)) ]; then
+    [ "$(jq -r '"\(.source) \(.reason)"' "$s" 2>/dev/null)" = 'system stop' ] || return 1
+    echo "stalled: stopped by the system: message it to continue"; return 0
+  fi
+  [ $(( $(date +%s) - m )) -ge "$STALL_S" ] || return 1
+  t=$(tail -n 50 "$f" 2>/dev/null); [[ $t == *'"isApiErrorMessage":true'* ]] || return 1   # most transcripts: no jq
+  e=$(jq -Rnr '[inputs | fromjson? | select(.type == "user" or .type == "assistant")] | last // empty
+    | select(.isApiErrorMessage == true) | .apiError // empty' <<<"$t" 2>/dev/null) || return 1
+  case $e in computer_slept|connection_failed|stream_idle_timeout) ;; *) return 1 ;; esac
+  echo "stalled: its turn ended on an API error ($e): message it to continue"
 }
 # limit_check: a live background session stopped by the 5-hour limit (its last message the limit row, reset within the
 # last day) gets one resume queued in $ENC.launches for resetsAt + 1 minute, named resume:NAME:ID8 (names repeat):
@@ -1954,7 +1981,7 @@ limit_check() {
 }
 idle_check() {
   local seen=~/.cache/session-status/$ENC${IDLE_SCOPE:+-$(printf '%s' "$IDLE_SCOPE" | cksum | cut -d' ' -f1)}.idle
-  local tick=${SESSION_STATUS_TICK_S:-60} dir pid id upd started name idle t how all subs subre=
+  local tick=${SESSION_STATUS_TICK_S:-60} dir pid id upd started name idle t how s all subs subre=
   local keep= out=() line
   all=$(live_bg "$tick")
   if [ -z "${IDLE_SCOPE:-}" ] && [ -n "${IDLE_KEYRE:-}" ]; then
@@ -1962,7 +1989,7 @@ idle_check() {
     [ -z "$subs" ] || subre="^($subs)-"
   fi
   while IFS=$'\t' read -r pid id upd started name idle dir; do
-    [ "$idle" = 1 ] && [ "$id" != "${CLAUDE_CODE_SESSION_ID:-}" ] || continue
+    [ "$idle" != 0 ] && [ "$id" != "${CLAUDE_CODE_SESSION_ID:-}" ] || continue
     [[ ! $name =~ ^($CNRE)$ && ! $name =~ -prev-[0-9]+$ ]] || continue
     [[ ! $name =~ -coordinator(-next)?$ ]] || { [ -n "${IDLE_KEYRE:-}" ] && [[ $name =~ ^$IDLE_KEYRE-coordinator$ ]]; } || continue
     [ -z "${IDLE_SCOPE:-}" ] || [[ $name =~ ^($IDLE_SCOPE)(-|$) ]] || continue
@@ -1972,6 +1999,8 @@ idle_check() {
       t=("$dir"/projects/*/"$id".jsonl); [ -f "${t[0]}" ] || continue   # no transcript yet: next tick
       # stopped by the 5-hour limit: not news, its resume is queued (limit_check)
       if limit_reset_at "${t[0]}" >/dev/null; then keep+=$line$'\n'; continue; fi
+      if s=$(stalled_of "$id" "${t[0]}"); then out+=("Stalled: $name (${id:0:8}): ${s#stalled: }"); keep+=$line$'\n'; continue; fi
+      [ "$idle" = 1 ] || continue   # busy, not stalled: a long turn, checked again next tick
       how=$(jq -rRn --argjson since "$started" -f "$(dirname "$SELF")/session-idle.jq" < "${t[0]}" 2>/dev/null) || continue
       [ "$how" != idle ] || out+=("Idle: $name (${id:0:8}): $(last_text "${t[0]}")")
     fi
@@ -2516,7 +2545,7 @@ if [ "${1:-}" = --changes ]; then
         /^now: / && (key($0) in was) && st($0) != wst[key($0)] && flip(st($0)) && flip(wst[key($0)]) { drop[NR]; drop[was[key($0)]] }
         /^now:   ".*" \(.*attach [0-9a-f]+\)$/ { drop[NR] }
         /^now:   \* session ".*" \([0-9a-f]+\).*: decision not on the pane$/ { drop[NR] }   # a waiting session again, as above
-        /^was:   ".*" \(.*attach [0-9a-f]+\)( — blocked: .*)?$/ { match($0, /attach [0-9a-f]+\)/); id = substr($0, RSTART + 7, RLENGTH - 8)
+        /^was:   ".*" \(.*attach [0-9a-f]+\)( — (blocked|stalled): .*)?$/ { match($0, /attach [0-9a-f]+\)/); id = substr($0, RSTART + 7, RLENGTH - 8)
           if (id in live && live[id] != "done") drop[NR] }
         END {
           for (i = 1; i <= NR; i++) if (line[i] ~ /^(was|now): (Waiting on you:|Notices:|Stale:|Reports:|Weekly limit:|Inbox \(act on each, then mark it read: session-status --inbox --read N\):|Feedback \(feedback list --plugin\):|Issues \(feedback issues\):|Under .*-coordinator:)?$/|| line[i] == "was: Leftovers (task finished):") drop[i]
@@ -3687,6 +3716,7 @@ landed() {  # CWD STARTED
 #                  transcript) over an hour old whose worktree's work landed (landed): moot
 #   on BLOCKED     an open prompt newer than SESSION_STATUS_STALE_HOURS (6)
 #   stale BLOCKED  an older one, unanswered: an abandoned probe or a forgotten ask; listed apart, stop or answer it
+#   on STALLED     its turn was cut by the system or an API error (stalled_of), even when listed busy: resume it
 #   out busy       mid-turn (a session limit leaves it so)
 #   out superseded a newer session took its task over
 #   out review     a reviewer at rest: its report is delivered (comments to post wait in the review inbox)
@@ -3711,6 +3741,9 @@ verdict() {  # ID
       if [ -n "$cwd" ] && [ "$t" -lt $((NOW - 3600)) ] && landed "$cwd" "$started"; then printf 'stale\t%s · its work landed' "$b"
       elif [ "$t" -ge $((NOW - STALE_S)) ]; then printf 'on\t%s' "$b"
       else printf 'stale\t%s · unanswered %s' "$b" "$(fmt_age $((NOW - t)))"; fi
+    # stalled before busy (a cut turn may stay listed busy), but not once its task is done or handed on
+    elif ! grep -qxF "$1" "$TMP/superseded.ids" "$TMP/reviewers" 2>/dev/null && b=$(stalled_of "$1" "$f") &&
+      ! { [ -n "$cwd" ] && landed "$cwd" "$started"; }; then printf 'on\t%s' "$b"
     elif [ "$status" = busy ]; then printf 'out\tbusy'
     elif grep -qxF "$1" "$TMP/superseded.ids"; then printf 'out\tsuperseded'
     elif grep -qxF "$1" "$TMP/reviewers"; then printf 'out\treview'
@@ -3741,6 +3774,7 @@ session_for() {  # KEY [EXTRA WT]
         echo "$id" >> "$TMP/in_review.ids"; st=idle
       else
         case $(verdict "$id") in
+          "on	stalled:"*) echo "$id" >> "$TMP/on_you.ids"; st=stalled ;;
           on*) echo "$id" >> "$TMP/on_you.ids" ;; stale*) st=stale ;; *busy) st=busy ;;
           *) case " ${2:-}" in *CONFLICT*|*" +"*|*",+"*|*"approved by "*) echo "$id" >> "$TMP/on_you.ids" ;; *) st=idle ;; esac ;;
         esac

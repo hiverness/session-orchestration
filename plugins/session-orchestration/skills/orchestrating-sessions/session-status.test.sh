@@ -2965,6 +2965,28 @@ setacct cfg "$(sess "$g1" long '' null),$(sess "$c1" code idle null),$(sess "$u1
 out=$(LIST_ENDED=1 run)
 [ "$(sed -n '/^Waiting on you:/,/^$/p' <<<"$out" | grep .)" = "$(printf 'Waiting on you:\n  "unrecorded" (claude attach b1000001) — blocked: a prompt')" ] &&
   ! grep -q '"long"' <<<"$out" && ! grep -q '"code"' <<<"$out" || { echo "an ended session stayed listed: $out"; exit 1; }
+# Stalled, on you: listed busy, its turn cut by a stream error (the machine slept) and quiet since (e1); its turn stopped
+# by the system (Interrupt hook's .stop, y1). Not: the same error row still fresh (e2: the turn may go on), an error a
+# message can't fix (e3: a usage limit), a stop by the user (y2), a system stop for a denied permission (y3).
+e1=c1000001-2222-3333-4444-555555555555 e2=c2000002-2222-3333-4444-555555555555 e3=c5000005-2222-3333-4444-555555555555
+y1=c3000003-2222-3333-4444-555555555555 y2=c4000004-2222-3333-4444-555555555555 y3=c6000006-2222-3333-4444-555555555555
+ago1h() { touch -t "$(date -d "-1 hours" +%Y%m%d%H%M 2>/dev/null || date -v-1H +%Y%m%d%H%M)" "$1"; }
+slept() { hu x "Work on $1"; txt 'Running the suite.'
+  printf '{"type":"assistant","isApiErrorMessage":true,"apiError":"%s","message":{"model":"<synthetic>","content":[{"type":"text","text":"Request was aborted."}]}}\n' "${2:-computer_slept}"; }
+slept ABC-96 > "$proj/$e1.jsonl"; ago1h "$proj/$e1.jsonl"; slept ABC-97 > "$proj/$e2.jsonl"
+slept ABC-100 usage_limit_reached > "$proj/$e3.jsonl"; ago1h "$proj/$e3.jsonl"
+for y in "$y1" "$y2" "$y3"; do { hu x 'Work on ABC-98'; txt 'Running the suite.'; } > "$proj/$y.jsonl"; done
+stopf() { echo "{\"time\":$(date +%s),\"source\":\"$2\",\"reason\":\"$3\",\"via\":\"client\"}" > "$tmp/.cache/session-status/blocked/$1.stop"; }
+stopf "$y1" system stop; stopf "$y2" user stop; stopf "$y3" system permission_denied
+rm -f "$root/.claude/session-status-adapter"
+setacct cfg "$(sess "$e1" slept busy 1),$(sess "$e2" slept-now busy 1),$(sess "$e3" limit busy 1),$(sess "$y1" sys-stop idle 1),$(sess "$y2" user-stop idle 1),$(sess "$y3" denied idle 1)"
+out=$(run)
+[ "$(sed -n '/^Waiting on you:/,/^$/p' <<<"$out" | grep .)" = "$(printf 'Waiting on you:\n  "slept" (claude attach c1000001) — stalled: its turn ended on an API error (computer_slept): message it to continue\n  "sys-stop" (claude attach c3000003) — stalled: stopped by the system: message it to continue')" ] &&
+  grep -q 'sess:"slept" stalled$' <<<"$out" && grep -q 'sess:"slept-now" busy$' <<<"$out" && grep -q 'sess:"limit" busy$' <<<"$out" &&
+  ! grep -q '"user-stop" (claude attach' <<<"$out" && ! grep -q '"denied" (claude attach' <<<"$out" ||
+  { echo "stalled rules failed: $out"; exit 1; }
+# A stall is news once: the next poll, its line unchanged, has nothing new.
+run --changes >/dev/null; out=$(run --changes); [ "$out" = 'no changes' ] || { echo "a stall changed between polls: $out"; exit 1; }
 fi
 
 if section init; then
@@ -4720,6 +4742,17 @@ out=$(CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 run --watch --ever
   [ "$out" = "$(printf 'Idle: ABC-7-coordinator (pppppppp): Done.\nIdle: ABC-8-c1 (rrrrrrrr): Done.')" ] || { echo "idle, the parent's: $out"; exit 1; }
 out=$(CLAUDE_CODE_SESSION_ID=$(uid p) SESSION_STATUS_TICK_S=1 run --watch --every 30 ABC-7) && [ "$out" = 'Idle: ABC-7-c1 (qqqqqqqq): Done.' ] ||
   { echo "idle, the sub's: $out"; exit 1; }
+# Stalled: one listed busy past STALL_S whose turn ended on a stream error, quiet since (t: the machine slept), and one
+# idle whose turn the system stopped (u: Interrupt's .stop) wake as Stalled:, once. Busy past STALL_S on a plain turn
+# (e, above) is a long turn: never printed, never recorded.
+sf 20 t slept bg busy; sf 21 u sys-stop bg idle
+{ turn 1 'Work on ABC-12'; printf '{"type":"assistant","isApiErrorMessage":true,"apiError":"computer_slept","message":{"model":"<synthetic>","content":[{"type":"text","text":"Request was aborted."}]}}\n'; } > "$proj/$(uid t).jsonl"
+touch -t "$(date -d "-1 hours" +%Y%m%d%H%M 2>/dev/null || date -v-1H +%Y%m%d%H%M)" "$proj/$(uid t).jsonl"
+mkdir -p "$tmp/.cache/session-status/blocked"; echo "{\"time\":$(date +%s),\"source\":\"system\",\"reason\":\"stop\"}" > "$tmp/.cache/session-status/blocked/$(uid u).stop"
+run --changes >/dev/null; out=$(CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 run --watch --every 30) &&
+  [ "$out" = "$(printf 'Stalled: slept (tttttttt): its turn ended on an API error (computer_slept): message it to continue\nStalled: sys-stop (uuuuuuuu): stopped by the system: message it to continue')" ] &&
+  grep -q "^$(uid t)" "$tmp/.cache/session-status/"*.idle && grep -q "^$(uid u)" "$tmp/.cache/session-status/"*.idle &&
+  ! grep -q "^$(uid e)" "$tmp/.cache/session-status/"*.idle || { echo "stalled tick printed: $out"; exit 1; }
 [ "$(SESSION_STATUS_TICK_S=x run --watch)" = "SESSION_STATUS_TICK_S needs a positive number of seconds" ] || { echo "bad tick accepted"; exit 1; }
 # The 5-hour limit: --launch --due (each unscoped watcher tick) queues one resume for a live bg session whose last
 # message is the limit row, due resetsAt + 1 minute; the limit row of a message that came during the wait, and later
