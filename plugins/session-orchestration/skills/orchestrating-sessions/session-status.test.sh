@@ -4916,6 +4916,7 @@ if section launch; then
 # --launch: a task start in one command (--kind, the brief, `claude --bg`), and its scheduled form (--at,
 # --after-reset): queued, listed in the plain sweep's footer and never by --changes, started by --launch --due (the
 # watcher's nap) or --now, dropped by --cancel. The stub logs each `claude --bg` call and fails it while $tmp/bgfail is there.
+gh_offline   # a start's overlap check asks gh for open PRs: never the real one
 cp "$tmp/bin/claude" "$tmp/claude.keep"
 { echo '#!/bin/sh'; echo "[ \"\$1\" != --bg ] || { echo \"\$*\" >> $tmp/calls; [ -z \"\$CLAIM_RERUN\" ] || echo 'CLAIM_RERUN reached the session' >> $tmp/calls; [ ! -f $tmp/eat ] || cat > /dev/null; [ ! -f $tmp/bgfail ] || { echo 'Workspace not trusted'; exit 1; }; echo 'backgrounded · abcdef12 · x'; exit 0; }"
   sed 1d "$tmp/claude.keep"; } > "$tmp/bin/claude"
@@ -5009,6 +5010,27 @@ printf '#!/bin/sh\n[ "$1" = owner ] && printf "%%s\\tother\\n" "$2" || exit 2\n'
 : > "$tmp/calls"; entry 1000 ABC-7-fix > "$lf"; out=$(run --launch --due)
 [[ $out == *'"ABC-7-fix" not started: queue the ask (ask_approval: "ABC-7: assigned to someone else'*'on start anyway, run: session-status --launch --now ABC-7-fix --anyway (session-status '* ]] && [ -z "$(calls)" ] &&
   [ "$(run --launch --now ABC-7-fix --anyway 2>/dev/null)" = "started \"ABC-7-fix\" $started" ] && [ ! -s "$lf" ] || { echo "another's ticket, scheduled: $out"; exit 1; }
+fi
+
+if section overlap; then
+# --overlap, and --launch after its started line: an open PR or a live session's worktree that changes a path the brief
+# names gets an `also changed by` line; the starting session's own branch and a hot file (README.md) don't.
+mkdir -p "$tmp/obin"
+printf '[{"number":7,"headRefName":"ABC-5-other","files":[{"path":"src/app.ts"},{"path":"lib/x.sh"}]},{"number":8,"headRefName":"ABC-6-docs","files":[{"path":"README.md"}]},{"number":9,"headRefName":"ABC-30-new","files":[{"path":"src/app.ts"}]}]' > "$tmp/prs.json"
+printf '#!/bin/bash\n[ "$1 $2" = "pr list" ] || exit 1\nwhile [ $# -gt 0 ]; do [ "$1" != --jq ] || q=$2; shift; done\njq -r "$q" %s/prs.json\n' "$tmp" > "$tmp/obin/gh"
+printf '#!/bin/sh\n[ "$1" != --bg ] || { echo "backgrounded · abcdef12 · x"; exit 0; }\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"ABC-12-fix\",\"cwd\":\"$root\",\"status\":\"busy\"}]'" > "$tmp/obin/claude"
+chmod +x "$tmp/obin/gh" "$tmp/obin/claude"
+orun() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/obin:$tmp/bin:$PATH "$here/session-status" "$@"); }
+want=$'also changed by #7 (session ABC-5-other): src/app.ts\nalso changed by session ABC-12-fix (worktree, no PR): dirty'
+out=$(orun --overlap ABC-30-new 'change `src/app.ts`, `dirty` and README.md.') && [ "$out" = "$want" ] || { echo "--overlap: $out"; exit 1; }
+[ -z "$(orun --overlap ABC-30-new 'change other/file.ts')" ] || { echo "--overlap warned on an untouched path"; exit 1; }
+# a path ending a sentence; a PR whose files are all hot still hides its session's worktree
+printf '[{"number":8,"headRefName":"feature/ABC-12-fix","files":[{"path":"README.md"}]}]' > "$tmp/prs.json"
+[ -z "$(orun --overlap ABC-30-new 'change `dirty`')" ] || { echo "--overlap: a worktree with an open PR was listed"; exit 1; }
+printf '[{"number":7,"headRefName":"ABC-5-other","files":[{"path":"src/app.ts"}]}]' > "$tmp/prs.json"
+[ "$(orun --overlap ABC-30-new 'Fix the crash in src/app.ts.')" = 'also changed by #7 (session ABC-5-other): src/app.ts' ] || { echo "--overlap: a path ending a sentence"; exit 1; }
+out=$(orun --launch ABC-30-new --kind build -- 'change src/app.ts' 'w' 'd') &&
+  [ "$out" = $'started "ABC-30-new" (abcdef12) · build opus/medium\nalso changed by #7 (session ABC-5-other): src/app.ts' ] || { echo "--launch overlap: $out"; exit 1; }
 fi
 
 if section link; then

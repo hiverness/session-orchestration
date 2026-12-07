@@ -227,8 +227,12 @@
 #                       text, verbatim), started as NAME; --at or --after-reset queues it for a running --watch to start then. Not for coordinator
 #                       but KEY-coordinator with --brief-file, nor review named KEY-<more> unless its --brief-file starts
 #                       `Session task: KEY review`
+#                       One started at once (not a queued one) prints, after its started line, an `also changed by …` line per open PR or
+#                       running session's worktree that changes a path its brief names (--overlap): a warning only
 #        session-status --launch --list | --cancel NAME | --now NAME [--anyway]   the queued starts; drop one; start
 #                       one at once
+#        session-status --overlap NAME 'TEXT'… | --brief-file FILE   the `also changed by #N (session X): PATHS` lines
+#                       --launch would print, for the start ask; nothing when none (or gh and git fail)
 #        session-status --plan FILE [--check | --next | --brief N | --done N]   a design's plan table: waves and chunk
 #                       states, its problems (exit 1), the `claude --bg` lines of the runnable chunks, row N's brief
 #                       skeleton, or (run by chunk N once it landed) its usage chunk line
@@ -2237,6 +2241,51 @@ resume_fire() {
   elif [[ $rc == [345] ]]; then echo "Limit resume: $line, not sent: $out"; return 1
   else echo "Limit resume: $line, not sent: $out. Send it yourself: $text"; return 1; fi
 }
+# overlap_lines NAME BRIEF: one line per open PR, or running session's worktree, that already changes a path BRIEF names
+# (a backticked word, or a word with a / or a file extension; a plan row's Touches are backticked in --plan --brief's
+# skeleton): `also changed by #N (session BRANCH): PATH, …`, or `also changed by session NAME (worktree, no PR): …`. A
+# path matches a changed file that is it or ends in /PATH. NAME's own branch is skipped, and so are OVERLAP_HOT's files,
+# which most changes touch. It only warns: nothing when gh or git fails. Each of the project's repos (adapter repos).
+OVERLAP_HOT=' CHANGELOG.md README.md package.json package-lock.json yarn.lock pnpm-lock.yaml plugin.json marketplace.json go.sum Cargo.lock '
+overlap_lines() {
+  local named rps r p wt b live base ok
+  # a path ending a sentence (`src/app.ts.`) loses its dot
+  named=$({ grep -oE '`[^` ]+`' <<<"$2" | tr -d '`'
+    grep -oE '[A-Za-z0-9_.~/-]*[A-Za-z0-9_-](/[A-Za-z0-9_.-]+|\.[A-Za-z][A-Za-z0-9]{0,5})' <<<"$2"; } | grep -v '^//' | sed 's#^\./##; s#\.*$##; s#/$##' | grep . | sort -u)
+  [ -n "$named" ] || return 0
+  rps=$(a=$(adapter_path "$ROOT" 2>/dev/null) && [ -n "$a" ] && "$a" repos 2>/dev/null) || rps=.
+  live=$(list_sessions 2>/dev/null | cut -f2)
+  while read -r r; do [ -n "$r" ] || continue
+    [[ $r == /* ]] || r=$ROOT/$r; p=; [ "$r" = "$ROOT/." ] || [ "$r" = "$ROOT" ] || p=${r#"$ROOT"/}/
+    # open PRs (10 s at most: the session has started already), then the worktrees of live sessions (a branch named
+    # as the session, or ending in /NAME) whose branch has no PR line
+    (cd "$r" 2>/dev/null && perl -e 'alarm 10; exec @ARGV' gh pr list --state open --limit 100 --json number,headRefName,files \
+      --jq '.[] | "#\(.number) (session \(.headRefName))\t\(.headRefName)\t\(.files[].path)"' </dev/null 2>/dev/null) | awk -F'\t' -v p="$p" '{ print $1 "\t" $2 "\t" p $3 }'
+    git -C "$r" worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\//{print w "\t" substr($0,19)}' |
+      while IFS=$'\t' read -r wt b; do
+        grep -qxF -e "$b" -e "${b##*/}" <<<"$live" || continue
+        ok=; for base in "$(git -C "$wt" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main origin/master main master; do
+          [ -n "$base" ] && [ "$base" != "$b" ] && git -C "$wt" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 && { ok=1; break; }; done
+        # its commits not on the base by patch (a rebase-landed branch adds none), its uncommitted and untracked files
+        { [ -z "$ok" ] || git -C "$wt" log --format= --name-only --cherry-pick --right-only "$base...HEAD"
+          git -C "$wt" diff --name-only HEAD; git -C "$wt" ls-files -o --exclude-standard; } 2>/dev/null |
+          awk -v l="session ${b##*/} (worktree, no PR)" -v b="$b" -v p="$p" 'NF { print l "\t" b "\t" p $0 }'
+      done
+  done <<<"$rps" | NAMED=$named HOT=$OVERLAP_HOT awk -F'\t' -v me="$1" '
+    BEGIN { n = split(ENVIRON["NAMED"], N, "\n") }
+    $1 ~ /^#/ { pr[$2] = 1 } $1 !~ /^#/ && ($2 in pr) { next }
+    $2 == me || ends($2, "/" me) || index(ENVIRON["HOT"], " " base($3) " ") { next }
+    { for (i = 1; i <= n; i++) if ($3 == N[i] || ends($3, "/" N[i])) {
+        if (!($1 in hit)) o[++k] = $1; if (!(($1, N[i]) in seen)) { seen[$1, N[i]]; hit[$1] = hit[$1] (hit[$1] == "" ? "" : ", ") N[i] } } }
+    END { for (i = 1; i <= k; i++) print "also changed by " o[i] ": " hit[o[i]] }
+    function ends(s, t) { return length(s) >= length(t) && substr(s, length(s) - length(t) + 1) == t }
+    function base(f) { sub(/.*\//, "", f); return f }'
+}
+if [ "${1:-}" = --overlap ]; then
+  [ -n "${2:-}" ] && { [ $# -gt 2 ] && [ "$3" != --brief-file ] || { [ $# = 4 ] && [ -r "$4" ]; }; } ||
+    { echo "usage: session-status --overlap NAME 'TEXT'… | --brief-file FILE" >&2; exit 2; }
+  if [ "$3" = --brief-file ]; then overlap_lines "$2" "$(cat "$4")"; else overlap_lines "$2" "${*:3}"; fi; exit 0
+fi
 if [ "${1:-}" = --launch ]; then
   u="usage: session-status --launch NAME --kind KIND[:S|M|L] [--anyway] [--at 'HH:MM'|'YYYY-MM-DD HH:MM' | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN' | --brief-file FILE | --launch --list | --cancel NAME | --now NAME [--anyway]"
   lf=$(fwd_file launches); shift
@@ -2283,7 +2332,9 @@ if [ "${1:-}" = --launch ]; then
   fi
   if [ -z "$at" ]; then
     rr="-- '<the same three texts>'"; [ -z "$bfile" ] || rr="--brief-file $bfile"
-    CLAIM_RERUN="session-status --launch $name --kind $kind --anyway $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief"; exit
+    CLAIM_RERUN="session-status --launch $name --kind $kind --anyway $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief" || exit
+    # not after Desktop's start_session line: its prompt runs to the end of the output
+    [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "$(config start.sidebar 2>/dev/null)" = true ] || overlap_lines "$name" "${lbrief:-$1 $2 $3}"; exit 0
   fi
   if [ "$at" = reset ]; then
     wu=$(weekly_use); d=$(head -1 <<<"$wu" | cut -f1)

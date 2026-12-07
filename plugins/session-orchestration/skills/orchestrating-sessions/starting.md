@@ -10,7 +10,10 @@ too big for one session: [plans.md](plans.md).
 A new task (its kind and size: [choosing-model-effort](../choosing-model-effort/SKILL.md)): `session-status --launch <KEY>-<short-desc> --kind <kind> --
 '<what>' '<who needs it, what it unblocks>' '<the end state of the whole job and the check that proves it>'`, as its
 own call. It runs `--kind` (below), builds the brief, adds "Read <memory file> first." when CLAUDE.md names one,
-starts the session and prints `started "NAME" (ID8) · KIND M/E`. Exit 3 or 2: nothing started, read on. A review of
+starts the session and prints `started "NAME" (ID8) · KIND M/E`, then an `also changed by #N (session X): PATHS` line
+per open PR or running session's worktree that already changes a path the brief names (a backticked word, or one with a
+`/` or a file extension; shared files such as README.md left out): a warning, never a refusal. Pass it on to the user
+and, when X is live, to the new session, so they rebase early. Exit 3 or 2: nothing started, read on. A review of
 another task (named `<KEY>-<more>`) takes its own first prompt (sessions.md, Owners) by `--brief-file`, below; a successor
 coordinator's start isn't a launch ([handover.md](handover.md)), a sub-coordinator's is (sessions.md, Sub-coordinators); a review
 that owns its own task (a docs audit) launches with a name that has no task key or is one whole. On a host with app
@@ -65,7 +68,9 @@ follow-up for a task that already has a session goes to that session in any mode
   A session whose work is unclear is proposed.
 - **Propose first** (`propose`, "ask before starting"): when the user gives you work that needs new sessions, queue one
   `ask_approval` per session you'd start, on the pane (the task key or a 3–5 word name, what it does, its done-when, its
-  kind and why, with the brief in `details`; the ask also approves landing its PR). Give it `session`, the name you'll
+  kind and why, with the brief in `details`, and each line `session-status --overlap NAME '<the brief>'` prints (or
+  `--brief-file FILE`), so the user sees an open PR or running session that changes the same files; the ask also
+  approves landing its PR). Give it `session`, the name you'll
   start it under, and no `action`: a Yes click then grants that session the landing of its own PR, so its merge needs
   no relay ([relaying.md](relaying.md#grants)); its brief says it was started on the pane's Yes. Say in chat only
   that they're queued, then stop and wait. A yes starts that session; a no or an amendment changes it. Never start
