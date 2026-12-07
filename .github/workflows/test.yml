@@ -47,6 +47,25 @@ jobs:
             bash "$t" || fail=1
           done < <(git ls-files '*.test.sh')
           exit $fail
+  # A red run's flake-or-real label (.github/ci-triage.sh): one Haiku Messages API call on the API credit. With no
+  # ANTHROPIC_API_KEY (unset, or a fork's PR) it only says it skipped; it never fails the run itself.
+  triage:
+    needs: [shell, plugin]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/ci-triage.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RUN_ID: ${{ github.run_id }}
+          PR: ${{ github.event.pull_request.number }}
   # The hooks modules' tests and the manifests, as `claude plugin test` and `validate` run them locally (no account
   # needed). Not tsc: its types are written by Claude Code when a session loads the plugin, so they aren't in a
   # checkout (README, Contributing).

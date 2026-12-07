@@ -10,7 +10,9 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
 
 1. **Which job and step.** `gh pr checks <N> -R OWNER/REPO` names the failing check; `gh run view <RUN> -R OWNER/REPO`
    lists its jobs (macOS, Ubuntu) with their ids. A job with no failed-step log (cancelled, timed out):
-   `gh api repos/OWNER/REPO/actions/jobs/<JOB> --jq '.steps[] | "\(.name)\t\(.conclusion)"'`.
+   `gh api repos/OWNER/REPO/actions/jobs/<JOB> --jq '.steps[] | "\(.name)\t\(.conclusion)"'`. A failed job (not a
+   cancelled one) gets a label from the run's `triage` job (`.github/ci-triage.sh`, Haiku on step 3 below): `gh run view <RUN> -R OWNER/REPO` lists its
+   `ci-triage` notice, `flake: …` or `real: …`. A hint that tells you where to look first; step 3 still decides.
 2. **Save the log once, then read the file.** `gh run view <RUN> -R OWNER/REPO --job <JOB> --log-failed >
    "$CLAUDE_JOB_DIR/tmp/fail.log" 2>&1`. Find the failure:
    `grep -n -e 'section .* failed' -e FAIL -e 'not ok' -e '##\[error\]' "$CLAUDE_JOB_DIR/tmp/fail.log"`. Each line
