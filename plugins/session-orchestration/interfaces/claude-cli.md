@@ -53,7 +53,7 @@ Each of [README.md](README.md#capabilities)'s:
 | Each prompt, and each tool call | `UserPromptSubmit`, and `PostToolUse` on every tool (`context-watch.sh`) |
 | Before a Bash command | `PreToolUse` on Bash (`approved-action.sh`) |
 | Before a session start, an edit or a message | `PreToolUse` on Bash, the edit tools, `SendMessage`, `reply` and the app's session starts (`coordinator-guard.sh`) |
-| A permission prompt, a notice, a denial | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation_dialog), `PermissionDenied` (`blocked.sh`) |
+| A permission prompt, a notice, a denial | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation_dialog), `PermissionDenied`, and `Interrupt` (who stopped a turn) (`blocked.sh`) |
 | After an edit or a Bash command | `PostToolUse` on the edit tools and Bash (`pending hook`) |
 | Turn end | `Stop` (`history-git commit`, `reply-due.sh`) |
 | A resumed or compacted session's start | `SessionStart` on compact and resume (`context-watch.sh`) |

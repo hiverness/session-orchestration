@@ -1132,6 +1132,10 @@ test('facts read the adapter\'s words', async () => {
   expect(t('app#12 OPEN · changes requested by 8bob · approved by ann · mergeable'))
     .toEqual(['changes asked by 8bob', 'approved by ann'])
   expect(t('app#1 OPEN CONFLICT')).toEqual(['merge conflict'])
+  // a stalled session (its turn cut) is on the user like a blocked one, and sorts first
+  const stalled = { key: 'A-2', status: 'In Progress', extra: '', wt: '', sess: { name: 'x', state: 'stalled', maybe: '' }, title: '' }
+  expect(facts(stalled)[0]).toMatchObject({ text: 'session stalled: message it to continue', onYou: true })
+  expect(orderTasks([{ ...stalled, key: 'A-3', sess: { ...stalled.sess, state: 'busy' } }, stalled]).map(x => x.key)).toEqual(['A-2', 'A-3'])
   expect(t('app#1 MERGED | ↩09-14 Nikolay→CR, since: #1 merged, 0 comment(s) → RfT if deployed |'))
     .toEqual(['sent back by Nikolay', 'not yet Ready for Test'])
   expect(t('app#1 MERGED', 'Ready for Test')).toEqual([''])
