@@ -227,7 +227,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
 Ask in plain text, never with the question box, and not through plan mode in a background session: while either
 waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and
 the host's worktree tool outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
-exact action (e.g. "force-push PROJ-4668?"). An approval is always its own ask, one action each, because a relay
+exact action (e.g. "merge acme/app#12 (PROJ-4668)?"). An approval is always its own ask, one action each, because a relay
 names one action. A live fix (production, a deploy, a setting users see) says in its ask whether its cause is
 verified (read in the code, or reproduced) or inferred (from a name, a doc, a guess). An inferred one first gets a
 reversible test (staging or a dry run; a test on the live system is its own ask), or, with none possible, the ask

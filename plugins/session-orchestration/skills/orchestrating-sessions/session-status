@@ -1575,7 +1575,7 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     if ! [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ]; then
       g=$(jq -r --arg a "$action" 'select($a == "" or .action == $a)
         | select(.action | test("^(merge|approve|renew link) "; "i")
-            or test("^force-push [^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-f]|$)"; "i")
+            or test("^(?i:force-push) [^ /]+/[^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-fA-F]|$)")
             or test("^(post (comment|inline comment|[a-z-]+ review)|create (pr|issue) on|(send|update) teams message|send (mail|link message)|reply to mail|forward mail) .*\\(sha256 [0-9a-f]{64}\\)"; "i"))
         | "Approved on the pane, granted to \(.session): \(.action). Run the same command again: your approval hook takes the grant (once)."' "$f" 2>/dev/null)
       [ -z "$g" ] || { echo "$g"; exit 0; }
@@ -1600,6 +1600,12 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     others=$(( $(wc -l <<<"$pick") - 1 ))
     [ "$others" = 0 ] || echo "$key has $others older live answer(s) too: relaying the newest (--approvals lists them)" >&2
   fi
+  # The hook takes a force-push from a relay only for a fork PR's head named by its full sha; any other it refuses on
+  # every relay (approved-action.sh), so a relay block would only waste the user's Yes.
+  # The hook's sha is lowercase and its fork form names OWNER/REPO: only the verb is case-free.
+  ! grep -qiE '^[[:space:]]*(force[- ]?push|git[[:space:]]+push[[:space:]](.*[[:space:]])?(--force|-f)([[:space:]=]|$))' <<<"$action" ||
+    grep -qE '^[Ff][Oo][Rr][Cc][Ee]-[Pp][Uu][Ss][Hh] [^ /]+/[^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-fA-F]|$)' <<<"$action" ||
+    { echo "no relay covers this force-push ($action): the approval hook takes one only as 'force-push OWNER/REPO#N with <full sha>' (a fork PR's head). A session's own open PR's branch needs no approval (git push --force-with-lease --force-if-includes origin <its branch>, alone); any other force-push the user runs themselves: tell its session to hand it with hand_command" >&2; exit 1; }
   # The relay names this session as its listing shows it: NAME-next too, for a successor (verify-approval.sh takes it).
   ho_live || exit 1
   name=$(ho_field 1 "$CLAUDE_CODE_SESSION_ID" 2) cwd=$(ho_field 1 "$CLAUDE_CODE_SESSION_ID" 6)

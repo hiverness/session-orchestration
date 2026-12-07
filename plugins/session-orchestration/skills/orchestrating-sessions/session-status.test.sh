@@ -4517,13 +4517,22 @@ grep -vF 'ABC-16' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/
 # the grant, so the relay block goes.
 s=$(printf '%064d' 0)
 for a in 'delete tasks/old/ (DEL-1)' 'send the draft to the team chat (DEL-1)' 'send mail to bob about the release (DEL-1)' \
-  'post comment on the chat thread (DEL-1)' "send chat message /x/b.md to the team (sha256 $s) (DEL-1)" \
-  'force-push main (DEL-1)' 'force-push acme/app#3 with abc123 (DEL-1)'; do
+  'post comment on the chat thread (DEL-1)' "send chat message /x/b.md to the team (sha256 $s) (DEL-1)"; do
   pane 0.08 "DEL-1: Yes, do it. Asked: Go? Action: $a" >> "$proj/$cid.jsonl"
   jq -nc --arg q "Approval pane answer for DEL-1: Yes, do it. Asked: Go? Action: $a" --arg a "$a" \
     '{kind: "action", session: "abc-fix", key: "DEL-1", action: $a, quote: $q, at: now}' > "$g/act-y-1.json"
   out=$(ap --relay DEL-1 2>&1) && [[ $out == $'APPROVAL relayed from the user\n'*$'\nAction: '"$a"$'\n'* ]] ||
     { echo "--relay, a granted Yes no hook gates ($a): $out"; exit 1; }
+  rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
+done
+# A force-push the hook takes from no relay (an own branch, main, a short sha): refused, not a relay block it would waste.
+for a in 'force-push main (DEL-1)' 'force-push acme/app#3 with abc123 (DEL-1)' 'force-push abc-fix (DEL-1)' \
+  'git push --force origin main (DEL-1)' "force-push app#3 with ${s:0:40} (DEL-1)"; do
+  pane 0.08 "DEL-1: Yes, do it. Asked: Go? Action: $a" >> "$proj/$cid.jsonl"
+  jq -nc --arg q "Approval pane answer for DEL-1: Yes, do it. Asked: Go? Action: $a" --arg a "$a" \
+    '{kind: "action", session: "abc-fix", key: "DEL-1", action: $a, quote: $q, at: now}' > "$g/act-y-1.json"
+  rc=0; out=$(ap --relay DEL-1 2>&1) || rc=$?
+  [ $rc = 1 ] && [[ $out == "no relay covers this force-push ($a)"* ]] || { echo "--relay, a force-push no relay covers ($a): $rc $out"; exit 1; }
   rm "$g/act-y-1.json"; grep -vF 'DEL-1' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 done
 # The hook's own send and create forms still get the go note.

@@ -2104,6 +2104,13 @@ test('ask_approval: a post or a close with a comment needs body_file; action is 
   expect((await ask('close #166 with a one-line comment?')).deny).toMatch(/draft the body first/)
   expect((await ask('Close PROJ-1?', { action: 'post comment /tmp/c.md on acme/app#2' })).deny).toMatch(/draft the body first/)
   expect((await ask('merge acme/app#2', { action: 'merge acme/app#2\n(PROJ-1)' })).deny).toMatch(/one non-empty line/)
+  // a force-push the hook takes from no relay or grant (an own branch, a short sha) asks nothing on the pane
+  expect((await ask('Force-push?', { action: 'force-push proj-1-fix (PROJ-1)', session: 'proj-1-fix' })).deny).toMatch(/hand_command/)
+  expect((await ask('Force-push?', { action: 'force-push acme/app#2 with abc123 (PROJ-1)' })).deny).toMatch(/no relay or grant covers/)
+  expect((await ask('Force-push?', { action: 'git push --force origin main (PROJ-1)' })).deny).toMatch(/no relay or grant covers/)
+  expect((await ask('Force-push?', { action: `force-push acme/app#2 with ${'A'.repeat(40)} (PROJ-1)` })).deny).toMatch(/no relay or grant covers/)
+  expect((await ask('Force-push?', { action: `force-push app#2 with ${'a'.repeat(40)} (PROJ-1)` })).deny).toMatch(/no relay or grant covers/)
+  expect((await ask('Force-push?', { action: `force-push acme/app#2 with ${'a'.repeat(40)} (PROJ-1)` })).deny).toBeUndefined()
   const post = `post comment /tmp/c.md on acme/app#2 (sha256 ${sha})`
   expect((await ask(post, { body_file: '/tmp/c.md', action: `post comment /tmp/d.md on acme/app#2 (sha256 ${'1'.repeat(64)})` })).deny).toMatch(/the question doesn't/)
   expect((await ask(post, { body_file: '/tmp/c.md', action: post })).deny).toBeUndefined()
