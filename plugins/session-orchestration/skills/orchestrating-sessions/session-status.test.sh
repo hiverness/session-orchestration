@@ -2647,6 +2647,15 @@ again=$(as "$o" --successor; echo $?)
   [ "$again" = "$(printf '"p-coordinator-next" (0b0b0b0b) runs already: arm `%s --await ready` in the background\n3' "$here/session-status")" ] &&
   rm "$hd/p-coordinator.done" && { as "$o" --successor || true; } | grep -q "isn't a coordinator's own name" ||
   { echo "--await started, no successor took NAME: $rc $out / $again"; exit 1; }
+# Its last listing failed (issue 472): still its own timeout line, not the generic one
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+as "$o" --await started --timeout 4 > "$tmp/aout" 2>&1 & w=$!
+# broken only once it's armed (sleeping between polls): arming needs a good listing
+for _ in $(seq 50); do p=$(pgrep -f "$here/session-status --await started --timeout 4" || true)
+  [ -z "$p" ] || ! pgrep -P "$(head -1 <<<"$p")" sleep >/dev/null || break; sleep 0.1; done
+echo 'not json' > "$tmp/agents-cfg.json"; wait "$w" && rc=0 || rc=$?
+[ "$rc" = 1 ] && grep -q '^not handed over: no session took "p-coordinator" in 4s' "$tmp/aout" ||
+  { echo "--await started, last listing failed: $rc $(cat "$tmp/aout")"; exit 1; }
 setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
 (as "$o" --await started --timeout 2 > "$tmp/aout" 2>&1; echo "exit $?" >> "$tmp/aout") & w=$!
 sleep 4; p=$(pgrep -f "$here/session-status --await started --timeout 2" || true)
