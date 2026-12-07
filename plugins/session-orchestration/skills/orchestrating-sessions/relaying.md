@@ -47,7 +47,9 @@ send naming its body file's sha256), `session-status --relay KEY` then prints,
 instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
 again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
-a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key. A send by an MCP
+a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key. Any other
+force-push (a session's own branch, main) gets neither: the hook takes it from no relay or grant, so `ask_approval`
+and `--relay` refuse it; its session hands the user the command with `hand_command`. A send by an MCP
 tool (a message platform's reply tool) gets neither: the hook gates only commands, so nothing takes its grant, and a
 relay doesn't get it past the auto-mode classifier either; route it to the pane card's Allow this call
 ([worker.md](worker.md), Relayed approvals).

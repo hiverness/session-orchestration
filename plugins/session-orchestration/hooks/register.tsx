@@ -2475,6 +2475,13 @@ export const register: Register = on => {
     if (session !== undefined && !isSessionRef(session)) {
       return { deny: 'ask_approval: session is the name (or id) of the session that runs the action, or that a start ask starts: letters, digits, ".", "_" and "-" only.' }
     }
+    // The approval hook takes a force-push from a relay or grant only for a fork PR's head named by its full sha
+    // (session-status --relay refuses the rest the same way): a Yes to any other would be wasted.
+    // The hook's sha is lowercase and its fork form names OWNER/REPO: only the verb is case-free.
+    if (typeof action === 'string' && /^\s*(force[- ]?push|git\s+push\s(.*\s)?(--force|-f)([\s=]|$))/i.test(action) &&
+        !/^[Ff][Oo][Rr][Cc][Ee]-[Pp][Uu][Ss][Hh] [^\s/]+\/\S+#\d+ with [0-9a-f]{40}(?![0-9a-fA-F])/.test(action)) {
+      return { deny: 'ask_approval: no relay or grant covers this force-push: the approval hook takes one only as "force-push OWNER/REPO#N with <full sha>" (a fork PR\'s head). A session\'s own open PR\'s branch needs no approval (git push --force-with-lease --force-if-includes origin <its branch>, alone); for any other, tell its session to hand the user the command with hand_command, and ask nothing on the pane.' }
+    }
     // A yes to a post without its body leaves the worker nothing to post: it takes a second ask (asking.md).
     const posts = (s: string) => /^\s*post\s+comment\b/i.test(s) || /\bclose\b[^\n]*\bwith(?:\s+[\w-]+){0,3}?\s+comment\b/i.test(s)
     if (!opt(body_file) && (posts(question) || (typeof action === 'string' && posts(action)))) {
