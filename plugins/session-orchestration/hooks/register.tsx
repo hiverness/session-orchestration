@@ -860,29 +860,37 @@ export function withdrawHeld($: EngineInterface, hit: (a: Ask) => boolean): stri
   return gone.map(h => h.ask.id)
 }
 // Submits the held answers now, as one prompt, once their gates are through (a refused one has left the hold).
-// Resolves once it is delivered or dropped. With every gate through, the submit starts before the first
-// await, so a caller that doesn't await it (a reload at turn end, another pane prompt) still goes after it: such a
-// caller awaits heldReady first.
+// Resolves once it is delivered or dropped. An answer held while it waits, whose gate hasn't run yet, stays for the
+// next send (its own hold timer).
 export async function sendHeld($: EngineInterface) {
   holdTimer?.cancel()
   holdTimer = undefined
   await heldReady()
-  const batch = held
-  held = []
-  if (!batch.length) return
+  await submitReady($)
+}
+// Takes the held answers whose gate passed and submits them, with no await before the submit: a caller that awaited
+// heldReady and doesn't await this (a reload at turn end, another pane prompt) still goes after them. The rest stay
+// held. Resolves once the batch is delivered or dropped.
+function submitReady($: EngineInterface): Promise<void> {
+  const batch = held.filter(h => h.ready)
+  if (!batch.length) return Promise.resolve()
+  held = held.filter(h => !h.ready)
+  if (!held.length) { holdTimer?.cancel(); holdTimer = undefined }
   const submitted = $.prompt.submit({ text: batch.map(h => h.text).join('\n'), asUser: true })
-  await update($, heldAnswers, () => 0)
-  try {
-    const r = await submitted
-    for (const h of batch) h.done(r)
-  } catch (err) {
-    for (const h of batch) h.fail(err)
-  }
+  return (async () => {
+    await update($, heldAnswers, () => held.length)
+    try {
+      const r = await submitted
+      for (const h of batch) h.done(r)
+    } catch (err) {
+      for (const h of batch) h.fail(err)
+    }
+  })()
 }
 // Another pane prompt (Chat about this, Ask, a fix, Explain, Cancel): the answers clicked before it go first.
-async function paneSubmit($: EngineInterface, text: string) {
+export async function paneSubmit($: EngineInterface, text: string) {
   await heldReady()
-  void sendHeld($)
+  void submitReady($)
   return $.prompt.submit({ text })
 }
 
@@ -2418,9 +2426,9 @@ export const register: Register = on => {
     if (await read($, reloading)) {
       await update($, reloading, () => false)
       // Held answers live in this module, which the reload drops: send them first (not awaited: the submit queues
-      // until this turn has ended), once a click's name check is through.
+      // until this turn has ended), once a click's name check is through, ahead of the reload.
       await heldReady()
-      void sendHeld($)
+      void submitReady($)
       await run('reload-plugins', '', 'Reloading plugins')
     }
     return failed.length ? { ...done, text: [done.text, ...failed].filter(Boolean).join('\n\n') } : done
