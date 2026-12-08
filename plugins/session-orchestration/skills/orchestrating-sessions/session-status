@@ -197,6 +197,10 @@
 #                       page's row in <replies>/report-artifacts.tsv; the sweep's Report pages footer lists open rows
 #        session-status --init [--check | --write …]   set this folder up for coordination: the setting-up-coordination
 #                       skill's session-init documents the modes; runs in the cwd, not the root
+#        session-status --moved OLD [--dry-run]   this root (the cwd) was OLD before it moved: its state, feedback and
+#                       history follow, the section's lines and the adapter point at them, OLD goes into setup.json's
+#                       former_roots (retro, --yesterday and the memory grep read its transcripts too); session-init's
+#                       --moved has the steps
 #        session-status --land TARGET   fast-forward TARGET, checked out in another worktree, to HEAD (a worker's
 #                       approved landing in a project that lands by fast-forward), that checkout's files too
 #        session-status --land OWNER/REPO#N   land GitHub PR N (a worker's approved landing): merge, wait until merged,
@@ -257,6 +261,7 @@
 # The default key pattern also matches UTF-8 or SHA-256; a project with real keys should answer key-pattern.
 set -uo pipefail
 [ "${1:-}" = --init ] && { shift; exec bash "$(dirname "$0")/../setting-up-coordination/session-init" "$@"; }
+[ "${1:-}" = --moved ] && { exec bash "$(dirname "$0")/../setting-up-coordination/session-init" "--moved=${2:-}" "${@:3}"; }
 # --help [--FLAG]: status-reference.md's Commands rows (those of --FLAG), never a sweep.
 if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
   grep -F '| `session-status' "$(dirname "$0")/status-reference.md" | grep -E "session-status${2:+ $2([ \`]|\$)}" ||
@@ -3210,9 +3215,9 @@ fi
 # its that isn't JSON is a failure message. Without --json: the text view, then the standup, written by
 # standup-summary from the data when the adapter has a `standup-template`.
 if [ -n "$YDAY" ]; then
-  # The project's transcript folders and those of folders under it (worktrees, child repos).
-  # ponytail: `/` and `-` encode alike, so a sibling `ROOT-x` counts too.
-  tdirs=$( { echo "$ROOT"; adapter session-dirs 2>/dev/null | sed "s#^~#$HOME#"; } | grep . | while read -r d; do
+  # The project's transcript folders and those of folders under it (worktrees, child repos), its paths before a move
+  # (--moved) too. ponytail: `/` and `-` encode alike, so a sibling `ROOT-x` counts too.
+  tdirs=$( { echo "$ROOT"; former_roots "$ROOT"; adapter session-dirs 2>/dev/null | sed "s#^~#$HOME#"; } | grep . | while read -r d; do
     e=$CUR/projects/$(enc_path "$d"); ls -d "$e" "$e"-* 2>/dev/null; done | sort -u)
   # The user's commits since an epoch, merges left out (the code host reports those): repo, time, source ref,
   # unpushed (1: on no remote branch), subject.

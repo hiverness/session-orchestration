@@ -158,15 +158,26 @@ def roots():
 PROJECT = None  # --project's test on a transcript path; None reads every project
 
 
+def former_roots(root):
+    """The paths ROOT had before it moved (session-status --moved records them in its state folder's setup.json)."""
+    f = os.path.join(STATE, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "setup.json")
+    try:
+        rs = json.load(open(f)).get("former_roots") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [r.rstrip("/") for r in rs if isinstance(r, str) and r.startswith("/")]
+
+
 def project_filter(arg):
     """--project's value as a test on a transcript. A path: the session's first `cwd` is the root or under it (as typed
-    or resolved: a symlinked root), its folder named after one of those (Claude Code makes every non-alphanumeric
+    or resolved: a symlinked root, or a path it had before a move, its former_roots), its folder named after one of those (Claude Code makes every non-alphanumeric
     character a dash); a transcript with no cwd keeps its folder named exactly so, or a dot folder's (`--`) under it.
     Anything else: a regex on the folder name."""
     if arg[:1] not in "/~.":
         rx = re.compile(arg)
         return lambda f: bool(rx.search(os.path.basename(os.path.dirname(f))))
     rs = {os.path.abspath(os.path.expanduser(arg)), os.path.realpath(os.path.expanduser(arg))}
+    rs |= set(former_roots(os.path.realpath(os.path.expanduser(arg))))
     enc = tuple(re.sub(r"[^A-Za-z0-9]", "-", r) for r in rs)
 
     def keep(f):

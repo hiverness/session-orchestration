@@ -738,6 +738,11 @@ head -2 "$home/.claude/projects/-x-proj--worktrees-w/wt000001-0001.jsonl" | sed 
 head -2 "$home/.claude/projects/-x-proj--worktrees-w/wt000001-0001.jsonl" | sed 's/"type":"user",/"type":"user","cwd":"\/x\/proj-old",/' > "$home/.claude/projects/-x-proj-old/ol000001-0001.jsonl"
 out=$(retro sessions 7 --project /x/proj)
 grep -q sb000001 <<<"$out" && ! grep -q ol000001 <<<"$out" || fail "--project: a subfolder's session by its cwd, not a lookalike root's" "$out"
+# ... unless the root moved from there: its state folder's setup.json names it in former_roots (session-status --moved)
+mkdir -p "$tmp/state/session-orchestration/projects/-x-proj" && echo '{"former_roots":["/x/proj-old"]}' > "$tmp/state/session-orchestration/projects/-x-proj/setup.json"
+out=$(XDG_STATE_HOME=$tmp/state retro sessions 7 --project /x/proj)
+grep -q sb000001 <<<"$out" && grep -q ol000001 <<<"$out" && ! grep -q ot000001 <<<"$out" || fail "--project: a former root's session" "$out"
+rm -r "$tmp/state/session-orchestration/projects/-x-proj"
 retro sessions 7 --project 2>/dev/null && fail "--project without a value fails" ""
 # --project ROOT reads task keys by the project's key_pattern; a run that can't see them says so
 kp=$tmp/kp; mkdir -p "$kp/.claude/coordination" "$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$kp")"

@@ -126,6 +126,12 @@ out=$("$U" memory um/memory.md --today 2026-02-15 --transcripts "$T/app/tr/*.jso
 "$U" memory um/memory.md --today 2026-02-15 --transcripts "$T/app/none/*.jsonl" >/dev/null 2>&1; [ $? = 1 ] || fail "no transcripts"
 [ "$("$U" cited dev_db foo-bar.sh --days 10 --today 2026-02-15 --transcripts "$T/app/tr/*.jsonl")" = $'0\t-\tdev_db\n1\t5\tfoo-bar.sh' ] ||
   fail "unused cited: $("$U" cited dev_db foo-bar.sh --days 10 --today 2026-02-15 --transcripts "$T/app/tr/*.jsonl")"
+# a moved project's graduation grep globs {OLD,NEW}*: both folders are read, each transcript once
+mkdir -p tr2 && echo '{"message":{"role":"assistant","content":"dev_db"}}' > tr2/s1.jsonl && touch -t 202602100000 tr2/s1.jsonl
+g="$T/app/{tr,tr2,tr}/*.jsonl"   # in a variable: bash 3.2 brace-expands it inside "$(…)"
+[ "$("$U" cited dev_db foo-bar.sh --days 10 --today 2026-02-15 --transcripts "$g")" = $'1\t5\tdev_db\n1\t5\tfoo-bar.sh' ] ||
+  fail "unused cited {a,b}: $("$U" cited dev_db foo-bar.sh --days 10 --today 2026-02-15 --transcripts "$g")"
+rm -r tr2
 # archive and restore: a line to archive/NAME and back to the end, a folder to archive/ and back; nothing is lost.
 l='- 2026-01-01 T2: the dev_db resets nightly'
 [ "$("$U" archive um/memory/misc.md "$l")" = "$T/app/um/memory/archive/misc.md" ] && ! grep -qxF -- "$l" um/memory/misc.md &&

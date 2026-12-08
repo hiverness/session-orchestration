@@ -100,6 +100,14 @@ def said(line, skip):
     return "\n".join(out)
 
 
+def braces(pattern):
+    """glob.glob with the shell's {a,b} alternatives (a moved project's graduation grep names {OLD,NEW}*), deduped."""
+    m = re.search(r"\{([^{}]*)\}", pattern)
+    if not m:
+        return glob.glob(pattern)
+    return list(dict.fromkeys(f for a in m.group(1).split(",") for f in braces(pattern[:m.start()] + a + pattern[m.end():])))
+
+
 def scan(pattern, phrases, since, skip=()):
     """{phrase: [mtime of each session whose assistant lines hold it]} over transcripts modified after since, and the
     number of those transcripts."""
@@ -107,7 +115,7 @@ def scan(pattern, phrases, since, skip=()):
     # parsed message.
     enc = {p: json.dumps(p, ensure_ascii=False)[1:-1] for p in phrases}
     hits, n = {p: [] for p in phrases}, 0
-    for f in glob.glob(os.path.expanduser(pattern)):
+    for f in braces(os.path.expanduser(pattern)):
         try:
             m = os.path.getmtime(f)
             if m < since:

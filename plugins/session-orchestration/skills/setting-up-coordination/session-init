@@ -64,7 +64,7 @@ tpl=$here/templates
 . "$here/../../lib.sh" || exit 1
 root=$(pwd -P)
 
-mode=propose own= delegate= nodelegate= shared= plugin= review_brief= retro_brief= over=() trust=() team_over= move= link= rest=() dry= apply= decline=
+mode=propose moved= own= delegate= nodelegate= shared= plugin= review_brief= retro_brief= over=() trust=() team_over= move= link= rest=() dry= apply= decline=
 for a; do
   case $a in --move) move=1; continue ;; --link) link=1; continue ;; esac
   rest+=("$a")
@@ -74,6 +74,7 @@ for a; do
     --trust=?*@?*) trust+=("${a#--trust=}") ;;
     --review-brief) review_brief=1 ;; --retro-brief) retro_brief=1 ;;
     --apply=?*) apply=${a#--apply=} ;; --decline=?*) decline=${a#--decline=} ;;   # above *=*, which takes KEY=VALUE
+    --moved=*) mode=moved moved=${a#--moved=} ;;
     team=?*) team_over=${a#team=}; over+=("$a") ;;
     *=*) over+=("$a") ;;
     *) echo "unknown argument: $a"; exit 2 ;;
@@ -138,6 +139,23 @@ at() { local r=${1%/}; r=${r/#\~\//$HOME/}; case $r in /*) echo "$r" ;; *) echo 
 # The project's state folder (lib.sh proj_dir): replies, memory, handoff, briefs and tasks of a setup from the release
 # after this one; older ones move there with --write --move.
 P=$(proj_dir "$root")
+# m14: a project whose checkout moved (`mv`) still has its state folder under the old root's name, which the section's
+# memory or replies line names. The old root comes from the coordinator registry, else a transcript's cwd in Claude
+# Code's folder of that name (the name alone can't be decoded); it must be gone or this folder, so a parent project's
+# state folder never counts. ostate, oroot: both, or empty.
+SD=${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration ostate= oroot=
+for x in "$mem" "$replies"; do
+  [ -n "$x" ] || continue; x=$(at "$x"); case $x in "$SD"/projects/*) ;; *) continue ;; esac
+  e=${x#"$SD/projects/"}; e=${e%%/*}
+  [ "$e" != "$(enc_path "$root")" ] && [ -d "$SD/projects/$e" ] || break
+  r=$(awk -F'\t' '{ print $1 }' "$(coord_registry)" 2>/dev/null; ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$e"/*.jsonl 2>/dev/null | head -3 |
+    while IFS= read -r f; do grep -m1 -o '"cwd":"[^"]*"' "$f" | sed 's/^"cwd":"//; s/"$//'; done)
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$(enc_path "$r")" = "$e" ] || continue
+    { [ ! -e "$r" ] || [ "$(cd "$r" 2>/dev/null && pwd -P)" = "$root" ]; } && { ostate=$SD/projects/$e oroot=$r; break; }
+  done <<<"$r"
+  break
+done
 # --migrate's stamp (P/setup.json) past LAYOUT: a newer plugin moved this project to a layout this one doesn't know,
 # so --check warns and --write (--move too) writes nothing.
 sl=$(jq -r '.layout // 0' "$P/setup.json" 2>/dev/null); [[ $sl =~ ^[0-9]+$ ]] || sl=0
@@ -491,10 +509,14 @@ if [ "$mode" = check ]; then
                 # replies, memory and handoff belong in the state folder (a worktree-isolated session can't write
                 # into a checkout); --move takes them there and rewrites the lines. It runs in this folder: no cd.
                 # Named only when --move would change something: see its loop.
+                # A moved project's old state folder is m14's (--moved takes it whole), never m7's: m7 would point the
+                # lines at an empty P and leave the old files behind.
+                [ -z "$ostate" ] || echo "[m14 ask] this project moved from $oroot: its files are still in $(tilde "$ostate"): session-status --moved $(printf %q "$oroot") (--apply=m14) moves them here and keeps reading its pre-move transcripts"
                 out= map=
                 for it in ${items[@]+"${items[@]}"}; do
                   k=${it%%	*} x=${it#*	}
                   case $x in "$P"/*) continue ;; esac
+                  [ -z "$ostate" ] || case $x in "$ostate"/*) continue ;; esac
                   [ "$k" != file ] || [ -e "$x" ] || continue
                   if inside "$x"; then [ ! -e "$x" ] || [ -z "$(stays "$x")" ] || continue; else [ "$k" = mem ] || continue; fi
                   case " $out " in *" ${x#"$root"/} "*) ;; *) out+="${out:+ }${x#"$root"/}" ;; esac
@@ -578,6 +600,171 @@ team_scrub() {
   done
   [ "${#HOME}" -lt 2 ] || grep -nF -- "$HOME" <<<"$2" | while IFS=: read -r n l; do echo "$1:$n: a home path: $l"; done
 }
+# live [OLD]: this project's other running sessions (any account), under the root or OLD, which keep the old paths
+# until they restart; `?` when an account's listing failed (counted as live: moving under a running session is what
+# this guards against)
+live() {
+  local t n; t=$(mktemp -d) || { echo '?'; return; }
+  n=$( ( TMP=$t; load_module features accounts list_accounts 2>/dev/null; list_sessions 2>/dev/null ) |
+    awk -F'\t' -v r="$root" -v o="${1:-$root}" -v me="${CLAUDE_CODE_SESSION_ID:-}" '
+      function under(c, d) { return c == d || index(c, d "/") == 1 }
+      $1 != me && $3 !~ /^(done|failed|stopped)$/ && (under($6, r) || under($6, o)) { n++ } END { print n + 0 }')
+  [ ! -e "$t/ask.failed" ] || n='?'; rm -rf "$t"; echo "$n"
+}
+# --- Moved (--moved=OLD [--dry-run]; session-status --moved OLD): this root was OLD before its checkout was moved ----
+# 1. Refuses while another session runs under OLD or here, when something is left to move.
+# 2. OLD's state folder and feedback cases go to this root's names; into a folder that exists, entry by entry (mrg: a
+#    differing file in both refuses the whole move, except the ones the migrator writes in P, which merge). The history
+#    repos of OLD's state folder and of OLD and below go to the new folders' names (one there goes aside, kept). The
+#    cache's .launches and .outbox are appended to this root's.
+# 3. The paths at OLD's state folder or under OLD in CLAUDE.local.md, an untracked CLAUDE.md, the untracked adapter and
+#    .claude/coordination.local.json point here (backed up to P/migrate-backup/<date>/); P/memory.md's graduation grep
+#    globs every root's transcripts.
+# 4. OLD's coordinators.tsv line goes. 5. OLD joins P/setup.json's former_roots (lib.sh former_roots: retro --project,
+#    --yesterday). 6. git worktree repair for each worktree git lists (one under OLD at its place here).
+# 7. What it can't do is printed: a tracked file or machine file naming OLD, the trust prompt.
+# Each step looks before it acts, so running it again finishes what a stopped run left.
+if [ "$mode" = moved ]; then
+  old=${moved%/}
+  case $old in /?*) ;; *) echo "usage: session-status --moved OLD [--dry-run] (OLD: the absolute path this root had before it moved)"; exit 2 ;; esac
+  [ "$old" != "$root" ] || { echo "refused: $old is this folder"; exit 2; }
+  [ ! -e "$old" ] || [ "$(cd "$old" 2>/dev/null && pwd -P)" = "$root" ] ||
+    { echo "refused: $old still exists and isn't this folder (or a link to it): --moved is for a root moved here"; exit 1; }
+  [ "$state" = configured ] || { echo "not set up for coordination here: run --moved from the moved project's root"; exit 1; }
+  eo=$(enc_path "$old") OP=$SD/projects/$(enc_path "$old") C=$HOME/.cache/session-status
+  # same: OLD and this root share a name (a rename of punctuation only): their state, feedback and cache files are already here
+  same=; [ "$OP" != "$P" ] || same=1
+  say() { echo "${dry:+would }$*"; }
+  # sub O N: stdin with each O replaced by N (an N that contains O isn't replaced again)
+  sub() { O=$1 N=$2 awk '{ s = $0; o = ""; while ((i = index(s, ENVIRON["O"]))) { o = o substr(s, 1, i - 1) ENVIRON["N"]; s = substr(s, i + length(ENVIRON["O"])) } print o s }'; }
+  pairs=() clash=() hand=() ce=() hs=()
+  # mrg SRC DST [check]: a missing DST takes SRC whole, two folders go entry by entry, the same file twice keeps one;
+  # in P the files the migrator writes itself merge (setup.json: declined, former_roots joined, the higher layout;
+  # migrate.log: the old one first; migrate.lock goes; a migrate-backup/ copy comes in as NAME.premove). Any other
+  # file in both: a clash (check collects them).
+  mrg() {
+    local e t=; [ "${1%/*}" != "$OP" ] || t=${1##*/}
+    if [ "$t" = migrate.lock ]; then [ -n "${3:-}" ] || rm -rf "$1"
+    elif [ ! -e "$2" ] && [ ! -L "$2" ]; then [ -n "${3:-}" ] || mv "$1" "$2"
+    elif [ -d "$1" ] && [ ! -L "$1" ] && [ -d "$2" ] && [ ! -L "$2" ]; then
+      for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do { [ -e "$e" ] || [ -L "$e" ]; } || continue; mrg "$e" "$2/${e##*/}" ${3:-}; done
+      [ -n "${3:-}" ] || rmdir "$1"
+    elif [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] && cmp -s "$1" "$2"; then [ -n "${3:-}" ] || rm "$1"
+    elif [ "$t" = migrate.log ] && [ -f "$2" ]; then [ -n "${3:-}" ] || { cat "$1" "$2" > "$2.tmp" && mv "$2.tmp" "$2" && rm "$1"; }
+    elif [ "$t" = setup.json ] && [ -f "$2" ]; then
+      [ -n "${3:-}" ] || { jq -s '.[0] as $o | .[1] as $n | $o * $n | .declined = ((($o.declined // []) + ($n.declined // [])) | unique)
+          | .former_roots = ((($o.former_roots // []) + ($n.former_roots // [])) | unique) | .layout = ([$o.layout // 0, $n.layout // 0] | max)' \
+          "$1" "$2" > "$2.tmp" && mv "$2.tmp" "$2" && rm "$1"; }
+    elif [[ $1 == "$OP"/migrate-backup/* ]] && [ ! -e "$2.premove" ]; then [ -n "${3:-}" ] || mv "$1" "$2.premove"
+    else clash+=("$2"); return 0
+    fi || { rm -f "$2.tmp"; echo "move failed: $1"; exit 1; }
+  }
+  for x in "$OP	$P" "$SD/feedback-projects/$eo	$SD/feedback-projects/$(enc_path "$root")"; do
+    s=${x%%	*} d=${x#*	}; [ -z "$same" ] && [ -d "$s" ] || continue
+    mrg "$s" "$d" check; pairs+=("$x")
+  done
+  # the history repos of OP, OLD and the folders under it (history-git: STATE/history/<enc DIR>.git, core.worktree DIR)
+  for h in "$SD"/history/*.git; do
+    [ -d "$h" ] && w=$(git --git-dir="$h" config core.worktree 2>/dev/null) || continue
+    case $w in "$OP") nw=$P ;; "$old"|"$old"/*) nw=$root${w#"$old"} ;; *) continue ;; esac
+    [ "$w" != "$nw" ] && hs+=("$h	$w	$nw")
+  done
+  [ "${#clash[@]}" = 0 ] || { echo "refused: OLD's files and this root's share names, nothing moved: merge them by hand (or move this root's aside), then run again:"; printf '  %s\n' "${clash[@]}"; exit 1; }
+  [ -n "$same" ] || for x in launches outbox; do [ ! -s "$C/$eo.$x" ] || ce+=("$x"); done
+  if [ -z "$dry" ] && { [ "${#pairs[@]}" != 0 ] || [ "${#hs[@]}" != 0 ] || [ "${#ce[@]}" != 0 ]; }; then
+    n=$(live "$old"); [ "$n" = 0 ] || { echo "refused: ${n/\?/maybe some (listing them failed)} other running session(s) under $old or here keep the old paths: stop them, then run again"; exit 1; }
+  fi
+  for x in ${pairs[@]+"${pairs[@]}"}; do
+    s=${x%%	*} d=${x#*	}; say "move $(tilde "$s") → $(tilde "$d")"
+    [ -n "$dry" ] || { mkdir -p "${d%/*}" || exit 1; mrg "$s" "$d"; }
+  done
+  # one already at the new name (the Stop hook makes P's once P exists) goes aside, kept: not *.git, so never snapshotted
+  for x in ${hs[@]+"${hs[@]}"}; do
+    h=${x%%	*} w=${x#*	} nw=${x##*	}; w=${w%	*} hn=$SD/history/$(enc_path "$nw").git
+    if [ "$hn" = "$h" ]; then say "point the history repo $(tilde "$h") at $nw"; else say "move the history repo $(tilde "$h") → $(tilde "$hn")"; fi
+    [ -z "$dry" ] || continue
+    if [ "$hn" != "$h" ] && [ -e "$hn" ]; then a=${hn%.git}.premove-$(date +%s); mv "$hn" "$a" || { echo "move failed: $hn"; exit 1; }; echo "  $(tilde "$hn") was there: kept as $(tilde "$a")"; fi
+    { { [ "$hn" = "$h" ] || mv "$h" "$hn"; } && git --git-dir="$hn" config core.worktree "$nw" &&
+      { [ ! -f "$hn/info/exclude" ] || { sub "$w" "$nw" < "$hn/info/exclude" > "$hn/info/exclude.tmp" && mv "$hn/info/exclude.tmp" "$hn/info/exclude"; }; }; } ||
+      { echo "move failed: the history repo $h"; exit 1; }
+  done
+  for x in ${ce[@]+"${ce[@]}"}; do
+    say "append $(tilde "$C/$eo.$x") to $(tilde "$C/$(enc_path "$root").$x")"
+    [ -n "$dry" ] || { cat "$C/$eo.$x" >> "$C/$(enc_path "$root").$x" && rm "$C/$eo.$x"; } || { echo "move failed: $C/$eo.$x"; exit 1; }
+  done
+  # 3. the lines (rew's map: OLD's state folder first, it isn't under OLD); the briefs too: the review brief's replies
+  # folder, the retro brief's `--project '<OLD's name>'` (a root path instead, so retro reads former_roots)
+  map="$OP	$P"$'\n'"$old	$root" pj="--project '$eo'"; [ -z "$same" ] || map="$old	$root"
+  for f in "$root/CLAUDE.local.md" "$root/CLAUDE.md" "$root/.claude/session-status-adapter" "$P/review-brief.md" "$P/retro-brief.md" "$root/.claude/retro-brief.md"; do
+    [ -f "$f" ] || continue
+    q='`'; [ "${f##*/}" != session-status-adapter ] || q=word
+    ch=$(RQ=$q rew "$f" check; grep -F -- "$pj" "$f"); [ -n "$ch" ] || continue
+    r=${f#"$root"/}; r=${r#"$P"/}
+    if tracked "$f" 2>/dev/null; then hand+=("$r (git tracks it: change it in a PR) names the old paths:"$'\n'"$(sed 's/^/    /' <<<"$ch")"); continue; fi
+    say "point $(tilde "$f") here:"; sed 's/^/  /' <<<"$ch"
+    [ -z "$dry" ] || continue
+    b=$P/migrate-backup/$(date +%F)/$r
+    { [ -e "$b" ] || { mkdir -p "${b%/*}" && cp -p "$f" "$b"; }; } && cp -p "$f" "$f.tmp" && RQ=$q rew "$f" | sub "$pj" "--project '$root'" > "$f.tmp" && mv "$f.tmp" "$f" ||
+      { rm -f "$f.tmp"; echo "rewrite failed: $f"; exit 1; }
+  done
+  # the personal config's paths (pending.file, history.dirs, feedback.project_dir …): every string at OLD's state folder or under OLD
+  if [ -f "$cfg_person" ] && [ "$person_src" = "$cfg_person" ]; then
+    nj=$(jq --arg o "$old" --arg r "$root" --arg op "$OP" --arg p "$P" 'walk(if type == "string" then
+      (if . == $op or startswith($op + "/") then $p + .[($op | length):] elif . == $o or startswith($o + "/") then $r + .[($o | length):] else . end)
+      else . end)' "$cfg_person") || { echo "rewrite failed: $cfg_person"; exit 1; }
+    ch=$(diff <(jq . "$cfg_person") - <<<"$nj" | sed -n 's/^> /  /p')
+    if [ -n "$ch" ]; then
+      say "point .claude/coordination.local.json here:"; echo "$ch"
+      if [ -z "$dry" ]; then
+        b=$P/migrate-backup/$(date +%F)/.claude/coordination.local.json
+        { [ -e "$b" ] || { mkdir -p "${b%/*}" && cp -p "$cfg_person" "$b"; }; } && printf '%s\n' "$nj" > "$cfg_person.tmp" && mv "$cfg_person.tmp" "$cfg_person" ||
+          { rm -f "$cfg_person.tmp"; echo "rewrite failed: $cfg_person"; exit 1; }
+      fi
+    fi
+  fi
+  # the graduation grep: {OLD's former roots, OLD, this root}* (one root: no braces), as unused reads it too. A former
+  # root's name goes only while its transcript folder holds one (zsh refuses a glob alternative that matches nothing),
+  # and not under one that's a prefix of it (that one's * covers it: counted twice).
+  # shortcut: a former root whose transcripts expire later still breaks the line in zsh; rerun --moved then.
+  mf=$P/memory.md; [ -f "$mf" ] || mf=$OP/memory.md; tp=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
+  g=$( { jq -r '.former_roots // [] | .[] | strings' "$P/setup.json" "$OP/setup.json" 2>/dev/null; echo "$old"; } |
+    while IFS= read -r r; do [ -z "$r" ] || { e=$(enc_path "$r"); ! compgen -G "$tp/$e*/*.jsonl" >/dev/null || echo "$e"; }; done
+    enc_path "$root"; echo)
+  g=$(awk 'NF && !s[$0]++ { e[++n] = $0 } END { for (i = 1; i <= n; i++) { k = 1; for (j = 1; j <= n; j++) if (j != i && index(e[i], e[j]) == 1) k = 0; if (k) print e[i] } }' <<<"$g" | paste -sd, -)
+  [[ $g != *,* ]] || g="{$g}"
+  if [ -f "$mf" ] && G="$g" awk '/grep -l .*projects\/[^ *]*\*\/\*\.jsonl/ && index($0, "projects/" ENVIRON["G"] "*/") == 0 { f = 1 } END { exit !f }' "$mf"; then
+    say "the graduation grep in $(tilde "$P/memory.md") reads projects/$g*/"
+    [ -n "$dry" ] || { sed -E "/grep -l .*projects\\/[^ *]*\\*\\/\\*\\.jsonl/s#(projects/)[^ *]*\\*/\\*\\.jsonl#\\1$g*/*.jsonl#" "$mf" > "$mf.tmp" && mv "$mf.tmp" "$mf"; } || { echo "rewrite failed: $mf"; exit 1; }
+  fi
+  # 4. registry; 5. former_roots
+  reg=$(coord_registry)
+  if O=$old awk -F'\t' '$1 == ENVIRON["O"] { f = 1 } END { exit !f }' "$reg" 2>/dev/null; then
+    say "drop $old from $(tilde "$reg")"; [ -n "$dry" ] || tsv_put "$reg" "$old" || exit 1
+  fi
+  if ! jq -e --arg o "$old" '.former_roots // [] | index($o)' "$P/setup.json" >/dev/null 2>&1; then
+    say "record $old in $(tilde "$P/setup.json")'s former_roots"
+    [ -n "$dry" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
+      jq --arg o "$old" '.former_roots = ((.former_roots // []) + [$o] | unique)' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
+  fi
+  # 6. the worktrees git lists, each at its place now (the main checkout's own line first: skipped)
+  if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
+    while IFS= read -r w; do
+      case $w in "$old"/*) w=$root${w#"$old"} ;; esac
+      [ -d "$w" ] || continue; say "git worktree repair $w"
+      [ -n "$dry" ] || git -C "$root" worktree repair "$w" >/dev/null 2>&1 || hand+=("git -C $root worktree repair $w failed: run it to see why")
+    done < <(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | tail -n +2)
+  fi
+  # 7. what it can't do
+  cf=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  for f in "$cf/settings.json" "$cf/plugins/known_marketplaces.json" "$(user_config)"; do
+    ! grep -qF "$old" "$f" 2>/dev/null || hand+=("$(tilde "$f") names $old: edit it by hand")
+  done
+  ! crontab -l 2>/dev/null | grep -qF "$old" || hand+=("the crontab names $old: crontab -e")
+  jq -e --arg r "$root" '.projects[$r]' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 || hand+=("run claude in $root once, interactively, to answer its trust prompt before a --bg start there")
+  [ "${#hand[@]}" = 0 ] || { echo "by hand:"; printf '  %s\n' "${hand[@]}"; }
+  echo "${dry:+would be }moved: $old → $root"
+  exit 0
+fi
 # --- Migrate (--migrate [--dry-run] [--apply=ID | --decline=ID]): an older setup's layout made current ------------
 # The detectors are --check's `[ID CLASS]` lines (CLASS auto, ask or hand). Each auto one is fixed in id order, its
 # rewritten personal files backed up first to P/migrate-backup/<date>/, and logged to P/migrate.log (`<id> start`, each
@@ -619,14 +806,6 @@ if [ "$mode" = migrate ]; then
   }
   # jset FILE JQ-ARGS… FILTER: FILE (created as {}) through jq
   jset() { local f=$1; shift; mkdir -p "$(dirname "$f")" && { [ -e "$f" ] || echo '{}' > "$f"; } && jq "$@" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
-  # live: this project's other running sessions (any account), which keep the old paths until they restart; `?` when
-  # an account's listing failed (counted as live: moving under a running session is what this guards against)
-  live() {
-    local t n; t=$(mktemp -d) || { echo '?'; return; }
-    n=$( ( TMP=$t; load_module features accounts list_accounts 2>/dev/null; list_sessions 2>/dev/null ) |
-      awk -F'\t' -v r="$root" -v me="${CLAUDE_CODE_SESSION_ID:-}" '$1 != me && $3 !~ /^(done|failed|stopped)$/ && ($6 == r || index($6, r "/") == 1) { n++ } END { print n + 0 }')
-    [ ! -e "$t/ask.failed" ] || n='?'; rm -rf "$t"; echo "$n"
-  }
   # --- Team files: a fix's change to a tracked file goes to a team PR (coordination/migrate-<id>), never the checkout
   # dbr R: R's default branch
   dbr() {
@@ -839,6 +1018,8 @@ if [ "$mode" = migrate ]; then
               "$cfg_person" > "$cfg_person.tmp" && mv "$cfg_person.tmp" "$cfg_person" &&
             jq 'del(.pending.file, .history.dirs) | with_entries(select((.key | IN("pending", "history") | not) or .value != {}))' \
               "$g" > "$g.tmp" && mv "$g.tmp" "$g" && out="pending.file, history.dirs → .claude/coordination.local.json" || rc=1 ;;
+      m14) [ -n "$oroot" ] || { out="nothing left to move"; return 0; }
+          out=$(bash "$0" "--moved=$oroot" ${pv:+--dry-run} 2>&1) || rc=1 ;;
       m9) ad=$root/.claude/session-status-adapter; map=$(stale_ad)
           if [ -z "$map" ]; then out="nothing left to point"   # a run that stopped after the rewrite
           elif [ -n "$pv" ]; then out=$(RQ=word rew "$ad" check)
@@ -911,8 +1092,9 @@ if [ "$mode" = migrate ]; then
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
   failed= open= dec= waiting= tfd=
-  # every id, in run order: m8 before m7 (m9 to m13 last), so the move sees (and rewrites) the pending.file m8 brings over
-  for i in m1 m2 m3 m4 m5 m6 m8 m7 m9 m10 m11 m12 m13 h1 h2; do
+  # every id, in run order: m8 before m7 (m9 to m13 last), so the move sees (and rewrites) the pending.file m8 brings over;
+  # m14 before m7: a moved project's old state folder goes whole
+  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m12 m13 h1 h2; do
     lines=$(grep "^\[$i " <<<"$chk") || continue
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
     if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
@@ -954,8 +1136,9 @@ if [ "$mode" = migrate ]; then
   # a detector that couldn't look found nothing only by not looking: the stamp would end the checks for good
   um=$(grep '^unmeasured: ' <<<"$c2" | paste -sd';' -); [ -z "$um" ] || { echo "stamp: not yet ($um)"; exit 0; }
   dec=$(jq -c '.declined // []' "$stamp" 2>/dev/null); ver=$(jq -r .version "$LIB_DIR/.claude-plugin/plugin.json")
-  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" \
-    '{layout: $l, plugin: $v, at: $at, declined: $d}' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
+  fr=$(jq -c '.former_roots // empty' "$stamp" 2>/dev/null)   # --moved's record outlives the stamp
+  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" --argjson f "${fr:-null}" \
+    '{layout: $l, plugin: $v, at: $at, declined: $d} + (if $f then {former_roots: $f} else {} end)' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
   echo "stamp: layout $LAYOUT → $(tilde "$stamp")"; exit 0
 fi
 if [ "$state" = parent ]; then
@@ -987,6 +1170,7 @@ if [ -n "$move$link" ]; then
   }
   for it in ${items[@]+"${items[@]}"}; do
     k=${it%%	*} s=${it#*	}
+    [ -z "$ostate" ] || case $s in "$ostate"/*) continue ;; esac   # m14's, as in --check
     case $seen in *$'\n'"$s"$'\n'*) continue ;; esac; seen+="$s"$'\n'
     d=$P/${s##*/}; [ -z "$replies" ] || [ "$s" != "$(at "$replies")" ] || d=$P/replies
     [ "$s" != "$d" ] || continue
