@@ -4254,6 +4254,60 @@ nw="the team's committed files were migrated by a newer plugin (layout 99 in .cl
 rc=0; w=$(init "$m" --write 2>&1) || rc=$?
 grep -qxF "$nw" <<<"$(init "$m" --check)" && [ "$rc" = 1 ] && grep -qxF "refused: $nw" <<<"$w" && [ "$(init "$m" --migrate)" = "$nw" ] ||
   { echo "migrate (g9) newer team: $rc $w / $(init "$m" --check)"; exit 1; }
+# migration fixture: m14
+# (m14) a checkout moved with `mv` A → B, its state folder still under A's name (the section's lines name it): --check
+# asks m14 (A from the registry line), --apply=m14 moves the folder whole to B's name, points the section there,
+# globs the graduation grep over both roots' transcripts, drops A's registry line and records A in former_roots;
+# --migrate again changes nothing. Both state folders holding a memory.md: --moved refuses and moves nothing.
+a=$(mkdir -p "$tmp/init/m14a" && cd "$tmp/init/m14a" && pwd -P); b=${a%a}b; git -C "$a" init -q; init "$a" --write --review-brief --retro-brief >/dev/null
+pa=$(pof "$a") pb=$(pof "$b"); reg=$tmp/state/session-orchestration/coordinators.tsv
+ea=$(sed 's/[^A-Za-z0-9]/-/g' <<<"$a") eb=$(sed 's/[^A-Za-z0-9]/-/g' <<<"$b")
+echo x > "$pa/replies/x.md" && printf '%s\t%s\t1\n' "$a" "$tmp/cfg" >> "$reg"
+mkdir -p "$tmp/cfg/projects/$ea" && echo '{}' > "$tmp/cfg/projects/$ea/s.jsonl"   # A's transcripts: the grep keeps A
+grep -qF "$pa/replies" "$pa/review-brief.md" && grep -qF -- "--project '$ea'" "$pa/retro-brief.md" ||
+  { echo "migrate (m14) fixture: briefs $(ls "$pa")"; exit 1; }
+grep -q "projects/$ea\*/\*\.jsonl" "$pa/memory.md" || { echo "migrate (m14) fixture: no graduation grep in $(cat "$pa/memory.md")"; exit 1; }
+mv "$a" "$b"
+c=$(init "$b" --check)
+grep -q "^\[m14 ask\] this project moved from $a: " <<<"$c" && ! grep -q '^\[m7 ' <<<"$c" || { echo "migrate (m14) check: $c"; exit 1; }
+# an m7 item in B: a plain --migrate runs m7 auto with m14 open, which leaves A's state folder and its lines to m14
+mkdir -p "$b/.claude/tasks" && echo t > "$b/.claude/tasks/t.md"; out=$(init "$b" --migrate)
+[ "$(cat "$pb/tasks/t.md" 2>/dev/null)" = t ] && grep -qF "\`$pa/replies/\`" "$b/CLAUDE.md" && grep -q '^\[m14 ask\] ' <<<"$(init "$b" --check)" ||
+  { echo "migrate (m14) m7 first: $out / $(cat "$b/CLAUDE.md")"; exit 1; }
+# what B's own runs leave in P: a setup.json (a decline), P's history repo; A's history repo; a pending.file under A
+echo '{"declined":["h1"]}' > "$pb/setup.json"; H=$tmp/state/session-orchestration/history
+for x in "$pb" "$pa"; do   # as history-git makes them
+  g=$H/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$x").git; git init -q --bare "$g" && git --git-dir="$g" config core.bare false && git --git-dir="$g" config core.worktree "$x"
+done
+pf=$b/.claude/coordination.local.json; [ -f "$pf" ] || echo '{}' > "$pf"
+jq --arg p "$a/notes/pending.md" '.pending.file = $p' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
+out=$(init "$b" --migrate --apply=m14)
+hb=$H/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$pb")
+grep -qxF '[m14 apply] done' <<<"$out" && [ ! -e "$pa" ] && [ "$(cat "$pb/replies/x.md")" = x ] &&
+  [ "$(jq -c .declined "$pb/setup.json")" = '["h1"]' ] && [ "$(git --git-dir="$hb.git" config core.worktree)" = "$pb" ] &&
+  [ ! -e "$H/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$pa").git" ] && ls -d "$hb".premove-* >/dev/null 2>&1 &&
+  [ "$(jq -r .pending.file "$pf")" = "$b/notes/pending.md" ] && grep -qF "$pb/replies" "$pb/review-brief.md" && ! grep -qF "$pa" "$pb/review-brief.md" &&
+  grep -qF -- "--project '$b'" "$pb/retro-brief.md" &&
+  grep -qF "\`$pb/replies/\`" "$b/CLAUDE.md" && ! grep -qF "$pa" "$b/CLAUDE.md" "$b/.claude/session-status-adapter" &&
+  [ "$(jq -c '[.layout, .former_roots]' "$pb/setup.json")" = "[$L,[\"$a\"]]" ] && grep -qF "projects/{$ea,$eb}*/*.jsonl" "$pb/memory.md" &&
+  ! grep -q "^$a	" "$reg" || { echo "migrate (m14) apply: $out / $(cat "$b/CLAUDE.md") / $(cat "$pb/setup.json")"; exit 1; }
+before=$(lst "$b"; lst "$pb"; cat "$pb/memory.md" "$b/CLAUDE.md"); out=$(init "$b" --migrate)
+[ "$out" = "current: layout $L (~${pb#"$tmp"}/setup.json)" ] && [ "$(lst "$b"; lst "$pb"; cat "$pb/memory.md" "$b/CLAUDE.md")" = "$before" ] ||
+  { echo "migrate (m14) again: $out"; exit 1; }
+# a clash: C moved to D after D's own setup wrote a memory.md: refused, both folders as they were
+c=$(mkdir -p "$tmp/init/m14c" && cd "$tmp/init/m14c" && pwd -P); d=${c%c}d; git -C "$c" init -q; init "$c" --write >/dev/null
+pc=$(pof "$c") pd=$(pof "$d"); mkdir -p "$pd" && echo mine > "$pd/memory.md"; mv "$c" "$d"
+before=$(lst "$pc"; lst "$pd"; cat "$d/CLAUDE.md"); rc=0
+out=$(cd "$d" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --moved "$c") || rc=$?
+[ "$rc" = 1 ] && grep -q '^refused: OLD.s files and this root.s share names, nothing moved' <<<"$out" && grep -qxF "  $pd/memory.md" <<<"$out" &&
+  [ "$(lst "$pc"; lst "$pd"; cat "$d/CLAUDE.md")" = "$before" ] && [ "$(cat "$pd/memory.md")" = mine ] ||
+  { echo "migrate (m14) clash: $rc $out"; exit 1; }
+# a rename of punctuation only (m14_e → m14-e: the same state folder name): its files stay, OLD is recorded
+e=$(mkdir -p "$tmp/init/m14_e" && cd "$tmp/init/m14_e" && pwd -P); f=${e%_e}-e; git -C "$e" init -q; init "$e" --write >/dev/null
+pe=$(pof "$e"); mv "$e" "$f"; before=$(lst "$pe")
+out=$(cd "$f" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --moved "$e")
+[ "$(lst "$pe" | grep -v '/setup.json ')" = "$(grep -v '/setup.json ' <<<"$before")" ] && [ "$(jq -c .former_roots "$pe/setup.json")" = "[\"$e\"]" ] ||
+  { echo "migrate (m14) same name: $out / $(lst "$pe")"; exit 1; }
 
 fi
 

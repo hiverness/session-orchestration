@@ -25,7 +25,7 @@ LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The project layout this plugin migrates to (session-status --init --migrate, stamped in P/setup.json): the highest
 # migration id (m1…) whose detector session-init's --check has, 10 once h1 and h2 joined m9. A release that adds a
 # migration adds 1.
-LAYOUT=16
+LAYOUT=17
 
 # pm_dir: the project-memory plugin's folder (plugin.json lists it as a dependency): the sibling in a checkout of the
 # marketplace, else the installed copy of this account (installed_plugins.json) that has the scripts, this
@@ -158,6 +158,9 @@ replies_path() {
 # proj_dir [ROOT]: ROOT's own folder in the state dir (replies/, memory.md, the handoff file, the briefs, tasks/), outside
 # every checkout so a worktree-isolated session writes there; ROOT's physical path, other characters as -.
 proj_dir() { local r=${1:-${ROOT:-$(find_root)}}; echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/projects/$(enc_path "$r")"; }
+# former_roots [ROOT]: the paths ROOT had before it moved (session-status --moved records them in P/setup.json), one
+# per line, so readers of Claude Code's transcript folders read the pre-move ones too.
+former_roots() { jq -r '.former_roots // [] | .[] | strings' "$(proj_dir "${1:-}")/setup.json" 2>/dev/null; return 0; }
 # enc_path PATH: PATH as one folder name, each character but a letter or digit a - (Claude Code's project folders, the
 # state folders). project-memory's cases and memory-init spell it out: that plugin can't source this file.
 enc_path() { sed 's/[^A-Za-z0-9]/-/g' <<<"$1"; }
