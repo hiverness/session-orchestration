@@ -2122,6 +2122,77 @@ locked_take_old() {   # FILE SECS: prints the entries older than SECS and drops 
     awk -F'\t' -v t=$(( $(date +%s) - $2 )) -v keep="$1.$$" 'BEGIN { printf "" > keep } $1 < t { print; next } { print > keep }' "$1" &&
       mv "$1.$$" "$1" )
 }
+# pr_triage LINE ID TEXT (the forward loop below, features.pr_triage; sessions.md, PR events): before a ci-failed or
+# changes-requested event reaches its owner, a read-only fork of it on haiku reads it; its last line's first word is
+# the verdict. Sets tri_do (send, or drop/hold: nothing sent) and tri_text (the nudge). real: sent with its reason;
+# noise: not sent, a Forwarded row says why; flake on CI: its failed runs rerun once and nothing sent, the event key
+# dropped from $last.pr-events so a failure on that head again fires (held while the rerun runs or once it passed,
+# then sent saying it failed again). No verdict (timeout, error, any other word, flake on a changes request): the
+# plain nudge; nor is there a fork when the owner holds more context than a resume takes, or its cwd's origin isn't
+# the PR's repo. Each verdict is a line of $ENC.triage: EPOCH LINE VERDICT REASON [RUNS DIR].
+pr_triage() {
+  local l=$1 id=$2 re='^([^ ]+) (ci-failed|changes-requested) @([^ ]+) \(([^)]*)\)' pr ev sha key tl rr s r st held pre cwd u c prompt out v w why runs= ran= full
+  tri_do=send tri_text=$3
+  [[ $l =~ $re ]] || return 0
+  pr=${BASH_REMATCH[1]} ev=${BASH_REMATCH[2]} sha=${BASH_REMATCH[3]} key=${BASH_REMATCH[4]}
+  [ "$(config features.pr_triage 2>/dev/null)" != false ] || return 0
+  tl=$(fwd_file triage)
+  tri_log() { { printf '%s\t%s\t%s\t%s' "$(date +%s)" "$l" "$1" "$2"; [ -z "${3:-}" ] || printf '\t%s\t%s' "$3" "$cwd"; echo; } | locked_append "$tl"; }
+  # once per PR and head: a failure after its rerun is held while the rerun runs (up to 2h), then sent as such
+  if [ "$ev" = ci-failed ] && [ "$sha" != - ]; then
+    # \037-separated: IFS=tab would merge an empty reason
+    rr=$(awk -F'\t' -v p="$pr ci-failed @$sha " '$3 == "rerun" && index($2, p) == 1 { print $1 "\037" $4 "\037" $5 "\037" $6 }' "$tl" 2>/dev/null | tail -1)
+    if [ -n "$rr" ]; then
+      IFS=$'\037' read -r s why runs cwd <<<"$rr"
+      if [ $(( $(date +%s) - s )) -lt 7200 ]; then
+        # held while each rerun runs or has passed (the board's failure read before it did); one failed, or gh can't
+        # tell (an error, a gone cwd): sent now
+        held=1
+        for r in $runs; do
+          st=$(cd "$cwd" 2>/dev/null && perl -e 'alarm 30; exec @ARGV' gh run view "$r" --json status,conclusion --jq '.status + " " + .conclusion' </dev/null 2>/dev/null)
+          case $st in 'completed success') ;; ''|completed*) held=; break ;; esac
+        done
+        [ -z "$held" ] || { tri_do=hold; locked_drop "$last.pr-events" "$pr ci-failed $sha"; return 0; }
+      fi
+      tri_text+=" It failed again after one rerun (a triage had read it as a flake: $why)."; tri_log again "$why"; return 0
+    fi
+  fi
+  IFS=$'\t' read -r pre cwd < <(list_sessions --all 2>/dev/null | awk -F'\t' -v id="$id" '!f && index($1, id) == 1 { f = 1; print $4 "\t" $6 }')
+  [ -n "${pre:-}" ] && [ -d "${cwd:-}" ] || return 0
+  # gh takes the PR's repo from the fork's cwd: its origin must be the PR's REPO (a multi-repo task's other repo: none)
+  u=$(git -C "$cwd" remote get-url origin 2>/dev/null); u=${u%.git}; [ "${u##*[/:]}" = "${pr%%#*}" ] || return 0
+  # the whole context goes to haiku uncached: none over what --send-when-idle resumes
+  c=$(activity_of "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id"*.jsonl 2>/dev/null | head -1)" 2>/dev/null | cut -f4)
+  [ "${c:-0}" -le "${SESSION_STATUS_MAX_RESUME:-200000}" ] || return 0
+  prompt="PR event triage, before this event reaches you: PR $pr ($key): $ev on $sha. You are a read-only copy of this session on a small model, and only your last line is read. Change nothing and post nothing: only gh pr checks/view/diff and gh run list/view run (pipe into grep, head or tail; a > redirect is denied). (1) Which check and step failed: gh pr checks ${pr##*#}; gh run view RUN; gh run view RUN --log-failed | grep -n -m20 -e FAIL -e 'not ok' -e error. (2) Is it this PR's change? Compare the failing test or file with gh pr diff ${pr##*#} --name-only, and whether the base branch or other PRs failed the same way lately: gh run list --status failure -L 10. (3) Changes requested: gh pr view ${pr##*#} --comments; a person's request not yet addressed at this head is real. Verdicts: flake: not from this PR's change, and a rerun would likely pass (a timeout, a runner, network or service error, a test failing the same way elsewhere); noise: nothing for this session to do (already fixed at the PR's head, an old run, a bot's comment that asks nothing of this PR); real: anything else, and whenever you couldn't read the failure or are unsure. Last line, alone: the verdict word, a colon, and the reason in one line under 200 characters (the failing line, or the run that failed the same way)."
+  # dontAsk with no hooks (a hook's allow beats a deny rule): only the allowed commands and Claude Code's read-only
+  # ones run (a pipe into grep too; a > redirect is denied), but git is denied: its diff/log --output writes a file and
+  # passes as read-only. No transcript; the name carries no key, so the board doesn't take the fork for the task's owner
+  out=$(cd "$cwd" && perl -e 'alarm shift; exec @ARGV' "${SESSION_STATUS_TRIAGE_S:-300}" bash -c "$pre \"\$@\"" _ -p --resume "$id" --fork-session \
+    --no-session-persistence --model haiku -n "pr-triage ${id:0:8}" --settings '{"disableAllHooks":true}' --tools Bash,Read,Grep,Glob \
+    --allowedTools 'Bash(gh pr checks:*)' 'Bash(gh pr view:*)' 'Bash(gh pr diff:*)' 'Bash(gh run list:*)' 'Bash(gh run view:*)' Read Grep Glob \
+    --disallowedTools 'Bash(git:*)' --permission-mode dontAsk "$prompt" </dev/null 2>/dev/null) || out=
+  v=$(grep . <<<"$out" | tail -1 | tr -d '\r\037' | tr '\t' ' ')
+  # `flake: why`, also as `**Flake** - why`
+  re='^[ *`]*([A-Za-z]+)[*`]*[ ]*[-:,.]?[ ]*(.*)$'
+  [[ $v =~ $re ]] && w=$(tr '[:upper:]' '[:lower:]' <<<"${BASH_REMATCH[1]}") || w=
+  why=${BASH_REMATCH[2]:-}; why=${why:0:200}; why=${why%.}
+  case $w/$ev in
+    noise/*) tri_do=drop; tri_log noise "$why"; printf 'ok\t%s\t%s\n' "$l" "triage: noise, not sent: $why" | locked_append "$fw" ;;
+    flake/ci-failed)
+      [ "$sha" != - ] && command -v gh >/dev/null && full=$(git -C "$cwd" rev-parse --verify -q "$sha^{commit}" 2>/dev/null) &&
+        runs=$(cd "$cwd" && perl -e 'alarm 30; exec @ARGV' gh run list --commit "$full" --status failure --json databaseId --jq '.[].databaseId' </dev/null 2>/dev/null | paste -sd' ' -)
+      # only the runs that did rerun are watched: one that couldn't is still failed, and fails the head again
+      for r in $runs; do (cd "$cwd" && perl -e 'alarm 30; exec @ARGV' gh run rerun "$r" --failed </dev/null >/dev/null 2>&1) && ran+=" $r"; done
+      ran=${ran# }
+      if [ -n "$ran" ]; then
+        tri_do=drop; tri_log rerun "$why" "$ran"; locked_drop "$last.pr-events" "$pr ci-failed $sha"
+        printf 'ok\t%s\t%s\n' "$l" "triage: flake, reran run(s) $ran once, not sent: $why" | locked_append "$fw"
+      else tri_text+=" A read-only triage copy of you read it as a flake ($why) but couldn't rerun it: rerun it once if you agree."; tri_log flake "$why"; fi ;;
+    real/*) tri_text+=" A read-only triage copy of you read it first: real: $why."; tri_log real "$why" ;;
+    *) tri_log none "${v:0:200}" ;;
+  esac
+}
 # --outbox: the outbox's entries (the coordinator pane sends each). --outbox-done < `ok|failed<TAB>LINE<TAB>NOTE` lines:
 # what came of them, for the watcher's next report; their entries leave the outbox only then, so none is lost between.
 # A session under another account goes as its socket's `uds:` address, looked up now, not when queued: by then its
@@ -2454,6 +2525,7 @@ if [ "${1:-}" = --changes ]; then
       # the caller owns it (a sub-coordinator's own KEY): never a send to itself; it passes it to the session whose PR it is
       if [ -n "$id" ] && [ "$id" = "${CLAUDE_CODE_SESSION_ID:-}" ]; then line+=" (not forwarded: yours: send it to the session whose PR it is)"
       elif [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ] && [ -n "$id" ]; then
+        pr_triage "${line#  \* }" "$id" "$text" </dev/null; [ "$tri_do" = send ] || continue; text=$tri_text
         r=$(SESSION_STATUS_WAIT_S=0 "$SELF" --send-when-idle "$id" "$text" </dev/null 2>/dev/null); rc=$?
         r=$(tail -1 <<<"$r"); r=${r:-exit $rc}
         if [ "$rc" = 0 ] && [[ $r != send:* ]]; then printf 'ok\t%s\t%s\n' "${line#  \* }" "$r" | locked_append "$fw"; continue; fi

@@ -259,7 +259,8 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   `-prev-K` rename a handoff asks for (the name `session-status --prev-name` prints); subagents never call it. Tool
   missing: call `reload_plugins`, then load it next turn.
 - **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed | conflict | changes-requested on SHA`): it's your task, so
-  start on it without asking. Read the failed build's log, merge the base branch in, or read the review comments,
+  start on it without asking. A triage's reading appended to it (`A read-only triage copy of you read it …`) is a
+  small model's guess: check it. Read the failed build's log, merge the base branch in, or read the review comments,
   then fix, commit and push. After a rebase, force-push your own branch (the one named after this session) while the PR
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as
   its own command (the approval hook lets that one form through, on GitHub, where `gh` shows the PR; a commit someone

@@ -123,6 +123,18 @@ A key a live sub-coordinator runs gets no per-PR events in yours: its own watche
 sub whose watcher has stopped is woken to move KEY on.
 The script lists each PR, event and head SHA once.
 
+**A CI failure or changes request is triaged before it is sent.** The watcher first has a read-only copy of the owner (a
+`--fork-session` on haiku with no hooks and git denied, reading through gh, `pr-triage ID8` while it runs, up to
+`SESSION_STATUS_TRIAGE_S` (300) seconds) read it and answer flake, noise or real. Real goes out with its reason
+appended; noise isn't sent, and shows under `Forwarded` as `triage: noise, not sent: WHY`; a CI flake has the failed
+runs it can rerun rerun once (`gh run rerun --failed`) and isn't sent (`triage: flake, reran run(s) …`): a failure on
+that head again is held while those runs run or once they passed, then sent saying it failed again after one rerun (at
+once when gh can't tell how they went), never triaged or rerun twice. No answer, or flake on a changes request: the
+plain nudge; a flake it can't rerun: the nudge, asking the owner to rerun it once if it agrees. No copy when the owner
+holds more context than `SESSION_STATUS_MAX_RESUME` or its cwd's origin isn't the PR's repo. Each verdict is a line of
+`~/.cache/session-status/<project>.triage`. `features.pr_triage: false` in `.claude/coordination.local.json` turns it
+off.
+
 ## Repeats and reloads
 
 - **Change a running session's model, effort or mode with `--set`**
