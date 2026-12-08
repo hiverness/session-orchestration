@@ -86,6 +86,9 @@ report lists the headings in that order too. A `retro-run` start splits them: on
 - Two commands read the planner's work: `chunks [days] [--session PREFIX]` (an id or name prefix) gives one row per chunk (growth,
   peak, cost, compactions, handoff before or after one) and a per-kind `ratio` line; `trial [days=28]` gives the
   planner arm against the off arm.
+- `tools [days] [--session PREFIX]` gives one row per tool call: start, seconds to its result, outcome (ok, err, deny,
+  open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory). It
+  shows which calls the hook or classifier refused and which waited on the user.
 - `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
   by hashed name (and the successors it handed over to), and gives per kind, model and effort: starts, joined, cost,
   share reaching `reply … done` (a split run's section session: its `sections/G.status` saying done), handovers, nudges (every cross-session message in, answers and approvals too),

@@ -723,7 +723,7 @@ grep -q $'^aaaaaaaa\t.*\tsleep$' <<<"$out" && grep -q "{'waits': 0, 'minutes': 0
 out=$(retro waits 7 5 --project /x/proj 2>&1)
 grep -q $'^wt000001\t.*\tsleep$' <<<"$out" && ! grep -qE 'ot000001|lk000001' <<<"$out" ||
   fail "waits --project: woke with other projects' sessions: sleep, their rows left out" "$out"
-for c in "sessions 7" "events 7" "waits 7 5" "bgtasks pr-watch 7" "replies 7"; do
+for c in "sessions 7" "events 7" "waits 7 5" "tools 7" "bgtasks pr-watch 7" "replies 7"; do
   # shellcheck disable=SC2086
   out=$(retro $c --project /x/proj 2>&1)
   grep -q wt000001 <<<"$out" && { [ "$c" = "replies 7" ] || grep -q aaaaaaaa <<<"$out"; } && ! grep -qE 'ot000001|lk000001|bbbbbbbb' <<<"$out" ||
@@ -978,4 +978,38 @@ before=$(cat "$old")
 out=$(wr --file 1 2 2>&1)
 grep -q '^filed 1 .* (already)$' <<<"$out" && grep -q '^filed 2 .*retro-spend-table-misses-waits.md (already)$' <<<"$out" &&
   [ "$(cases)" = 2 ] && [ "$(cat "$old")" = "$before" ] || fail "writer --file K: a rerun files nothing new" "$out"
+
+# tools: one row per call with its verdict; a subagent's call, one started before the window and their results are
+# left out; a call whose result comes after the window's end (or never) is open
+cat > "$a/tt000001-4444.jsonl" <<'EOF'
+{"type":"agent-name","agentName":"tracer"}
+{"type":"assistant","timestamp":"2020-01-01T00:00:00.000Z","message":{"content":[{"type":"tool_use","id":"k0","name":"Bash","input":{"command":"old"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:00:00.000Z","message":{"content":[{"type":"tool_use","id":"k1","name":"Bash","input":{"command":"ls\tx"}},{"type":"tool_use","id":"k2","name":"Bash","input":{"command":"git push"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:00:01.500Z","permissionDecision":{"decision":"accept","source":"hook","reasonType":"hook"},"message":{"content":[{"type":"tool_result","tool_use_id":"k1","content":"x"}]}}
+{"type":"user","timestamp":"2026-10-12T09:00:02.000Z","permissionDecision":{"decision":"reject","source":"hook","reasonType":"hook","reasonCode":"hook:PreToolUse"},"message":{"content":[{"type":"tool_result","tool_use_id":"k2","is_error":true,"content":"blocked"}]}}
+{"type":"user","timestamp":"2026-10-12T09:00:03.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"k0","content":"x"}]}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-10-12T09:01:00.000Z","message":{"content":[{"type":"tool_use","id":"k3","name":"Bash","input":{"command":"sub"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:02:00.000Z","message":{"content":[{"type":"tool_use","id":"k4","name":"Read","input":{"file_path":"/x/f"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:02:00.250Z","message":{"content":[{"type":"tool_result","tool_use_id":"k4","is_error":true,"content":"no such file"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:03:00.000Z","message":{"content":[{"type":"tool_use","id":"k5","name":"Bash","input":{"command":"rm -rf build"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:03:30.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","grantScope":"once","reasonCode":"safetyCheck"},"message":{"content":[{"type":"tool_result","tool_use_id":"k5","content":"ok"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:04:00.000Z","message":{"content":[{"type":"tool_use","id":"k6","name":"Bash","input":{"command":"gh repo delete x"}},{"type":"tool_use","id":"k7","name":"ToolSearch","input":{"query":"select:Monitor"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:04:01.000Z","permissionDecision":{"decision":"reject","source":"config","reasonType":"classifier","reasonCode":"classifier:auto-mode","classifierCategory":"destructive_or_unwanted_actions"},"message":{"content":[{"type":"tool_result","tool_use_id":"k6","is_error":true,"content":"denied"}]}}
+{"type":"assistant","timestamp":"2026-10-13T11:59:00.000Z","message":{"content":[{"type":"tool_use","id":"k8","name":"Bash","input":{"command":"sleep 120"}}]}}
+{"type":"user","timestamp":"2026-10-13T12:01:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"k8","content":"done"}]}}
+EOF
+exp=$(printf '%s\n' $'tt000001\t2026-10-12T09:00:00\tBash\t1.5\tok\taccept\thook\thook\t\t\tls x' \
+  $'tt000001\t2026-10-12T09:00:00\tBash\t2.0\tdeny\treject\thook\thook\thook:PreToolUse\t\tgit push' \
+  $'tt000001\t2026-10-12T09:02:00\tRead\t0.2\terr\t\t\t\t\t\t/x/f' \
+  $'tt000001\t2026-10-12T09:03:00\tBash\t30.0\tok\taccept\tuser_temporary\t\tsafetyCheck\t\trm -rf build' \
+  $'tt000001\t2026-10-12T09:04:00\tBash\t1.0\tdeny\treject\tconfig\tclassifier\tclassifier:auto-mode\tdestructive_or_unwanted_actions\tgh repo delete x' \
+  $'tt000001\t2026-10-12T09:04:00\tToolSearch\t\topen\t\t\t\t\t\t{"query": "select:Monitor"}' \
+  $'tt000001\t2026-10-13T11:59:00\tBash\t\topen\t\t\t\t\t\tsleep 120')
+out=$(retro tools 7 --session tracer)
+[ "$(tail -n +2 <<<"$out")" = "$exp" ] || fail "tools --session NAME: each call's duration, outcome and verdict" "$out"
+[ "$(retro tools --session tt00 | tail -n +2)" = "$exp" ] || fail "tools --session ID: days default to 7" "$(retro tools --session tt00)"
+out=$(retro tools 7)
+grep -qx $'aaaaaaaa\t2026-10-12T10:00:05\tBash\t1195.0\tdeny\treject\tclassifier\tx\t\t\tgh pr merge 7' <<<"$out" &&
+  grep -q '^tt000001' <<<"$out" || fail "tools: every session's calls" "$out"
+out=$(retro tools 7 --sesion tt00 2>&1) && fail "tools: a misspelt option is refused, not read as every session" "$out"
 echo ok

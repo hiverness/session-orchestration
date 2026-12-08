@@ -25,7 +25,11 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   marks one the machine slept through half of (pmset -g log: a Sleep to the next full
                                   Wake) or, before that log starts, one ending in the same minute in 3+ sessions; totals
                                   on stderr
-  bgtasks REGEX [days=7]              background Bash launches vs. their completion notices (SILENT = died with
+  tools [days=7] [--session PREFIX]  one row per main-thread tool call started in the window (of the sessions whose id
+                                  or a name starts with PREFIX): start, seconds to its result, outcome (ok, err, deny:
+                                  its permissionDecision rejected it; open: no result by the window's end), that
+                                  decision's decision, source, reasonType, reasonCode, classifierCategory, input 80 chars
+  bgtasks REGEX [days=7]            background Bash launches vs. their completion notices (SILENT = died with
                                   its session); totals on stderr
   replies [days=7]                task sessions idle > 6 h that never wrote replies/<KEY>* (by hand, or the reply
                                   tool's report with that key: lost reports); the key without the project's prefix,
@@ -1048,6 +1052,53 @@ def waits(days=7, min_minutes=5):
         tot["sleep" if sl else "waits"] += 1; tot["sleep_minutes" if sl else "minutes"] += round(mins)
         print("\t".join(r + ["sleep" if sl else ""]))
     print(tot, file=sys.stderr)
+
+
+def tools(days=7, *opts):
+    """One row per main-thread tool call started in the window, of every session or those whose id or a name starts
+    with --session PREFIX: start, seconds to its result (open: none by the window's end), outcome (deny: its
+    permissionDecision rejected it, err, ok) and that decision's fields."""
+    if str(days).startswith("--"):
+        days, opts = 7, (days,) + opts
+    window(days)
+    pre = dict(zip(opts[::2], opts[1::2])).get("--session", "")
+    if len(opts) % 2 or set(opts[::2]) - {"--session"}:
+        sys.exit("tools [days=7] [--session PREFIX]")
+    print("session\tts\ttool\tdur_s\toutcome\tdecision\tsource\treason_type\treason_code\tcategory\targ")
+    for f in transcripts():
+        base = os.path.basename(f)
+        # a raw-text test first: most transcripts can't hold the prefix, so they skip the JSON parse
+        if pre and not base.startswith(pre):
+            with open(f, errors="replace") as h:
+                if pre not in h.read():
+                    continue
+        names, calls = [], {}
+        for _, o in lines(f):
+            if not isinstance(o, dict):
+                continue
+            if o.get("type") in ("agent-name", "custom-title"):
+                names.append(o.get("agentName") or o.get("customTitle") or "")
+            ts = o.get("timestamp") or ""
+            if out_of(ts) or o.get("isSidechain"):
+                continue
+            c = (o.get("message") or {}).get("content")
+            pd = o.get("permissionDecision") or {}
+            for b in c if isinstance(c, list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use" and ts and b.get("id") not in calls:
+                    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    arg = inp.get("command") or inp.get("file_path") or inp.get("pattern") or json.dumps(inp, ensure_ascii=False)
+                    calls[b.get("id")] = [base[:8], ts, b.get("name", ""), "", "open", "", "", "", "", "", clip(arg, 80)]
+                elif b.get("type") == "tool_result" and (r := calls.get(b.get("tool_use_id"))) and r[4] == "open":
+                    r[3] = round((P(ts) - P(r[1])).total_seconds(), 1) if ts else ""
+                    r[4] = "deny" if pd.get("decision") == "reject" else "err" if b.get("is_error") else "ok"
+                    r[5:10] = [str(pd.get(k) or "") for k in ("decision", "source", "reasonType", "reasonCode", "classifierCategory")]
+        if pre and not base.startswith(pre) and not any(n.startswith(pre) for n in names):
+            continue
+        for r in calls.values():
+            r[1] = r[1][:19]   # kept whole until here for the duration's milliseconds
+            print("\t".join(map(str, r)))
 
 
 def bgtasks(regex=None, days=7):
@@ -3188,7 +3239,7 @@ def writer(d="", *args):
     sys.exit(rc)
 
 
-CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "bgtasks": bgtasks, "replies": replies,
+CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
         "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
         "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend}
 
