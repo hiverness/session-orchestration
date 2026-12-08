@@ -6,6 +6,10 @@ it. The answer, and relaying it to a session: [relaying.md](relaying.md).
 When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`, the default), decide and
 give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
+A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action listed on the
+outer coordinator's pane too; an answer there reaches you only as that coordinator's one-line note (the ask is gone
+from your store), and it relays the answer itself ([relaying.md](relaying.md), Nested projects' asks).
+
 - **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved
   approval, and just as much any other choice (which option to take, whether to start or stop a task, a scope
   question). Never a numbered plain-text round. Call `ask_approval` (tool search:

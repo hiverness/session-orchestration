@@ -22,7 +22,9 @@ that coordinator's, not yours. Before you start or message a session for work in
   start, message or resume that project's sessions yourself. A name `under another account`: message it by
   that name or the `uds:` address that line names; one that says `reaches it only from there` (no live socket, or `features.accounts` off):
   queue it in its inbox (`--inbox-add --root DIR`, [accounts](../../features/accounts.md)), or with the feature off
-  ask the user to tell it there.
+  ask the user to tell it there. One exception to never messaging its sessions: when its person set
+  `approvals.from_ancestor`, its asks with an action show on your pane too, and you relay their answers to its
+  sessions ([relaying.md](relaying.md), Nested projects' asks).
 - **Exit 1** (not running): `--start` opens it, after the user's yes (exit 5: nothing opened; hand the user the
   command it prints). Message it the request once `--coordinator-of` names it.
 - **Exit 4** (no coordinator of its own: yours covers it): propose giving it one. On the user's yes, `--start` opens
@@ -48,7 +50,8 @@ a `uds:…` address, at that address. Otherwise
 Messaging another project's coordinator), which needs features.accounts on in your project (off: ask the user to
 turn it on) and refuses a target marked `no inbox` (ask the user to route that one). Write a handoff entry
 (`sent to NAME: <matter>`) and resolve it when its answer reaches your inbox. None fits, or two do: ask the user which.
-Never start, message or resume that project's sessions yourself, and never pass an approval along.
+Never start, message or resume that project's sessions yourself, and never pass an approval along (save a nested
+project's ask answered on your own pane: [relaying.md](relaying.md), Nested projects' asks).
 
 When the user added any, a `Remote` block follows: their coordinators on their other computers
 (`NAME · another computer (Remote Control) · PURPOSE`, added with `session-status --remote add`). Message one by

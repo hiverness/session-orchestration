@@ -61,6 +61,7 @@ const answers = atom({ plugin: 'session-orchestration', key: 'answers' } as cons
 const snoozed = atom({ plugin: 'session-orchestration', key: 'snoozed' } as const, [])
 const laterOpen = atom({ plugin: 'session-orchestration', key: 'laterOpen' } as const, null)
 const heldAnswers = atom({ plugin: 'session-orchestration', key: 'heldAnswers' } as const, 0)
+const nested = atom({ plugin: 'session-orchestration', key: 'nested' } as const, [])
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 // Text a session wrote, made safe to draw and kept whole: CRLF to LF, then every other control character (an
@@ -810,6 +811,11 @@ async function runAction($: EngineInterface, a: PaneAction) {
 const SENDING_MS = 10 * 60_000
 const liveAsks = async ($: EngineInterface) => (await read($, asks)).filter(a => a.sending === undefined)
 const unsent = ({ sending, ...a }: Ask): Ask => a
+// The list with its stuck sends answerable again (the same list when none is).
+const unstick = (l: Ask[], now: number) => {
+  const stuck = (a: Ask) => a.sending !== undefined && now - a.sending >= SENDING_MS
+  return l.some(stuck) ? l.map(a => (stuck(a) ? unsent(a) : a)) : l
+}
 export const isOld = (a: Ask, now: number) => now - a.at >= OLD_MS
 // Drops the asks `hit` matches, then the open choices and status count they leave; resolves to the ones dropped.
 async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
@@ -835,12 +841,14 @@ export const HOLD_MS = 30_000
 export const WITHDRAWN = 'withdrawn'
 // `gate`: what must pass before the answer may go (claimAndSubmit's name check and grant), the drop reason when it
 // doesn't. The answer is held at once, in click order, so a withdraw or an earlier send still finds it while its gate runs.
-type Held = { text: string; ask: Ask; done: (r: { drop?: string }) => void; fail: (err: unknown) => void; gate: Promise<void>; ready: boolean }
+// `still`: whether the ask is still there, checked just before the send (a nested ask, whose cancel_approval runs in
+// another session and can't withdraw it here); false drops it as WITHDRAWN.
+type Held = { text: string; ask: Ask; done: (r: { drop?: string }) => void; fail: (err: unknown) => void; gate: Promise<void>; ready: boolean; still?: () => Promise<boolean> }
 let held: Held[] = []
 let holdTimer: { cancel: () => void } | undefined
-export function holdAnswer($: EngineInterface, text: string, ask: Ask, gate: Promise<string | undefined> = Promise.resolve(undefined)): Promise<{ drop?: string }> {
+export function holdAnswer($: EngineInterface, text: string, ask: Ask, gate: Promise<string | undefined> = Promise.resolve(undefined), still?: () => Promise<boolean>): Promise<{ drop?: string }> {
   return new Promise((done, fail) => {
-    const h: Held = { text, ask, done, fail, gate: Promise.resolve(), ready: false }
+    const h: Held = { text, ask, done, fail, gate: Promise.resolve(), ready: false, still }
     // Refused: out of the hold at once, so the ask is back in the pane now (a withdraw may have taken it already).
     h.gate = gate.then(why => why, (err: unknown) => err instanceof Error ? err.message : String(err)).then(why => {
       h.ready = true
@@ -874,13 +882,20 @@ export function withdrawHeld($: EngineInterface, hit: (a: Ask) => boolean): stri
 // Submits the held answers now, as one prompt, once their gates are through (a refused one has left the hold).
 // Resolves once it is delivered or dropped. With every gate through, the submit starts before the first
 // await, so a caller that doesn't await it (a reload at turn end, another pane prompt) still goes after it: such a
-// caller awaits heldReady first.
+// caller awaits heldReady first. A held nested answer (`still`) is checked first, so its batch may go after such a
+// caller's prompt.
 export async function sendHeld($: EngineInterface) {
   holdTimer?.cancel()
   holdTimer = undefined
   await heldReady()
-  const batch = held
+  let batch = held
   held = []
+  if (batch.some(h => h.still)) {
+    const keep = await Promise.all(batch.map(h => (h.still ? h.still().catch(() => false) : true)))
+    for (const h of batch.filter((_, i) => !keep[i])) h.done({ drop: WITHDRAWN })
+    batch = batch.filter((_, i) => keep[i])
+    if (!held.length) void update($, heldAnswers, () => 0)
+  }
   if (!batch.length) return
   const submitted = $.prompt.submit({ text: batch.map(h => h.text).join('\n'), asUser: true })
   await update($, heldAnswers, () => 0)
@@ -937,7 +952,14 @@ async function noteAnswered($: EngineInterface, key: string, at: number, now: nu
 // it lists every account's sessions), then the grants, run as its gate, so the click returns without waiting for
 // them and nothing is voided, granted or sent before the check passes. `checked`: the caller has just run that check.
 // `answeredAt`: a phone answer's signing time, which noteAnswered records in place of the claim's time.
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+// A nested project's ask (relaying.md, Nested projects' asks): `edit` writes its own store (editStore) in place of this
+// project's, `key` is its full key (nestedKey), which the answer line, the grant and the voids carry, and `note` follows
+// the answer line in the held prompt, `id` its id in the hold and the grant's file name (apart from this project's asks
+// and other nested projects'); noteAnswered is skipped (the phone mirrors only this project's asks). Its cancel there
+// can't reach the hold, so the store is read again just before the send: gone, the answer goes back (WITHDRAWN) and its
+// grant with it. Voids cover the short and the full key, and this project's own answers void its full key too: a later
+// answer on either pane stands.
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
   // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
@@ -948,31 +970,46 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
     (x.details ?? null) === (a.details ?? null) && (x.target ?? null) === (a.target ?? null) &&
     x.options.length === a.options.length && x.options.every((o, i) => o === a.options[i]) &&
     (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
+  const store = opts.edit ?? ((f: (l: Ask[]) => Ask[]) => setAsks($, f))
   let claimed = false
-  await setAsks($, l => {
+  await store(l => {
     claimed = l.some(x => same(x) && x.sending === undefined)
     return claimed ? l.map((x): Ask => (same(x) ? { ...x, sending: now } : x)) : l
   })
   if (!claimed) return null
   logPress($, label)
+  // A nested ask's id is its own store's: opts.id in the hold and the grant's file name, so this project's ask of the
+  // same id (a cancel_approval by id, its grant) never meets it.
+  const ak = opts.key ? { ...a, key: opts.key } : a
+  const own = opts.edit ? { ...ak, id: opts.id ?? `n${a.id}` } : ak
+  const edit = opts.edit
   let grant: Awaited<ReturnType<typeof writeGrant>> | undefined
   const gate = (async () => {
     const why = opts.checked ? undefined : await answerElsewhere($)
     if (why) return why
-    await voidGrants($, a, option)
-    if (opts.grant) grant = await writeGrant($, a, option)
+    const root = edit ? undefined : await projectRoot($).catch(() => undefined)
+    await voidGrants($, ak, option, edit ? [a.key] : root ? [nestedKey(coordinatorName(root), a.key)] : [])
+    if (opts.grant) grant = await writeGrant($, own, option)
     return undefined
   })()
-  const hold = holdAnswer($, answerText(a, option), a, gate)
+  const still = edit && (async () => {
+    let there = false
+    await edit(l => {
+      there = l.some(x => same(x) && x.sending !== undefined)
+      return l
+    })
+    return there
+  })
+  const hold = holdAnswer($, answerText(ak, option) + (opts.note ? `\n${opts.note}` : ''), own, gate, still || undefined)
   await syncStatus($)
   // The claim makes it the key's latest answer, held or not: the phone sweep judges against that time.
-  if (phoneOn) await noteAnswered($, a.key, opts.answeredAt ?? now, now)
+  if (phoneOn && !opts.edit) await noteAnswered($, a.key, opts.answeredAt ?? now, now)
   // Not delivered (refused by the check, a throw, a withdraw or a hook's drop): answerable again in its place, unless
   // cancel_approval took it meanwhile. After the gate, so a grant it was still writing goes too.
   const putBack = async () => {
     await gate.catch(() => undefined)
     await dropGrant($, grant)
-    await setAsks($, l => l.map(x => (same(x) ? unsent(x) : x)))
+    await store(l => l.map(x => (same(x) ? unsent(x) : x)))
     await syncStatus($)
   }
   const sent = (async () => {
@@ -986,14 +1023,16 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
       await putBack()
       throw err
     }
-    await dropAsks($, same)
+    if (opts.edit) await opts.edit(l => l.filter(x => !same(x)))
+    else await dropAsks($, same)
     return undefined
   })()
   // A caller that never awaits `sent` mustn't leave an unhandled rejection (awaiting callers still see it).
   sent.catch(() => undefined)
   // No ask left to answer: nothing more to batch with, so the held answers go now rather than in HOLD_MS. After
   // `sent`, which handles the hold's rejection.
-  if (!(await liveAsks($)).length) void sendHeld($)
+  // A nested answer waits for this project's asks and the nested ones; this project's waits only for its own.
+  if (!(await liveAsks($)).length && !(edit && (await read($, nested)).some(n => n.asks.length))) void sendHeld($)
   return { sent }
 }
 
@@ -1054,11 +1093,10 @@ async function setAsksNow($: EngineInterface, f: (l: Ask[]) => Ask[]) {
   const fresh = !!file && text !== storeText
   const disk = fresh ? parseAsks(text) : undefined
   const now = await $.clock.now()
-  const stuck = (a: Ask) => a.sending !== undefined && now - a.sending >= SENDING_MS
   let src: Ask[] = []
   const next = await update($, asks, l => {
     src = disk ?? l
-    return f(src.some(stuck) ? src.map(a => (stuck(a) ? unsent(a) : a)) : src)
+    return f(unstick(src, now))
   })
   if (next !== src && phoneOn) void phoneMirror($) // the phone inbox shows the list as it changed
   if (!file) return next
@@ -1110,6 +1148,58 @@ export async function loadAsks($: EngineInterface, setUp?: boolean) {
   await setAsks($, l => l)
   await pruneOpen($)
   await syncStatus($)
+}
+
+// Nested projects' asks (relaying.md, Nested projects' asks): a project below this one whose person set
+// approvals.from_ancestor has its asks listed on this pane too, read from its own store. Only those with an action, and
+// no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action): the answer goes to
+// this coordinator, which relays it to the session that runs it.
+type Nested = { root: string; name: string; hex: string; file: string; asks: Ask[] }
+let nestedRoots: { root: string; name: string }[] | undefined // session-status --nested-roots, read each sweep
+// Its lines, ROOT<TAB>NAME; anything else (a failed run's text) is none.
+export const parseNestedRoots = (text: string) => text.split('\n').flatMap(l => {
+  const m = /^(\/[^\t]*)\t([a-z0-9][a-z0-9-]*-coordinator)$/.exec(l)
+  return m?.[1] && m[2] ? [{ root: m[1], name: m[2] }] : []
+})
+// The key the answer names: verify-approval.sh strips only the sender's own `<project>-` prefix, so a nested ask's short
+// key gets its project's (the coordinator's name less -coordinator); a key that has it, or a tracker key, stays.
+export const nestedKey = (name: string, key: string) => {
+  const p = name.replace(/-coordinator$/, '')
+  return key.startsWith(`${p}-`) || /^[A-Z][A-Z0-9_]+-[0-9]+$/.test(key) ? key : `${p}-${key}`
+}
+// The line after a nested ask's answer, telling this coordinator where it goes. Never starts "Approval pane answer for ".
+export const nestedNote = (n: { root: string; name: string }, a: Ask, fullKey: string) =>
+  `Coordinator pane: the answer above is to ask #${a.id} of the nested project ${n.root} (coordinator ${n.name}), asked there under ${a.key}: relay it per relaying.md (Nested projects' asks): session-status --relay ${fullKey} to the session that runs it (${a.session ?? fullKey}), then tell ${n.name}, which approves nothing.`
+const nestedListed = (a: Ask) => a.sending === undefined && !!a.action && !/^(migrate|settings)-/.test(a.key)
+// Reads each nested project's store; the atom changes only when what it lists does (no redraw each minute). A stuck
+// send (this pane's session died in the hold) lists again, as in this project's store; only a claim writes it.
+async function loadNested($: EngineInterface) {
+  if (!nestedRoots) return
+  const dir = await homePath($, ASKS_DIR)
+  const now = await $.clock.now()
+  const next: Nested[] = await Promise.all(nestedRoots.map(async n => {
+    const hex = await hex16(n.root)
+    const file = `${dir}/${hex}.json`
+    return { ...n, hex, file, asks: unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now).filter(nestedListed) }
+  }))
+  const text = JSON.stringify(next)
+  await update($, nested, l => (JSON.stringify(l) === text ? l : next))
+}
+// A change to a nested project's store, queued with this project's writes. An unreadable store is left alone (resolves
+// to []), so a claim on it fails; the nested list is redrawn from what was written.
+export function editStore($: EngineInterface, file: string, f: (l: Ask[]) => Ask[]) {
+  const run = asksQueue.then(async () => {
+    const l = parseAsks(String(await $.fs.read(file).catch(() => '')))
+    if (!l) return []
+    const u = unstick(l, await $.clock.now())
+    const next = f(u)
+    if (next === u) return l
+    await $.fs.write(file, JSON.stringify(next))
+    await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(nestedListed) } : n)))
+    return next
+  })
+  asksQueue = run.catch(() => undefined)
+  return run
 }
 // The queued asks, one line each, for open_pane's result: what a new coordinator inherits.
 export const queuedText = (as: Ask[], now: number) => {
@@ -1497,6 +1587,7 @@ function refresh($: EngineInterface) {
       runStatus($, [], { timeoutMs: 420_000 }), runStatus($, ['--pending']), runStatus($, ['--urls']), loadActions($),
       runStatus($, ['--config', 'terminal']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
       loadPerms($).catch(() => undefined),
+      runStatus($, ['--nested-roots']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).catch(() => undefined),
       // An absolute path or nothing: a failed run's text isn't a folder.
       runStatus($, ['--answers']).then(async d => {
         answersDir = d.startsWith('/') && !d.includes('\n') ? nativePath(d, await onWindows($)) : ''
@@ -1587,7 +1678,9 @@ const dropGrant = async ($: EngineInterface, f: string | undefined) => {
 // wrote, except a Yes option to an ask with another action: two asks under one key (a merge, then a deletion) leave
 // each other's grants (approved-action.sh grant_backed reads them the same way). A No voids them all: a reworded
 // re-ask of the same merge is "another action" too, and the user's latest No must stand.
-async function voidGrants($: EngineInterface, a: Ask, option: string) {
+// `also`: other keys the same ask goes by (a nested ask's short and full key), voided alike.
+async function voidGrants($: EngineInterface, a: Ask, option: string, also: string[] = []) {
+  const keys = new Set([a.key, ...also])
   const dir = await homePath($, GRANTS_DIR)
   const files = (await $.fs.exists(dir).catch(() => false))
     ? (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && /^act-.*\.json$/.test(f.name)) : []
@@ -1595,7 +1688,7 @@ async function voidGrants($: EngineInterface, a: Ask, option: string) {
   const voids = (text: string) => {
     try {
       const g = JSON.parse(text) as { key?: unknown, action?: unknown }
-      return g.key === a.key && (other === undefined || g.action === other)
+      return typeof g.key === 'string' && keys.has(g.key) && (other === undefined || g.action === other)
     } catch { return false }
   }
   const ours = (await Promise.all(files.map(async f => {
@@ -2164,7 +2257,7 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void refreshActivity($))
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
-    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).catch(() => undefined))
+    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => loadNested($)).catch(() => undefined))
     // Later's put-off rows: their own timer, as gh may be slow (sweepSnoozes runs one at a time).
     $.clock.every(60_000, () => void sweepSnoozes($).catch(() => undefined))
     void sweepSnoozes($).catch(() => undefined)
@@ -2734,7 +2827,9 @@ export const register: Register = on => {
     const perms_ = await read($, perms)
     const answers_ = await read($, answers)
     const nHeld = await read($, heldAnswers)
-    const off = await read($, snoozed)
+    // Each nested store's file is named by its root's hex16: its asks' keys and ids are prefixed with it.
+    const nestedAsks = (await read($, nested)).map(n => ({ ...n, pre: `n-${n.hex}-` }))
+    const off =await read($, snoozed)
     const later = await read($, laterOpen)
     // Allow this call: the grant blocked.sh request takes (it binds to session and call, as the card showed it). Gone
     // within ~6 s: taken.
@@ -2779,8 +2874,10 @@ export const register: Register = on => {
       return a && more.length === 0 ? a : undefined
     }
     const cols = e.props.bodyColumns
-    const answer = (a: Ask, option: string) => async () => {
-      const c = await claimAndSubmit($, a, option, 'Approval answer', { grant: true })
+    const answer = (a: Ask, option: string, n?: Nested) => async () => {
+      const key = n && nestedKey(n.name, a.key)
+      const c = await claimAndSubmit($, a, option, n ? 'Nested approval answer' : 'Approval answer', n && key
+        ? { grant: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}` } : { grant: true })
       // Withdrawn, answered, or re-queued with other details since this drawing (the pane draws the new one).
       if (!c) return $.ui.toast('That ask changed or went: check it again.')
       // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
@@ -3400,16 +3497,19 @@ export const register: Register = on => {
         ...peekView(id, accent),
       ])
     }
-    const askItem = (a: Ask) => {
-      const aOpen = askOpen(a)
-      const why = stale.asks.get(a.id)
+    // `n`: a nested project's ask (nestedListed), always drawn open, without this project's NEW, STALE, Cancel or
+    // own-words button; its keys are prefixed, as its id is its own store's.
+    const askItem = (a: Ask, n?: Nested & { pre: string }) => {
+      const aOpen = n ? true : askOpen(a)
+      const why = n ? undefined : stale.asks.get(a.id)
+      const id = `${n?.pre ?? ''}${a.id}`
       return (
-        <Box key={`ask-${a.id}`} flexDirection="column" paddingLeft={2}>
-          <Button key={`askrow-${a.id}`} plain onPress={setOpen(`ask-${a.id}`, !aOpen)}>
+        <Box key={`ask-${id}`} flexDirection="column" paddingLeft={2}>
+          <Button key={`askrow-${id}`} plain onPress={n ? () => undefined : setOpen(`ask-${a.id}`, !aOpen)}>
             <Text>{draw(clip([
               seg(aOpen ? '▾ ' : '▸ ', { color: 'permission' }),
               seg(`#${a.id} `, { dimColor: true }), // ask_approval's id, so the user and coordinator can name the ask; first, so clip never cuts it
-              ...(isNew(a) ? [seg('NEW ', { color: 'permission', bold: true })] : []),
+              ...(!n && isNew(a) ? [seg('NEW ', { color: 'permission', bold: true })] : []),
               ...(isOld(a, now) ? [seg('OLD ', { color: 'warning', bold: true })] : []),
               ...(why ? [seg(`STALE · ${why} `, { color: 'warning', bold: true })] : []),
               ...kindBadge(a),
@@ -3423,7 +3523,7 @@ export const register: Register = on => {
               {why && (
                 <Box columnGap={2}>
                   <Text color="warning" wrap="wrap">Stale: {why}</Text>
-                  {!weakStale(why) && <Button key={`ask-${a.id}-cancel`} plain label="Cancel" onPress={cancelStale(a, why)} />}
+                  {!weakStale(why) && <Button key={`ask-${id}-cancel`} plain label="Cancel" onPress={cancelStale(a, why)} />}
                 </Box>
               )}
               <Text bold wrap="wrap">{draw(kindBadge(a))}{clean(a.question)}</Text>
@@ -3435,17 +3535,17 @@ export const register: Register = on => {
                 <Box flexDirection="column" borderStyle="single" borderColor="inactive" paddingX={1}>
                   {HIDDEN_BY_MARKDOWN.test(a.body.text) && <Text color="warning">shown as written: drawn as markdown, it would hide link targets or HTML</Text>}
                   {HIDDEN_BY_MARKDOWN.test(a.body.text)
-                    ? md(`askbody-${a.id}`, a.body.text, true)
-                    : md(`askbody-${a.id}`, a.body.text.trim() ? a.body.text : '_(empty file)_')}
+                    ? md(`askbody-${id}`, a.body.text, true)
+                    : md(`askbody-${id}`, a.body.text.trim() ? a.body.text : '_(empty file)_')}
                   {a.body.cut > 0 && <Text dimColor>… {a.body.cut} more characters</Text>}
                 </Box>
               )}
-              {a.details && md(`askdetails-${a.id}`, a.details)}
+              {a.details && md(`askdetails-${id}`, a.details)}
               {a.options.map((o, i) => (
-                <Button key={`ask-${a.id}-${i}`} label={o} onPress={answer(a, o)} />
+                <Button key={`ask-${id}-${i}`} label={o} onPress={answer(a, o, n)} />
               ))}
               {/* shortcut: the dialog takes 2-4 options, so an ask with 5-6 has no own-words button; add one if they get used */}
-              {a.options.length <= 4 && <Button key={`ask-${a.id}-words`} label="In your own words…" onPress={answerInWords(a)} />}
+              {!n && a.options.length <= 4 && <Button key={`ask-${a.id}-words`} label="In your own words…" onPress={answerInWords(a)} />}
             </Box>
           )}
         </Box>
@@ -3596,12 +3696,22 @@ export const register: Register = on => {
                       <Text dimColor> · {ago(now - Math.max(...as.map(a => a.at)))}</Text>
                     </Text>
                   </Button>
-                  {gOpen && byKind(as).map(askItem)}
+                  {gOpen && byKind(as).map(a => askItem(a))}
                 </Box>
               )
             })}
           </Box>
         )}
+        {nestedAsks.filter(n => n.asks.length).map(n => (
+          // A nested project's asks (relaying.md, Nested projects' asks): the answer comes here, and this coordinator relays it.
+          <Box key={`nested-${n.pre}`} flexDirection="column" marginTop={1} borderStyle="bold" borderColor="permission" paddingX={1}>
+            <Text wrap="truncate-end">
+              <Text {...solid('permission')}> ⚑ APPROVE · {n.name} {n.asks.length} </Text>
+              <Text dimColor> {n.root}</Text>
+            </Text>
+            {n.asks.map(a => askItem(a, n))}
+          </Box>
+        ))}
 
         {(hs.length > 0 || ranLast) && (
           // RUN: the commands sessions handed the user, per task key, each shown whole (as it runs) with who handed

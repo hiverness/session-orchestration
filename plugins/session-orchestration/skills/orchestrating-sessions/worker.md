@@ -145,6 +145,11 @@ EOF
 `<TASK-KEY>`: your task key, else (or when that is rejected) your session's name, the order the hook tries them (a
 pane answer asked under that name without its project prefix verifies for the full name).
 
+A relay may come from the coordinator of a project above yours, not your own: your project's person set
+`approvals.from_ancestor`, so your coordinator's asks show on that coordinator's pane too
+([relaying.md](relaying.md), Nested projects' asks). Its answer line names your full session name; it verifies and
+counts like your own coordinator's.
+
 - `verified`: the words are a whole, recent message the user typed to that coordinator (after its first reply of
   that run: a startup or resume prompt may be a command line's), or the answer they picked or
   typed in its question box, or the button they clicked in its pane (the line names the key, the question and the

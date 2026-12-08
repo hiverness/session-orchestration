@@ -147,7 +147,9 @@
 #        session-status --coordinator-of DIR [--start]   the coordinator of DIR's project when it's another than
 #                       this one (a subproject, the parent): its name; exit 1 not running (--start opens it), 3 listing
 #                       failed, 4 none of its own (--start opens a new one there), 5 nothing opened
-#        session-status --coordinators   every coordinated project of this person (registered at its coordinator's
+#        session-status --nested-roots   the registered coordinated projects below this one that set
+#                       approvals.from_ancestor, ROOT<TAB>coordinator name each: the pane lists their asks too
+#        session-status --coordinators  every coordinated project of this person (registered at its coordinator's
 #                       --start): NAME · ROOT · ACCOUNT · running or not · PURPOSE, under any account
 #                       ; then Remote: the person's coordinators on their other computers (--remote add) and links
 #        session-status --remote add NAME --purpose 'LINE' | --remote remove NAME   one of the person's coordinators on
@@ -621,6 +623,16 @@ ROOT=$(find_root); cd "$ROOT" || exit 1
 # The sweep and the watcher's poll write no config: one merge for all their config reads (--start's comes after its
 # migration).
 case $SS_FLAG in ''|--changes) coord_memo=$(coord_json 2>/dev/null) coord_memo_pwd=$PWD ;; esac   # --init --check reports its warnings
+# --nested-roots: the nested projects whose asks this coordinator's pane lists too (relaying.md, Nested projects' asks):
+# each registered coordinator root below this one that is a project of its own and set approvals.from_ancestor=true,
+# as ROOT<TAB>its coordinator's name, one per line. Off unless that project's person sets the key.
+if [ "${1:-}" = --nested-roots ]; then
+  while IFS=$'\t' read -r r _; do
+    case $r in "$ROOT"/?*) ;; *) continue ;; esac
+    [ -d "$r" ] && is_root "$r" && [ "$(cd "$r" && config approvals.from_ancestor 2>/dev/null)" = true ] && printf '%s\t%s\n' "$r" "$(coord_name "$r")"
+  done < <(cat "$(coord_registry)" 2>/dev/null)
+  exit 0
+fi
 # This project's coordinator names (and its handoff's -next, -prev-K): never read as a task key, which a name-shaped
 # key_pattern (tracker none) would otherwise match (issue 44).
 CNRE="$(coord_name "$ROOT")(-next)?(-prev-[0-9]+)?"
