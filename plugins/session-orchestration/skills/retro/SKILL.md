@@ -100,6 +100,10 @@ report lists the headings in that order too. A `retro-run` start splits them: on
 - `reads [days]` gives, per Markdown doc sessions read, its first-send and carried tokens (re-sent on every later
   request until a compaction), split by edited vs reference and coordinator vs other sessions, and its repeat reads:
   it shows what a doc split or a path-scoped rule saved, and which doc grew.
+- `waste-batch.py`, beside it: an occasional deep pass for the waste the counts miss, a model reading each session's
+  scrubbed timeline by the Message Batches API (about 2¢ a session on Sonnet 5.5). It spends the user's money and
+  sends transcripts off the machine, so a run never sends it, scheduled or not: propose it, and the user runs it.
+  Its flow: `sections/waste.md`.
 - Replies folder: the one the project's `CLAUDE.md` names (its "Replies folder" line). None named: stop and
   say so. Below, `<R>` is that folder.
 - Reports, one series per scope, each with its own number, baselines and "Next run" section:
