@@ -428,4 +428,16 @@ printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"PROJ-coordin
 [[ $(vs PROJ-coordinator PROJ-123 "Approval pane answer for 123: Yes, merge it. Asked: Merge PR #123?") == rejected:* ]] || { echo "FAIL tracker key shortened"; exit 1; }
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 [[ $(vs proj proj-ABC-11 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?") == rejected:* ]] || { echo "FAIL short key from no coordinator verified"; exit 1; }
+# A nested project's ask answered on its ancestor's pane (relaying.md, Nested projects' asks): the held prompt is the
+# full-key answer line and the pane's routing line; relayed by the ancestor coordinator, it verifies at a worker in the
+# nested project (its PWD inside the source cwd) for that full key, and the routing line alone never does.
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj-coordinator\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+na="Approval pane answer for hive-fix: Yes. Asked: Merge PR #7? Action: gh pr merge 7"
+nn="Coordinator pane: the answer above is to ask #3 of the nested project $root/hive (coordinator hive-coordinator), asked there under fix: relay it"
+jq -nc --arg ts "$now" --arg t "$na"$'\n'"$nn" '{type: "user", origin: {kind: "plugin", name: "session-orchestration", asUser: true}, timestamp: $ts, message: {content: $t}}' >> "$proj/$cid.jsonl"
+mkdir -p "$root/hive"
+vn() { (cd "$root/hive" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$cid" "$root" proj-coordinator "$1" x <<<"$2") || true; }
+[ "$(vn hive-fix "$na")" = verified ] || { echo "FAIL nested pane answer: $(vn hive-fix "$na")"; exit 1; }
+[[ $(vn hive-fix "$nn") == rejected:* ]] || { echo "FAIL the routing line verified"; exit 1; }
+[[ $(vn hive-other "$na") == rejected:* ]] || { echo "FAIL nested pane answer for another key verified"; exit 1; }
 echo ok

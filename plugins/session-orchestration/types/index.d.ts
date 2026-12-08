@@ -115,6 +115,9 @@ declare module 'claude-code' {
       inboxWatched: string | null
       // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).
       heldAnswers: number
+      // The asks of nested projects that opted in (session-status --nested-roots), read each minute: each project's
+      // root, coordinator name, hex16 of the root, asks store file and the asks this pane lists (register.tsx nestedListed).
+      nested: { root: string; name: string; hex: string; file: string; asks: Ask[] }[]
       // The phone inbox: its page, paired devices, and the last mirror's outcome.
       phone: PhoneView
       // The Waiting on you rows put off (Later), mirrored from $.store each minute; the row whose Later choices show.

@@ -5429,6 +5429,19 @@ for c in "|[$p]" '||'; do
 done
 fi
 
+if section nested-roots; then
+# --nested-roots: a registered coordinator root below this one that set approvals.from_ancestor is listed with its
+# coordinator's name; one that didn't, one outside this root, a gone one and this root itself are not.
+mk() { mkdir -p "$1/.claude" && echo "$2" > "$1/.claude/coordination.local.json"; }
+mk "$root/sub/hive" '{"approvals":{"from_ancestor":true}}'
+mk "$root/other" '{"approvals":{"from_ancestor":false}}'
+mk "$tmp/sib" '{"approvals":{"from_ancestor":true}}'
+reg=$tmp/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}"
+printf '%s\tcfg\t1\n' "$root" "$root/sub/hive" "$root/other" "$tmp/sib" "$root/gone" > "$reg"
+out=$(run --nested-roots) && [ "$out" = "$root/sub/hive"$'\thive-coordinator' ] || { echo "--nested-roots: $out"; exit 1; }
+rm "$reg"; out=$(run --nested-roots) && [ -z "$out" ] || { echo "--nested-roots, no registry: $out"; exit 1; }
+fi
+
 if section land; then
 # --land: from a linked worktree, fast-forwards the branch the main checkout has out, files included; refuses a
 # dirty checkout and a non-fast-forward.

@@ -93,6 +93,24 @@ rejects: one from a background coordinator (only an interactive one can relay), 
 cwd is neither your own cwd, inside it, nor a folder containing it (that session hands the user the command instead: [worker.md](worker.md), Handing the
 user a command).
 
+## Nested projects' asks
+
+A project below yours with its own coordinator ([sessions.md](sessions.md), Subprojects) keeps its asks on its own
+pane, unless its person set `approvals.from_ancestor: true` in that project's `.claude/coordination.local.json`. Then
+your pane also lists, in a box per such project (` ⚑ APPROVE · NAME N ` and its root), its asks that carry an action:
+not its start asks, nor `migrate-`/`settings-` ones (its own coordinator acts on those). The user's click there is
+theirs, on your pane, so a reserved action's yes holds as on any ask.
+
+- **The answer line names the full key** `<project>-<key>` (the nested coordinator's name less `-coordinator`, then
+  its key; a key that already has that prefix, or a tracker key, stays as it is), then the routing line: `Coordinator
+  pane: the answer above is to ask #ID of the nested project ROOT (coordinator NAME), asked there under KEY: …`. The
+  routing line approves nothing; the answer line is the Quote.
+- **Relay it as your own**: `session-status --relay FULLKEY` to the session that runs it (the routing line names it),
+  by name. Its hook verifies it, its cwd being inside your root; a Yes to an ask with action and session wrote the
+  grant as usual ([Grants](#grants)), so `--relay` prints the go note.
+- **Then tell NAME in one line** that its ask #ID is answered and relayed: the ask is already gone from its store, and
+  it relays and approves nothing for it.
+
 ## Relaying
 
 - **A coordinator on another computer never relays; it asks there** ([features/remote.md](../../features/remote.md),

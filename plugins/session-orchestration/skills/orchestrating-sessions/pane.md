@@ -10,7 +10,10 @@ characters as `-`, e.g. `myproj-coordinator`). The root is `session-status --roo
 adapter or a `.claude/coordination.local.json`, else the git top. It also sets what you see, so a coordinator for
 one subfolder of a set-up project needs its own setup in that subfolder first (the outer root's coordinator still
 sees it). The pane shows the queued approvals ([asking.md](asking.md)), the status output grouped by what each
-task needs, and the adapter's `pending` text (the handoff file).
+task needs, and the adapter's `pending` text (the handoff file). After the approvals, a box per nested project whose
+person set `approvals.from_ancestor` (` ⚑ APPROVE · NAME N ` and its root) lists its asks with an action, always open,
+with no Cancel or In your own words…; a click's answer comes with a routing line for you to relay
+([relaying.md](relaying.md), Nested projects' asks).
 
 ## Project actions
 
