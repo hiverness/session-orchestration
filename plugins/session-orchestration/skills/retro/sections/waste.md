@@ -26,3 +26,13 @@ session that rejected one asked the user again), waits over 5 minutes, those tag
 machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
 figures stay comparable run to run): subagent transcripts (`<session>/subagents/*.jsonl`), and history a fork copied
 from its parent is counted again in the fork's row. Name them when a figure hinges on them.
+
+## Deep pass (the user runs it)
+
+`waste-batch.py` (`python3 -I waste-batch.py` prints its usage) has a model name each session's re-reviews, stalls,
+rework and wasted turns, and whether the counts above catch them. `build DIR [days] [--project ROOT|RX]` stays local:
+the dry run (sessions, tokens, $ per model, the first excerpt as sent). Once the user agrees to its $: `send DIR
+--limit 5` (a test batch whose usage checks the estimate), `send DIR`, `fetch DIR` until every batch has ended,
+`report DIR`. `send` and `fetch` read the API key from `~/.config/anthropic/batch-api-key` (mode 600; a key in a
+shell profile would move every session onto API billing). python.org's Python needs its `Install Certificates.command`
+run once, or HTTPS fails. DIR's `sessions.tsv` keeps real session names: keep DIR in the replies folder, never in a repo.
