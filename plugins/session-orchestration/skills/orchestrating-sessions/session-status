@@ -207,8 +207,8 @@
 #                       --read moves one to its archive/ (the pane's Mark as read)
 #        session-status --approvals   the live approval answers clicked in this coordinator's pane (and its
 #                       predecessors'), with the hours left and the relays sent of each
-#        session-status --relay KEY [ACTION [--quote -]]   the approval block for KEY's newest live pane answer,
-#                       verified as the worker will verify it, to send as is once its Quote approves ACTION (none: the
+#        session-status --relay KEY [ACTION [--quote -]]   the approval block for KEY's newest live pane answer (or
+#                       the ask's with that ACTION), verified as the worker will verify it, to send as is once its Quote approves ACTION (none: the
 #                       Action the ask set, ending its answer; exit 1 with why when there's none, it is a No or the
 #                       check fails); a Yes that granted its action: the go note instead; --quote -: the user's own
 #                       words on stdin instead of a pane answer
@@ -1540,7 +1540,7 @@ ended_free() {
 # --approvals: the approval answers clicked in this coordinator's pane (approvals.jq) that are still live (MAX_AGE_H,
 # 24h, as long as verify-approval.sh takes the quote), its transcript's and its predecessors' (lib.sh
 # chain_transcripts), newest first, with the hours left and the relays sent of each.
-# --relay KEY [ACTION]: the approval block (relaying.md) for KEY's newest live pane answer, checked first as the worker
+# --relay KEY [ACTION]: the approval block (relaying.md) for KEY's newest live pane answer (or the ask's with that ACTION), checked first as the worker
 # will (verify-approval.sh, from this session's listed cwd), to send as is; exit 1 with why when there's none, it is a
 # No, or the check fails. A Yes that granted its action on the pane prints the go note instead. --relay KEY ACTION
 # --quote -: the block for the user's own words on stdin (words a pane grant holds: its go note, or exit 1 once used). Both run in the coordinator's own session.
@@ -1571,7 +1571,18 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
   else
     pick=$(jq -c --arg k "$key" --argjson since $(( now - age_s )) 'select(.key == $k and .ts > $since)' <<<"$ans")
     [ -n "$pick" ] || { echo "no pane answer for $key in the last $(( age_s / 3600 )) hours (--approvals lists them): ask on the pane, or relay the user's own words with --quote - (relaying.md)" >&2; exit 1; }
-    q=$(head -1 <<<"$pick" | jq -r .quote)
+    # ACTION given: the newest answer to the ask with that Action (respaced, a closing . dropped), when there is one:
+    # two asks under one key (issue 483). A newer answer under the key stands over it, as the hook's grant_backed reads
+    # it (grants.sh): anything but a Yes to an ask with another Action. Prints "ok"/"void", a tab, that answer's quote.
+    m=; [ -z "$action" ] || m=$(jq -rs --arg a "$action" --arg p "Approval pane answer for $key: " '
+      def n: gsub("\\s+"; " ") | sub("[ .]+$"; "");
+      def act: .quote | if test(" Action: ") then sub("^.* Action: "; "") | n else null end;
+      ($a | n) as $an | (map(act == $an) | index(true)) as $i
+      | if $i == null then empty
+        else ([.[:$i][] | select((act != null and (.quote | ltrimstr($p) | test("^yes\\b"; "i"))) | not)] | last) as $v
+          | if $v then "void\t\($v.quote)" else "ok\t\(.[$i].quote)" end end' <<<"$pick")
+    [[ $m != void$'\t'* ]] || { echo "$key has a newer pane answer that stands over the Yes to this ACTION's ask, nothing to relay: ${m#*$'\t'}" >&2; exit 1; }
+    q=${m#ok$'\t'}; [ -n "$m" ] || q=$(head -1 <<<"$pick" | jq -r .quote)
     # The newest answer stands: a "No, …" option (relaying.md, The relay block) leaves nothing to relay, not even an older yes.
     [[ ${q#"Approval pane answer for $key: "} != [Nn][Oo][![:alnum:]]* ]] ||
       { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
@@ -1618,7 +1629,8 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
         { echo "$key's newest pane answer approves its ask's Action (${q##* Action: }), not a merge: ask on the pane for the merge: $q" >&2; exit 1; }
     fi
     others=$(( $(wc -l <<<"$pick") - 1 ))
-    [ "$others" = 0 ] || echo "$key has $others older live answer(s) too: relaying the newest (--approvals lists them)" >&2
+    if [ -n "$m" ]; then [ "$others" = 0 ] || echo "$key has $others other live answer(s) too: relaying the newest to this ACTION's ask (--approvals lists them)" >&2
+    else [ "$others" = 0 ] || echo "$key has $others older live answer(s) too: relaying the newest (--approvals lists them)" >&2; fi
   fi
   # The hook takes a force-push from a relay only for a fork PR's head named by its full sha; any other it refuses on
   # every relay (approved-action.sh), so a relay block would only waste the user's Yes.

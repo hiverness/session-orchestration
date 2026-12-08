@@ -4624,6 +4624,25 @@ rc=0; out=$(ap --relay ABC-13 2>&1) || rc=$?
 rc=0; out=$(ap --relay ABC-13 'merge acme/app#7 (ABC-13).' --quote - 2>&1 <<<'  Approval pane answer for ABC-13: Yes, land it. Asked: Land ABC-13? Action: merge acme/app#7 (ABC-13)') || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-13's pane grant (merge acme/app#7 (ABC-13)) was used once already"* ]] || { echo "--relay --quote -, a used grant: $rc $out"; exit 1; }
 rm "$u" "$g/act-x-1.json"
+# Two asks under one key, each a granted Yes: ACTION picks its own ask's answer, so each gets its go note (issue 483);
+# with no grant, the block quotes that ask's answer.
+for i in 11 12; do a="merge acme/app#$i (ABC-17)" q="ABC-17: Yes. Asked: Land #$i? Action: merge acme/app#$i (ABC-17)"
+  pane "0.0$(( 20 - i ))" "$q" >> "$proj/$cid.jsonl"
+  jq -nc --arg q "Approval pane answer for $q" --arg a "$a" '{kind: "action", session: "abc-fix", key: "ABC-17", action: $a, quote: $q, at: now}' > "$g/act-z-$i.json"; done
+for i in 11 12; do out=$(ap --relay ABC-17 "merge acme/app#$i (ABC-17)" 2>&1) &&
+  [ "$out" = "Approved on the pane, granted to abc-fix: merge acme/app#$i (ABC-17). Run the same command again: your approval hook takes the grant (once)." ] ||
+  { echo "--relay, two granted asks under one key (#$i): $out"; exit 1; }; done
+rm "$g"/act-z-*.json
+# (a closing . or respacing still finds its ask)
+for a in 'merge acme/app#11 (ABC-17)' 'merge  acme/app#11 (ABC-17).'; do out=$(ap --relay ABC-17 "$a" 2>&1) &&
+  [[ $out == *$'\nQuote: Approval pane answer for ABC-17: Yes. Asked: Land #11? Action: merge acme/app#11 (ABC-17)\nAction: '"$a"$'\n'* ]] ||
+  { echo "--relay, the older ask's block ($a): $out"; exit 1; }; done
+# A later No under the key stands over the older ask's Yes, a newer Yes after it too (the hook voids that grant).
+for t in 0.075 0.07; do pane $t "ABC-17: $([ $t = 0.07 ] && echo Yes || echo No). Asked: Land #12? Action: merge acme/app#12 (ABC-17)" >> "$proj/$cid.jsonl"
+  rc=0; out=$(ap --relay ABC-17 'merge acme/app#11 (ABC-17)' 2>&1) || rc=$?
+  [ $rc = 1 ] && [[ $out == "ABC-17 has a newer pane answer that stands over the Yes to this ACTION's ask, nothing to relay: Approval pane answer for ABC-17: No. "* ]] ||
+    { echo "--relay, a later No over another ask ($t): $rc $out"; exit 1; }; done
+grep -vF 'ABC-17' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A Yes to an ask whose own Action isn't a merge (an issue create) approves no merge; one whose answer says merge does.
 pane 0.08 'ABC-16: Yes. Asked: File it? Action: create issue on acme/app from /x/b.md' >> "$proj/$cid.jsonl"
 rc=0; out=$(ap --relay ABC-16 'merge acme/app#10 (ABC-16)' 2>&1) || rc=$?
