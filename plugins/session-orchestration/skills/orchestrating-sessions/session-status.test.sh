@@ -886,6 +886,95 @@ mv "$tmp/agents.keep" "$tmp/agents.json"; rm "$proj/$s3.jsonl"
 mv "$tmp/claude.keep" "$tmp/bin/claude"; unset SESSION_STATUS_STOP_AFTER_S
 fi
 
+if section triage; then
+# Under --watch a ci-failed or changes-requested event is first read by a read-only fork of its owner (claude -p
+# --fork-session; its last line's first word): real is sent with the reason, noise isn't (a Forwarded row says why), a
+# CI flake has the failed runs it can rerun rerun once and isn't sent. A failure on that head again is held while those
+# runs run or once they passed, then sent as failed again (at once when gh can't tell), with no second fork or rerun.
+# No verdict: the plain nudge. No fork over the resume limit, from a cwd of another repo, or with features.pr_triage false.
+# The stubs: claude lists the owner, logs each fork ($tmp/forks) and resume ($tmp/sent); gh logs its calls ($tmp/gh),
+# lists failed runs 41 and 42 and refuses to rerun 41.
+notices_adapter
+cat > "$tmp/bin/claude" <<EOF
+#!/bin/sh
+case "\$1" in
+  agents) echo '[{"sessionId":"$sid","name":"fix it","cwd":"$root","state":"blocked"}]' ;;
+  -p) echo "\$*" >> "$tmp/forks"; printf 'Read the log.\n\n%s\n' "\$(cat "$tmp/verdict")" ;;
+  --bg) echo "\$*" >> "$tmp/sent"; echo "backgrounded · \$(echo "\$3" | cut -c1-8)" ;;
+esac
+EOF
+cat > "$tmp/bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$tmp/gh"
+case "\$1 \$2" in "run list") printf '41\n42\n' ;; "run rerun") [ "\$3" != 41 ] ;; "run view") cat "$tmp/runstatus" ;; *) exit 1 ;; esac
+EOF
+chmod +x "$tmp/bin/claude" "$tmp/bin/gh"; touch "$tmp/forks" "$tmp/sent" "$tmp/gh"
+# named as the PR's repo (app#1): the owner's cwd ($root) must have the PR's repo as its origin
+git init -q --bare "$tmp/app.git" && git -C "$root/wt" remote add origin "$tmp/app.git" && git -C "$root/wt" push -q -u origin feature/ABC-12-fix
+push() { gc "$root/wt" --allow-empty -m x && git -C "$root/wt" push -q; sha=$(git -C "$root/wt" rev-parse --short=12 '@{u}'); }
+ev() { printf 'app#1 %s @%s (ABC-12) → "fix it" 11111111' "$1" "$sha"; }
+fwd() { SESSION_STATUS_FORWARD=1 run --changes; }
+n() { grep -c -- "$1" "$tmp/$2" || :; }
+ss=$tmp/.cache/session-status; sha=$(git -C "$root/wt" rev-parse --short=12 '@{u}')
+echo 'app#1 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; run --changes >/dev/null; e=$(ls "$ss/"*.pr-events); e=${e%.last.pr-events}
+[ "$(run --config features.pr_triage)" = true ] || { echo "features.pr_triage isn't on by default"; exit 1; }
+# (a) real: sent, the reason appended; the fork is read-only, on haiku, named with no key
+echo 'Real: test_foo fails on an assert this PR changed.' > "$tmp/verdict"; echo 'app#1 OPEN CI-FAILED | ' > "$tmp/prs"
+out=$(SESSION_STATUS_FORWARD=1 run --changes) && grep -qF "$(ev ci-failed) (woke \"fix it\"" <<<"$out" &&
+  grep -qF 'ci-failed on '"$sha"'. Fix it and push' "$tmp/sent" && grep -qF 'A read-only triage copy of you read it first: real: test_foo fails on an assert this PR changed.' "$tmp/sent" &&
+  [ "$(n . forks)" = 1 ] && grep -qF -- "-p --resume $sid --fork-session --no-session-persistence --model haiku -n pr-triage 11111111 --settings {\"disableAllHooks\":true} --tools Bash,Read,Grep,Glob --allowedTools" "$tmp/forks" &&
+  grep -qF -- '--disallowedTools Bash(git:*) --permission-mode dontAsk PR event triage, before this event reaches you: PR app#1 (ABC-12): ci-failed on '"$sha"'.' "$tmp/forks" &&
+  [ "$(cut -f2- "$e.triage")" = "$(printf '%s\treal\ttest_foo fails on an assert this PR changed' "$(ev ci-failed)")" ] ||
+  { echo "triage real: $out / $(cat "$tmp/sent" "$tmp/forks" "$e.triage")"; exit 1; }
+# (b) noise: not sent; a Forwarded row says why, beside the next news
+: > "$tmp/sent"; echo '**Noise**: a bot comment that asks nothing' > "$tmp/verdict"; echo 'app#1 OPEN CI-FAILED !bob | ' > "$tmp/prs"
+out=$(fwd) && [ ! -s "$tmp/sent" ] && [ "$(n . forks)" = 2 ] &&
+  grep -qxF "  * $(ev changes-requested) (triage: noise, not sent: a bot comment that asks nothing)" <<<"$out" &&
+  [ "$(tail -1 "$e.triage" | cut -f3)" = noise ] || { echo "triage noise: $out / $(cat "$e.triage")"; exit 1; }
+# (c) a CI flake on a new head: the failed runs that rerun do so once (42; 41 refuses), not sent, the event key dropped
+echo 'flake: the runner lost its network' > "$tmp/verdict"; push; full=$(git -C "$root/wt" rev-parse HEAD)
+out=$(fwd) && [ ! -s "$tmp/sent" ] && [ "$(n . forks)" = 3 ] &&
+  grep -qxF "run list --commit $full --status failure --json databaseId --jq .[].databaseId" "$tmp/gh" && [ "$(n 'run rerun 4[12] --failed' gh)" = 2 ] &&
+  ! grep -qxF "app#1 ci-failed $sha" "$e.last.pr-events" &&
+  { echo "$out"; cat "$e.forwarded" 2>/dev/null; } | grep -qF "$(ev ci-failed)"$'\t''triage: flake, reran run(s) 42 once, not sent: the runner lost its network' &&
+  [ "$(tail -1 "$e.triage" | cut -f3-)" = "$(printf 'rerun\tthe runner lost its network\t42\t%s' "$root")" ] ||
+  { echo "triage flake: $out / $(cat "$tmp/gh" "$e.forwarded" "$e.triage")"; exit 1; }
+# the board still reads the failure: held while the rerun runs and once it passed (no fork, no send, the key dropped
+# again; 41, not rerun, not asked), then sent as failed again once it failed, with no second fork or rerun; then recorded
+echo in_progress > "$tmp/runstatus"; fwd >/dev/null
+[ ! -s "$tmp/sent" ] && [ "$(n . forks)" = 3 ] && ! grep -qxF "app#1 ci-failed $sha" "$e.last.pr-events" &&
+  grep -qxF 'run view 42 --json status,conclusion --jq .status + " " + .conclusion' "$tmp/gh" && ! grep -q 'run view 41' "$tmp/gh" &&
+  echo 'completed success' > "$tmp/runstatus" && fwd >/dev/null && [ ! -s "$tmp/sent" ] && ! grep -qxF "app#1 ci-failed $sha" "$e.last.pr-events" &&
+  echo 'completed failure' > "$tmp/runstatus" && fwd >/dev/null && [ "$(n . forks)" = 3 ] && [ "$(n 'run rerun' gh)" = 2 ] &&
+  grep -qF 'It failed again after one rerun (a triage had read it as a flake: the runner lost its network).' "$tmp/sent" &&
+  grep -qxF "app#1 ci-failed $sha" "$e.last.pr-events" && [ "$(tail -1 "$e.triage" | cut -f3)" = again ] &&
+  : > "$tmp/sent" && fwd >/dev/null && [ ! -s "$tmp/sent" ] || { echo "triage after a rerun: $(cat "$tmp/sent" "$tmp/gh" "$e.triage")"; exit 1; }
+# gh can't tell how a rerun went (an error, its answer empty): sent as failed again at once, not held
+push; fwd >/dev/null; [ ! -s "$tmp/sent" ] && : > "$tmp/runstatus" && fwd >/dev/null &&
+  [ "$(n . forks)" = 4 ] && [ "$(n 'run rerun' gh)" = 4 ] && grep -qF 'It failed again after one rerun' "$tmp/sent" ||
+  { echo "triage, rerun unreadable: $(cat "$tmp/sent" "$tmp/gh" "$e.triage")"; exit 1; }
+# no verdict (another first word): the plain nudge
+: > "$tmp/sent"; echo 'Looks like a test bug.' > "$tmp/verdict"; push; fwd >/dev/null
+[ "$(n . forks)" = 5 ] && grep -q "ci-failed on $sha\. .* Reply when pushed, or blocked\." "$tmp/sent" && ! grep -q 'triage copy' "$tmp/sent" &&
+  [ "$(tail -1 "$e.triage" | cut -f3)" = none ] ||
+  { echo "triage, no verdict: $(cat "$tmp/sent" "$e.triage")"; exit 1; }
+# (d) no fork: the owner holds more context than a resume takes (nor is it resumed, --send-when-idle's own limit)
+cp "$proj/$sid.jsonl" "$tmp/tri.keep"; echo '{"type":"assistant","message":{"usage":{"input_tokens":250000}}}' >> "$proj/$sid.jsonl"
+: > "$tmp/sent"; push; out=$(fwd); mv "$tmp/tri.keep" "$proj/$sid.jsonl"
+[ "$(n . forks)" = 5 ] && [ ! -s "$tmp/sent" ] && grep -qF "$(ev ci-failed) (not forwarded: " <<<"$out" && grep -q 'holds 250000 tokens' <<<"$out" ||
+  { echo "triage over the resume limit: $out / $(cat "$tmp/sent")"; exit 1; }
+# nor when its cwd's origin is another repo than the PR's (gh would read that one): the plain nudge
+push; git -C "$root" remote set-url origin "$tmp/lib.git"; fwd >/dev/null; git -C "$root" remote set-url origin "$tmp/app.git"
+[ "$(n . forks)" = 5 ] && grep -q "ci-failed on $sha\. .* Reply when pushed, or blocked\." "$tmp/sent" && ! grep -q 'triage copy' "$tmp/sent" ||
+  { echo "triage from another repo: $(cat "$tmp/sent" "$tmp/forks")"; exit 1; }
+# (e) off: no fork, the plain nudge
+: > "$tmp/sent"; echo '{"features":{"pr_triage":false}}' > "$root/.claude/coordination.local.json"; push; fwd >/dev/null
+[ "$(run --config features.pr_triage)" = false ] && [ "$(n . forks)" = 5 ] && grep -q "ci-failed on $sha\. .* Reply when pushed, or blocked\." "$tmp/sent" &&
+  ! grep -q 'triage copy' "$tmp/sent" ||
+  { echo "triage off: $(cat "$tmp/sent" "$tmp/forks")"; exit 1; }
+rm "$root/.claude/coordination.local.json"; git -C "$root/wt" remote remove origin
+fi
+
 if section owners; then
 # Owners: a review session (newest, `Session task: ABC-12 review`) doesn't take ABC-12 from its worker; a brief sent
 # through a tool (`Session task: ABC-77` in a SendMessage) names no owner, nor does the ~ guess count a session whose
