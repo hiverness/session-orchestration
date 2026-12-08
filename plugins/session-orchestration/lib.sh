@@ -393,7 +393,8 @@ detect_host() {
 #   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
-#                       KIND chunk | task | coordinator (person only)   default 125000, 145000, 145000 (a task's
+#                       KIND chunk | task | coordinator (person only; coordinator 0 also turns off the watcher's
+#                       Cache: wake, session-status cold_check)   default 125000, 145000, 145000 (a task's
 #                       successor starts at ~45K: at 120K, handed-over review rounds handed off again within minutes)
 #   handoff.hard_after  integer tokens: the hard stop, this far past handoff.at (person only)   default 25000
 #   handoff.stop_room   integer tokens: room left under the compaction ceiling (person only)   default 15000

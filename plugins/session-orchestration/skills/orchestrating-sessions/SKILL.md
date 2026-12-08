@@ -78,8 +78,8 @@ The project's handoff file (e.g. `pending.md`, shown by `--start` and the pane) 
 in your conversation alone, so the next coordinator can pick it up: write an entry the moment only your
 conversation holds it. Before you write, resolve or pass on an entry: [memory-rules.md](memory-rules.md#handoff-file).
 
-**Handing over** (at the context-watch hook's mark, at `Weekly limit:`, or a restart): read [handover.md](handover.md)
-then; the successor's step: [successor.md](successor.md). Do what each step prints.
+**Handing over** (at the context-watch hook's mark, at `Weekly limit:` or `Cache:`, or a restart): read
+[handover.md](handover.md) then; the successor's step: [successor.md](successor.md). Do what each step prints.
 
 **The coordinator inbox** holds the replies no live coordinator took; `--start` and `--watch` show them with what to
 do. Telling another project's coordinator: [features/accounts.md](../../features/accounts.md), Messaging another
@@ -146,7 +146,7 @@ The files next to this one, each read whole when its event comes up, never at St
 | [asking.md](asking.md) | Before you put any decision to the user, or queue or cancel an `ask_approval`; a worker's `needs your approval:` line |
 | [relaying.md](relaying.md) | An `Approval pane answer for …` prompt, or the user's yes in chat or the question box; before you relay an approval (`--relay`, a relay block or go note) |
 | [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one a stop can't confirm; a start refused for an untrusted folder; a send with no reply |
-| [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; before a restart |
+| [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; a `Cache:` wake; before a restart |
 | [successor.md](successor.md) | Your first prompt says `You succeed "NAME"` |
 | [plans.md](plans.md) | A task too big for one session; a `handoff ready: KEY cN` or `handoff ready: KEY` message |
 | [subcoordinator.md](subcoordinator.md) | Your first line is `Coordinate KEY: …` (sessions.md's Sub-coordinators covers starting one) |

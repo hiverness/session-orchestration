@@ -4889,6 +4889,25 @@ jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '{due: 1000, 
 limit "$p"; jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '{due: 1000, name: "resume:stuck:ssssssss", kind: "resume", send: $id, session: "stuck", reset: $r, file: $f, text: "T"}' > "$e.launches"
 rm "$tmp/cfg/sessions/19.json"
 [ -z "$(due)" ] && [ ! -s "$e.launches" ] && [ ! -s "$e.outbox" ] || { echo "a stopped session got the limit resume: $(cat "$e.outbox")"; exit 1; }
+# A cold cache: the caller (l), its transcript idle past SESSION_STATUS_COLD_S at COLD_CTX or more (its last reply's
+# usage) on the 1h cache, its session file idle, wakes once with Cache:. On the 5m cache, under COLD_CTX, with
+# handoff.at.coordinator 0, with the caller busy (mid-turn), or idle less than COLD_S, nothing: a held report left in the
+# inbox ends those watches at the first tick, after the check.
+mkdir -p "$tmp/replies"; echo "Replies folder: \`$tmp/replies\`" > "$root/CLAUDE.local.md"
+held1() { printf '\n## 1 · unread · 01-01 00:00 · from w · held\nPROJ-1 · done\n' > "$tmp/replies/coordinator-inbox.md"; }
+# reply TTL: a reply at 120K context whose cache write is on the TTL cache, an hour ago
+reply() { printf '{"type":"assistant","timestamp":"2026-01-01T10:00:09Z","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$1" >> "$proj/$(uid l).jsonl"
+  touch -t "$(date -d "-1 hours" +%Y%m%d%H%M.%S 2>/dev/null || date -v-1H +%Y%m%d%H%M.%S)" "$proj/$(uid l).jsonl"; }
+cold() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_CTX=${1:-} run --watch --every 30; }
+quiet() { held1; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held reports'* && $out != *Cache:* ]] || { echo "cold cache, $1: $out"; exit 1; }; }
+st() { jq -c --arg s "$1" '.status = $s' "$tmp/cfg/sessions/12.json" > "$tmp/s12" && mv "$tmp/s12" "$tmp/cfg/sessions/12.json"; }
+reply 5m; quiet 'the 5m cache'
+reply 1h; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 6'[01]'m at 120K context. Your prompt cache expires'* ]] || { echo "cold cache: $out"; exit 1; }
+quiet 'under COLD_CTX' 200000
+echo '{"handoff": {"at": {"coordinator": 0}}}' > "$root/.claude/coordination.local.json"; quiet 'handoff.at.coordinator 0'
+rm "$root/.claude/coordination.local.json"; st busy; quiet 'the caller busy'
+st idle; touch "$proj/$(uid l).jsonl"; quiet 'idle less than COLD_S'
+rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi
 
