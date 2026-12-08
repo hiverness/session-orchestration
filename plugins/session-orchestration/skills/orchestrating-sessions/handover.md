@@ -1,9 +1,13 @@
 # Handing over the coordinator
 
-The coordinator's rules for replacing itself. Read this at the context-watch hook's mark, at a `Weekly limit:` line,
-before a restart, after a plugin update your session can't reload ([sessions.md](sessions.md), Repeats and reloads).
-The successor's side: [successor.md](successor.md). The status command here is
+The coordinator's rules for replacing itself. Read this at the context-watch hook's mark, at a `Cache:` wake, at a
+`Weekly limit:` line, before a restart, after a plugin update your session can't reload ([sessions.md](sessions.md),
+Repeats and reloads). The successor's side: [successor.md](successor.md). The status command here is
 `session-status`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
+
+A `Cache:` wake (your watcher: idle 55 minutes at 100K context or more) is the cheap moment to hand over: past
+the hour the prompt cache expires, and your next turn, the user's return or any wake, writes the whole context
+again at the cache-write price; your successor's Start writes a fraction of it. Hand over as at the mark.
 
 Read `<replies>/coordinator-handover.md` if it exists (your predecessor's note: Write refuses a file you haven't read), then
 overwrite it with the state that's in no file: live sessions worth knowing and what
