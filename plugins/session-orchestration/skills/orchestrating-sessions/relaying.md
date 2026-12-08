@@ -75,7 +75,7 @@ Action: <one action on one task>
 Source: <your sessionId> <your cwd>
 ```
 
-For a pane answer, `session-status --relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, Source
+For a pane answer, `session-status --relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, with ACTION the newest to the ask with that Action, Source
 filled in) once it passes the check below, and never for a "No, …" answer (exit 1 says why). Send its output as is
 once its Quote approves ACTION. Run it plain, this plugin's `session-status` (next to this file) by its full path with nothing chained, piped or
 substituted, and ACTION in quotes with no `$`, backtick or backslash: the coordinator guard hook allows that call
