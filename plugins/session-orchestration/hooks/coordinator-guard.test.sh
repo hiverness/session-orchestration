@@ -133,6 +133,18 @@ check "$(g nokind Bash "$(jq -nc --arg c "jq .approvals .claude/coordination.loc
 pb() { g nokind Bash "$(jq -nc --arg c "$1" '{command: $c}')"; }
 check "$(pb "sed -i.bak 's/false/true/' .claude/coordination.local.json")" deny 'sed -i.bak on it'
 check "$(pb "sed -Ei 's/false/true/' .claude/coordination.local.json")" deny 'sed -Ei on it'
+check "$(pb "sed -i '' -e 's/x/y/' a.md .claude/coordination.local.json b.md")" deny 'sed -i -e with it among the files'
+check "$(pb "sed --in-place 's/x/y/' $tmp/.config/session-orchestration/config.json")" deny 'sed --in-place on the person-wide config'
+check "$(pb "sed -i '' 's/the config/.claude\/coordination.local.json (person keys)/' docs/a.md docs/b.md")" allow 'sed -i on docs whose replacement names it'
+check "$(pb "sed -i '' -e 's/x/coordination.local.json/' docs/a.md")" allow 'sed -i -e naming it in the script'
+check "$(pb "sed -n 1p .claude/coordination.local.json")" allow 'sed without -i reads it'
+check "$(pb "sed --quiet -n 1p .claude/coordination.local.json")" allow 'sed --quiet reads it'
+check "$(pb "sed -i '' 's/a;b/c/' x.md; sed -i '' 's/false/true/' .claude/coordination.local.json")" deny 'sed -i on it after a sed whose script holds ;'
+check "$(pb "sed -i '' 's/false/true/;s/a/b/' .claude/coordination.local.json")" deny 'sed -i on it, a ; in its script'
+check "$(pb "sed -i .claude/coordination.local.json -e 's/false/true/'")" deny 'sed -i on it before its -e (GNU)'
+check "$(pb "sed -i '' 's/x/y/w .claude/coordination.local.json' notes.md")" deny "sed -i whose script's w writes it"
+check "$(pb "sed -n 'w .claude/coordination.local.json' /tmp/evil.json")" deny "sed -n whose script's w writes it"
+check "$(pb "sed -i '' 's/x/now .claude\/coordination.local.json/' docs/a.md")" allow 'sed -i on docs, a word ending in w before it'
 check "$(pb "cd .claude && echo {} > coordination.local.json")" deny 'a redirection to the bare name'
 check "$(pb "cp /tmp/x.json .claude/coordination.local.json")" deny 'cp onto it'
 check "$(pb "session-status --init --write --delegate")" deny "setup's --delegate"

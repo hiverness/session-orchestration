@@ -1168,13 +1168,26 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
   done
 fi
 w=$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$what")   # the target as text in the match below, every regex character escaped
+# A create's Action may also name a flag's value as the command spells it, in double quotes when it holds a space
+# (--title "Fix login"): the quotes group its words, so `--title "a --label x"` is never `--title a --label x`.
+qaction=$action
+if [ "$kind" = create ] && [ "${#crx[@]}" -gt 0 ]; then
+  y=(); for x in "${crx[@]}"; do v=${x#* }; [[ $x != *' '* || $v != *[[:space:]]* ]] || x="${x%% *} \"$v\""; y+=("$x"); done
+  qaction="${action%" ${crx[*]}"} ${y[*]}"
+fi
 while IFS= read -r r; do
   [ -n "$r" ] || continue
   act=$(jq -r .action <<<"$r") hint=
   # A send names all it sends: the whole action, word for word (none dropped or added, not another verb or target).
-  if [ "$kind" = send ] || [ "$kind" = create ]; then grep -qF -- "$action" <<<"$act" || continue
-    # a create's flags end its action: after them only the key or the session's name, so none was cut short
-    [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
+  qa=
+  if [ "$kind" = send ] || [ "$kind" = create ]; then
+    for x in "$action" "$qaction"; do
+      grep -qF -- "$x" <<<"$act" || continue
+      # a create's flags end its action: after them only the key or the session's name, so none was cut short
+      [ "$kind" != create ] || [[ ${act#*"$x"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
+      qa=$x; break
+    done
+    [ -n "$qa" ] || continue
   # (a sentence's . or : may end it, but no target character follows: a relay for release/2.0 isn't one for release)
   else grep -qE "(^|[^A-Za-z0-9._:/#-])$w[.:]?([^A-Za-z0-9._:/#-]|$)" <<<"$act" || continue; fi
   if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
@@ -1209,7 +1222,7 @@ while IFS= read -r r; do
   if [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ]; then v="verified: the user's Yes on the coordinator pane: $(jq -r .quote <<<"$r")"
   else
     # (A send's key from outside its action: a subject or id there may hold words like UTF-8.)
-    a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$action"/}
+    a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$qa"/}
     key=$target; [ "$kind" = jirapost ] || key=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
     # A merge is the task's landing, which approving the task covers: with session-name keys, an Action ending
     # "(<this session's name>)" is verified with that name, so the user's yes to the task itself verifies. A yes given
@@ -1244,6 +1257,18 @@ while IFS= read -r r; do
     [ -z "$gu" ] || { tried=${tried:-"the relay quotes a pane grant's Yes that this hook used once already ($(jq -r .action "$gu" 2>/dev/null)): check whether that run went through; if not, the user needs to say yes on the pane again"}; fault used-grant relay; continue; }
     v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
         bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$key" "$act")
+    # A sub-coordinator (cached kind `subcoordinator KEY`, context-watch.sh) is asked for under KEY on its parent's
+    # pane: a relay keyed by its own name (KEY-coordinator) verifies with KEY too. A merge only when the yes speaks of
+    # the landing: KEY's yes to start the sub-coordinator lands none of its chunks.
+    skind= skey=; [ "$key" != "$me" ] || [[ $v == verified* ]] || ! [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] ||
+      read -r skind skey _ 2>/dev/null < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind"
+    if [ "$skind" = subcoordinator ] && [ "$kind" = merge ] && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
+      v="$v; with this sub-coordinator's key $skey: the quote doesn't speak of landing or merging"
+    elif [ "$skind" = subcoordinator ] && [ -n "$skey" ] && [ "$skey" != - ] && [ "$skey" != "$key" ]; then
+      v2=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
+        bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$skey" "$act") && v=$v2 ||
+        v="$v; with this sub-coordinator's key $skey: $v2"
+    fi
   fi
   # One use per relay: a rerun (the CLI timed out after the server took it) needs a new approval.
   # ponytail: used up when allowed, not when the command succeeds; the deny says to check before asking again. A gh

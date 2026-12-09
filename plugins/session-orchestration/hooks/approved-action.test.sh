@@ -437,6 +437,16 @@ check "gh pr create -R acme/app --title 'Fix login' --base=main -F $tmp/body.txt
 relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) -fR --title x for PROJ-30" >> "$w"
 check "gh pr create -R acme/app -fR evil/app --title x --body-file $tmp/body.txt" deny "gh pr create, a bundled -fR"
 check "gh issue create -R acme/app -l bug --title Crash --body-file $tmp/body.txt" allow "gh issue create, relayed"
+# An Action that quotes the title as the command spells it matches the unquoted word the shell passes; its quotes
+# group the words, so a title holding a flag isn't that flag given apart.
+typed "yes, file the PROJ-34 issue" "$now" >> "$proj/$cid.jsonl"
+relay "yes, file the PROJ-34 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"a --label urgent\" for PROJ-34" >> "$w"
+check "gh issue create -R acme/app --title a --label urgent --body-file $tmp/body.txt" deny "gh issue create, a quoted title's words given as a flag"
+check "gh issue create -R acme/app --title 'a --label urgent' --body-file $tmp/body.txt" allow "gh issue create, the quoted title holding a flag"
+typed "yes, file the PROJ-33 issue" "$now" >> "$proj/$cid.jsonl"
+relay "yes, file the PROJ-33 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"Don't crash\" for PROJ-33" >> "$w"
+check "gh issue create -R acme/app --title \"Don't crash on save\" --body-file $tmp/body.txt" deny "gh issue create, a longer title than the quoted one"
+check "gh issue create -R acme/app --title \"Don't crash\" --body-file $tmp/body.txt" allow "gh issue create, the relay's title in quotes"
 # forgejo-cli pr create: the same Action, from --description-file. bitbucketdc-cli pr create can't be relayed.
 fjc="$fj pr create --repo org/app --from feat/x --title 'Fix login'"
 check "$fjc --description-file $tmp/body.txt" deny "forgejo pr create, no relay (approvals.pr_create false)"
@@ -633,6 +643,23 @@ printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"claude-plugi
 relay "Approval pane answer for x: Yes, start x. Asked: Start x?" "merge acme/app#50 (claude-plugins-x)" claude-plugins >> "$w"
 check "gh pr merge 50 -R acme/app --auto --rebase" deny "the short key relayed by a sender that is no coordinator"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
+# A sub-coordinator (KEY-coordinator, cached kind `subcoordinator KEY`): its parent's pane yes asked under KEY
+# verifies a relay naming the sub-coordinator's own name; without the cached kind it doesn't.
+typed "Approval pane answer for toolkit: Yes, land it. Asked: Land toolkit?" "$now" >> "$proj/$cid.jsonl"
+{ echo '{"type":"agent-name","agentName":"toolkit-coordinator"}'
+  relay "Approval pane answer for toolkit: Yes, land it. Asked: Land toolkit?" "merge acme/app#55 (toolkit-coordinator)"
+} >> "$w"
+check "gh pr merge 55 -R acme/app --auto --rebase" deny "a sub-coordinator's name, no cached kind"
+mkdir -p "$home/.cache/session-status"; echo 'subcoordinator toolkit - 0 0' > "$home/.cache/session-status/handoff-sub1.kind"
+got=$(SID=sub1 run "gh pr merge 55 -R acme/app --auto --rebase")
+[ "$got" = allow ] || { echo "FAIL (a sub-coordinator's relay verified with its KEY): got $got"; exit 1; }
+# Its KEY's yes to start it lands none of its chunks.
+typed "Approval pane answer for toolkit: Yes, start toolkit. Asked: Start toolkit?" "$now" >> "$proj/$cid.jsonl"
+relay "Approval pane answer for toolkit: Yes, start toolkit. Asked: Start toolkit?" "merge acme/app#56 (toolkit-coordinator)" >> "$w"
+got=$(SID=sub1 run "gh pr merge 56 -R acme/app --auto --rebase")
+[ "$got" = deny ] || { echo "FAIL (a sub-coordinator's merge under its KEY's start yes): got $got"; exit 1; }
+rm "$home/.cache/session-status/handoff-sub1.kind"
+echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
 fi
 
 if section land; then

@@ -1603,9 +1603,16 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
           | if $v then "void\t\($v.quote)" else "ok\t\(.[$i].quote)" end end' <<<"$pick")
     [[ $m != void$'\t'* ]] || { echo "$key has a newer pane answer that stands over the Yes to this ACTION's ask, nothing to relay: ${m#*$'\t'}" >&2; exit 1; }
     q=${m#ok$'\t'}; [ -n "$m" ] || q=$(head -1 <<<"$pick" | jq -r .quote)
-    # The newest answer stands: a "No, …" option (relaying.md, The relay block) leaves nothing to relay, not even an older yes.
-    [[ ${q#"Approval pane answer for $key: "} != [Nn][Oo][![:alnum:]]* ]] ||
-      { echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1; }
+    # The newest answer stands: a No (relaying.md, The relay block) leaves nothing to relay, not even an older yes. A
+    # "No" alone or before punctuation ("No, …") is one; so is any "No …" to an ask with an Action (its yes/no), or
+    # relayed as an action the hook gates (words typed in carry no Action: "No wait for CI" is no merge). An option of
+    # a choice with no Action that only starts with the word ("No price; offer a call instead") is an answer.
+    # shortcut: the hook's gated verbs as a list, as the grant check below; add one when approved-action.sh gates a new kind.
+    a=${q#"Approval pane answer for $key: "}
+    if [[ $a =~ ^[Nn][Oo]([^[:alnum:][:space:]]|$) ]] || { [[ $a == [Nn][Oo][[:space:]]* ]] && { [[ $q == *" Asked: "*" Action: "?* ]] ||
+        grep -qiE '^(merge|approve|renew link|force-push|post|create (pr|issue)|(send|update) teams|send (mail|link)|reply to mail|forward mail) ' <<<"$action"; }; }; then
+      echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1
+    fi
   fi
   # Both paths: a --quote - that a pane grant holds is that grant's Yes, which can't be relayed for a second run (issue 430).
   # A Yes click on an ask with action and session wrote a grant (register.tsx writeGrant): that session's approval
