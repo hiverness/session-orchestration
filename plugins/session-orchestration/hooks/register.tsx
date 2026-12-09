@@ -1129,6 +1129,7 @@ async function queueAsk($: EngineInterface, ask: Omit<Ask, 'id' | 'at'>, same: (
   })
   if (!again) await update($, seq, () => Number(id))
   await pruneOpen($)
+  void warmNameCheck($).catch(() => undefined)
   return { id, again }
 }
 // Reads the store into this session's list: at a coordinator's ask call or pane open, then each minute, and before the
@@ -1973,11 +1974,46 @@ const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLow
 // A failed check refuses too, as nameCoordinator keeps its name then.
 // shortcut: with no live holder (the coordinator died) any pane may answer; refuse then too if a worker's pane answers that way.
 // The phone sweep asks it too, before it takes any row (phone.tsx sweepAnswers).
+// The check is a session-status run that lists every account's sessions (seconds): a passing one is reused for
+// NAME_OK_MS, kept warm by the asks sweep while an ask waits (warmNameCheck), so a click on the last waiting ask sends
+// at once (issue 496). Only `free next` is kept (this session is the name's holder, not a pane beside it, such as an old
+// coordinator's after its rename); held drops it, and so does this session's own rename (a handover), before and after.
+// shortcut: another session taking the name within NAME_OK_MS isn't seen until then; shorten it if that is seen.
+export const NAME_OK_MS = 90_000
+let nameOk: { at: number } | undefined // when the kept passing check started
+let nameSeq = 0 // bumped at each keep, drop and rename: a check begun before one isn't kept
+function keepNameCheck(check: string, at: number, seq: number) {
+  const [held, role] = check.split(' ')
+  if (held === 'held') nameOk = undefined
+  else if (held !== 'free' || role !== 'next' || seq !== nameSeq) return
+  else nameOk = { at }
+  nameSeq++
+}
+const dropNameCheck = () => { nameOk = undefined; nameSeq++ }
+// Runs the check afresh while this pane shows an ask (at each ask and each minute's sweep), one at a time, keeping it
+// only once it passes, so a click never waits on a warm-up.
+let warming = false
+async function warmNameCheck($: EngineInterface) {
+  if (!timer || warming) return
+  if (!(await liveAsks($)).length && !(await read($, nested)).some(n => n.asks.length)) return
+  const r = await projectRoot($)
+  if (!r) return
+  warming = true
+  try {
+    const seq = nameSeq
+    const at = await $.clock.now()
+    keepNameCheck(await nameCheck($, coordinatorName(r)).catch(() => ''), at, seq)
+  } finally { warming = false }
+}
 export async function answerElsewhere($: EngineInterface) {
   const r = await projectRoot($)
   if (!r) return undefined
   const name = coordinatorName(r)
+  const now = await $.clock.now()
+  if (nameOk && now - nameOk.at < NAME_OK_MS) return undefined
+  const seq = nameSeq
   const check = await nameCheck($, name).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`)
+  keepNameCheck(check, now, seq)
   const [held, , holder = ''] = check.split(' ')
   if (held === 'held') return `another session (${holder.slice(0, 8)}) holds "${name}": answer in its pane`
   return !check || check.startsWith('failed: ') ? `couldn't check which session holds "${name}" (${check || 'no answer'}): try again` : undefined
@@ -2257,7 +2293,7 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void refreshActivity($))
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
-    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => loadNested($)).catch(() => undefined))
+    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => loadNested($)).then(() => warmNameCheck($)).catch(() => undefined))
     // Later's put-off rows: their own timer, as gh may be slow (sweepSnoozes runs one at a time).
     $.clock.every(60_000, () => void sweepSnoozes($).catch(() => undefined))
     void sweepSnoozes($).catch(() => undefined)
@@ -2592,7 +2628,9 @@ export const register: Register = on => {
     const name = await read($, naming)
     if (name) {
       await update($, naming, () => null)
+      dropNameCheck() // the name this session holds changes: a check begun before or during the rename isn't kept
       await run('rename', name, `Renaming this session to "${name}"`)
+      dropNameCheck()
     }
     if (await read($, reloading)) {
       await update($, reloading, () => false)
