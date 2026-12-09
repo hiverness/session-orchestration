@@ -110,12 +110,49 @@ fi
 # ${XDG_CONFIG_HOME:-~/.config}/session-orchestration/config.json) hold the approvals (approvals.*, feedback.send,
 # start.sidebar, start.handover), so a session that wrote them could grant itself one. An Edit/Write of either, or a Bash command that
 # writes one, asks the user in an attended session and is refused in a background one. A write is a redirection to it,
-# or a command word (at the start or after ; & | ( ) tee, rm, truncate, sed -i (-i.bak, -Ei, --in-place) naming it, or
+# or a command word (at the start or after ; & | ( ) tee, rm, truncate naming it, sed -i (-i.bak, -Ei, --in-place) with it
+# as a file operand (not in the script: a docs edit may name it), a sed script's `w` naming it, or
 # mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate`, `--no-delegate` or `--trust`,
 # and `--migrate --apply=m1|m13` or `--decline=m13` (session-init writes approvals.delegate and .trusted without naming
 # the file; declining m13 settles delegation on). session-status's other writers (--purpose, --pane-section) don't
 # touch approvals.
 # shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen; upgrade if a session does that
+# sedi_target: the person config file a sed in $c0 writes, read from its words (xargs lexes the quotes): with -i a file
+# operand, never the script (the first operand when no -e/-f appears anywhere, GNU taking options after operands, or
+# an -e/-f value); with or without -i a script's `w FILE`. A piece xargs can't lex (an unclosed quote, as a `;` inside
+# the script splits it) counts any mention from it to the command's end.
+# shortcut: the script's w must have a space before the file (`wFILE` isn't seen); upgrade if a session writes that
+sedi_target() {
+  local seg o t n i e x
+  local -a k ops sc
+  while IFS= read -r seg; do
+    if ! o=$(xargs printf '%s\n' <<<"${seg#*sed}" 2>/dev/null); then
+      x=$(grep -oE "[^[:space:]\"'>]*$f" <<<"$seg${c0#*"$seg"}" | head -1); [ -z "$x" ] || { echo "$x"; return; }; continue
+    fi
+    k=(); while IFS= read -r t; do k+=("$t"); done <<<"$o"
+    n=0 i= e= ops=() sc=()
+    while [ "$n" -lt "${#k[@]}" ]; do
+      t=${k[n]}
+      case $t in
+        --in-place*) i=1 ;;
+        --expression=*) e=1 sc+=("${t#*=}") ;;
+        --file=*) e=1 ;;
+        --expression|--file) e=1 n=$((n + 1)); [ "$t" = --file ] || sc+=("${k[n]-}") ;;
+        -i*|-[!-]*i*) i=1; [[ $t == *i && -z ${k[n+1]-x} ]] && n=$((n + 1)) ;;   # BSD's `-i ''`
+        -e|-f|-[!-]*[ef]) e=1 n=$((n + 1)); [[ $t == *f ]] || sc+=("${k[n]-}") ;;
+        -*) ;;
+        *) ops+=("$t") ;;
+      esac
+      n=$((n + 1))
+    done
+    [ -n "$e" ] || [ "${#ops[@]}" = 0 ] || { sc+=("${ops[0]}"); ops=("${ops[@]:1}"); }
+    for t in ${sc[@]+"${sc[@]}"}; do
+      [[ $t =~ (^|[^[:alpha:]])[wW][[:space:]]+([^[:space:]]*$f) ]] && { echo "${BASH_REMATCH[2]}"; return; }
+    done
+    [ -n "$i" ] || continue
+    for t in ${ops[@]+"${ops[@]}"}; do [[ $t =~ (^|/)$f$ ]] && { echo "$t"; return; }; done
+  done < <(grep -oE "$w(sudo[[:space:]]+)?sed[[:space:]][^;&|]*" <<<"$c0")
+}
 if [[ $input == *coordination.local.json* || $input == *session-orchestration/config.json* || $input == *--delegate* || $input == *--no-delegate* || $input == *--trust* || $input == *--apply=m1* || $input == *--decline=m1* ]]; then
   { read -r t0; read -r cwd; read -r p0; } < <(jq -r '.tool_name // "", .cwd // "", (.tool_input.file_path // .tool_input.notebook_path // "")' <<<"$input")
   f='(coordination\.local|session-orchestration/config)\.json'
@@ -124,7 +161,8 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
   case $t0 in
     Edit|MultiEdit|Write|NotebookEdit) [[ $p0 =~ (^|/)$f$ ]] && hit=$p0 ;;
     Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input")
-      hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate|sed[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*i|--in-place)[^[:space:]]*)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
+      hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
+      [ -n "$hit" ] || hit=$(sedi_target)
       [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$c0" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
   esac
   if [ -n "$hit" ]; then

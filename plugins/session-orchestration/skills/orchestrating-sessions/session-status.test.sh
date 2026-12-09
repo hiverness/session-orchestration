@@ -4759,6 +4759,18 @@ for k in ABC-99 ABC-30; do rc=0; out=$(ap --relay $k x 2>&1) || rc=$?
 pane 0.05 'ABC-11: No, leave PR #5 open. Asked: Merge PR #5?' >> "$proj/$cid.jsonl"
 rc=0; out=$(ap --relay ABC-11 x 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-11's newest pane answer is a No"* ]] || { echo "--relay, newest a No: $rc $out"; exit 1; }
+# A choice's option that only starts with the word No is an answer; any "No …" to an ask with an Action is its No.
+pane 0.05 'ABC-16: No price in first-reply drafts; offer a call instead. Asked: Price band for ABC-16 drafts?' >> "$proj/$cid.jsonl"
+out=$(ap --relay ABC-16 'draft ABC-16 replies with no price' 2>&1) && [[ $out == 'APPROVAL relayed from the user'* ]] ||
+  { echo "--relay, a choice's No-worded option: $out"; exit 1; }
+pane 0.05 'ABC-17: No thanks. Asked: Merge PR #9? Action: merge acme/app#9 (ABC-17)' >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay ABC-17 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-17's newest pane answer is a No"* ]] || { echo "--relay, a No-worded answer to an Action ask: $rc $out"; exit 1; }
+# Typed words carry no Action: a "No …" relayed as an action the hook gates is still its No.
+pane 0.04 'ABC-18: No wait for CI. Asked: Merge PR #9?' >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay ABC-18 'merge acme/app#9 (ABC-18)' 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-18's newest pane answer is a No"* ]] || { echo "--relay, a typed No relayed as a merge: $rc $out"; exit 1; }
+grep -vE 'ABC-1[678]' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 mkdir -p "$tmp/.cache/session-status/handover" && echo "$cid" > "$tmp/.cache/session-status/handover/coord.next"
 # A successor still named coord-next relays too (the worker's check takes NAME-next); one recorded in coord.next but
 # listed under the app's title waits until it holds coord.
