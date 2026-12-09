@@ -14,8 +14,8 @@
 #
 # Usage: feedback add CATEGORY TITLE --where PATH[:LINE] --found 'ROLE; STEP' --evidence TEXT [--suggested TEXT] [--new]
 #                     [--project]
-#                       writes a case and prints its path. Open cases (of the same scope) with the same file in
-#                       `where` or two title words in common are printed instead (exit 3): add a date to one with
+#                       writes a case and prints its path. Open cases (of the same scope) with the same `where`,
+#                       the same file and a title word in common, or two title words in common are printed instead (exit 3): add a date to one with
 #                       `feedback seen FILE`, or rerun with --new.
 #        feedback seen FILE      today's date added to its `seen:` line (a duplicate counts there, not as a new file)
 #        feedback list [--all] [--plugin|--project]   open cases (--all: every case), the plugin's and this project's

@@ -13,9 +13,9 @@
 #
 # Usage: cases [--store DIR] [--origin TEXT] add CATEGORY TITLE --where WHERE --found 'ROLE; STEP' --evidence TEXT
 #                     [--suggested TEXT] [--new]
-#                       writes a case and prints its path. Open cases with the same file in `where` or two title words
-#                       in common are printed instead (exit 3): add a date to one with `cases seen FILE`, or rerun
-#                       with --new.
+#                       writes a case and prints its path. Open cases with the same `where`, the same file and a title
+#                       word in common, or two title words in common are printed instead (exit 3): add a date to one
+#                       with `cases seen FILE`, or rerun with --new.
 #        cases seen FILE      today's date added to its `seen:` line (a duplicate counts there, not as a new file)
 #        cases [--store DIR] list [--all]   open cases (--all: every case): times seen, status, path, title (tabs),
 #                                most seen first
@@ -60,9 +60,7 @@ done
 [ -n "$STORE" ] || STORE=${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/feedback-projects/$(enc_root)
 
 field() { sed -n "s/^- $1: //p" "$2" | head -1; }
-title_of() { sed -n '1s/^# //p' "$1"; }
 all_cases() { find "$STORE" -mindepth 2 -maxdepth 2 -name '*.md' 2>/dev/null | sort; }
-open_cases() { all_cases | while read -r f; do [ "$(field status "$f")" = open ] && echo "$f"; done; }
 # rows [open]: each case's list row (seen count, status's first word, path, title; tabs), in all_cases' order; open:
 # only the cases whose status is exactly open. One awk over every file, not field's sed and head per file and field.
 rows() {
@@ -79,9 +77,31 @@ rows() {
       if (only == "open" && st != "open") continue
       w = st; sub(/ .*/, "", w); printf "%s\t%s\t%s\t%s\n", se, w, f, t } }' "${fs[@]}"
 }
-# Title words for the dedup: 4+ letters, without the ones nearly every case has.
-words() { tr 'A-Z' 'a-z' <<<"$1" | tr -cs 'a-z0-9' '\n' | awk 'length >= 4' |
-  grep -vxE 'session|sessions|status|plugin|when|with|that|this|from|does|into|than|them|they|have|after' | sort -u; }
+# similar TITLE WHERE: the open cases like a new one (`  FILE — TITLE` lines, in all_cases' order): the same place, the
+# same file and a title word in common, or two title words in common. Title words: 4+ letters or digits, without the
+# ones nearly every case has. One awk over every file: per-file forks made each add take minutes on a busy machine.
+similar() {
+  local fs=() f
+  while read -r f; do fs+=("$f"); done < <(all_cases)
+  [ ${#fs[@]} = 0 ] || TITLE=$1 WHERE=$2 LC_ALL=C awk '
+    function words(s, w,   a, k, i) { split("", w); s = tolower(s); gsub(/[^a-z0-9]+/, " ", s); k = split(s, a, " ")
+      for (i = 1; i <= k; i++) if (length(a[i]) >= 4 && !(a[i] in stop)) w[a[i]] = 1 }
+    BEGIN { k = split("session sessions status plugin when with that this from does into than them they have after", a, " ")
+      for (i = 1; i <= k; i++) stop[a[i]] = 1
+      title = ENVIRON["TITLE"]; where = ENVIRON["WHERE"]   # not -v: it reads backslashes as escapes
+      words(title, tw); file = where; sub(/:.*/, "", file)
+      for (i = 1; i < ARGC; i++) { f = ARGV[i]; n = 0; t = ""; st = ""; hs = 0; wf = ""; hw = 0
+        while ((getline l < f) > 0) {
+          if (++n == 1 && l ~ /^# /) t = substr(l, 3)
+          if (!hs && index(l, "- status: ") == 1) { hs = 1; st = substr(l, 11) }
+          if (!hw && index(l, "- where: ") == 1) { hw = 1; wf = substr(l, 10) }
+        }
+        close(f)
+        if (st != "open") continue
+        words(t, cw); common = 0; for (w in cw) common += (w in tw)
+        wfile = wf; sub(/:.*/, "", wfile)
+        if (wf == where || (wfile == file && common >= 1) || common >= 2) printf "  %s — %s\n", f, t } }' "${fs[@]}"
+}
 
 case ${1:-} in
 add)
@@ -104,13 +124,7 @@ add)
   [ "$(printf '%s\n' "$title" "$where" "$found" "$suggested" "$ORIGIN" | wc -l | tr -d ' ')" = 5 ] || die "title, --where, --found, --suggested and --origin are one line each"
   [ "$(grep -c . <<<"$evidence")" -le 3 ] || die "--evidence: at most 3 lines"
   if [ -z "$new" ]; then
-    file=${where%%:*} tw=$(words "$title")
-    sim=$(open_cases | while read -r f; do
-      wf=$(field where "$f")
-      common=$(comm -12 <(words "$(title_of "$f")") <(echo "$tw") | grep -c .)
-      # The same place, the same file and a word in common, or two words in common.
-      { [ "$wf" = "$where" ] || { [ "${wf%%:*}" = "$file" ] && [ "$common" -ge 1 ]; } || [ "$common" -ge 2 ]; } && printf '  %s — %s\n' "$f" "$(title_of "$f")"
-    done)
+    sim=$(similar "$title" "$where")
     [ -z "$sim" ] || { printf 'similar open cases:\n%s\nthe same case: cases seen FILE; a new one: rerun with --new\n' "$sim"; exit 3; }
   fi
   slug=$(tr 'A-Z' 'a-z' <<<"$title" | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//' | cut -c1-50 | sed 's/-$//')

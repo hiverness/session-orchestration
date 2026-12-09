@@ -20,6 +20,10 @@ git worktree add -q "$T/wt" 2>/dev/null || fail "worktree setup"
 # Dedup by place, then by two title words; --new overrides.
 out=$("$C" add bugfixes Other --where login.sh:3 --found f --evidence e); [ $? = 3 ] && grep -qF "$a" <<<"$out" || fail "dedup by place"
 "$C" add features 'Hourly sign-in expiry' --where x --found f --evidence e >/dev/null; [ $? = 3 ] || fail "dedup by words"
+out=$("$C" add features 'HOURLY thing' --where login.sh:9 --found f --evidence e); [ $? = 3 ] && grep -qF "$a — Dev host" <<<"$out" || fail "dedup by file and a word: $out"
+e=$("$C" add features 'Hourly thing' --where y --found f --evidence e) && [ -f "$e" ] || fail "one word, another file is new"; rm -f "$e"
+e=$("$C" add features 'Regex' --where 'grep "\.md" x' --found f --evidence e)
+"$C" add features Other --where 'grep "\.md" x' --found f --evidence e >/dev/null; [ $? = 3 ] || fail "dedup by a place with a backslash"; rm -f "$e"
 b=$("$C" add features 'Hourly sign-in expiry' --where x --found f --evidence e --new) && [ -f "$b" ] || fail "--new"
 c=$("$C" add --new features 'Hourly sign-in expiry' --where x --found f --evidence e) && [ -f "$c" ] || fail "--new before the category"; rm -f "$c"
 d=$("$C" add features --new 'Hourly sign-in expiry' --where x --found f --evidence e) && [ -f "$d" ] || fail "--new before the title"; rm -f "$d"
