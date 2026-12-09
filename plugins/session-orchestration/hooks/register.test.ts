@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -315,18 +315,33 @@ test('a click returns before the coordinator-name check ends; the answer is held
   expect(submitted).toEqual([])
   // Send now during the check sends the answer once the check passes, not 30 s later
   const send = ui.press({ key: 'held-send' })
-  release('free other\n')
+  release('free next\n') // this session holds the name
   await send
   await clock.settle()
   expect([toasts, submitted]).toEqual([[], ['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1?']])
-  // cancel_approval during the check withdraws the held answer: nothing goes once the check passes
-  hold()
+  // The passing check is kept for NAME_OK_MS: the next last ask's answer goes at once, with no check run (issue 496)
+  hold() // a new check would wait
   await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-2', question: 'Merge ABC-2?', options: ['Yes, merge ABC-2', 'No'] })
   await ui.press({ key: 'ask-2-0' })
-  await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'ABC-2' })
-  release('free other\n')
+  await clock.settle()
+  expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1?', 'Approval pane answer for ABC-2: Yes, merge ABC-2. Asked: Merge ABC-2?'])
+  // Once it is older, a click checks again; cancel_approval during the check withdraws the held answer: nothing goes once the check passes
+  await clock.advance(NAME_OK_MS)
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-3', question: 'Merge ABC-3?', options: ['Yes, merge ABC-3', 'No'] })
+  await ui.press({ key: 'ask-3-0' })
+  await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'ABC-3' })
+  release('free other\n') // free, but this session isn't the name's holder (an old coordinator after its rename)
   await clock.advance(HOLD_MS)
-  expect(submitted).toHaveLength(1)
+  expect(submitted).toHaveLength(2)
+  // ... so it isn't kept: the next click checks again and waits for it
+  hold()
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'ABC-4', question: 'Merge ABC-4?', options: ['Yes, merge ABC-4', 'No'] })
+  await ui.press({ key: 'ask-4-0' })
+  await clock.settle()
+  expect(submitted).toHaveLength(2)
+  release('held other 0c0c0c0c\n')
+  await clock.settle()
+  expect(submitted).toHaveLength(2)
   await ui.unmount()
 })
 
