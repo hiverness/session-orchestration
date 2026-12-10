@@ -156,7 +156,8 @@ mark)
     dropped) s=dropped ;; *) die "sent URL | fixed WHAT | dropped" ;; esac
   [[ $s != *$'\n'* ]] || die "one line"
   # awk, not sed: a URL's # or & would be sed syntax.
-  S="- status: $s" awk '/^- status: / && !d { print ENVIRON["S"]; d = 1; next } { print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;
+  # A case with no status line gets one appended, so mark never exits 0 without writing.
+  S="- status: $s" awk '/^- status: / && !d { print ENVIRON["S"]; d = 1; next } { print } END { if (!d) print ENVIRON["S"] }' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;
 store) echo "$STORE" ;;
 root) root ;;
 tasks) echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/projects/$(enc_root)/tasks" ;;
