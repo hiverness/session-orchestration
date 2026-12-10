@@ -17,8 +17,10 @@ turn a fix into a minor. So sessions fold a branch into one commit before review
 4. Fold: `git add -A plugins` (plugin paths only, never a scratch file), `git reset -q --soft <base>`,
    `git commit -q -F "$CLAUDE_JOB_DIR/tmp/msg.txt"`, adding `--trailer 'Release: patch'` when the change only fixes.
    `git status --short` is empty and `git log --oneline <base>..HEAD` shows one commit.
-5. Review that one commit: `/code-review high <base>`. Apply what it finds, rerun the touched sections, and
-   `git commit -q -a --amend --no-edit`, so the branch stays one commit.
+5. Review that one commit: `/code-review high <branch>` (or `origin/main...HEAD`), never a bare `<base>` sha:
+   code-review reads a sha as the commit to review, so it would check main's commit, not your branch.
+   Apply what it finds, rerun the touched sections, and `git commit -q -a --amend --no-edit`, so the branch stays
+   one commit.
 6. Already pushed: `git push --force-with-lease --force-if-includes origin <branch>`, alone (the form the approval
    hook allows on your own open PR's branch).
 
