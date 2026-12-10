@@ -85,6 +85,8 @@ declare module 'claude-code' {
       setting: string[]
       // The coordinator's stable name, set by /rename once the turn that called open_pane ends.
       naming: string | null
+      // This session's last /rename that worked, kept here so a reload inside RENAME_SETTLE_MS still sees it.
+      renamed: { at: number; name: string } | null
       // reload_plugins was called: /reload-plugins runs once the turn ends.
       reloading: boolean
       // Approval groups (`group-KEY`) and asks (`ask-ID`) whose open state the user flipped from its default.

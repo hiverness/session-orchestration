@@ -43,6 +43,7 @@ const activity = atom({ plugin: 'session-orchestration', key: 'activity' } as co
 const compacting = atom({ plugin: 'session-orchestration', key: 'compacting' } as const, [])
 const setting = atom({ plugin: 'session-orchestration', key: 'setting' } as const, [])
 const naming = atom({ plugin: 'session-orchestration', key: 'naming' } as const, null)
+const renamed = atom({ plugin: 'session-orchestration', key: 'renamed' } as const, null)
 const reloading = atom({ plugin: 'session-orchestration', key: 'reloading' } as const, false)
 const asksOpen = atom({ plugin: 'session-orchestration', key: 'asksOpen' } as const, [])
 const peek = atom({ plugin: 'session-orchestration', key: 'peek' } as const, null)
@@ -2040,16 +2041,26 @@ const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLow
 // The check is a session-status run that lists every account's sessions (seconds): a passing one is reused for
 // NAME_OK_MS, kept warm by the asks sweep while an ask waits (warmNameCheck), so a click on the last waiting ask sends
 // at once (issue 496). Only `free next` is kept (this session is the name's holder, not a pane beside it, such as an old
-// coordinator's after its rename); held drops it, and so does this session's own rename (a handover), before and after.
+// coordinator's after its rename); any other answer drops it (a plain /rename skips name_session, so only the next
+// check sees it), and so does this session's own rename (a handover), before and after. For RENAME_SETTLE_MS after
+// that rename none is kept, and a `free next` refuses when the rename took this session off NAME: the listing may
+// still show it under NAME while the successor takes it.
 // shortcut: another session taking the name within NAME_OK_MS isn't seen until then; shorten it if that is seen.
 export const NAME_OK_MS = 90_000
+// shortcut: how fast the listing shows a /rename isn't measured; lengthen it if a stale `free next` is seen after one.
+export const RENAME_SETTLE_MS = 30_000
 let nameOk: { at: number } | undefined // when the kept passing check started
 let nameSeq = 0 // bumped at each keep, drop and rename: a check begun before one isn't kept
-function keepNameCheck(check: string, at: number, seq: number) {
+// This session's rename, while the listing may not show it yet (a clock moved back counts as within).
+const settling = async ($: EngineInterface, now: number) => {
+  const r = await read($, renamed)
+  return r && now < r.at + RENAME_SETTLE_MS ? r : undefined
+}
+function keepNameCheck(check: string, at: number, seq: number, unsettled: boolean) {
   const [held, role] = check.split(' ')
-  if (held === 'held') nameOk = undefined
-  else if (held !== 'free' || role !== 'next' || seq !== nameSeq) return
-  else nameOk = { at }
+  const keep = held === 'free' && role === 'next'
+  if (keep && (seq !== nameSeq || unsettled)) return
+  nameOk = keep ? { at } : undefined
   nameSeq++
 }
 const dropNameCheck = () => { nameOk = undefined; nameSeq++ }
@@ -2065,7 +2076,8 @@ async function warmNameCheck($: EngineInterface) {
   try {
     const seq = nameSeq
     const at = await $.clock.now()
-    keepNameCheck(await nameCheck($, coordinatorName(r)).catch(() => ''), at, seq)
+    const check = await nameCheck($, coordinatorName(r)).catch(() => '')
+    keepNameCheck(check, at, seq, !!(await settling($, at)))
   } finally { warming = false }
 }
 export async function answerElsewhere($: EngineInterface) {
@@ -2073,12 +2085,14 @@ export async function answerElsewhere($: EngineInterface) {
   if (!r) return undefined
   const name = coordinatorName(r)
   const now = await $.clock.now()
-  if (nameOk && now - nameOk.at < NAME_OK_MS) return undefined
+  if (nameOk && now >= nameOk.at && now - nameOk.at < NAME_OK_MS) return undefined // >=: a clock moved back
   const seq = nameSeq
   const check = await nameCheck($, name).catch((err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`)
-  keepNameCheck(check, now, seq)
-  const [held, , holder = ''] = check.split(' ')
+  const moved = await settling($, now)
+  keepNameCheck(check, now, seq, !!moved)
+  const [held, role, holder = ''] = check.split(' ')
   if (held === 'held') return `another session (${holder.slice(0, 8)}) holds "${name}": answer in its pane`
+  if (moved && moved.name !== name && held === 'free' && role === 'next') return `this session was just renamed to "${moved.name}", which the session listing may not show yet: try again in ${RENAME_SETTLE_MS / 1000} s`
   return !check || check.startsWith('failed: ') ? `couldn't check which session holds "${name}" (${check || 'no answer'}): try again` : undefined
 }
 // session-status --name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
@@ -2684,16 +2698,22 @@ export const register: Register = on => {
     const run = async (command: string, args: string, what: string) => {
       try {
         await $.command.run({ command, args })
+        return true
       } catch (err) {
         failed.push(`${what} failed (${err instanceof Error ? err.message : String(err)}). Run /${command}${args ? ` ${args}` : ''}.`)
+        return false
       }
     }
     const name = await read($, naming)
     if (name) {
       await update($, naming, () => null)
       dropNameCheck() // the name this session holds changes: a check begun before or during the rename isn't kept
-      await run('rename', name, `Renaming this session to "${name}"`)
+      const ok = await run('rename', name, `Renaming this session to "${name}"`)
       dropNameCheck()
+      if (ok) {
+        const at = await $.clock.now()
+        await update($, renamed, () => ({ at, name }))
+      }
     }
     if (await read($, reloading)) {
       await update($, reloading, () => false)

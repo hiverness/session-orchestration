@@ -250,7 +250,7 @@ const fakePage = (on: On) => {
   SESSION.activity = ''
   SESSION.agents = ''
   SESSION.asks = undefined
-  SESSION.nameCheck = 'free other\n' // this session holds the coordinator name
+  SESSION.nameCheck = 'free other\n' // no live session holds the coordinator name
   on('fs.read', async (_, e) => {
     if (e.path.endsWith('/skills/orchestrating-sessions/phone-inbox/inbox.html')) return { value: INBOX }
     if (e.path.endsWith('/handoff-sess-p.kind') && SESSION.kind !== undefined) return { value: SESSION.kind }
