@@ -1,22 +1,27 @@
 ---
 name: squashing-a-branch-before-review
-description: Use before the code review and push of a plugin branch that grew more than one commit (wip, fix-after-test, review fixes), so the release takes its name and patch/minor from one commit.
+description: Use before the code review and push of a branch (plugin or repo-level) that grew more than one commit (wip, fix-after-test, review fixes), so the review sees one commit and a plugin release takes its name and patch/minor from it.
 ---
 
 # Squashing a branch before review
 
 `.github/release.sh` names a release after the newest pending commit's subject, and makes it a patch only when
 every pending commit carries `Release: patch`. A trailing "fix test" or "wip" commit would name the release, or
-turn a fix into a minor. So sessions fold a branch into one commit before reviewing it.
+turn a fix into a minor. So sessions fold a branch into one commit before reviewing it. A repo-level branch
+(`.claude/`, `LANDING.md`, no `plugins/`) releases nothing, but folds the same way, for one reviewable commit.
 
 1. Run the checks first (LANDING.md step 2), so the commit you make is the one you tested.
 2. Find the base: `git fetch -q origin`, then `git merge-base HEAD origin/main` (or the commit the branch started
    from, when it hasn't been rebased).
 3. Keep a message you already wrote: `git log -1 --format=%B <sha> > "$CLAUDE_JOB_DIR/tmp/msg.txt"`; otherwise write
-   one there: `<plugin>: <what changed, in plain words>`.
-4. Fold: `git add -A plugins` (plugin paths only, never a scratch file), `git reset -q --soft <base>`,
-   `git commit -q -F "$CLAUDE_JOB_DIR/tmp/msg.txt"`, adding `--trailer 'Release: patch'` when the change only fixes.
-   `git status --short` is empty and `git log --oneline <base>..HEAD` shows one commit.
+   one there: `<plugin>: <what changed, in plain words>` (`repo: …` for a branch outside `plugins/`).
+4. Fold: read `git status --short` and `git restore <path>` any tracked edit that isn't the branch's (a check's
+   leftover). Then `git add -u` (the branch's uncommitted edits, in `plugins/`, `.claude/`, `LANDING.md` or anywhere)
+   and `git add <path>` for each untracked (`??`) file the branch needs (never a scratch file; files already
+   committed stay in the fold on their own), `git reset -q --soft <base>` (it keeps every committed change staged),
+   `git commit -q -F "$CLAUDE_JOB_DIR/tmp/msg.txt"`, adding `--trailer 'Release: patch'` when a plugin change only
+   fixes. `git status --short` lists nothing but scratch files left out on purpose, and
+   `git log --oneline <base>..HEAD` shows one commit.
 5. Review that one commit: `/code-review high <branch>` (or `origin/main...HEAD`), never a bare `<base>` sha:
    code-review reads a sha as the commit to review, so it would check main's commit, not your branch.
    Apply what it finds, rerun the touched sections, and `git commit -q -a --amend --no-edit`, so the branch stays
