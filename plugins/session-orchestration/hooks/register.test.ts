@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -297,7 +297,7 @@ test('a pane in a session not holding the coordinator name sends no answer: the 
   held = '' // a failed check sends nothing either
   await ui.press({ key: 'ask-1-0' })
   expect(submitted).toEqual([])
-  held = 'free other\n' // this session holds it
+  held = 'free other\n' // no live session holds it
   await ui.press({ key: 'ask-1-0' })
   await clock.advance(HOLD_MS)
   expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1?'])
@@ -359,6 +359,88 @@ test('a click returns before the coordinator-name check ends; the answer is held
   release('held other 0c0c0c0c\n')
   await clock.settle()
   expect(submitted).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('the asks sweep keeps a passing coordinator-name check; a rename or any other answer drops it', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('session.id', async () => ({ value: 'sess-c' }))
+  const renamed: string[] = []
+  on('command.run', { command: 'rename' }, async (_, e) => {
+    renamed.push(e.args)
+    return { text: 'renamed' }
+  })
+  on('turn.complete', async () => ({ text: '' }))
+  let answer = 'free other\n' // a fresh session: open_pane names it at turn end
+  let checks = 0
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--check') ? 'configured: /work/myproj (myproj-coordinator)\n'
+      : e.argv.includes('--name-check') ? (checks++, answer) : '', stderr: '',
+    isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const toasts: string[] = []
+  on('ui.toast', async (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const end = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as const
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  await $.turn.complete({ ...end, turnId: 't1' })
+  expect(renamed).toEqual(['myproj-coordinator'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  answer = 'free next\n' // this session holds the name now
+  let n = 0
+  const ask = async () => {
+    n++
+    await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: `ABC-${n}`, question: `Merge ABC-${n}?`, options: [`Yes, merge ABC-${n}`, 'No'] })
+    await clock.settle()
+  }
+  const click = async () => {
+    const before = checks
+    await ui.press({ key: `ask-${n}-0` })
+    await clock.settle() // the clock doesn't move: the answer is sent at its hold's end, or the test's last advance
+    return checks - before // name checks the click ran
+  }
+  // Within RENAME_SETTLE_MS of the rename the listing may still be stale: a passing check isn't kept
+  await ask()
+  expect(await click()).toBe(1)
+  await ask()
+  expect(await click()).toBe(1)
+  // After it, the ask's warm-up keeps it: the click runs no check
+  await clock.advance(RENAME_SETTLE_MS)
+  await ask()
+  expect(await click()).toBe(0)
+  // The minute's sweep keeps it warm while an ask waits, past NAME_OK_MS
+  await ask()
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(await click()).toBe(0)
+  // This session's rename drops it at turn end
+  await ask()
+  await $.tool.call({ tool: 'mcp__session-orchestration__name_session', name: 'myproj-coordinator-prev-1' })
+  await $.turn.complete({ ...end, turnId: 't2' })
+  expect(renamed).toEqual(['myproj-coordinator', 'myproj-coordinator-prev-1'])
+  expect(await click()).toBe(1)
+  // ... and the listing may still show this session as the holder: a `free next` refuses until the rename settles
+  expect(toasts.at(-1)).toBe('The answer wasn\'t sent (this session was just renamed to "myproj-coordinator-prev-1", which the session listing may not show yet: try again in 30 s); the ask is back in the pane.')
+  await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: `ABC-${n}` })
+  // Kept again, an answer other than `free next` (a plain /rename, which skips name_session) drops it
+  await clock.advance(RENAME_SETTLE_MS)
+  await ask()
+  expect(await click()).toBe(0)
+  await ask()
+  answer = 'free other\n'
+  await clock.advance(60_000) // the sweep's check
+  answer = 'free next\n'
+  expect(await click()).toBe(1)
+  await clock.advance(HOLD_MS)
+  expect(submitted).toHaveLength(6) // every answer but the refused one went
   await ui.unmount()
 })
 
