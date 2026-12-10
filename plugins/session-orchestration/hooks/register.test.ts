@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16 } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -581,6 +581,61 @@ test('Approve all merges answers each waiting merge ask with its own answer line
   expect(toasts[1]).toBe('Sent 0 of 2 merge answers. Not sent, back in the pane: PROJ-9 (busy), PROJ-10 (busy).')
   expect((await again.find({ type: 'Button', key: 'asks-merge-all' }))?.text).toBe('Approve all 2 merges…')
   expect((await again.find({ type: 'Text', text: /APPROVE/ }))?.text).toMatch(/^ ⚑ APPROVE 6 /)
+})
+
+test('Approve all merges counts and answers a nested project\'s merge asks with this project\'s, each as its own click would', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, { HOME: '/h' })
+  on('session.id', async () => ({ value: 'coord-1' }))
+  const nestedFile = `/h/.cache/session-status/asks/${await hex16('/w/hivemind')}.json`
+  const files = new Map<string, string>([[nestedFile, JSON.stringify([
+    { id: '3', key: 'fix-x', question: 'merge acme/hm#7', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' },
+    { id: '4', key: 'post-y', question: 'Post the y comment?', options: ['Yes', 'No'], at: 0, session: 'hivemind-y', action: 'gh pr comment 8' }, // not a merge
+  ])]])
+  on('fs.read', async (_, e) => {
+    const t = files.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  on('fs.write', async (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : '', stderr: '',
+    isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  const confirms: string[] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_, e) => {
+    confirms.push(e.questions[0]?.question ?? '')
+    return { result: { questions: e.questions, answers: Object.fromEntries(e.questions.map(q => [q.question, 'Yes, approve all 2 merges'])) } }
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  await clock.advance(0)
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'PROJ-1', question: 'merge acme/app#1', options: ['Yes', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  expect((await ui.find({ type: 'Button', key: 'asks-merge-all' }))?.text).toBe('Approve all 2 merges…')
+  await ui.press({ key: 'asks-merge-all' })
+  expect(confirms).toEqual(['Approve PROJ-1 (merge acme/app#1), hivemind-fix-x (merge acme/hm#7)?'])
+  // One prompt: the nested answer under its full key with its routing line, then this project's.
+  expect(submitted).toHaveLength(1)
+  const lines = submitted[0]?.split('\n') ?? []
+  expect(lines[0]).toBe('Approval pane answer for hivemind-fix-x: Yes. Asked: merge acme/hm#7 Action: gh pr merge 7')
+  expect(lines[1]).toMatch(/^Coordinator pane: the answer above is to ask #3 of the nested project \/w\/hivemind .*session-status --relay hivemind-fix-x /)
+  expect(lines[2]).toBe('Approval pane answer for PROJ-1: Yes. Asked: merge acme/app#1')
+  expect(lines).toHaveLength(3)
+  // Dropped from its own store (the non-merge stays), and its grant carries the full key.
+  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string }[]).map(a => a.id)).toEqual(['4'])
+  const grant = [...files].find(([p]) => /\/grants\/act-n[0-9a-f]+-3-/.test(p))?.[1]
+  expect(JSON.parse(grant ?? '{}')).toMatchObject({ key: 'hivemind-fix-x', action: 'gh pr merge 7' })
+  expect(await ui.find({ type: 'Button', key: 'asks-merge-all' })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('an ask answered in the user\'s own words submits them as the answer', async ($, on) => {
