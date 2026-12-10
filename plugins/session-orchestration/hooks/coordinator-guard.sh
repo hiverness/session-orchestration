@@ -117,13 +117,14 @@ fi
 # the file; declining m13 settles delegation on). session-status's other writers (--purpose, --pane-section) don't
 # touch approvals.
 # shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen; upgrade if a session does that
-# sedi_target: the person config file a sed in $c0 writes, read from its words (xargs lexes the quotes): with -i a file
-# operand, never the script (the first operand when no -e/-f appears anywhere, GNU taking options after operands, or
-# an -e/-f value); with or without -i a script's `w FILE`. A piece xargs can't lex (an unclosed quote, as a `;` inside
-# the script splits it) counts any mention from it to the command's end.
-# shortcut: the script's w must have a space before the file (`wFILE` isn't seen); upgrade if a session writes that
+# sedi_target: the person config file a sed in $c0 writes, read from its words (xargs lexes the quotes): with -i or -I
+# (alone, joined as -i.bak, or in a cluster as -Ei) a file operand, never the script (the first operand when no -e/-f
+# appears anywhere, GNU taking options after operands, or an -e/-f value, joined as -es/…/ or the next word); with or
+# without -i a script's `w FILE` or `wFILE`. A segment runs to an unescaped ; & | (a `\;` is sed's operand). A piece
+# xargs can't lex (an unclosed quote, as a `;` inside the script splits it) counts any mention from it to the
+# command's end.
 sedi_target() {
-  local seg o t n i e x
+  local seg o t n i e x cl v nl=$'\n'
   local -a k ops sc
   while IFS= read -r seg; do
     if ! o=$(xargs printf '%s\n' <<<"${seg#*sed}" 2>/dev/null); then
@@ -138,8 +139,17 @@ sedi_target() {
         --expression=*) e=1 sc+=("${t#*=}") ;;
         --file=*) e=1 ;;
         --expression|--file) e=1 n=$((n + 1)); [ "$t" = --file ] || sc+=("${k[n]-}") ;;
-        -i*|-[!-]*i*) i=1; [[ $t == *i && -z ${k[n+1]-x} ]] && n=$((n + 1)) ;;   # BSD's `-i ''`
-        -e|-f|-[!-]*[ef]) e=1 n=$((n + 1)); [[ $t == *f ]] || sc+=("${k[n]-}") ;;
+        --line-length) n=$((n + 1)) ;;
+        -[!-]*)   # a flag cluster, read letter by letter: i/I (in place) take the rest as a suffix, e/f the rest as their value
+          cl=${t#-}
+          while [ -n "$cl" ]; do
+            case ${cl:0:1} in
+              i|I) i=1; [[ ${#cl} = 1 && -z ${k[n+1]-x} ]] && n=$((n + 1)); break ;;   # BSD's `-i ''`
+              e|f|l) if [ "${#cl}" -gt 1 ]; then v=${cl:1}; else n=$((n + 1)); v=${k[n]-}; fi   # GNU's -l N: a value, not the script
+                [ "${cl:0:1}" = l ] || e=1; [ "${cl:0:1}" != e ] || sc+=("$v"); break ;;
+            esac
+            cl=${cl:1}
+          done ;;
         -*) ;;
         *) ops+=("$t") ;;
       esac
@@ -147,11 +157,13 @@ sedi_target() {
     done
     [ -n "$e" ] || [ "${#ops[@]}" = 0 ] || { sc+=("${ops[0]}"); ops=("${ops[@]:1}"); }
     for t in ${sc[@]+"${sc[@]}"}; do
-      [[ $t =~ (^|[^[:alpha:]])[wW][[:space:]]+([^[:space:]]*$f) ]] && { echo "${BASH_REMATCH[2]}"; return; }
+      # `wFILE` runs to the line's end, so a URL's /www… in replacement text isn't one
+      [[ $t =~ (^|[^[:alpha:]])[wW]([[:space:]]+[^[:space:]]*$f|[^[:space:]]*$f[[:space:]]*($|$nl)) ]] &&
+        { x=${BASH_REMATCH[2]}; x=${x#"${x%%[![:space:]]*}"}; echo "${x%%[[:space:]]*}"; return; }
     done
     [ -n "$i" ] || continue
     for t in ${ops[@]+"${ops[@]}"}; do [[ $t =~ (^|/)$f$ ]] && { echo "$t"; return; }; done
-  done < <(grep -oE "$w(sudo[[:space:]]+)?sed[[:space:]][^;&|]*" <<<"$c0")
+  done < <(grep -oE "$w(sudo[[:space:]]+)?sed[[:space:]]"'([^;&|\]|\\.)*' <<<"$c0")
 }
 if [[ $input == *coordination.local.json* || $input == *session-orchestration/config.json* || $input == *--delegate* || $input == *--no-delegate* || $input == *--trust* || $input == *--apply=m1* || $input == *--decline=m1* ]]; then
   { read -r t0; read -r cwd; read -r p0; } < <(jq -r '.tool_name // "", .cwd // "", (.tool_input.file_path // .tool_input.notebook_path // "")' <<<"$input")
@@ -160,7 +172,7 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
   hit=
   case $t0 in
     Edit|MultiEdit|Write|NotebookEdit) [[ $p0 =~ (^|/)$f$ ]] && hit=$p0 ;;
-    Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input")
+    Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input") c0=$c0$'\n'${c0//$'\\\n'/ }   # as written and with continuations joined (a `\\` then a newline isn't one)
       hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
       [ -n "$hit" ] || hit=$(sedi_target)
       [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$c0" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;

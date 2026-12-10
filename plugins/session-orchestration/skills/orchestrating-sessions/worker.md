@@ -221,8 +221,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
   fast-forwards only, and refuses while that checkout has uncommitted changes.
 - A PR or issue opened: `gh pr|issue create` with `--title` and `--body-file <absolute path>`, `forgejo-cli pr create`
   with `--title` and `--description-file <absolute path>`: `create pr|issue on OWNER/REPO from FILE (sha256 X) <every
-  other flag, word for word, in the command's order; a value with a space as is or in double quotes>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
-  feat/x --title Fix login`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
+  other flag, word for word, in the command's order; a value with a space in double quotes; none may hold a `"`>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
+  feat/x --title "Fix login"`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
 - `msgraph message send|update`: `send|update teams message FILE to <chat or message id and every option (`--format`
   too, not `--pretty`), word for word> (sha256 X)`; each `--attachments` file (absolute path) is named with its own `(sha256 Y)`. Mail: `send mail`,
   `reply to mail`, `forward mail` the same way, with no attachments.

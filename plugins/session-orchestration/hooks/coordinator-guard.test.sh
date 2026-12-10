@@ -145,6 +145,23 @@ check "$(pb "sed -i .claude/coordination.local.json -e 's/false/true/'")" deny '
 check "$(pb "sed -i '' 's/x/y/w .claude/coordination.local.json' notes.md")" deny "sed -i whose script's w writes it"
 check "$(pb "sed -n 'w .claude/coordination.local.json' /tmp/evil.json")" deny "sed -n whose script's w writes it"
 check "$(pb "sed -i '' 's/x/now .claude\/coordination.local.json/' docs/a.md")" allow 'sed -i on docs, a word ending in w before it'
+check "$(pb "sed -i -e's/false/true/' .claude/coordination.local.json")" deny 'sed -i with its -e value joined'
+check "$(pb "sed -i -es/false/true/ .claude/coordination.local.json")" deny 'sed -i with a bare joined -e value'
+check "$(pb "sed -i -Ee's/false/true/' .claude/coordination.local.json")" deny 'sed -i with -Ee and its value joined'
+check "$(pb "sed -i -f/tmp/x.sed .claude/coordination.local.json")" deny 'sed -i with its -f file joined'
+check "$(pb "sed -i -es/a/i/ docs/a.md")" allow 'sed -i -e whose joined script holds an i, on docs'
+check "$(pb "sed -i '' 's/x/y/w.claude/coordination.local.json' a.md")" deny "sed whose script's w writes it with no space"
+check "$(pb "sed -I '' 's/false/true/' .claude/coordination.local.json")" deny "BSD's sed -I on it"
+check "$(pb "sed -I.bak 's/false/true/' .claude/coordination.local.json")" deny "BSD's sed -I.bak on it"
+check "$(pb "sed -i 's/false/true/' \\; .claude/coordination.local.json")" deny 'sed -i on it after an escaped ;'
+check "$(pb "sed -i '' 's/false/true/' \\
+.claude/coordination.local.json")" deny 'sed -i on it after a line continuation'
+check "$(pb "echo a \\\\
+rm .claude/coordination.local.json")" deny 'rm on it after a line ending in an escaped backslash'
+check "$(pb "echo a \\\\
+sed -i 's/false/true/' .claude/coordination.local.json")" deny 'sed -i on it after a line ending in an escaped backslash'
+check "$(pb "sed -i 's#x#https://www.example.com/.claude/coordination.local.json#' docs/a.md")" allow 'sed -i on docs, a URL with www before it'
+check "$(pb "sed -l 5 -n 'w .claude/coordination.local.json' /tmp/evil.json")" deny "sed -l N, the script's w writes it"
 check "$(pb "cd .claude && echo {} > coordination.local.json")" deny 'a redirection to the bare name'
 check "$(pb "cp /tmp/x.json .claude/coordination.local.json")" deny 'cp onto it'
 check "$(pb "session-status --init --write --delegate")" deny "setup's --delegate"

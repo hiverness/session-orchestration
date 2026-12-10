@@ -4827,6 +4827,15 @@ rc=0; out=$(ap --relay ABC-17 2>&1) || rc=$?
 pane 0.04 'ABC-18: No wait for CI. Asked: Merge PR #9?' >> "$proj/$cid.jsonl"
 rc=0; out=$(ap --relay ABC-18 'merge acme/app#9 (ABC-18)' 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-18's newest pane answer is a No"* ]] || { echo "--relay, a typed No relayed as a merge: $rc $out"; exit 1; }
+# ... wherever the gated verb stands in the relayed action, as the hook matches it
+for a in 'then merge acme/app#9 for ABC-18' ' merge acme/app#9 (ABC-18)' 'auto-merge acme/app#9 (ABC-18)' \
+  "comment acme/app#9 from /tmp/c.md (sha256 $(printf '%064d' 0)) for ABC-18"; do rc=0; out=$(ap --relay ABC-18 "$a" 2>&1) || rc=$?
+  [ $rc = 1 ] && [[ $out == "ABC-18's newest pane answer is a No"* ]] || { echo "--relay, a typed No relayed as '$a': $rc $out"; exit 1; }; done
+# "Not yet", "Nope" and "Nah" are a No too, with no Action and no gated verb
+n=4; for w in 'Not yet' 'Nope' 'Nah.' 'not now, after the demo'; do
+  pane "0.0$n" "ABC-16: $w. Asked: Price band for ABC-16 drafts?" >> "$proj/$cid.jsonl"
+  rc=0; out=$(ap --relay ABC-16 'draft ABC-16 replies' 2>&1) || rc=$?
+  [ $rc = 1 ] && [[ $out == "ABC-16's newest pane answer is a No"* ]] || { echo "--relay, '$w' read as a yes: $rc $out"; exit 1; }; n=$((n - 1)); done
 grep -vE 'ABC-1[678]' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 mkdir -p "$tmp/.cache/session-status/handover" && echo "$cid" > "$tmp/.cache/session-status/handover/coord.next"
 # A successor still named coord-next relays too (the worker's check takes NAME-next); one recorded in coord.next but

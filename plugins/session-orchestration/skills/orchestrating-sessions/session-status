@@ -1627,13 +1627,16 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
     [[ $m != void$'\t'* ]] || { echo "$key has a newer pane answer that stands over the Yes to this ACTION's ask, nothing to relay: ${m#*$'\t'}" >&2; exit 1; }
     q=${m#ok$'\t'}; [ -n "$m" ] || q=$(head -1 <<<"$pick" | jq -r .quote)
     # The newest answer stands: a No (relaying.md, The relay block) leaves nothing to relay, not even an older yes. A
-    # "No" alone or before punctuation ("No, …") is one; so is any "No …" to an ask with an Action (its yes/no), or
-    # relayed as an action the hook gates (words typed in carry no Action: "No wait for CI" is no merge). An option of
-    # a choice with no Action that only starts with the word ("No price; offer a call instead") is an answer.
+    # "No", "Nope" or "Nah" alone or before punctuation ("No, …"), and "Not yet" or "Not now", are one; so is any
+    # "No …" or "Not …" to an ask with an Action (its yes/no), or relayed as an action naming a verb the hook gates,
+    # anywhere in it as the hook matches it (any non-letter beside it), or a body file's sha256 (a post's relay needs
+    # no verb) (words typed in carry no Action: "No wait for CI" is no merge). An option
+    # of a choice with no Action that only starts with the word ("No price; offer a call instead") is an answer.
     # shortcut: the hook's gated verbs as a list, as the grant check below; add one when approved-action.sh gates a new kind.
-    a=${q#"Approval pane answer for $key: "}
-    if [[ $a =~ ^[Nn][Oo]([^[:alnum:][:space:]]|$) ]] || { [[ $a == [Nn][Oo][[:space:]]* ]] && { [[ $q == *" Asked: "*" Action: "?* ]] ||
-        grep -qiE '^(merge|approve|renew link|force-push|post|create (pr|issue)|(send|update) teams|send (mail|link)|reply to mail|forward mail) ' <<<"$action"; }; }; then
+    a=$(tr '[:upper:]' '[:lower:]' <<<"${q#"Approval pane answer for $key: "}")
+    if [[ $a =~ ^(no|nope|nah)([^[:alnum:][:space:]]|$) || $a =~ ^not[[:space:]]+(yet|now)([^[:alnum:]]|$) ]] ||
+       { [[ $a =~ ^(no|nope|nah|not)[[:space:]] ]] && { [[ $q == *" Asked: "*" Action: "?* ]] ||
+        grep -qiE '(^|[^a-z])(merge|approve|renew link|force-push|post|create (pr|issue)|(send|update) teams|send (mail|link)|reply to mail|forward mail)([^a-z]|$)|sha256 [0-9a-f]{64}' <<<"$action"; }; }; then
       echo "$key's newest pane answer is a No, nothing to relay: $q" >&2; exit 1
     fi
   fi

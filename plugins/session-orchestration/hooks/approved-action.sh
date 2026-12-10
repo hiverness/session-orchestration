@@ -985,6 +985,8 @@ if [ "$kind" = create ]; then
   [ -n "$crt" ] || decide deny "Blocked: give $crn its --title, so the approval can name it."
   # the action names the text as written: a variable or $(…) there could hold anything when it runs
   [[ "${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] || attended "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out."
+  # the approval puts a value with a space in double quotes, so one holding a " could close them early and name other flags
+  [[ "${crx[*]:-}" != *\"* ]] || attended "Blocked: $crn with a double quote in a flag's value: the approval quotes a value with a space in double quotes, so it couldn't name it unambiguously. Write the value without one."
   target=$crk
 fi
 [ -n "$target" ] || decide deny "Blocked: no PR id, issue key, chat, message id or recipient in this command."
@@ -1088,7 +1090,11 @@ Reword it and run it again. Only if every line is a false positive (a commit SHA
   sha=$(shasum -a 256 "$bodyfile" | cut -d' ' -f1); [ "${#sha}" = 64 ] || exit 1
   if [ "$kind" = review ]; then action="post $mode review $bodyfile on $what (sha256 $sha)"
   elif [ "$kind" = send ]; then action="$mv $bodyfile to $what (sha256 $sha)"
-  elif [ "$kind" = create ]; then x=${crx[*]:-}; action="create $crk on $what from $bodyfile (sha256 $sha)${x:+ $x}"
+  elif [ "$kind" = create ]; then
+    # a value with a space in double quotes, as the command spells it: they group its words, so `--title "a --label x"`
+    # is never `--title a --label x`, nor the other way round
+    y=(); for x in ${crx[@]+"${crx[@]}"}; do v=${x#* }; [[ $x != *' '* || $v != *[[:space:]]* ]] || x="${x%% *} \"$v\""; y+=("$x"); done
+    x=${y[*]:-}; action="create $crk on $what from $bodyfile (sha256 $sha)${x:+ $x}"
   elif [ -n "$loc" ]; then action="post inline comment $bodyfile on $what at $loc${ilc:+ on commit $ilc} (sha256 $sha)"
   else action="post comment $bodyfile on $what (sha256 $sha)"; fi
 fi
@@ -1186,27 +1192,15 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
   done
 fi
 w=$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$what")   # the target as text in the match below, every regex character escaped
-# A create's Action may also name a flag's value as the command spells it, in double quotes when it holds a space
-# (--title "Fix login"): the quotes group its words, so `--title "a --label x"` is never `--title a --label x`.
-qaction=$action
-if [ "$kind" = create ] && [ "${#crx[@]}" -gt 0 ]; then
-  y=(); for x in "${crx[@]}"; do v=${x#* }; [[ $x != *' '* || $v != *[[:space:]]* ]] || x="${x%% *} \"$v\""; y+=("$x"); done
-  qaction="${action%" ${crx[*]}"} ${y[*]}"
-fi
 otk= otk_done=   # own_key, read once for the relays below
 while IFS= read -r r; do
   [ -n "$r" ] || continue
   act=$(jq -r .action <<<"$r") hint=
   # A send names all it sends: the whole action, word for word (none dropped or added, not another verb or target).
-  qa=
   if [ "$kind" = send ] || [ "$kind" = create ]; then
-    for x in "$action" "$qaction"; do
-      grep -qF -- "$x" <<<"$act" || continue
-      # a create's flags end its action: after them only the key or the session's name, so none was cut short
-      [ "$kind" != create ] || [[ ${act#*"$x"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
-      qa=$x; break
-    done
-    [ -n "$qa" ] || continue
+    grep -qF -- "$action" <<<"$act" || continue
+    # a create's flags end its action: after them only the key or the session's name, so none was cut short
+    [ "$kind" != create ] || [[ ${act#*"$action"} =~ ^([[:space:]]+for[[:space:]]+[A-Z][A-Z0-9_]+-[0-9]+)?([[:space:]]*\([^()]*\))?[.[:space:]]*$ ]] || continue
   # (a sentence's . or : may end it, but no target character follows: a relay for release/2.0 isn't one for release)
   else grep -qE "(^|[^A-Za-z0-9._:/#-])$w[.:]?([^A-Za-z0-9._:/#-]|$)" <<<"$act" || continue; fi
   if [ "$kind" = merge ] || [ "$kind" = approve ] || [ "$kind" = force-push ]; then
@@ -1241,7 +1235,7 @@ while IFS= read -r r; do
   if [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ]; then v="verified: the user's Yes on the coordinator pane: $(jq -r .quote <<<"$r")"
   else
     # (A send's key from outside its action: a subject or id there may hold words like UTF-8.)
-    a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$qa"/}
+    a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$action"/}
     key=$target; [ "$kind" = jirapost ] || key=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
     # A merge is the task's landing, which approving the task covers: with session-name keys, an Action ending
     # "(<this session's name>)" is verified with that name, so the user's yes to the task itself verifies. A yes given
