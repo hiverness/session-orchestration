@@ -62,6 +62,7 @@ p=$("$SD" add "$T/d.md" PROJ-1) && [ "$p" = "$D/cut-release/SKILL.md" ] && cmp -
 printf -- '---\nname: ../x\ndescription: d\n---\n' > "$T/bad.md"; "$SD" add "$T/bad.md" PROJ-2 2>/dev/null; [ $? = 2 ] || fail "drafts add, a path as a name"
 printf -- '---\nname: folded\ndescription: >-\n  d\n---\n' > "$T/bad.md"; "$SD" add "$T/bad.md" PROJ-2 2>/dev/null; [ $? = 2 ] || fail "drafts add, a folded description"
 "$SD" seen cut-release PROJ-2 && "$SD" seen cut-release PROJ-2
+today=$(date +%F) # the suite may have crossed midnight UTC since the top
 [ "$("$SD" list)" = "2"$'\t'"$today"$'\t'"$p"$'\t''Use when cutting a release' ] || fail "drafts list: $("$SD" list)"
 printf -- '---\nname: old-one\ndescription: x\n---\n' > "$T/o.md" && "$SD" add "$T/o.md" PROJ-3 >/dev/null && echo '2026-01-01 PROJ-3' > "$D/old-one/seen"
 [ "$("$SD" sweep)" = old-one ] && [ "$("$SD" list | cut -f3)" = "$p" ] && [ "$("$SD" list --archived | cut -f3)" = "$D/archive/old-one/SKILL.md" ] ||
