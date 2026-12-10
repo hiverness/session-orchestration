@@ -1526,9 +1526,11 @@ if [ "${1:-}" = --await ]; then
           rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done" "$HO_DIR/$n.started"; [ -n "$nm" ] || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
         fi ;;
     esac; fi
-    # started's own line even when this poll's listing failed (issue 472): its user is told to start a successor again
-    [ "$what" != started ] || [ "$(date +%s)" -lt "$end" ] || { echo "not handed over: no session took \"$n\" in ${tmo}s and no \"$n-next\" finished its Start (it may sit on a prompt in its tab, or never started). Tell the user, then run \`$SELF --successor\` again: it starts a new one, or, while \"$n-next\" runs, says to arm \`$SELF --await ready\`. Until then replies queue in the inbox: forward any message that reaches you."; exit 1; }
-    [ "$(date +%s)" -lt "$end" ] || { echo "--await $aw: nothing after ${tmo}s${nm:+ (\"$n\" is free: call name_session with name $n first)}; check the other coordinator (session-status --activity) and arm it again or hand over by hand"; inbox_note; exit 1; }
+    # started's own line even when this poll's listing failed (issue 472): its user is told to start a successor again;
+    # one clock read for both checks, or a second ticking over between them prints the generic line (issue 514)
+    now=$(date +%s)
+    [ "$what" != started ] || [ "$now" -lt "$end" ] || { echo "not handed over: no session took \"$n\" in ${tmo}s and no \"$n-next\" finished its Start (it may sit on a prompt in its tab, or never started). Tell the user, then run \`$SELF --successor\` again: it starts a new one, or, while \"$n-next\" runs, says to arm \`$SELF --await ready\`. Until then replies queue in the inbox: forward any message that reaches you."; exit 1; }
+    [ "$now" -lt "$end" ] || { echo "--await $aw: nothing after ${tmo}s${nm:+ (\"$n\" is free: call name_session with name $n first)}; check the other coordinator (session-status --activity) and arm it again or hand over by hand"; inbox_note; exit 1; }
     sleep "$every"; ho_live 2>/dev/null || live=
   done
 fi
