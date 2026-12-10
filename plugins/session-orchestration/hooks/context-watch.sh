@@ -31,7 +31,8 @@
 #   too). It rides on the firing's other text, if any.
 # - A peer message holding relayed approvals: says, before anything else, whether each verifies (below).
 # Subagents' tool calls (agent_id set) are skipped: they carry the parent's transcript.
-# Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<level>; .kind caches the kind and thresholds.
+# Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<level>; .kind caches the kind and thresholds, .ctx a
+# coordinator's last ctx (reply-due.sh's handover note check; a compaction clears it).
 # ponytail: thresholds cached per session when it's classified; a config change reaches the next session.
 # Self-test: bash context-watch.test.sh
 here=$(cd "$(dirname "$0")" && pwd); input=$(cat)
@@ -106,7 +107,7 @@ if [ -n "${CW_DETACHED:-}" ]; then trap 'rm -f "$s.classifying"' EXIT
   i=0; while ! prompted && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
   [ -f "$tp" ] || exit 0
 elif [ "$ev" = SessionStart ]; then
-  rm -f "$s.soft" "$s.hard" "$s.noted"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
+  rm -f "$s.soft" "$s.hard" "$s.noted" "$s.ctx"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
   rm -f "$s.card"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
   [ -z "$(find "$s.classifying" -mmin -1 2>/dev/null)" ] || exit 0   # one running (a minute: it died)
@@ -268,6 +269,7 @@ scan() { LC_ALL=C grep -E "\"usage\":|compact_boundary${re:+|$re}" | jq -Rrn --a
 out=$(tail -c 262144 "$tp" | scan); ctx=${out#* }
 [ -n "$ctx" ] || { ctx=$(tail -n 300 "$tp" | scan); ctx=${ctx#* }; }
 if [ "${out%% *}" = coordinator ]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"; thresholds; fi
+[ "$kind" != coordinator ] || [[ ! $ctx =~ ^[0-9]+$ ]] || echo "$ctx" > "$s.ctx"   # reply-due.sh's note check reads no transcript
 (( at > 0 )) || exit 0
 [[ $ctx =~ ^[0-9]+$ ]] || exit 0
 texts

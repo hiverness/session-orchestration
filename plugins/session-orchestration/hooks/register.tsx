@@ -1961,11 +1961,16 @@ async function nameCoordinator($: EngineInterface) {
   return `This session becomes "${name}" when this turn ends: put that name in briefs.${await desktopTitle($, name)}`
 }
 // Desktop's sidebar row keeps its own title through /rename: a handover left rows with the same coordinator title.
-// Only a coordinator's names (NAME, NAME-prev-K): a task session has no sidebar row.
+// Only a coordinator's names (NAME, NAME-prev-K): a task session has no sidebar row. Set here, so the model makes no
+// call (issue 506); the call is named to it only when the app's tool is missing or failed. Its result isn't read.
 async function desktopTitle($: EngineInterface, name: string) {
   const desktop = /-coordinator(-prev-\d+)?$/.test(name) &&
     (await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined))?.startsWith('claude-desktop')
-  return desktop ? ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".` : ''
+  if (!desktop) return ''
+  const r = await $.tool.call({ tool: 'mcp__ccd_session_mgmt__set_session_title', session_id: 'self', title: name }).catch(() => undefined)
+  // refused by the user or a rule: naming the call again would ask twice
+  if (r?.deny !== undefined) return ` Its Claude Code Desktop sidebar title stays as it is: setting it to "${name}" was refused (${r.deny}).`
+  return r && !r.isError ? '' : ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".`
 }
 const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
 // A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of

@@ -156,6 +156,12 @@ test('name_session renames any session at turn end and refuses a bad name', asyn
   on('env.get', async (_, e) => ({ value: e.name === 'CLAUDE_CODE_ENTRYPOINT' ? entry : undefined }))
   let check = 'free other\n' // a "-coordinator" name only for a successor (named NAME-next) once it is free
   on('process.run', async () => ({ value: { exitCode: 0, stdout: check, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const titled: unknown[] = [] // the app's set_session_title calls; it fails until the Desktop part below
+  let title: ToolCallResult = { result: 'no such tool', isError: true }
+  on('tool.call', { tool: 'mcp__ccd_session_mgmt__set_session_title' }, async (_, e) => {
+    titled.push([e.session_id, e.title])
+    return title
+  })
   const call = (name: unknown) => $.tool.call({ tool: 'mcp__session-orchestration__name_session', name })
   const bad = await Promise.all(['PROJ-1 fix', '', 'x'.repeat(65), 'a/b', 42, '-n', 'myproj-coordinator'].map(call))
   expect(bad.map(r => r.deny !== undefined)).toEqual([true, true, true, true, true, true, true])
@@ -176,6 +182,17 @@ test('name_session renames any session at turn end and refuses a bad name', asyn
   expect((await call('myproj-coordinator')).result).toContain('set_session_title (ToolSearch it) with session_id "self" and title "myproj-coordinator"')
   expect((await call('myproj-coordinator-prev-2')).result).toContain('and title "myproj-coordinator-prev-2"')
   expect((await call('PROJ-1234-fix-settler')).result).toBe('This session becomes "PROJ-1234-fix-settler" when this turn ends.') // no sidebar row
+  // the app's tool there: name_session sets the title itself; an error names the call; a refusal says so, asking no retry
+  titled.length = 0
+  title = { result: 'ok' }
+  expect((await call('myproj-coordinator')).result).toBe('This session becomes "myproj-coordinator" when this turn ends.')
+  expect(titled).toEqual([['self', 'myproj-coordinator']])
+  title = { result: 'no such session', isError: true }
+  expect((await call('myproj-coordinator')).result).toContain('also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it)')
+  title = { deny: 'the user said no' }
+  expect((await call('myproj-coordinator')).result).toBe('This session becomes "myproj-coordinator" when this turn ends. Its Claude Code Desktop sidebar title stays as it is: setting it to "myproj-coordinator" was refused (the user said no).')
+  expect((await call('PROJ-1234-fix-settler')).result).toBe('This session becomes "PROJ-1234-fix-settler" when this turn ends.')
+  expect(titled.length).toBe(3) // a task's name calls nothing
 })
 
 test('a queued approval becomes buttons; a click submits the answer once and clears it', async ($, on) => {
