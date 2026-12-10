@@ -39,9 +39,11 @@ echo '{"type":"assistant","input":{"command":"session-status --changes"}} ABC-12
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"blocked\"},{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"}]'" > "$tmp/bin/claude"
 chmod +x "$tmp/bin/claude"
 # The run's day, pinned: `date +%F` in the tools and $runday here agree on a run that crosses midnight
-# (migrate-backup/<date>, setup-<date>); every other date call is the real one.
+# (migrate-backup/<date>, setup-<date>); while $tmp/clock exists, `date +%s` reads it and steps it a second per call;
+# every other date call is the real one.
 runday=$(date +%F)
-printf '#!/bin/sh\n[ "$*" = +%%F ] && { echo %s; exit 0; }\nexec %s "$@"\n' "$runday" "$(command -v date)" > "$tmp/bin/date"; chmod +x "$tmp/bin/date"
+printf '#!/bin/sh\n[ "$*" = +%%F ] && { echo %s; exit 0; }\n[ "$*" = +%%s ] && [ -f "%s/clock" ] && { read t < "%s/clock"; echo $((t + 1)) > "%s/clock"; echo $t; exit 0; }\nexec %s "$@"\n' \
+  "$runday" "$tmp" "$tmp" "$tmp" "$(command -v date)" > "$tmp/bin/date"; chmod +x "$tmp/bin/date"
 
 run() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" "$@"); }
 # kind ARGS: run --kind ARGS without its --disallowedTools flag (the plan section checks that flag), its exit kept.
@@ -2745,6 +2747,12 @@ for _ in $(seq 50); do p=$(pgrep -f "$here/session-status --await started --time
 echo 'not json' > "$tmp/agents-cfg.json"; wait "$w" && rc=0 || rc=$?
 [ "$rc" = 1 ] && grep -q '^not handed over: no session took "p-coordinator" in 4s' "$tmp/aout" ||
   { echo "--await started, last listing failed: $rc $(cat "$tmp/aout")"; exit 1; }
+# A second ticking over between its timeout checks (issue 514): a clock stepping per read, each timeout's parity
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+for t in 1 2 3 4; do echo 1000 > "$tmp/clock"; out=$(as "$o" --await started --timeout "$t") && rc=0 || rc=$?; read -r c < "$tmp/clock"; rm "$tmp/clock"
+  # the clock stepped past its end: the wait read it, not the real one
+  [ "$c" -gt $(( 1001 + t )) ] && [ "$rc" = 1 ] && grep -q "^not handed over: no session took \"p-coordinator\" in ${t}s" <<<"$out" ||
+    { echo "--await started, a second ticking over between its checks: $t $rc $out"; exit 1; }; done
 setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
 (as "$o" --await started --timeout 2 > "$tmp/aout" 2>&1; echo "exit $?" >> "$tmp/aout") & w=$!
 sleep 4; p=$(pgrep -f "$here/session-status --await started --timeout 2" || true)
