@@ -21,7 +21,7 @@ const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | no-wt
 Other sessions:
   "w one" blocked 8m — Asked (CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222)`
 
-test('with a terminal, Attach in tab leads a waiting card, runs session-status --open, and copies the command when it opens nothing', async ($, on) => {
+test('with a terminal, Open leads a waiting card, runs session-status --open, and copies the command when it opens nothing', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.env(on, {})
   const runs: string[][] = []
@@ -55,9 +55,9 @@ test('with a terminal, Attach in tab leads a waiting card, runs session-status -
   await ui.press({ key: 'refresh' })
   const labels = async () => (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('act-')).map(b => b.text)
 
-  // The waiting session: Attach in tab first, in its account and folder.
+  // The waiting session: Open first, in its account and folder.
   await ui.press({ key: 'other-22222222' })
-  expect((await labels())[0]).toBe('Attach in tab')
+  expect((await labels())[0]).toBe('Open')
   await ui.press({ key: 'act-t' })
   expect(runs.at(-1)?.slice(2)).toEqual(['--open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
   expect(toasts.at(-1)).toBe('Attached "w one" in ghostty')
@@ -75,14 +75,14 @@ test('with a terminal, Attach in tab leads a waiting card, runs session-status -
   // A working task's session: the copy Attach first, the tab after it.
   await ui.press({ key: 'task-PROJ-4157' })
   const l = await labels()
-  expect(l.indexOf('Attach')).toBeLessThan(l.indexOf('Attach in tab'))
+  expect(l.indexOf('Attach')).toBeLessThan(l.indexOf('Open'))
 
-  // The plain terminal: only the copy Attach.
+  // The plain terminal: only the copy button, labelled Open.
   term = 'plain'
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'other-22222222' })
-  expect(await labels()).not.toContain('Attach in tab')
+  expect(await labels()).not.toContain('Open')
   expect(await labels()).not.toContain('Logs in split')
-  expect(await labels()).toContain('Attach')
+  expect(await labels()).toContain('Open (copy command)')
   await ui.unmount()
 })

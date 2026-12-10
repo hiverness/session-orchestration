@@ -71,7 +71,7 @@ user_config() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/co
 # person_keys_drop [MODULE]: the jq filter that drops the person keys (and MODULE's messages block) from a repo file;
 # coord_json reads the repo file through it, and --shared refuses a team file it would change.
 person_keys_drop() {
-  echo "del(.approvals, .terminal, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end"
+  echo "del(.approvals, .terminal, .ui, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end"
 }
 
 coord_memo= coord_memo_pwd=   # never inherited: valid only for the cwd its caller built it in
@@ -356,7 +356,9 @@ detect_host() {
 #   retro.groups        JSON {"project"|"plugin": {GROUP: [section names]}}: a retro run's section groups, printed as
 #                       compact JSON (person only)          default empty: retro.py's GROUPS (retro.py sections --groups)
 #   terminal            plain | ghostty | your own module's name (find_module terminals NAME): where the pane's
-#                       Attach in tab and Logs in split open             default plain
+#                       Open and Logs in split open                      default plain
+#   ui.language         en | uk: the coordinator pane's labels (person only; what it submits stays English)
+#                                                                       default en
 #   messages            none | msgraph | your own module's name (find_module messages NAME): the chat and mail
 #                       notices under the status table (messages/msgraph.md)                default none
 #   feedback.mode       auto | pr | fork-pr | issue | local: how plugin feedback cases are sent
@@ -531,7 +533,7 @@ DOCS_WATCH_PLUGIN_DOC=plugins/session-orchestration/writing-instructions.md
 config() {
   local key=${1:-} v ok=
   case $key in
-    tracker|host|key_pattern|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts) ;;
+    tracker|host|key_pattern|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts) ;;
     features.retro|features.remote|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
@@ -541,7 +543,7 @@ config() {
     pane.sections) pane_sections; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -565,6 +567,7 @@ config() {
               { echo "warning: features.review_inbox needs host=github, bitbucket or forgejo: off" >&2; echo false; return 0; } ;;
     esac ;;
     terminal) [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module terminals "$v" >/dev/null && ok=1 ;;
+    ui.language) case $v in en|uk) ok=1 ;; esac ;;
     messages) [ "$v" = none ] && ok=1 || { [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module messages "$v" >/dev/null && ok=1; } ;;
     start.handover) case $v in propose|at_once) ok=1 ;; esac ;;
     start.*) case $v in read_only|propose|at_once) ok=1 ;; esac ;;
@@ -601,7 +604,7 @@ config() {
     docs_watch.files) local pr; pr=$(plugin_root) && [ "$pr" = "$(find_root)" ] && [ -f "$pr/$DOCS_WATCH_PLUGIN_DOC" ] && echo "$DOCS_WATCH_PLUGIN_DOC" ;;
     docs_watch.pattern) echo "$DOCS_WATCH_PATTERN" ;;
     approvals.delegate) [ -n "$v" ] && echo false || echo true ;;   # a mistyped value fails closed
-    features.pr_triage) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; messages) echo none ;;
+    features.pr_triage) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; ui.language) echo en ;; messages) echo none ;;
     start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;;
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out

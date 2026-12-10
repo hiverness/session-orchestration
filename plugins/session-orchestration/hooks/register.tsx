@@ -8,8 +8,8 @@
 // and for how long (session-status --activity, refreshed every minute), and is flagged when it has gone quiet.
 // ACTIONS: the project's own commands, from its .claude/coordinator-actions.json and its status `fix:` lines.
 // A session's card also has Peek (its recent turns, session-status --peek), Diff (its worktree against its base,
-// --diff; the patch one press further), and, with a terminal configured (config terminal, e.g. ghostty), Attach in
-// tab / Logs in split (session-status --open; when it opens nothing, the command copied). The header's "all projects"
+// --diff; the patch one press further), and, with a terminal configured (config terminal, e.g. ghostty), Open
+// / Logs in split (session-status --open; when it opens nothing, the command copied). The header's "all projects"
 // adds OTHER PROJECTS: the live sessions of every other project, every account session-status asks. Its "brief" swaps the board
 // for the daily brief since the last working day (session-status --yesterday --json): what moved, what waits on the
 // user, whom they wait on, what is new, what was worked on, a task's own list one press away; on top the standup,
@@ -62,6 +62,8 @@ const snoozed = atom({ plugin: 'session-orchestration', key: 'snoozed' } as cons
 const laterOpen = atom({ plugin: 'session-orchestration', key: 'laterOpen' } as const, null)
 const heldAnswers = atom({ plugin: 'session-orchestration', key: 'heldAnswers' } as const, 0)
 const nested = atom({ plugin: 'session-orchestration', key: 'nested' } as const, [])
+const uiLang = atom({ plugin: 'session-orchestration', key: 'uiLang' } as const, 'en')
+const details = atom({ plugin: 'session-orchestration', key: 'details' } as const, false)
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 // Text a session wrote, made safe to draw and kept whole: CRLF to LF, then every other control character (an
@@ -156,6 +158,10 @@ export const cancelText = (a: Ask, why: string) =>
 // which the coordinator relays. Never starts "Approval pane answer for ". Keep in sync with pane.md.
 export const fixText = (key: string, says: string, prs: string) =>
   `Coordinator pane action for ${key}: tell the session that owns it to ${says}${prs ? ` (${prs})` : ''}. Relay it per pane.md (Card actions).`
+// A card's Reply: the user's words for one session, which the coordinator relays to it (pane.md, Card actions).
+// Never starts "Approval pane answer for ": it approves nothing.
+export const replyText = (name: string, id: string, words: string) =>
+  `Coordinator pane reply for the session "${name}" (${id}): ${oneLine(words)}. Relay it per pane.md (Card actions).`
 
 // A task row of session-status: `printf '%-9s %-14s %s%s | %s' KEY STATUS EXTRA LOCAL SESSION` then ` | TITLE`.
 // `maybe`: no owner, the guess session-status prints beside `—` (`ID: N mentions`), else ''.
@@ -303,9 +309,10 @@ export const BUILTIN_KEYS: Record<string, string> = {
   r: 'Refresh', ...Object.fromEntries(FIXES.map(f => [f.hotkey, f.label])), a: 'Attach', u: 'Refresh (row)',
   k: 'Ask', x: 'Dismiss', c: 'Copy command', z: 'Compact', p: 'Peek', d: 'Diff', w: 'All projects', e: 'Archive',
   t: 'Attach in tab', l: 'Logs in split', y: 'Daily brief', b: 'Earlier day', n: 'Later day', s: 'Brief or list',
-  h: 'Allow this call', j: 'Up a rung', v: 'Down a rung',
+  h: 'Allow this call', j: 'Up a rung', v: 'Down a rung', q: 'Reply',
 }
-const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : BUILTIN_KEYS[key]
+// The labels double as usage names (logPress), so `t` keeps its old one there; the refusal names the button.
+const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : key === 't' ? 'Open' : BUILTIN_KEYS[key]
 
 // Usage telemetry (telemetry: local or full, the default): one line per press in the local usage log, through lib.sh's `usage`, which
 // checks the config. The names are fixed: the built-in buttons' (BUILTIN_KEYS) plus USAGE_EXTRA, never a key,
@@ -313,7 +320,7 @@ const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : BUILTIN_KEY
 // ponytail: one bash + lib.sh config read per press even with telemetry off; presses are human-paced. Cache the
 // setting in pane state if a press ever feels slow.
 // An answer card's buttons take e and k (Archive's and Ask's: what they do there) and log their own names.
-export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now']
+export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now', 'Details']
 // The sections whose title and row presses are logged as fold-SLUG and card-SLUG (retro.py inventories them); a
 // footer the status command or an adapter adds later isn't logged until it's listed here.
 // The status footer of what this coordinator queued in another project's inbox, until read (session-status).
@@ -665,10 +672,42 @@ export function patchFiles(files: ReturnType<typeof parseDiff>['files'], max = P
   return { shown, skipped }
 }
 
+// ui.language uk: the pane's own labels (#495); one not listed stays English. Never what the pane submits
+// (answerText, fixText, replyText…: the coordinator and verify-approval read English) nor telemetry names.
+export const UK: Record<string, string> = {
+  // bands, sections
+  'Waits on you': 'Чекає на вас', 'Done, unread': 'Готово, не прочитано', Later: 'Пізніше',
+  'Waiting on you': 'Чекає на вас', Decisions: 'Рішення', 'Needs action': 'Потрібна дія', 'In review': 'На рев’ю',
+  Working: 'Працює', Landing: 'Злиття', Idle: 'Без руху', Answers: 'Відповіді', Notices: 'Сповіщення',
+  [REPORT_PAGES]: 'Сторінки звітів', Actions: 'Дії', Pending: 'Відкладене', 'Stale prompts': 'Застарілі запити',
+  [STALE_ITEMS]: 'Застаріле', [OTHER]: 'Інші сесії', [OTHER_PROJECTS]: 'Інші проєкти',
+  'Leftovers (task finished)': 'Залишки (задачу завершено)', 'Resolved (idle a week)': 'Вирішене (тиждень без руху)', Phone: 'Телефон',
+  [SENT]: 'Надіслане', 'Scheduled starts (--launch --cancel)': 'Заплановані запуски',
+  // header
+  'on you': 'на вас', 'nothing on you': 'на вас нічого', brief: 'зведення', 'all projects': 'усі проєкти', details: 'деталі',
+  'Now:': 'Зараз:', 'Reminders:': 'Нагадування:',
+  // buttons
+  Open: 'Відкрити', 'Open (copy command)': 'Відкрити (копіювати команду)', Reply: 'Відповісти', Archive: 'Архівувати',
+  Attach: 'Під’єднатися', Refresh: 'Оновити', Ask: 'Запитати', Peek: 'Глянути', 'Hide peek': 'Сховати', Diff: 'Зміни',
+  'Hide diff': 'Сховати зміни', Compact: 'Стиснути', Stop: 'Зупинити', 'Back now': 'Повернути',
+  'Resolve conflicts': 'Розв’язати конфлікти', 'Fix CI': 'Виправити CI', 'Address comments': 'Врахувати коментарі',
+  'Allow this call': 'Дозволити цей виклик', 'Up a rung': 'Сильніша модель', 'Down a rung': 'Слабша модель',
+  'Mark as read': 'Прочитано', Explain: 'Пояснити', Dismiss: 'Сховати', 'Copy command': 'Копіювати команду',
+  'Logs in split': 'Логи поруч',
+  // chips: at most 10 (a solid chip's width, solidChip doesn't cut), 12 for the rest
+  'needs you': 'чекає вас', '✗ conflict': '✗ конфлікт', '✗ ci failed': '✗ CI впав', changes: 'правки', 'sent back': 'повернуто',
+  running: 'працює', 'in review': 'на рев’ю', approved: 'схвалено', merged: 'злито', unpushed: 'не надіслано', stale: 'застаріле',
+  later: 'пізніше', session: 'сесія', pending: 'відкладене', waiting: 'чекає', quiet: 'тиша', idle: 'без руху',
+}
+export const tr = (lang: string, s: string) => (lang === 'uk' ? UK[s] ?? s : s)
+// shortcut: one pane per session, so its render sets this; pass the language through if a second pane draws.
+let paneLang = 'en'
+const L = (s: string) => tr(paneLang, s)
+
 const CHIP_W = 12
 const LEAD_W = CHIP_W + 3 // a chip with its padding and a space: where an item's own text starts
 const chipText = (label: string) => {
-  const l = label.toUpperCase()
+  const l = L(label).toUpperCase()
   return ` ${(l.length > CHIP_W ? `${l.slice(0, CHIP_W - 1)}…` : l).padEnd(CHIP_W)} `
 }
 // A run of a line's text and its style. A row is drawn from these so it can be cut to the pane's width.
@@ -710,7 +749,7 @@ export function wrapText(text: string, width: number) {
 // without colour too) is on the user, once per thing the header counts; coloured bold words are a state; dim
 // is detail. Theme keys only, so a light theme gets its own shades.
 const solid = (color: Color): Style => ({ backgroundColor: color, color: 'inverseText', bold: true })
-const solidChip = (label: string, color: Color = 'warning') => seg(` ● ${label.toUpperCase().padEnd(CHIP_W - 2)} `, solid(color))
+const solidChip = (label: string, color: Color = 'warning') => seg(` ● ${L(label).toUpperCase().padEnd(CHIP_W - 2)} `, solid(color))
 const wordChip = (label: string, color: Color) => seg(chipText(label), { color, bold: true })
 // The status footer of finished tasks' leftovers idle a week (session-status): collapsed until pressed.
 export const RESOLVED = 'Resolved (idle a week)'
@@ -724,6 +763,12 @@ const ACCENT = {
   Moved: 'success', 'Waits on you': 'warning', 'You wait on': 'ide', 'New for you': 'permission',
 } as const satisfies Record<string, Color>
 const accentOf = (title: string): Color => (ACCENT as Record<string, Color>)[title] ?? 'suggestion'
+// The bands over the sections, by what the user does with them (#516); a section not listed is LATER's.
+const BAND_OF: Record<string, 'on' | 'working' | 'done'> = {
+  'Waiting on you': 'on', Decisions: 'on', 'Needs action': 'on', Working: 'working', 'In review': 'working',
+  Landing: 'working', [OTHER]: 'working', Answers: 'done', [REPORT_PAGES]: 'done', Notices: 'done',
+}
+const BANDS = [['on', 'Waits on you', 'warning'], ['working', 'Working', 'suggestion'], ['done', 'Done, unread', 'ide'], ['later', 'Later', 'inactive']] as const
 const sessLabel = (s: Sess) => (s.state === 'none' ? `no session${s.maybe && ` (maybe ${s.maybe})`}` : `${s.name} ${s.state}`)
 const ago = (ms: number) => (ms < 60_000 ? 'just now' : ms < 3600_000 ? `${Math.floor(ms / 60_000)}m ago` : `${Math.floor(ms / 3600_000)}h ago`)
 // The task key in a session's name (`pr review proj-4679`), as the tracker writes it; only a key the board has.
@@ -761,6 +806,18 @@ export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<ty
   }
   return { set, waitSec, waitKey }
 }
+// The Now line (#517): up to 3 next steps for the user, most pressing first. A waiting session or task whose key has
+// an ask queued counts as that ask (onYouOf), so the line agrees with the header.
+export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?: string }[], decisions: { label: string }[], tasks: { key: string; fact: string }[]) {
+  const asked = (k?: string) => !!k && list.some(a => a.key === k)
+  return [...list.map(a => `Answer ask #${a.id} (${a.key})`), ...hs.map(h => `Run "${h.what}" (${h.key})`),
+    ...waits.filter(w => !asked(w.key)).map(w => `Reply to "${w.name}"`), ...decisions.map(p => `Decide: ${p.label}`),
+    ...tasks.filter(t => !asked(t.key) && !waits.some(w => w.key === t.key)).map(t => `${t.key}: ${t.fact}`)].slice(0, 3)
+}
+// Reminders: handoff entries dated after today (an entry's date is the day it was written, so a later one is when it
+// is due), soonest first, 5 at most. A second view: each still shows, and counts, in its own section.
+export const reminders = (pend: { date?: string; text: string }[] | undefined, today: string) =>
+  (pend ?? []).filter(p => !!p.date && p.date > today).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')).slice(0, 5)
 // The status line under the prompt: the header's count, so it shows while the pane is closed, waiting for a
 // wider terminal, or scrolled. Only once the pane has been opened (a coordinator): a worker never sets it.
 // ponytail: an ask past its TTL leaves the count at the next sweep or click, not on the hour.
@@ -1583,10 +1640,10 @@ function refresh($: EngineInterface) {
       const keep = (k: string) => !PANE_SLUGS.has(k) || secUnsaved.has(k) || (secPressedAt.get(k) ?? 0) > from
       if (secs) await update($, paneSections, c => ({ ...Object.fromEntries(Object.entries(secs).filter(([k]) => !keep(k))), ...Object.fromEntries(Object.entries(c).filter(([k]) => keep(k))) }))
     })
-    const [status, pending, urls, acts, term] = await Promise.all([
+    const [status, pending, urls, acts, term, lang] = await Promise.all([
       // A full sweep waits on the tracker, messages and accounts: ~5 min on a slow network; under the 10-min tick.
       runStatus($, [], { timeoutMs: 420_000 }), runStatus($, ['--pending']), runStatus($, ['--urls']), loadActions($),
-      runStatus($, ['--config', 'terminal']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
+      runStatus($, ['--config', 'terminal']), runStatus($, ['--config', 'ui.language']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
       loadPerms($).catch(() => undefined),
       runStatus($, ['--nested-roots']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).catch(() => undefined),
       // An absolute path or nothing: a failed run's text isn't a folder.
@@ -1598,6 +1655,7 @@ function refresh($: EngineInterface) {
     await update($, actions, () => acts)
     // A name only: a failed run's `failed: …` text means none.
     await update($, terminal, () => /^[A-Za-z0-9_-]+$/.test(term) ? term : 'plain')
+    await update($, uiLang, () => (lang.trim() === 'uk' ? 'uk' : 'en'))
     const agents = await runStatus($, ['--agents']) // what the sweep just saw
     const now = await $.clock.now()
     const at = new Date(now).toTimeString().slice(0, 5)
@@ -2235,7 +2293,7 @@ async function summarize($: EngineInterface, of: string) {
   }
   if (mine === sumSeq) await update($, ydSum, () => ({ of, text, ...(failed ? { failed } : {}) }))
 }
-// A card's Attach in tab (a tab titled "<name> attach", reused once open) or Logs in split (`claude logs` beside
+// A card's Open (a tab titled "<name> attach", reused once open) or Logs in split (`claude logs` beside
 // the focused pane), as `session-status --open` arguments for the configured terminal. `command`: the card's
 // `PREFIX attach ID`; the prefix picks the account, `cur` (this process's CLAUDE_CONFIG_DIR) for plain `claude`.
 export function openArgs(view: 'attach' | 'logs', command: string, name: string, cwd: string, cur: string | undefined) {
@@ -2874,6 +2932,8 @@ export const register: Register = on => {
     const nestedAsks = (await read($, nested)).map(n => ({ ...n, pre: `n-${n.hex}-` }))
     const off =await read($, snoozed)
     const later = await read($, laterOpen)
+    paneLang = await read($, uiLang)
+    const det = await read($, details)
     // Allow this call: the grant blocked.sh request takes (it binds to session and call, as the card showed it). Gone
     // within ~6 s: taken.
     const allowCall = (p: Perm, name: string) => async () => {
@@ -3054,12 +3114,12 @@ export const register: Register = on => {
       }
     }
     const act = (hotkey: string, label: string, onPress: (p: UiPressArgument) => unknown) =>
-      <Button key={`act-${hotkey}`} plain hotkey={hotkey} label={label} onPress={async p => {
+      <Button key={`act-${hotkey}`} plain hotkey={hotkey} label={L(label)} onPress={async p => {
         logPress($, /^Stop\b/.test(label) ? 'Stop' : USAGE_EXTRA.includes(label) ? label : BUILTIN_KEYS[hotkey] ?? 'Project action')  // a card's s is Stop (all)
         try {
           await onPress(p)
         } catch (err) {
-          $.ui.toast(`${label} failed: ${err instanceof Error ? err.message : String(err)}`)
+          $.ui.toast(`${L(label)} failed: ${err instanceof Error ? err.message : String(err)}`)
         }
       }} />
     const draw = (segs: Seg[]) => segs.map(([text, style]) => (style ? <Text {...style}>{text}</Text> : text))
@@ -3131,12 +3191,15 @@ export const register: Register = on => {
       </Box>
     )
     type Item = { id: string; draw: (accent: Color) => RenderElement[] }
+    // Each drawn section's count, for its band's (a hidden one isn't counted).
+    const drawn = new Map<string, number>()
     const section = (id: string, count: number, body: ((accent: Color) => RenderElement[]) | Item[]) => {
       const state = sectionState(secConf, id)
       const slug = sectionSlug(id)
       const items = typeof body === 'function' || !ON_YOU.includes(slug) ? undefined : body
       const drawAll = (accent: Color) => (typeof body === 'function' ? body(accent) : body.flatMap(i => i.draw(accent)))
       if (state === 'hidden') { hiddenSecs.push(`${slug} ${count}`); if (!unhide) return false }
+      drawn.set(id, count)
       const isOpen = state !== 'line' // a hidden one shown by the last line's press shows its rows; a press folds it
       const toggle = async () => {
         const next: SectionState = isOpen ? 'line' : 'open'
@@ -3158,11 +3221,12 @@ export const register: Register = on => {
       const fresh = !isOpen && items && known ? items.filter(i => !seenIds.has(i.id)) : []
       const accent = accentOf(id)
       const news = fresh.length ? ` · ${fresh.length} new` : ''
-      const head = `▌ ${id.toUpperCase()} ${count} ▾${news} `
+      const title = L(id).toUpperCase()
+      const head = `▌ ${title} ${count} ▾${news} `
       return (
         <Box flexDirection="column" marginTop={isOpen ? 1 : 0}>
           <Button key={`sec-${id}`} plain onPress={toggle}>
-            <Text color={accent}>▌</Text> <Text bold color={accent}>{id.toUpperCase()}</Text> <Text bold color={accent}>{count}</Text> <Text color={accent}>{isOpen ? '▾' : '▸'}</Text>{news && <Text bold color="warning">{news}</Text>} <Text color={accent} dimColor wrap="truncate-end">{'─'.repeat(Math.max(cols - head.length, 0))}</Text>
+            <Text color={accent}>▌</Text> <Text bold color={accent}>{title}</Text> <Text bold color={accent}>{count}</Text> <Text color={accent}>{isOpen ? '▾' : '▸'}</Text>{news && <Text bold color="warning">{news}</Text>} <Text color={accent} dimColor wrap="truncate-end">{'─'.repeat(Math.max(cols - head.length, 0))}</Text>
           </Button>
           {isOpen ? inSection(id, () => drawAll(accent)) : inSection(id, () => fresh.flatMap(i => i.draw(accent)))}
         </Box>
@@ -3226,8 +3290,8 @@ export const register: Register = on => {
         seg(t.title, { dimColor: true }),
       ], () => [
         // Wrapped here, not by the terminal, so each line keeps the gutter; the card's border and padding take 3.
-        ...wrapText([t.status, t.extra, t.wt, sessLabel(t.sess)].filter(Boolean).join(' · '), cols - LEAD_W - 6).map((l, i) =>
-          detail(c.color, '│', <Text>{i === 0 ? <Text color={stateColor(t.sess.state)}>●</Text> : ' '} <Text dimColor>{l}</Text></Text>)),
+        ...(det ? wrapText([t.status, t.extra, t.wt, sessLabel(t.sess)].filter(Boolean).join(' · '), cols - LEAD_W - 6).map((l, i) =>
+          detail(c.color, '│', <Text>{i === 0 ? <Text color={stateColor(t.sess.state)}>●</Text> : ' '} <Text dimColor>{l}</Text></Text>)) : []),
         ...[
           link(c.color, linkFor(b?.urls ?? '', 'ticket', { key: t.key }), t.key),
           ...prs.map(p => link(c.color, linkFor(b?.urls ?? '', 'pr', { repo: p.repo, id: p.id }), `${p.repo}#${p.id}`)),
@@ -3238,6 +3302,8 @@ export const register: Register = on => {
           g && g.first,
           ...fixesOf(all).map(f => act(f.hotkey, f.label, () => paneSubmit($, fixText(t.key, f.says, open)))),
           ...(g ? g.rest : []),
+          sid && act('q', 'Reply', reply(t.sess.name, sid)),
+          sid && live && (sa || t.sess.state !== 'blocked') && canArchive(t.sess.state, sa) && act('e', 'Archive', stopNow(sid)),
           act('u', rowBusy.includes(t.key) ? 'Refreshing…' : 'Refresh', refreshRow(t.key)),
           compactAct(sa),
           ...rungActs(sa),
@@ -3289,13 +3355,15 @@ export const register: Register = on => {
             <Button key={`${id}-later-${c.k}`} plain label={c.label} onPress={putOff(c)} />)}</Box>)] : []),
           ...(w.blocked ? [detail(accent, '│', <Text wrap="wrap">{w.blocked}</Text>)] : []),
           ...(p ? [detail(accent, '│', <Text wrap="wrap">{`Allow this call runs exactly: ${p.tool} ${clean(p.call)}`}</Text>)] : []),
-          detail(accent, '│', <Text dimColor wrap="truncate-end">{w.command}</Text>),
+          ...(det ? [detail(accent, '│', <Text dimColor wrap="truncate-end">{w.command}</Text>)] : []),
           bar(accent, p && act('h', 'Allow this call', allowCall(p, w.name)), ...sessActs(w.command, w.name, wa, true).all,
+            act('q', 'Reply', reply(w.name, w.id)),
+            !unanswered && !!wa && canArchive('', wa) && act('e', 'Archive', stopNow(w.id)),
             unanswered ? act('s', 'Stop', stopNow(w.id)) : compactAct(wa, w.id),
             ...rungActs(wa),
             ...viewActs(id, w.id, [...(key ? [key] : []), w.id]),
             // No hotkey: every free letter may be a project action's already.
-            <Button key={`${id}-later`} plain label={sz ? 'Back now' : 'Later'} onPress={async () => {
+            <Button key={`${id}-later`} plain label={L(sz ? 'Back now' : 'Later')} onPress={async () => {
               logPress($, sz ? 'Back now' : 'Later')
               await (sz ? setSnooze($, w.id, undefined) : update($, laterOpen, v => (v === id ? null : id)))
             }} />,
@@ -3323,10 +3391,12 @@ export const register: Register = on => {
           seg(o.age, { dimColor: true }),
         ], () => [
           ...(o.last ? [detail(accent, '│', <Text dimColor wrap="wrap">{o.last}</Text>)] : []),
-          detail(accent, '│', <Text dimColor wrap="truncate-end">{o.command}</Text>),
+          ...(det ? [detail(accent, '│', <Text dimColor wrap="truncate-end">{o.command}</Text>)] : []),
           ...(o.review ? [link(accent, linkFor(b?.urls ?? '', 'ticket', { key: o.review }), o.review)].filter((l): l is RenderElement => !!l) : []),
           // Superseded: its task moved on, so Stop (no need to ask, resuming.md) rather than Compact.
           bar(accent, ...sessActs(o.command, o.name, oa).all,
+            act('q', 'Reply', reply(o.name, o.id)),
+            !o.superseded && canArchive(o.state, oa) && act('e', 'Archive', stopNow(o.id)),
             o.superseded ? act('s', 'Stop', stopNow(o.id)) : compactAct(oa, o.id),
             ...rungActs(oa),
             ...viewActs(id, o.id, [o.id]),
@@ -3348,8 +3418,8 @@ export const register: Register = on => {
       )])
     }
     // A pending item. `top`: its copy in WAITING ON YOU (an item on the user that no waiting session covers).
-    // Flagged stale (stale.jq): a STALE chip and why; in Pending, Archive (`--pending-done LABEL -- WHY`) unless the
-    // only reason is its age.
+    // Flagged stale (stale.jq): a STALE chip and why. In Pending, every entry has Archive (`--pending-done LABEL --
+    // stale: WHY`, or `-- archived from the pane` when unflagged or the only reasons are age or a reword).
     const pendRow = (p: { date?: string; text: string; label: string }, accent: Color, top = false, hotkey?: string) => {
       const { key, onYou: mine } = pendingOf(p.text)
       const label = p.label
@@ -3369,7 +3439,7 @@ export const register: Register = on => {
         ...(why ? [seg('STALE', { color: 'warning', bold: true }), seg(` · ${why} `, { color: 'warning' })] : []),
         seg(text, mine ? undefined : { dimColor: true }),
       ], () => [bar(accent,
-        why && !top && !twin && !weakStale(why, true) && act('e', 'Archive', archive(label, why)),
+        !top && !twin && act('e', 'Archive', archive(label, why && !weakStale(why, true) ? `stale: ${why}` : 'archived from the pane')),
         act('k', 'Ask', ask(`the pending item ${JSON.stringify(p.text)}`)))], hotkey)
     }
     // An answer the coordinator wrote: its age, the question; the card holds the answer and its file.
@@ -3391,8 +3461,8 @@ export const register: Register = on => {
       await update($, selected, () => null)
     }
     // A press archives the entry: `pending done` moves its line and history to the archive, then a sweep shows it gone.
-    const archive = (label: string, why: string) => async () => {
-      const out = await runStatus($, ['--pending-done', label, '--', `stale: ${why}`], { cwd: acts?.root })
+    const archive = (label: string, reason: string) => async () => {
+      const out = await runStatus($, ['--pending-done', label, '--', reason], { cwd: acts?.root })
       $.ui.toast(oneLine(out) || `Archived ${label}`)
       await update($, selected, () => null)
       await refresh($)
@@ -3404,6 +3474,18 @@ export const register: Register = on => {
       await update($, selected, () => null)
       await refresh($)
     }
+    // Reply: the question dialog (two choices, Other for the user's words); dismissed: nothing is sent.
+    const reply = (name: string, id: string) => async () => {
+      const said = await $.ui.ask(`Reply to "${name}"?`, { options: ['Continue', 'Stop and report'], header: 'Reply' }).catch(() => '')
+      const words = oneLine(clean(said))
+      if (!words) return
+      const r = await paneSubmit($, replyText(name, id, words)).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))
+      if (r.drop !== undefined) $.ui.toast(`Reply wasn't sent (${r.drop})`)
+    }
+    // Archive on a session card: stop it (resumable later); not while it works or waits on a prompt (--stop refuses mid-turn).
+    // A task's or waiting card's `blocked` session with no activity reading may be on a prompt: those cards offer none.
+    // (An Other sessions row's `blocked` is at rest: one on a prompt is listed under Waiting on you.)
+    const canArchive = (state: string, a: Activity | undefined) => !isRunning(state) && !isRunning(a?.state ?? '') && a?.status !== 'waiting'
     // A press drops the ask and tells the coordinator, which tells a session waiting on it. Never starts "Approval
     // pane answer for ": nothing takes it as the user's answer.
     // Not awaited: the name check takes seconds and the press shouldn't hold the pane; a second press finds the ask gone.
@@ -3443,6 +3525,15 @@ export const register: Register = on => {
     const live = liveIds(b?.agents ?? '')
     const decisions: typeof topPend = [], behind: typeof topPend = []
     for (const p of topPend) (liveBehind(p.text, st, live) ? behind : decisions).push(p)
+    // shortcut: the Now line's steps stay English (they quote keys, names and fact texts); translate once facts are.
+    const steps = nowSteps(list, hs,
+      (waitSec?.items ?? []).filter(i => !isOff(i)).map(waitingOf).flatMap(w => (w ? [{ name: w.name, key: waitKey(w.name) }] : [])),
+      decisions,
+      (st?.tasks ?? []).filter(t => groupOfT.get(t) === 'Needs action').flatMap(t => {
+        const f = factsOf(t).find(x => x.onYou)
+        return f ? [{ key: t.key, fact: f.text }] : []
+      }))
+    const rem = reminders(pend, localDay(now))
     // A fold (foldOf): one row for the items, their copied commands joined, each item's text in its card.
     const foldRow = (title: string, fold: string[], accent: Color) => {
       const leftovers = title === LEFTOVERS
@@ -3453,7 +3544,7 @@ export const register: Register = on => {
       return row(`fold-${title}`, accent, wordChip(`${fold.length}`, accent), [
         seg(leftovers ? `${fold.length} worktrees clean+merged` : `${fold.length} sessions idle over a day or superseded`, { dimColor: true }),
       ], () => [
-        ...fold.map(i => detail(accent, '│', <Text dimColor wrap="truncate-end">{i}</Text>)),
+        ...(det ? fold.map(i => detail(accent, '│', <Text dimColor wrap="truncate-end">{i}</Text>)) : []),
         bar(accent, act(leftovers ? 'c' : 's', leftovers ? 'Clean up all' : `Stop all ${cmds.length}`, copy(cmds.join('; ')))),
       ])
     }
@@ -3531,13 +3622,13 @@ export const register: Register = on => {
         where.length > 0 && act('d', shows('diff') ? 'Hide diff' : 'Diff', () => togglePeek($, rowId, 'diff', where)),
       ]
     }
-    // A session's Attach (copies the command), and with a terminal configured Attach in tab and Logs in split
+    // A session's Attach (copies the command), and with a terminal configured Open and Logs in split
     // (openInTerminal; not for an interactive session, which attach and logs can't reach). Waiting on the user (a
     // prompt or question), the tab leads: `first`, which a task card puts before its fixes; `all` is first and rest.
     const sessActs = (command: string, name: string, a: Activity | undefined, waits = a?.status === 'waiting') => {
       const bg = a?.kind !== 'interactive' && term !== 'plain'
-      const tab = bg && act('t', 'Attach in tab', p => openInTerminal($, p, term, 'attach', command, name, a?.cwd ?? ''))
-      const rest = [act('a', 'Attach', copy(command)), !waits && tab,
+      const tab = bg && act('t', 'Open', p => openInTerminal($, p, term, 'attach', command, name, a?.cwd ?? ''))
+      const rest = [act('a', bg ? 'Attach' : 'Open (copy command)', copy(command)), !waits && tab,
         bg && act('l', 'Logs in split', p => openInTerminal($, p, term, 'logs', command, name, a?.cwd ?? ''))]
       const first = waits && tab
       return { first, rest, all: [first, ...rest] }
@@ -3560,8 +3651,8 @@ export const register: Register = on => {
         seg(a.written > 0 ? dur(now - a.written * 1000) : '', { dimColor: true }),
       ], () => [
         ...(a.last ? [detail(accent, '│', <Text dimColor wrap="wrap">{a.last}</Text>)] : []),
-        detail(accent, '│', <Text dimColor wrap="truncate-end">{a.cwd}</Text>),
-        detail(accent, '│', <Text dimColor wrap="truncate-end">{command}</Text>),
+        ...(det ? [detail(accent, '│', <Text dimColor wrap="truncate-end">{a.cwd}</Text>),
+          detail(accent, '│', <Text dimColor wrap="truncate-end">{command}</Text>)] : []),
         bar(accent, ...sessActs(command, name, a).all, ...viewActs(id, a.id, [a.id]),
           act('k', 'Ask', ask(`the session "${name}" in ${a.cwd || 'another project'}`))),
         ...peekView(id, accent),
@@ -3711,33 +3802,88 @@ export const register: Register = on => {
       )
     }
 
+    // The sections under their bands (BANDS). Built in band order where they're drawn: the order sets the digits and
+    // which row gets a solid chip, so Waiting on you stays first.
+    const bands = () => {
+      const taskSec = (g: Group) => {
+        const ts = orderTasks(st?.tasks.filter(t => groupOfT.get(t) === g) ?? [], factsOf)
+        return ts.length > 0 && section(g, ts.length, g === 'Needs action'
+          ? ts.map(t => ({ id: `${t.key} ${factsOf(t)[0].chip}`, draw: (accent: Color) => taskRow(t, accent, g) }))
+          : accent => ts.flatMap(t => taskRow(t, accent, g)))
+      }
+      const foots = st?.sections.filter(s => s !== waitSec && s.title !== RESOLVED) ?? []
+      const footsIn = (band: string) => foots.filter(s => (BAND_OF[s.title] ?? 'later') === band).map(s => ({ band, id: s.title, el: footer(s) }))
+      const parts = [
+        { band: 'on', id: 'Waiting on you', el: waitItems.length + behind.length > 0 && section('Waiting on you', waitItems.length + behind.length, [
+          // 1-9 select them while the pane has focus (ctrl+x tab): the keyboard's way to what needs you.
+          ...waitItems.map(i => ({ id: waitingOf(i)?.name ?? i, draw: (accent: Color) => footerItem(staleOff.includes(i) ? STALE : 'Waiting on you', i, accent, waitingOf(i) && !isOff(i) ? digit() : undefined) })),
+          ...behind.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) })),
+        ]) },
+        { band: 'on', id: 'Decisions', el: decisions.length > 0 && section('Decisions', decisions.length, decisions.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) }))) },
+        { band: 'on', id: 'Needs action', el: taskSec('Needs action') },
+        ...(['Working', 'In review', 'Landing'] as const).map(g => ({ band: 'working', id: g, el: taskSec(g) })), ...footsIn('working'),
+        { band: 'done', id: 'Answers', el: answers_.length > 0 && section('Answers', answers_.length, accent => answers_.flatMap(a => answerRow(a, accent))) },
+        ...footsIn('done'),
+        { band: 'later', id: 'Idle', el: taskSec('Idle') }, ...footsIn('later'),
+        { band: 'later', id: OTHER_PROJECTS, el: elsewhere.length > 0 && section(OTHER_PROJECTS, elsewhere.length, accent => elsewhere.flatMap(a => elseRow(a, accent))) },
+        { band: 'later', id: 'Phone', el: phoneSec.nodes.length > 0 && section('Phone', phoneSec.count, () => phoneSec.nodes) },
+        { band: 'later', id: 'Pending', el: restPend.length > 0 && section('Pending', restPend.length, accent => restPend.flatMap(p => pendRow(p, accent))) },
+        ...(st?.sections.filter(s => s.title === RESOLVED).map(s => ({ band: 'later', id: s.title, el: footer(s) })) ?? []),
+      ]
+      return BANDS.map(([band, label, color]) => {
+        const ps = parts.filter(p => p.band === band && p.el)
+        if (!ps.length) return false
+        const head = ` ${L(label).toUpperCase()} ${ps.reduce((n, p) => n + (drawn.get(p.id) ?? 0), 0)} `
+        return (
+          <Box key={`band-${band}`} flexDirection="column" marginTop={1}>
+            <Text wrap="truncate-end">
+              {band === 'on' ? <Text {...solid(color)}>{head}</Text> : <Text bold color={color}>{head}</Text>}
+              <Text color={color} dimColor>{'━'.repeat(Math.max(cols - [...head].length, 0))}</Text>
+            </Text>
+            {ps.map(p => p.el)}
+          </Box>
+        )
+      })
+    }
+
     return (
       <Box flexDirection="column">
         <Box justifyContent="space-between">
           <Text wrap="truncate-end">
             <Text bold color="claude">◆</Text>{' '}
             {!b && list.length === 0 ? '' : onYou.size > 0
-              ? <Text {...solid('warning')}> {onYou.size} on you </Text>
-              : <Text bold color="success">✓ nothing on you</Text>}
+              ? <Text {...solid('warning')}> {onYou.size} {L('on you')} </Text>
+              : <Text bold color="success">✓ {L('nothing on you')}</Text>}
             {counts && <Text dimColor>  {counts}</Text>}
           </Text>
           <Box flexShrink={0} columnGap={2}>
-            <Button key="yesterday" plain hotkey="y" dimColor label={`brief ${yd ? '●' : '○'}`} onPress={async () => { logPress($, 'Daily brief');
+            <Button key="yesterday" plain hotkey="y" dimColor label={`${L('brief')} ${yd ? '●' : '○'}`} onPress={async () => { logPress($, 'Daily brief');
               let opening = false
               await update($, yesterdayTab, v => (opening = !v))
               // Read afresh each time it opens (a reading from before midnight is another day's), unless one runs.
               if (opening && !(await read($, ydText))?.loading) await loadYesterday($)
             }} />
-            <Button key="allprojects" plain hotkey="w" dimColor label={`all projects ${allP ? '●' : '○'}`} onPress={async () => { logPress($, 'All projects');
+            <Button key="allprojects" plain hotkey="w" dimColor label={`${L('all projects')} ${allP ? '●' : '○'}`} onPress={async () => { logPress($, 'All projects');
               await update($, allProjects, v => !v)
               await activityInFlight // a reading started before the press would land after this one
               await refreshActivity($)
             }} />
+            {/* No hotkey: g and i are all the letters project actions have left. */}
+            <Button key="details" plain dimColor label={`${L('details')} ${det ? '●' : '○'}`} onPress={() => (logPress($, 'Details'), update($, details, v => !v))} />
             {yd
               ? <Button key="refresh" plain hotkey="r" dimColor label={ydRead?.loading ? '↻ …' : `↻ ${ydRead?.at ?? ''}`.trim()} onPress={() => (logPress($, 'Refresh'), loadYesterday($))} />
               : <Button key="refresh" plain hotkey="r" dimColor label={busy ? '↻ …' : `↻ ${b?.at ?? ''}`.trim()} onPress={() => (logPress($, 'Refresh'), refresh($))} />}
           </Box>
         </Box>
+        {!yd && steps.length > 0 && (
+          <Text wrap="truncate-end"><Text bold color="warning">{L('Now:')}</Text> {steps.map((s, i) => `${i + 1}. ${s}`).join('   ')}</Text>
+        )}
+        {!yd && rem.length > 0 && (
+          <Box flexDirection="column">
+            <Text dimColor>{L('Reminders:')}</Text>
+            {rem.map((p, i) => <Text key={`rem-${i}`} dimColor wrap="truncate-end">  {p.date?.slice(p.date.startsWith(localDay(now).slice(0, 5)) ? 5 : 0)} {p.text}</Text>)}
+          </Box>
+        )}
 
         {nHeld > 0 && (
           <Box key="held" marginTop={1} paddingX={1}>
@@ -3844,27 +3990,7 @@ export const register: Register = on => {
           </Text>] : []),
         ]) : false}
 
-        {waitItems.length + behind.length > 0 && section('Waiting on you', waitItems.length + behind.length, [
-          // 1-9 select them while the pane has focus (ctrl+x tab): the keyboard's way to what needs you.
-          ...waitItems.map(i => ({ id: waitingOf(i)?.name ?? i, draw: (accent: Color) => footerItem(staleOff.includes(i) ? STALE : 'Waiting on you', i, accent, waitingOf(i) && !isOff(i) ? digit() : undefined) })),
-          ...behind.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) })),
-        ])}
-        {decisions.length > 0 && section('Decisions', decisions.length, decisions.map(p => ({ id: p.text, draw: () => pendRow(p, ACCENT.Pending, true, digit()) })))}
-        {answers_.length > 0 && section('Answers', answers_.length, accent => answers_.flatMap(a => answerRow(a, accent)))}
-
-        {GROUPS.map(g => {
-          const ts = orderTasks(st?.tasks.filter(t => groupOfT.get(t) === g) ?? [], factsOf)
-          return ts.length > 0 && section(g, ts.length, g === 'Needs action'
-            ? ts.map(t => ({ id: `${t.key} ${factsOf(t)[0].chip}`, draw: (accent: Color) => taskRow(t, accent, g) }))
-            : accent => ts.flatMap(t => taskRow(t, accent, g)))
-        })}
-
-        {st?.sections.filter(s => s !== waitSec && s.title !== RESOLVED).map(footer)}
-        {elsewhere.length > 0 && section(OTHER_PROJECTS, elsewhere.length, accent => elsewhere.flatMap(a => elseRow(a, accent)))}
-
-        {phoneSec.nodes.length > 0 && section('Phone', phoneSec.count, () => phoneSec.nodes)}
-        {restPend.length > 0 && section('Pending', restPend.length, accent => restPend.flatMap(p => pendRow(p, accent)))}
-        {st?.sections.filter(s => s.title === RESOLVED).map(footer)}
+        {bands()}
         {hiddenLine()}
         {b && !pend && b.pending && (
           <Box flexDirection="column" marginTop={1}>

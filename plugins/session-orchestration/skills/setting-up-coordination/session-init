@@ -1645,7 +1645,7 @@ if [ "$mode" = propose ]; then
   na=0; [ -z "$first" ] || na=$(git -C "$first" log -200 --format=%ae 2>/dev/null | sort -u | grep -c .)
   [ -n "$shared$repo_tracked" ] || [ "$na" -lt 2 ] || extra+="   Others commit here too ($na authors): all of this stays personal. Say \"shared\" to also open a team PR with the repo keys (--shared)."$'\n'
   ! nocli=$(no_cli) || extra+="   $nocli"$'\n'
-  [ "$term_found" = plain ] || extra+="   Terminal: $term_found found, so the pane's Attach in tab and Logs in split open there (terminal=$term_found). Say \"plain\" to copy the commands instead."$'\n'
+  [ "$term_found" = plain ] || extra+="   Terminal: $term_found found, so the pane's Open and Logs in split open there (terminal=$term_found). Say \"plain\" to copy the commands instead."$'\n'
   [ -z "$briefs" ] || extra+="6. Optional, off unless you say:"$'\n'"$(sed 's/^/   /' <<<"$briefs")"$'\n'
   # item 4: the value this setup leaves in effect (the person-wide one, when that sets it)
   ap="4. Approvals: delegated (approvals.delegate=true): my messages count as yours (merges into $default_branch, deploys and

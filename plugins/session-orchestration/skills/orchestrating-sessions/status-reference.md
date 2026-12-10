@@ -382,7 +382,11 @@ fill, `ctx 62%` (dim; amber from 80%, red from 90%), and an idle background sess
 12m` once its transcript has been quiet over 10 minutes. **Other sessions** lists the sessions that
 own no task (running first, a review led by its task key), with the same progress, or the last line
 of an idle one; pressed, attach, the ticket link and Ask. Then the other status footers, the pending
-file's `- ` items Waiting on you and Decisions don't already show, and **Resolved** last. Each section is open (its
+file's `- ` items Waiting on you and Decisions don't already show, and **Resolved** last. Four bands group the
+sections by what the user does with them, each a header with the sum of its drawn sections' counts (a band is not
+foldable; its sections fold as before): **Waits on you** (Waiting on you, Decisions, Needs action), **Working** (Working,
+In review, Landing, Other sessions), **Done, unread** (Answers, Report pages, Notices) and **Later** (Idle, the other
+status footers, Other projects, Phone, Pending, Resolved), in that order; a band with nothing drawn is left out. Each section is open (its
 rows, one line each: a pressed one opens as a card and wraps), one line (its title and count alone) or hidden (not
 drawn; a dim `hidden: pending 15` line at the end names those, and a press on it shows them in this pane). Config
 `pane.sections` sets them per project, by slug (the title in lowercase, `-` for spaces, without its `(…)`:
@@ -401,19 +405,35 @@ config, never pressed) takes what it holds when first drawn as seen. The rows a 
 the commands sessions handed the user (`hand_command`), per task key, each counted on you under its
 task, with Run, Copy and Dismiss buttons (no key): pane.md, Handed-over commands.
 
+Under the header, **Now:** names up to 3 next steps, most pressing first: an ask to answer, a handed command to run, a
+waiting session to reply to, a decision, a Needs action task on the user (a session or task whose key has an ask
+queued counts as that ask); nothing on the user, no line. **Reminders:** under it lists the pending entries dated
+after today (an entry's date is the day it was written, so a later one is when it's due), soonest first, 5 at most;
+a second view: each still shows, and counts, in its own section. Neither shows with the brief. The header's **details** toggle (no key: `g`
+and `i` are the letters project actions have left) shows the cards' raw lines, off by default: a task's status ·
+EXTRA · worktree · session line, a session's attach command, another project's session's folder and command, a fold's
+items. Config `ui.language` `uk` draws the pane's own labels in Ukrainian (bands, section titles, the header, chips,
+card buttons; one with no Ukrainian stays English); what the pane submits, the Now steps and the usage names stay
+English.
+
 Both refresh every 10 minutes and on its refresh button (`r` while the pane has focus). Pressing an
-item opens it as a card (a box with its details and actions): attach (copies the command), the
+item opens it as a card (a box with its details and actions): attach (copies the command; labelled **Open (copy command)**
+when there's no tab to open: the `plain` terminal or an interactive session), the
 ticket and PR links (from the adapter's `urls`), the fixes that apply (Resolve conflicts, Fix CI,
 Address comments: see pane.md, Card actions), refresh that row, dismiss a notice (for every
 session), copy a leftover's cleanup command, and Ask. A session's card (a task's, a waiting or other
 session's) also has **Peek** (`p`: its last turns and what it does now, under the card, without
 attaching), **Diff** (`d`: its worktree's files and stat against the base; **▸ Patch** draws each
 file's hunks, up to 40k characters, the rest named), and, with a `terminal` configured (not `plain`),
-**Attach in tab** (`t`: its attach command under the session's account and in its folder; first on a card that waits on
+**Open** (`t`: its attach command under the session's account and in its folder; first on a card that waits on
 the user) and **Logs in split** (`l`: its log command beside it); neither on an interactive session. Both run
 `session-status --open view|split …` (Modules, below): when the terminal opens nothing (exit 2) the pane copies the
 command and says why, another failure shows as a toast. What the terminal does is in its doc
-(`terminals/<name>.md`). A waiting card whose background session is on a permission prompt its hook still waits on
+(`terminals/<name>.md`). A session's card of this project also has **Reply** (`q`: the user's words for that session,
+which the coordinator relays: [pane.md](pane.md#card-actions)) and, unless the session is working or waits on a
+prompt, **Archive** (`e`: `session-status --stop`, resumable later). A Pending entry's card has **Archive** too
+(`--pending-done LABEL -- archived from the pane`; a flagged one: [pane.md](pane.md#stale-flags)), but not one of
+two entries with one label. A waiting card whose background session is on a permission prompt its hook still waits on
 leads with **Allow this call** (`h`) under the call it runs, shown in full: the press answers that prompt for that
 one call ([resuming.md](resuming.md#permission-prompts-and-trust)). A waiting card's **Later** puts its row off: until its
 task's open GitHub PR has checks and all have finished (`session-status --ci-settled OWNER/REPO#N`; a failed read keeps it
@@ -502,7 +522,7 @@ last line it printed, then refreshes the pane. One runs at a time, for up to 5 m
    wakes the watcher (`Logins restored`, the `--changes` row). The file is read again at
    each sweep. The pane's own keys are taken: `r` refresh, `o` `f` `m` the card fixes, `a` attach,
    `u` row refresh, `k` ask, `x` dismiss, `c` copy, `z` compact, `p` peek, `d` diff,
-   `w` all projects, `t` attach in tab, `l` logs in split, `y` daily brief, `b`/`n` earlier/later day, `s` brief or list, `h` allow this call, `j` up a rung (asks for the user's Yes first), `v` down a rung (sent at once; both:
+   `w` all projects, `t` open, `q` reply, `e` archive, `l` logs in split, `y` daily brief, `b`/`n` earlier/later day, `s` brief or list, `h` allow this call, `j` up a rung (asks for the user's Yes first), `v` down a rung (sent at once; both:
    [agent-settings.md](../../features/agent-settings.md)), `1`–`9`. A bad entry (not JSON, a missing or
    empty field, a taken or repeated hotkey, a repeated label, an unknown field) shows as a red line
    under Actions and is left out; the rest load. A release can take a letter a project action used: its red line

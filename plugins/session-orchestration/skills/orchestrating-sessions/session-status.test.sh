@@ -3222,6 +3222,14 @@ mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
 cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"policy":{"max_effort":"low"}}' > "$a/.claude/coordination/coordination.json"
 [ "$(cfg "$a" policy.max_effort)" = max ] || { echo "config: the repo file set policy.max_effort"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
+# ui.language (person only): en by default, uk when set, a language it has no labels for falls back with a warning
+cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; cp "$a/.claude/coordination.local.json" "$tmp/person.json"
+jq '.ui.language = "uk"' "$tmp/cfg.json" > "$a/.claude/coordination/coordination.json"
+[ "$(cfg "$a" ui.language)" = en ] && jq '.ui.language = "uk"' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
+  [ "$(cfg "$a" ui.language)" = uk ] && jq '.ui.language = "fr"' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
+  [ "$(cfg "$a" ui.language 2>&1)" = "$(printf 'warning: config ui.language=fr is not valid: using the default\nen')" ] ||
+  { echo "config ui.language: $(cfg "$a" ui.language 2>&1)"; exit 1; }
+mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; mv "$tmp/person.json" "$a/.claude/coordination.local.json"
 rc=0; cfg "$a" nope 2>/dev/null || rc=$?; [ $rc = 2 ] || { echo "config: an unknown key didn't exit 2"; exit 1; }
 rc=0; init "$a" --write --delegate --no-delegate >/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "init both delegate flags: $rc"; exit 1; }
 init "$a" --write --delegate >/dev/null && [ "$(cfg "$a/sub" approvals.delegate)" = true ] &&

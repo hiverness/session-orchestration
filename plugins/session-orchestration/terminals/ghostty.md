@@ -1,13 +1,13 @@
 # Terminal: ghostty
 
 > **Start**: nothing to do.
-> **Read when**: you hand the user a running view (`session-status --open`), or Attach in tab or Logs in split fails.
+> **Read when**: you hand the user a running view (`session-status --open`), or a card's Open or Logs in split fails.
 
 On when `terminal` is `ghostty` in `.claude/coordination.local.json` (a person key). Setup proposes it when it runs
 inside Ghostty (`TERM_PROGRAM=ghostty`); `session-status --init --check` names it while it is unset there. macOS only:
 it drives Ghostty through AppleScript (`osascript`).
 
-**What it changes.** A session card's **Attach in tab** (`t`) opens the session's attach command in a Ghostty tab titled
+**What it changes.** A session card's **Open** (`t`) opens the session's attach command in a Ghostty tab titled
 `<name> attach`, under the session's account (its prefix) and in its folder (`$HOME` when the folder is
 gone); a tab with that title is reused rather than opened twice. **Logs in split** (`l`) opens its logs command in a
 split to the right of the front window. Neither shows on an interactive session. Both go through

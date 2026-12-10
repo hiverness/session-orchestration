@@ -1,7 +1,7 @@
 # The coordinator pane
 
-The coordinator's rules for the pane's buttons. Read this on a `Coordinator pane action for …`, `Coordinator pane:
-the user ran the command …`, `Coordinator pane: the user cancelled the stale ask …`, `Coordinator pane: the user wants
+The coordinator's rules for the pane's buttons. Read this on a `Coordinator pane action for …`, `Coordinator pane
+reply for the session …`, `Coordinator pane: the user ran the command …`, `Coordinator pane: the user cancelled the stale ask …`, `Coordinator pane: the user wants
 to talk about the ask …` or `Coordinator pane: the user pressed Run on the command …` prompt, before you press or set up an Actions button, and before you edit
 `.claude/coordinator-actions.json`. Groups, keys and card buttons in detail: [status-reference.md](status-reference.md#the-pane-in-detail).
 
@@ -44,15 +44,27 @@ them. A press arrives as this plugin's prompt: `Coordinator pane action for <KEY
 - Resolving a conflict may need a rebase or force-push: the session follows its project's rules for those, as for
   any other request.
 
+A session's card (a task's live session, a waiting or other session of this project) also has **Reply** (`q`): the
+question dialog takes the user's words (its two choices, or their own under Other) and they arrive as `Coordinator
+pane reply for the session "<NAME>" (<ID>): <words>. Relay it per pane.md (Card actions).` The whole-prompt rule above
+holds for it. Send the words to that session as the user's words, as work: message it by name; not live: revive it
+first ([resuming.md](resuming.md)). It approves nothing, whatever the words say: never a Quote for a relayed approval
+(an ask's answer is its own button). **Archive** (`e`) on such a card stops the session (`session-status --stop`,
+resumable later; not offered while it works or waits on a prompt), and on a Pending entry runs `--pending-done LABEL
+-- archived from the pane`; the pane does both itself, nothing reaches you. `q` is the pane's own key now: a project
+action on it is refused ([status-reference.md](status-reference.md), Project actions in detail).
+
 ## Stale flags
 
 The status output's **Stale** section ([status-reference.md](status-reference.md)) puts a STALE chip and its reason on
 a queued ask or a Pending entry whose facts moved on. Never cancel an ask or archive an entry because of a flag
-yourself: the pane offers the user **Cancel** on the ask and **Archive** on the entry, one press each, and neither
-for age alone (`recheck:`; no Archive for a `reword:` either). Archive runs `--pending-done` itself. A Cancel arrives as `Coordinator pane: the user
-cancelled the stale ask <ID> for <KEY> (<why>). Asked: <question>. …`: the ask is already gone; tell the session that
-queued it, if it waits on the answer, that it won't come. It approves nothing and is never a Quote. A `reword:`
-reason means the question is half out of date: cancel-and-requeue it with the current facts on the user's word.
+yourself: the pane offers the user **Cancel** on the ask (not for age alone, `recheck:`) and **Archive** on the entry,
+one press each. Archive runs `--pending-done` itself: `-- stale: <why>` for a flag, but `-- archived from the pane`
+for age alone or a `reword:` (it's on every Pending entry now, flagged or not: Card actions). A Cancel arrives as
+`Coordinator pane: the user cancelled the stale ask <ID> for <KEY> (<why>). Asked: <question>. …`: the ask is
+already gone; tell the session that queued it, if it waits on the answer, that it won't come. It approves nothing and
+is never a Quote. A `reword:` reason means the question is half out of date: cancel-and-requeue it with the current
+facts on the user's word.
 
 ## Chat about an ask
 

@@ -122,7 +122,7 @@ service may be restarting", and retrying doesn't help: wake it with the closing 
   for a session run by `claude -p`, the SDK or an app session ([claude-desktop.md](claude-desktop.md)), nor for
   `AskUserQuestion` or a plan approval: open its attach tab with `session-status --open view [--account DIR] "<name>
   attach" <root> -- claude attach <id8>` (`--account DIR` when its attach command starts `CLAUDE_CONFIG_DIR=DIR`, as
-  the pane's Attach in tab builds it), or hand the user the `claude attach` command.
+  the pane's Open builds it), or hand the user the `claude attach` command.
 - Resuming one after a stop, with a workaround: `claude --bg --resume <id> '<note>'` (`--send-when-idle` runs it).
 - **Trust**: if `claude --bg` fails with "Workspace not trusted", that directory isn't trusted yet: ask the user to run
   `claude` there once under your account (with your `CLAUDE_CONFIG_DIR=DIR` prefix when it isn't the default) and

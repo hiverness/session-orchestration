@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16 } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -806,12 +806,12 @@ const AGENTS = '61c8fb76-aaaa\tpr review proj-4679\tblocked\tCLAUDE_CONFIG_DIR=~
 const ROW_4679 = 'PROJ-4679  In Development app#236 OPEN +Ann  | no-wt | sess:"pr review proj-4679" idle | Decisive automap'
 const LEFTOVER = '\nLeftovers (task finished):\n  PROJ-4177 Done — session "old": claude stop 18a61163'
 
-function sweep(on: On, status = STATUS, sections = '{}') {
+function sweep(on: On, status = STATUS, sections = '{}', lang = 'en') {
   const runs: string[][] = []
   on('process.run', async (_, e) => {
     runs.push(e.argv.slice(2))
     const arg = e.argv[2]
-    const stdout = arg === '--dismiss' ? '' : arg === '--stop' ? `stopped "probe" (${e.argv[3]})` : arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : arg === 'PROJ-4679' ? ROW_4679 : e.argv[3] === 'pane.sections' ? sections : status
+    const stdout = arg === '--dismiss' ? '' : arg === '--stop' ? `stopped "probe" (${e.argv[3]})` : arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : arg === 'PROJ-4679' ? ROW_4679 : e.argv[3] === 'pane.sections' ? sections : e.argv[3] === 'ui.language' ? lang : status
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -820,7 +820,7 @@ function sweep(on: On, status = STATUS, sections = '{}') {
 
 test('rows say what they wait on in plain words; a section title folds it', async ($, on) => {
   mock.clock(on)
-  sweep(on, `${STATUS}\nPROJ-5131  Code Review    app#269 MERGED   | no-wt | sess:— | Tighten docs${LEFTOVER}`)
+  const runs = sweep(on, `${STATUS}\nPROJ-5131  Code Review    app#269 MERGED   | no-wt | sess:— | Tighten docs${LEFTOVER}`)
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
@@ -839,6 +839,10 @@ test('rows say what they wait on in plain words; a section title folds it', asyn
   expect(await row('Notices-mail      Accountant: pay the levy')).toEqual([' MAIL         ', 'Accountant: pay the levy'])
   expect((await row('pend-PROJ-4679 (#236): waiting on a prod release.'))[1]).toBe('PROJ-4679 (#236): waiting on a prod release.')
   expect(await ui.find({ type: 'Text', text: /carried/ })).toBeUndefined()
+  // a plain entry (not stale, not on the user) archives too, in the user's words
+  await ui.press({ key: 'pend-PROJ-4842 all done.' })
+  await ui.press({ key: 'act-e' })
+  expect(runs).toContainEqual(['--pending-done', 'PROJ-4842 all done.', '--', 'archived from the pane'])
   await ui.press({ key: 'sec-Pending' })
   expect((await ui.find({ type: 'Button', key: 'sec-Pending' }))?.text).toMatch(/PENDING 2 ▸/)
   expect(await ui.find({ type: 'Button', key: 'pend-PROJ-4842 all done.' })).toBeUndefined()
@@ -939,6 +943,8 @@ test('a selected task shows its details and actions: attach, links, refresh, ask
 
   expect(await ui.find({ type: 'Button', key: 'act-k' })).toBeUndefined()
   await ui.press({ key: 'task-PROJ-4679' })
+  expect(await ui.find({ type: 'Text', text: /In Development · app#236 OPEN CONFLICT/ })).toBeUndefined() // details off
+  await ui.press({ key: 'details' })
   expect(await ui.find({ type: 'Text', text: /In Development · app#236 OPEN CONFLICT · wt 2 dirty 1 unpushed · pr review proj-4679 blocked/ })).toBeDefined()
   expect((await ui.find({ type: 'Link', text: 'PROJ-4679' }))?.props.href).toBe('https://jira.example/browse/PROJ-4679')
   expect((await ui.find({ type: 'Link', text: 'app#236' }))?.props.href).toBe('https://bb.example/repos/app/pull-requests/236')
@@ -2352,6 +2358,8 @@ Stale:
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'refresh' })
   expect((await ui.find({ type: 'Button', key: 'askrow-1' }))?.text).toMatch(/STALE · ticket done/)
+  // the Now line: the ask, not again its waiting session
+  expect(await ui.find({ type: 'Text', text: /^Now: 1\. Answer ask #1 \(PROJ-4679\)$/ })).toBeDefined()
   // its session's waiting row points at the ask
   expect((await ui.find({ type: 'Button', key: 'wait-61c8fb76' }))?.text).toMatch(/→ ask 1/)
   // the Stale section keeps only what has no row of its own
@@ -2377,6 +2385,82 @@ Stale:
   await ui.press({ key: 'ask-1-cancel' })
   expect(submitted).toEqual(['Coordinator pane: the user cancelled the stale ask 1 for PROJ-4679 (ticket done). Asked: Merge app#236?. Don\'t act on it; tell a session waiting on it.'])
   expect(await ui.find({ type: 'Button', key: 'askrow-1' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the Now line, reminders, the uk labels and a Reply\'s text', () => {
+  const a = { id: '1', key: 'A-1', question: 'Merge?', options: ['y', 'n'], at: 0 }
+  const h = { id: 'h1', key: 'B-2', session: 's', cwd: '/p', account: '', command: 'make deploy', what: 'deploy', at: 0 }
+  const blocked = (key: string) => ({ key, fact: 'session blocked on you' })
+  // most pressing first, 3 at most; a session or task whose key has an ask is that ask, a waiting session its task
+  expect(nowSteps([a], [h], [{ name: 'a one', key: 'A-1' }, { name: 'c three', key: 'C-3' }], [{ label: 'D-4' }], [blocked('A-1'), blocked('C-3')]))
+    .toEqual(['Answer ask #1 (A-1)', 'Run "deploy" (B-2)', 'Reply to "c three"'])
+  expect(nowSteps([], [], [{ name: 'c three', key: 'C-3' }], [{ label: 'D-4' }], [blocked('C-3'), blocked('E-5')]))
+    .toEqual(['Reply to "c three"', 'Decide: D-4', 'E-5: session blocked on you'])
+  expect(nowSteps([], [], [], [], [])).toEqual([])
+  // after today only, soonest first, 5 at most
+  const dated = ['2026-12-20', '2026-12-11', '2027-01-02', '2026-12-15', '2027-01-01', '2027-03-01'].map(date => ({ date, text: date }))
+  expect(reminders([{ date: '2026-12-01', text: 'past' }, { date: '2026-12-10', text: 'today' }, { text: 'undated' }, ...dated], '2026-12-10').map(r => r.text))
+    .toEqual(['2026-12-11', '2026-12-15', '2026-12-20', '2027-01-01', '2027-01-02'])
+  expect(reminders(undefined, '2026-12-10')).toEqual([])
+  expect([tr('uk', 'Reply'), tr('uk', 'no such label'), tr('en', 'Reply')]).toEqual(['Відповісти', 'no such label', 'Reply'])
+  // a reply approves nothing: never an approval answer's opening
+  expect(replyText('fix it', '1111aaaa', 'rebase\n on main')).toBe('Coordinator pane reply for the session "fix it" (1111aaaa): rebase on main. Relay it per pane.md (Card actions).')
+})
+
+test('card actions: Now and reminders under the header, details, Reply sends the user\'s words, Archive stops an idle session', async ($, on) => {
+  mock.clock(on, { now: new Date('2026-10-06T12:00').getTime() })
+  const runs = sweep(on, `${STATUS}
+
+Other sessions:
+  "fresh" idle 5m (claude attach dddddddd)
+  "busy one" working 5m (claude attach eeeeeeee)`)
+  const submitted: string[] = []
+  let said = 'rebase on main first'
+  on('prompt.submit', async (_, e) => { submitted.push(e.text); return { text: e.text } })
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_, e) => ({ result: { questions: e.questions, answers: Object.fromEntries(e.questions.map(q => [q.question, said])) } }))
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  const labels = async () => (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('act-')).map(b => b.text)
+  expect(await ui.find({ type: 'Text', text: /^Now: 1\. Reply to "pr review proj-4679"$/ })).toBeDefined()
+  // the entry dated after today is a reminder; the one before it isn't
+  expect(await ui.find({ type: 'Text', text: /^ {2}10-07 PROJ-4842 all done\.$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /10-05/ })).toBeUndefined()
+  // details off: no raw command on the waiting card; on: there
+  await ui.press({ key: 'wait-61c8fb76' })
+  expect(await labels()).not.toContain('Archive') // blocked, no activity reading: it may be on a prompt
+  const raw = /^CLAUDE_CONFIG_DIR=~\/\.claude-work claude attach 61c8fb76$/
+  expect(await ui.find({ type: 'Text', text: raw })).toBeUndefined()
+  await ui.press({ key: 'details' })
+  expect(await ui.find({ type: 'Text', text: raw })).toBeDefined()
+  // Reply: the words typed go to the coordinator; nothing typed, nothing sent
+  await ui.press({ key: 'act-q' })
+  expect(submitted).toEqual([replyText('pr review proj-4679', '61c8fb76', 'rebase on main first')])
+  said = ''
+  await ui.press({ key: 'act-q' })
+  expect(submitted).toHaveLength(1)
+  // Archive: an idle session stops; a working one has none
+  await ui.press({ key: 'other-eeeeeeee' })
+  expect(await labels()).not.toContain('Archive')
+  await ui.press({ key: 'other-dddddddd' })
+  await ui.press({ key: 'act-e' })
+  expect(runs).toContainEqual(['--stop', 'dddddddd'])
+  await ui.unmount()
+})
+
+test('ui.language uk: bands, section titles, the header and card buttons', async ($, on) => {
+  mock.clock(on)
+  sweep(on, STATUS, '{}', 'uk')
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /^ ЧЕКАЄ НА ВАС \d+ $/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'sec-In review' }))?.text).toMatch(/НА РЕВ’Ю \d+ ▾/)
+  expect(await ui.find({ type: 'Text', text: /^◆ +1 на вас/ })).toBeDefined()
+  await ui.press({ key: 'wait-61c8fb76' })
+  const labels = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('act-')).map(b => b.text)
+  expect(labels).toEqual(expect.arrayContaining(['Відповісти', 'Запитати']))
   await ui.unmount()
 })
 
