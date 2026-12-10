@@ -76,8 +76,8 @@ Source: <your sessionId> <your cwd>
 ```
 
 For a pane answer, `session-status --relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, with ACTION the newest to the ask with that Action, Source
-filled in) once it passes the check below, and never for a No (exit 1 says why): "No" alone or before punctuation ("No, …"), or any
-"No …" to an ask with an Action or relayed as an action the approval hook gates (a merge, post, create, send); a choice's option with no Action that only starts with the word ("No price; offer a call") is an answer. Send its output as is
+filled in) once it passes the check below, and never for a No (exit 1 says why): "No", "Nope" or "Nah" alone or before punctuation ("No, …"), "Not yet" or "Not now", or any
+"No …"/"Not …" to an ask with an Action or relayed as an action naming a verb the approval hook gates, anywhere in it (a merge, post, create, send), or a body file's sha256; a choice's option with no Action that only starts with the word ("No price; offer a call") is an answer. Send its output as is
 once its Quote approves ACTION. Run it plain, this plugin's `session-status` (next to this file) by its full path with nothing chained, piped or
 substituted, and ACTION in quotes with no `$`, backtick or backslash: the coordinator guard hook allows that call
 before the auto-mode classifier sees it. Any other form may be refused by the classifier (it reads a merge or post

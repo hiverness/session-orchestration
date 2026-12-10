@@ -423,7 +423,7 @@ check "gh issue -l bug -l urgent create -R acme/app --title X -F $tmp/body.txt" 
 check "gh issue list -R acme/app --search create" pass "a read-only gh issue call that mentions create"
 typed "yes, open the PROJ-30 PR" "$now" >> "$proj/$cid.jsonl"
 typed "yes, file the PROJ-31 issue" "$now" >> "$proj/$cid.jsonl"
-{ relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --title Fix login --base main for PROJ-30"
+{ relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --title \"Fix login\" --base main for PROJ-30"
   relay "yes, file the PROJ-31 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) -l bug --title Crash for PROJ-31"
 } >> "$w"
 check "gh pr create -R acme/app --title 'Fix login' --base main -F $tmp/other.txt" deny "gh pr create, other body file"
@@ -443,6 +443,15 @@ typed "yes, file the PROJ-34 issue" "$now" >> "$proj/$cid.jsonl"
 relay "yes, file the PROJ-34 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"a --label urgent\" for PROJ-34" >> "$w"
 check "gh issue create -R acme/app --title a --label urgent --body-file $tmp/body.txt" deny "gh issue create, a quoted title's words given as a flag"
 check "gh issue create -R acme/app --title 'a --label urgent' --body-file $tmp/body.txt" allow "gh issue create, the quoted title holding a flag"
+# ... and the other way round: an unquoted relay's flags never name one spaced value; a " in a value is refused, as
+# it could close the quotes early (`--title 'a" --label "b c'` would read as --title "a" --label "b c").
+typed "yes, file the PROJ-35 issue" "$now" >> "$proj/$cid.jsonl"
+{ relay "yes, file the PROJ-35 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title a --label urgent for PROJ-35"
+  relay "yes, file the PROJ-35 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"a\" --label \"b c\" for PROJ-35"
+} >> "$w"
+check "gh issue create -R acme/app --title 'a --label urgent' --body-file $tmp/body.txt" deny "gh issue create, a title holding the flags an unquoted relay names"
+check "gh issue create -R acme/app --title a --label urgent --body-file $tmp/body.txt" allow "gh issue create, the unquoted relay's own flags"
+check "gh issue create -R acme/app --title 'a\" --label \"b c' --body-file $tmp/body.txt" deny "gh issue create, a double quote in a value"
 typed "yes, file the PROJ-33 issue" "$now" >> "$proj/$cid.jsonl"
 relay "yes, file the PROJ-33 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"Don't crash\" for PROJ-33" >> "$w"
 check "gh issue create -R acme/app --title \"Don't crash on save\" --body-file $tmp/body.txt" deny "gh issue create, a longer title than the quoted one"
@@ -450,7 +459,7 @@ check "gh issue create -R acme/app --title \"Don't crash\" --body-file $tmp/body
 # forgejo-cli pr create: the same Action, from --description-file. bitbucketdc-cli pr create can't be relayed.
 fjc="$fj pr create --repo org/app --from feat/x --title 'Fix login'"
 check "$fjc --description-file $tmp/body.txt" deny "forgejo pr create, no relay (approvals.pr_create false)"
-grep -qF "create pr on org/app from $tmp/body.txt (sha256 $sha) --from feat/x --title Fix login" <<<"$(run_reason "$fjc --description-file $tmp/body.txt")" ||
+grep -qF "create pr on org/app from $tmp/body.txt (sha256 $sha) --from feat/x --title \"Fix login\"" <<<"$(run_reason "$fjc --description-file $tmp/body.txt")" ||
   { echo "FAIL (forgejo pr create names its action): $(run_reason "$fjc --description-file $tmp/body.txt")"; exit 1; }
 check "forgejo-cli pr create --help" pass "forgejo pr create --help"
 check "$fjc --description-file $tmp/body.txt --labels --help" deny "forgejo pr create, --help as an unknown flag's value"
@@ -464,7 +473,7 @@ check "$fj pr create --repo app --from feat/x --title Fix --description-file $tm
 check "$bb pr create --project PROJ --repo app --title Fix" deny "bitbucket pr create can't be relayed"
 CLAUDE_CODE_SESSION_ATTENDED=1 check "$bb pr create --project PROJ --repo app --title Fix" ask "attended bitbucket pr create asks"
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"
-relay "yes, open the PROJ-32 PR" "create pr on org/app from $tmp/body.txt (sha256 $sha) --from feat/x --title Fix login for PROJ-32" >> "$w"
+relay "yes, open the PROJ-32 PR" "create pr on org/app from $tmp/body.txt (sha256 $sha) --from feat/x --title \"Fix login\" for PROJ-32" >> "$w"
 check "$fjc --to dev --description-file $tmp/body.txt" deny "forgejo pr create, a flag the relay doesn't name"
 check "$fjc --description-file=$tmp/body.txt" allow "forgejo pr create, relayed"
 echo '{"approvals":{"pr_create":true}}' > "$root/.claude/coordination.local.json"
@@ -511,7 +520,7 @@ r=$(run_reason "$fbc --body-file $tmp/fb-hit.txt")
 # A hit goes the relay way: the user's relayed yes passes a false positive.
 hsha=$(shasum -a 256 "$tmp/fb-hit.txt" | cut -d' ' -f1)
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"
-relay "yes, open the PROJ-32 PR" "create pr on $fbrepo from $tmp/fb-hit.txt (sha256 $hsha) --title Fix relay for PROJ-32" >> "$w"
+relay "yes, open the PROJ-32 PR" "create pr on $fbrepo from $tmp/fb-hit.txt (sha256 $hsha) --title \"Fix relay\" for PROJ-32" >> "$w"
 check "$fbc --body-file $tmp/fb-hit.txt" allow "feedback.send auto, a hit with a relayed approval"
 for c in "$fbc --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" "gh issue create -R $fbrepo --title 'Relay bug' --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" \
     "$fbc --body-file $tmp/fb-clean.txt -F=$tmp/fb-hit.txt" "$fbc --body-file $tmp/fb-clean.txt -a someone" "$fbc --body-file $tmp/fb-clean.txt --no-maintainer-edit"; do
@@ -544,7 +553,7 @@ export GH_STUB="other/${fbrepo#*/}"; check "$fbc --body-file $tmp/fb-clean.txt" 
 unset GH_STUB
 nsha=$(shasum -a 256 "$tmp/fb-clean.txt" | cut -d' ' -f1)
 typed "yes, open the PROJ-33 PR" "$now" >> "$proj/$cid.jsonl"
-relay "yes, open the PROJ-33 PR" "create pr on $fbrepo from $tmp/fb-clean.txt (sha256 $nsha) --title Fix relay for PROJ-33" >> "$w"
+relay "yes, open the PROJ-33 PR" "create pr on $fbrepo from $tmp/fb-clean.txt (sha256 $nsha) --title \"Fix relay\" for PROJ-33" >> "$w"
 check "$fbc --body-file $tmp/fb-clean.txt" allow "issue first: no issue, with a relayed approval"
 typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
 echo '{"feedback":{"send":"ask"}}' > "$root/.claude/coordination.local.json"
@@ -664,9 +673,9 @@ echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
 # key (its cached kind, else its first prompt), then its name: the start ask's yes (upstream #511).
 typed "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "$now" >> "$proj/$cid.jsonl"
 typed "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "$now" >> "$proj/$cid.jsonl"
-{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix x"
-  relay "Approval pane answer for claude-plugins-y: Yes, start claude-plugins-y. Asked: Start claude-plugins-y?" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix y"
-  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix z"
+{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix x\""
+  relay "Approval pane answer for claude-plugins-y: Yes, start claude-plugins-y. Asked: Start claude-plugins-y?" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix y\""
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix z\""
 } >> "$w"
 check "gh pr create -R acme/app --base main --title 'Fix x' -F $tmp/body.txt" allow "a keyless create, verified with this session's name"
 check "gh pr create -R acme/app --base main --title 'Fix y' -F $tmp/body.txt" deny "a keyless create, another session's yes"
@@ -676,8 +685,8 @@ got=$(SID=t1 run "gh pr create -R acme/app --base main --title 'Fix z' -F $tmp/b
 [ "$got" = allow ] || { echo "FAIL (a keyless create verified with the cached task key): got $got"; exit 1; }
 rm "$home/.cache/session-status/handoff-t1.kind"
 # Not one whose Action names another session, nor a sub-coordinator's (its KEY's yes creates none of its PRs).
-{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix n (claude-plugins-y)"
-  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix s"
+{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix n\" (claude-plugins-y)"
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix s\""
 } >> "$w"
 check "gh pr create -R acme/app --base main --title 'Fix n' -F $tmp/body.txt" deny "a create naming another session, verified with this one's name"
 echo 'subcoordinator claude-plugins-z - 0 0' > "$home/.cache/session-status/handoff-sub2.kind"
@@ -688,7 +697,7 @@ rm "$home/.cache/session-status/handoff-sub2.kind"
 w0=$w w=$tmp/worker-fp.jsonl
 { typed "Work on claude-plugins-z: fix it" "$old"
   echo '{"type":"agent-name","agentName":"claude-plugins-x"}'
-  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix f"
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix f\""
 } > "$w"
 got=$(SID=t2 run "gh pr create -R acme/app --base main --title 'Fix f' -F $tmp/body.txt")
 [ "$got" = allow ] || { echo "FAIL (a keyless create verified with the first prompt's task key): got $got"; exit 1; }
