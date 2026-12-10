@@ -38,6 +38,9 @@ d=$("$C" add features --new 'Hourly sign-in expiry' --where x --found f --eviden
 "$C" mark "$a" fixed 'the login doc says to refresh first' && "$C" mark "$b" dropped
 grep -qx -- '- status: fixed the login doc says to refresh first' "$a" || fail "mark: $(grep status "$a")"
 [ -z "$("$C" count)" ] && [ "$("$C" list --all | wc -l | tr -d ' ')" = 2 ] || fail "after mark"
+# A case with no status line gets one appended.
+sed -i.bak '/^- status: /d' "$a" && rm -f "$a.bak"
+"$C" mark "$a" sent https://example.test/1 && [ "$(tail -1 "$a")" = '- status: sent https://example.test/1' ] && [ "$(grep -c '^- status: ' "$a")" = 1 ] || fail "mark without a status line: $(tail -1 "$a")"
 # --store and --origin.
 o=$("$C" --store "$T/s2" --origin 'plugin: 1.2.3' add refactorings 'Split it' --where lib.sh --found f --evidence e)
 [[ $o == "$T/s2/refactorings/"* ]] && grep -qx -- '- plugin: 1.2.3' "$o" || fail "--store/--origin: $o"
