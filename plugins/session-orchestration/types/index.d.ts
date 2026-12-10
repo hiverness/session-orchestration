@@ -111,6 +111,10 @@ declare module 'claude-code' {
       answers: Answer[]
       // The configured terminal (session-status --config terminal), read each sweep: plain shows no tab or split.
       terminal: string
+      // The pane's label language (session-status --config ui.language: en | uk), read each sweep.
+      uiLang: string
+      // The header's details toggle (no hotkey): the cards' raw lines (commands, folders, status·extra·wt·session).
+      details: boolean
       // The review inbox open_pane watched in this session: a reopen doesn't watch it again (or repeat its line).
       inboxWatched: string | null
       // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).

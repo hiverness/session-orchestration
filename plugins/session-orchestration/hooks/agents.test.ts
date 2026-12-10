@@ -128,6 +128,7 @@ test('a card peeks and diffs; all projects lists the others', async ($, on) => {
   // This project's session still shows its activity on its task row.
   expect((await ui.find({ type: 'Button', key: 'task-PROJ-4157' }))?.text).toMatch(/^PROJ-4157 Running the tests · 5m/)
   await ui.press({ key: 'all-9999bbbb-2' })
+  await ui.press({ key: 'details' })
   expect(await ui.find({ type: 'Text', text: 'CLAUDE_CONFIG_DIR=~/.claude-work claude attach 9999bbbb' })).toBeDefined()
   await ui.press({ key: 'act-p' })
   expect(calls).toContainEqual(expect.arrayContaining(['--peek', '9999bbbb-2']))

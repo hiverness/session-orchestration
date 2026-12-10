@@ -16,7 +16,7 @@ test('the actions file loads its good entries and names each bad one', () => {
     { label: 'Dup', hotkey: 'i', command: 'true' },
     { label: 'Digit', hotkey: '1', command: 'true' },
     { label: 'No command', hotkey: 'g' },
-    { label: 'Typo', hotkey: 'q', command: 'true', When: 'false' },
+    { label: 'Typo', hotkey: 'g', command: 'true', When: 'false' },
     'junk',
   ]))
   expect(list.map(a => a.label)).toEqual(['Ok'])

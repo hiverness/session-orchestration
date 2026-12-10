@@ -111,7 +111,7 @@ action to the user. On a new `— blocked:` line under **Waiting on you**, at on
 2. No button (a question box or plan approval, a call over 4000 characters, a subagent's call, a session not run
    from the host's interactive terminal UI (your host doc lists them), or the wait over): open its attach tab,
    `session-status --open view [--account DIR] "<name> attach" <root> -- <its attach command>` (the command the
-   pane's Attach in tab runs; `--account DIR` when it runs under another account). Exit 2: nothing opened; give the
+   pane's Open runs; `--account DIR` when it runs under another account). Exit 2: nothing opened; give the
    user the attach command instead. Queue one `ask_approval`
    naming the session and the exact action, options "Approve it in the tab" and "Stop it and resume with a
    workaround".
