@@ -660,6 +660,39 @@ got=$(SID=sub1 run "gh pr merge 56 -R acme/app --auto --rebase")
 [ "$got" = deny ] || { echo "FAIL (a sub-coordinator's merge under its KEY's start yes): got $got"; exit 1; }
 rm "$home/.cache/session-status/handoff-sub1.kind"
 echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
+# A create (no REPO#ID) whose Action names no key verifies, as context-watch.sh's relay check, with this session's task
+# key (its cached kind, else its first prompt), then its name: the start ask's yes (upstream #511).
+typed "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "$now" >> "$proj/$cid.jsonl"
+typed "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "$now" >> "$proj/$cid.jsonl"
+{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix x"
+  relay "Approval pane answer for claude-plugins-y: Yes, start claude-plugins-y. Asked: Start claude-plugins-y?" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix y"
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix z"
+} >> "$w"
+check "gh pr create -R acme/app --base main --title 'Fix x' -F $tmp/body.txt" allow "a keyless create, verified with this session's name"
+check "gh pr create -R acme/app --base main --title 'Fix y' -F $tmp/body.txt" deny "a keyless create, another session's yes"
+check "gh pr create -R acme/app --base main --title 'Fix z' -F $tmp/body.txt" deny "a keyless create, another task's yes, no cached kind"
+echo 'task claude-plugins-z - 0 0' > "$home/.cache/session-status/handoff-t1.kind"
+got=$(SID=t1 run "gh pr create -R acme/app --base main --title 'Fix z' -F $tmp/body.txt")
+[ "$got" = allow ] || { echo "FAIL (a keyless create verified with the cached task key): got $got"; exit 1; }
+rm "$home/.cache/session-status/handoff-t1.kind"
+# Not one whose Action names another session, nor a sub-coordinator's (its KEY's yes creates none of its PRs).
+{ relay "Approval pane answer for claude-plugins-x: Yes. Asked: Start claude-plugins-x? Starts: claude-plugins-x" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix n (claude-plugins-y)"
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix s"
+} >> "$w"
+check "gh pr create -R acme/app --base main --title 'Fix n' -F $tmp/body.txt" deny "a create naming another session, verified with this one's name"
+echo 'subcoordinator claude-plugins-z - 0 0' > "$home/.cache/session-status/handoff-sub2.kind"
+got=$(SID=sub2 run "gh pr create -R acme/app --base main --title 'Fix s' -F $tmp/body.txt")
+[ "$got" = deny ] || { echo "FAIL (a sub-coordinator's keyless create under its KEY's start yes): got $got"; exit 1; }
+rm "$home/.cache/session-status/handoff-sub2.kind"
+# No cached kind: the key its first prompt starts with.
+w0=$w w=$tmp/worker-fp.jsonl
+{ typed "Work on claude-plugins-z: fix it" "$old"
+  echo '{"type":"agent-name","agentName":"claude-plugins-x"}'
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title Fix f"
+} > "$w"
+got=$(SID=t2 run "gh pr create -R acme/app --base main --title 'Fix f' -F $tmp/body.txt")
+[ "$got" = allow ] || { echo "FAIL (a keyless create verified with the first prompt's task key): got $got"; exit 1; }
+w=$w0
 fi
 
 if section land; then
