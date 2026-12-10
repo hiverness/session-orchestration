@@ -16,7 +16,8 @@
 # URL (never guessed from a remote: gh picks its base repo by rules of its own). A relay whose Action names no tracker key (a project with
 # session-name keys) is verified with REPO's last part #ID as the key; a merge's Action may instead end "(<this session's name>)",
 # verified with that name (approving the task covers its landing), or "(<this session's name>, approved under KEY)",
-# verified with KEY (a yes under another task's key that started this session with its landing). Then: allow, once per relay
+# verified with KEY (a yes under another task's key that started this session with its landing); a keyless create
+# (no #ID) is verified with this session's task key, then its name, as context-watch.sh's relay check does. Then: allow, once per relay
 # (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge). The command must be that one CLI call alone (a gh one: beside
 # read-only gh calls only, see ghro below). Anything else on
 # those commands: deny, with the exact action to report. A GitHub inline PR comment, gh api -X POST
@@ -119,6 +120,23 @@ first_prompt() {
       | if type == "string" then . elif type == "array" then map(select(.type == "text") | .text) | join("\n") else "" end)]
     | select((.[1] | length > 0) and (.[1] | startswith("This session is being continued") or test("^<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))>") | not)))
     | select(.[0] != "peer") | .[1]' 2>/dev/null
+}
+# own_key: this session's task key as context-watch.sh's relay check takes it: a task's or chunk's in its cached .kind,
+# else (a keyless task, or no .kind yet) the one its first prompt starts with (`Work on X`, `Session task: X`,
+# `Task X (KIND)`); none for another kind (a sub-coordinator's KEY is its big task's).
+own_key() {
+  local ck=task tk= l
+  [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  [ ! -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" ] ||
+    read -r ck tk _ < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" || :
+  case $ck in task|chunk) ;; *) return 0 ;; esac
+  [ "$tk" != - ] || tk=
+  if [ "$ck" = task ] && [ -z "$tk" ] && [ -f "$tp" ]; then
+    l=$(first_prompt "$tp" | grep -m1 . || :)
+    [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
+       ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}
+  fi
+  printf '%s' "$tk"
 }
 
 cmd=$(jq -r '.tool_input.command // ""' <<<"$input") || exit 1
@@ -1175,6 +1193,7 @@ if [ "$kind" = create ] && [ "${#crx[@]}" -gt 0 ]; then
   y=(); for x in "${crx[@]}"; do v=${x#* }; [[ $x != *' '* || $v != *[[:space:]]* ]] || x="${x%% *} \"$v\""; y+=("$x"); done
   qaction="${action%" ${crx[*]}"} ${y[*]}"
 fi
+otk= otk_done=   # own_key, read once for the relays below
 while IFS= read -r r; do
   [ -n "$r" ] || continue
   act=$(jq -r .action <<<"$r") hint=
@@ -1243,7 +1262,12 @@ while IFS= read -r r; do
     fi
     # No tracker key (session-name keys): the user's words must name the target itself (REPO#ID; OWNER/ may precede).
     [ -n "$key" ] || key=$short
-    [ -n "$key" ] || { tried=${tried:-"the matching relay's Action names no task key"}; fault no-key relay; continue; }
+    # A create has no REPO#ID: as context-watch.sh's relay check, its Action with no key verifies with this session's
+    # task key, then its name (the first that verifies wins); not one naming another session (its hint), and not a
+    # sub-coordinator's (KEY's yes to start it creates none of its PRs).
+    keys=("$key") fb=
+    [ -n "$key$hint" ] || [ "$kind" != create ] || { [ -n "$otk_done" ] || otk=$(own_key) otk_done=1; keys=("$otk" "$me") fb=1; }
+    [[ ${keys[*]} =~ [^[:space:]] ]] || { tried=${tried:-"the matching relay's Action names no task key"}; fault no-key relay; continue; }
     # A relay quoting a pane grant's Yes (the quote names its key), the grant used already (its stamp below, "grant"):
     # that Yes is spent, as session-status --relay says. Quotes compared as verify-approval.sh reads them.
     rq=$(jq -r .quote <<<"$r") gu=
@@ -1255,12 +1279,19 @@ while IFS= read -r r; do
         gu=$g && break
     done
     [ -z "$gu" ] || { tried=${tried:-"the relay quotes a pane grant's Yes that this hook used once already ($(jq -r .action "$gu" 2>/dev/null)): check whether that run went through; if not, the user needs to say yes on the pane again"}; fault used-grant relay; continue; }
-    v=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
-        bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$key" "$act")
+    v= k1=
+    for k in "${keys[@]}"; do
+      [ -n "$k" ] && [ "$k" != "$k1" ] || continue
+      vw=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
+          bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$k" "$act")
+      [ -n "$k1" ] || { k1=$k v=$vw; }
+      [[ $vw != verified* ]] || { key=$k v=$vw; break; }
+    done
+    [ -n "$key" ] || key=$k1
     # A sub-coordinator (cached kind `subcoordinator KEY`, context-watch.sh) is asked for under KEY on its parent's
     # pane: a relay keyed by its own name (KEY-coordinator) verifies with KEY too. A merge only when the yes speaks of
     # the landing: KEY's yes to start the sub-coordinator lands none of its chunks.
-    skind= skey=; [ "$key" != "$me" ] || [[ $v == verified* ]] || ! [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] ||
+    skind= skey=; [ "$key" != "$me" ] || [ -n "$fb" ] || [[ $v == verified* ]] || ! [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] ||
       read -r skind skey _ 2>/dev/null < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind"
     if [ "$skind" = subcoordinator ] && [ "$kind" = merge ] && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
       v="$v; with this sub-coordinator's key $skey: the quote doesn't speak of landing or merging"
