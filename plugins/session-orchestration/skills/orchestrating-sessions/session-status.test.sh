@@ -1152,6 +1152,20 @@ setacct cfg "$(sess "$rid" rev waiting 1)"; calls >/dev/null
 # Mid-turn, or while a --compact holds its lock (it would resume it): refused (exit 3), untouched.
 setacct cfg "$(sess "$rid" rev busy 1)"
 [ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop busy not refused"; exit 1; }
+# Busy, its transcript a minute quiet past its turn's end (the stuck flag of a /rename queued at turn end, issue 505):
+# stopped; its turn ended just now, with no /rename after it (a background task it waits on), or a quiet tool call last: refused.
+cp "$proj/$rid.jsonl" "$tmp/rid.keep"; ago2=$(date -d "-2 min" +%Y%m%d%H%M.%S 2>/dev/null || date -v-2M +%Y%m%d%H%M.%S)
+printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command","content":"<command-name>/rename</command-name>\n  <command-args>rev-prev-1</command-args>"}' \
+  '{"type":"user","isMeta":true,"origin":{"kind":"plugin","name":"session-orchestration"},"message":{"content":"renamed"}}' > "$proj/$rid.jsonl"
+[ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop busy, turn ended just now, not refused"; exit 1; }
+touch -t "$ago2" "$proj/$rid.jsonl"
+[ "$(run --stop "$rid")" = 'stopped "rev" (22222222)' ] && calls | grep -q 'cfg stop 22222222' || { echo "--stop busy, turn ended a minute ago"; exit 1; }
+setacct cfg "$(sess "$rid" rev busy 1)"
+echo '{"type":"assistant","message":{"stop_reason":"end_turn"}}' > "$proj/$rid.jsonl"; touch -t "$ago2" "$proj/$rid.jsonl"
+[ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop busy, turn ended with no /rename after it, not refused"; exit 1; }
+echo '{"type":"assistant","message":{"stop_reason":"tool_use"}}' >> "$proj/$rid.jsonl"; touch -t "$ago2" "$proj/$rid.jsonl"
+[ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop busy, quiet tool call, not refused"; exit 1; }
+mv "$tmp/rid.keep" "$proj/$rid.jsonl"
 setacct cfg "$(sess "$rid" rev idle 1)"; mkdir -p "$tmp/.cache/session-status/compact-$rid"
 [ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop compacting not refused"; exit 1; }
 rmdir "$tmp/.cache/session-status/compact-$rid"
@@ -2444,13 +2458,19 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New sess
   { as "$x" --await name --timeout 2 || :; } | grep -qF '("p-coordinator" is free: call name_session with name p-coordinator first)' && as "$o" --successor --done >/dev/null &&
   out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$x" --await done --timeout 2) &&
   grep -qF 'handover done: the old coordinator (0a0a0a0a, "p-coordinator-prev-1") keeps its row in the app'"'"'s sidebar' <<<"$out" &&
-  grep -qF 'detach_session "self", since archiving it takes you too' <<<"$out" &&
-  grep -qF '(2) Not detached: mcp__ccd_session_mgmt__list_sessions {"linked": true}' <<<"$out" && grep -qF 'Detached already: you can'"'"'t see what it holds' <<<"$out" && grep -qF 'archive_session, reason "handed over to p-coordinator")' <<<"$out" && grep -qF '(6) The sidebar tasks your handoff file names' <<<"$out" &&
+  grep -qF 'in three batches' <<<"$out" && grep -qF '(2) Not detached: mcp__ccd_session_mgmt__detach_session "self", since archiving it takes you too; get_session on its id (pinned?); the sidebar tasks' <<<"$out" &&
+  grep -qF 'list_sessions {"linked": true} (the sessions it started), and get_session on each sidebar task your handoff file names' <<<"$out" && grep -qF 'you were detached before (1) (you can'"'"'t see what it holds)' <<<"$out" &&
+  grep -qF 'archive_session, reason "handed over to p-coordinator") unless a session it started other than you is listed' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] || { echo "--successor --started, a Desktop successor by id"; exit 1; }
 # The old one no longer listed (exited): its sidebar row stays, pinned and unarchived, so the same Desktop steps.
 setacct cfg "$(sess "$x" p-coordinator idle 1 interactive)"; echo "$o" > "$tmp/.cache/session-status/handover/p-coordinator.done"
+# handover.archive_idle (a person key): only a running side session keeps it unarchived, so each is checked in (2)
+rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"; echo '{"handover": {"archive_idle": true}}' > "$cf"
 out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$x" --await done --timeout 2) &&
-  grep -qF "handover done: the old coordinator (0a0a0a0a) keeps its row in the app's sidebar" <<<"$out" || { echo "--await done in Desktop, the old one exited: $out"; exit 1; }
+  grep -qF "handover done: the old coordinator (0a0a0a0a) keeps its row in the app's sidebar" <<<"$out" &&
+  grep -qF 'get_session on its id (pinned?) and on each session it started other than you;' <<<"$out" &&
+  grep -qF 'unless one of them is running (handover.archive_idle is on: the idle ones are archived with it)' <<<"$out" || { echo "--await done in Desktop, the old one exited, archive_idle: $out"; exit 1; }
+rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
 as "$x" --successor --started 'a b' >/dev/null && { echo "--successor --started took a bad name"; exit 1; }
 # A coordinator that was a successor itself, its tab still titled NAME-next: its own tab is retitled NAME first, so
 # open_view opens the successor's tab instead of selecting the caller's (a terminal that reuses a tab by its title).
@@ -2635,6 +2655,11 @@ hd=$tmp/.cache/session-status/handover; rm -f "$hd/p-coordinator.done"; mv "$hd/
 setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
 as "$o" --await renamed | grep -q '^renamed: you are "p-coordinator-prev-1". Now stop your watcher' || { echo "--await renamed"; exit 1; }
 CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$o" --await renamed | grep -qF 'detach each session you started other than your successor' && ! CLAUDE_CODE_ENTRYPOINT=cli as "$o" --await renamed | grep -q 'detach each' || { echo "--await renamed in Desktop"; exit 1; }
+# handover.archive_idle: the idle ones stay linked, so the successor's archive takes them
+mkdir -p "${cf%/*}"; rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"; echo '{"handover": {"archive_idle": true}}' > "$cf"
+CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$o" --await renamed | grep -qF 'detach each running session you started other than your successor (an idle one stays linked: handover.archive_idle archives it with you)' ||
+  { echo "--await renamed in Desktop, archive_idle"; exit 1; }
+rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
 [ "$(as "$x" --name-check p-coordinator)" = "free next" ] && { out=$(as "$x" --await name --timeout 1); [ $? = 1 ]; } &&
   grep -qF '("p-coordinator" is free: call name_session with name p-coordinator first)' <<<"$out" &&
   [ "$(as "$x" --successor --done; echo $?)" = "$(printf '"p-coordinator-next" isn'\''t a renamed old coordinator (NAME-prev-K): no done stamp written\n2')" ] &&
@@ -2671,6 +2696,24 @@ printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"typ
 out=$(as "$x" --await done --timeout 2)
 [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
   { echo "--await done, renamed old one, its turn ended: $out"; exit 1; }
+# Past this plugin's /reload-plugins rows after its turn (turn.complete runs it before the /rename, issue 505): closed,
+# with no started stamp too (the stuck busy flag of that /rename); a pane answer after it (origin plugin, a plain
+# prompt) starts a turn: not closed.
+pl='"origin":{"kind":"plugin","name":"session-orchestration"}'
+for s in "$o $live_pid" ''; do
+  echo "$o_stamp" > "$hd/p-coordinator.done"; if [ -n "$s" ]; then echo "$s" > "$hd/p-coordinator.started"; else rm -f "$hd/p-coordinator.started"; fi
+  printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' \
+    '{"type":"user","isMeta":true,'"$pl"',"message":{"content":"<local-command-caveat>The command below was run directly</local-command-caveat>"}}' \
+    '{"type":"user",'"$pl"',"message":{"content":"<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>"}}' \
+    '{"type":"system","subtype":"local_command","content":"<local-command-stdout>Reloaded</local-command-stdout>"}' \
+    '{"type":"system","subtype":"local_command"}' '{"type":"user","isMeta":true,'"$pl"',"message":{"content":"renamed"}}' > "$ot"; touch -t "$ago2" "$ot"
+  out=$(as "$x" --await done --timeout 2) || :
+  [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
+    { echo "--await done past /reload-plugins, started stamp '$s': $out"; exit 1; }
+done
+echo "$o_stamp" > "$hd/p-coordinator.done"
+printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"user",'"$pl"',"message":{"content":"yes, go"}}' > "$ot"; touch -t "$ago2" "$ot"
+as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, a pane answer after its turn"; exit 1; }
 # Its turn ended on an API error (a synthetic row, not a tool call), a rejected prompt or Esc: closed too (issue 457);
 # a synthetic tool call goes on (its result follows).
 for end in '{"type":"assistant","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"Login expired"}]}}' \
@@ -3396,6 +3439,12 @@ echo '{"start":{"handover":"at_once"}}' > "$b/.claude/coordination/coordination.
   grep -qx 'active: .* start=read_only,handover:at_once terminal=.*' <<<"$(init "$a" --check)" &&
   echo '{"start":{"handover":"read_only"}}' > "$a/.claude/coordination.local.json" && [ "$(cfg "$a" start.handover 2>/dev/null)" = propose ] ||
   { echo "config start.handover: $(cfg "$a" start.handover) $(cfg "$b" start.handover)"; exit 1; }
+# handover.archive_idle: a person key, off unless the person's file turns it on
+echo '{"handover":{"archive_idle":true}}' > "$a/.claude/coordination.local.json"
+echo '{"handover":{"archive_idle":true}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$a" handover.archive_idle)" = true ] && [ "$(cfg "$b" handover.archive_idle)" = false ] &&
+  echo '{"handover":{"archive_idle":"yes"}}' > "$a/.claude/coordination.local.json" && [ "$(cfg "$a" handover.archive_idle 2>/dev/null)" = false ] ||
+  { echo "config handover.archive_idle: $(cfg "$a" handover.archive_idle) $(cfg "$b" handover.archive_idle)"; exit 1; }
 # start.sidebar: a person key, off unless the person's file turns it on
 echo '{"start":{"sidebar":true}}' > "$a/.claude/coordination.local.json"
 echo '{"start":{"sidebar":true}}' > "$b/.claude/coordination/coordination.json"

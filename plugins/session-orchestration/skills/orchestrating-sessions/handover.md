@@ -9,6 +9,10 @@ A `Cache:` wake (your watcher: idle 55 minutes at 100K context or more) is the c
 the hour the prompt cache expires, and your next turn, the user's return or any wake, writes the whole context
 again at the cache-write price; your successor's Start writes a fraction of it. Hand over as at the mark.
 
+Your handover note is kept fresh at turn ends: past 100K context or 90% of this account's weekly limit, the Stop hook
+asks you to bring it up to date, at most every 30 minutes. At the mark, a `Cache:` wake or a `Weekly limit:` line you
+only top it up.
+
 Read `<replies>/coordinator-handover.md` if it exists (your predecessor's note: Write refuses a file you haven't read), then
 overwrite it with the state that's in no file: live sessions worth knowing and what
 each waits on, and why the restart. Pane asks and their answers carry over by themselves, but your successor's `--start`

@@ -56,6 +56,11 @@ expect coord "$coord" 144000 ''
 out=$(fire coord "$coord" 146000); grep -q 'handover file' <<<"$out" && ! grep -q 'handoff ready' <<<"$out" &&
   grep -q 'session-status --successor` and do what it prints' <<<"$out" || fail "coordinator soft: $out"
 expect coord "$coord" 171000 'Stop now'
+# a coordinator's ctx is cached for reply-due.sh's handover note check (issue 508), a task's not; a compaction clears it
+expect coordctx "$coord" 120000 ''; x=$XDG_CACHE_HOME/session-status/handoff-coordctx.ctx
+[ "$(cat "$x")" = 120000 ] || fail "coordinator .ctx: $(cat "$x" 2>&1)"
+[ ! -e "$XDG_CACHE_HOME/session-status/handoff-task.ctx" ] || fail 'a task cached its ctx'
+fire coordctx "$coord" 50000 SessionStart >/dev/null; [ ! -e "$x" ] || fail 'a compaction left the coordinator .ctx'
 # A coordinator by what it did (lib.sh coord_re: an open_pane tool use), without `Act as a coordinator`, with or
 # without a Session task line: the coordinator's thresholds and text. Chunk and task texts carry the self-handover.
 # Without a key, by its own tool call (stdin), not the tail.

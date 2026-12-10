@@ -37,7 +37,7 @@ result seen.
 | Stop a session | As claude-cli.md. An app session: `archive_session` (`stop_session` only interrupts a turn) |
 | List sessions | `claude agents`, plus app sessions as Other sessions lines from the app's records, or `list_sessions {"linked": true}` |
 | Watch a session | Run the `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`). An app session: `session-status --peek local_…` |
-| Rename yourself | `name_session`, then the `set_session_title` call its result names (Handover) |
+| Rename yourself | `name_session`: it sets the sidebar title too (Handover) |
 | Ask the user | `ask_approval` where the pane loads, else plain text |
 | Hand the user a command | `hand_command`; the user can also paste it into the session's Terminal. A `! <command>` line in Desktop's prompt doesn't run in the shell: it goes to the model as a prompt (checked: `! pwd` reached the model as text, no bash-input row) |
 | Reload | `reload_plugins`; `/reload-plugins` works in Desktop too (checked: a local_command row printed "Reloaded: 5 plugins …") |
@@ -163,9 +163,11 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 - When `--await ready` wakes you, detach each session you started other than your successor, as it says
   (`mcp__ccd_session_mgmt__list_sessions {"linked": true}`, then `mcp__ccd_session_mgmt__detach_session`): the app
   archives a session's idle side sessions with it, and only you can detach yours. One that refuses: name it in an
-  inbox entry for the user.
-- `name_session`'s result (and `open_pane`'s, when it names you) names the call that sets your sidebar title too
-  (`mcp__ccd_session_mgmt__set_session_title`): make it, since the sidebar keeps its own title through a rename.
+  inbox entry for the user. With config `handover.archive_idle` on, detach only the running ones: the idle ones go
+  with you.
+- `name_session` (and `open_pane`, when it names you) also sets your sidebar title, which keeps its own through a
+  rename (`mcp__ccd_session_mgmt__set_session_title`). Its result names that call only when the app's tool was
+  missing or failed: make it then.
 - No terminal closes when you are idle: your successor archives you, or tells the user to.
 - Pass the printed `start_session` call's prompt unchanged: an answer the user gave you verifies for the successor
   only because your own call sent that prompt (Succeeding, below).
@@ -181,16 +183,18 @@ The successor's side ([successor.md](../skills/orchestrating-sessions/successor.
   `start_session` call sent it, before you started (a CLI successor: its `session-status --successor` call). A rejection that says where the predecessor chain stopped names
   the check that failed.
 - `--await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
-  the steps to finish it with the app's tools; do them in its order: see what it holds and detach from it
-  (archiving it takes its side sessions with it, you too until detached), take its pin, archive it
-  (`archive_session`; `stop_session` only interrupts a turn). Another side session it still holds keeps it
-  unarchived, for the user; a refused detach (you share its worktree) means never archive it. Tell the user once when
-  it stays.
+  the steps to finish it with the app's tools in three batches, each batch's calls made together: (1) the reads
+  (yourself, the sessions it started, the sidebar tasks your handoff file names), with `name_session` when it says
+  so; (2) detach from it (archiving it takes its side sessions with it, you too until detached), see whether it is
+  pinned, follow the sidebar tasks; (3) take its pin and archive it (`archive_session`; `stop_session` only
+  interrupts a turn). A later batch waits on the earlier one's results: an archive made before the detach answered
+  could take you with it. Another side session it still holds keeps it unarchived, for the user (config
+  `handover.archive_idle`, a person key: only a running one does, and the idle ones are archived with it); a
+  refused detach (you share its worktree) means never archive it. Tell the user once when it stays.
 - The sidebar tasks the handoff file names (`start.sidebar`) were detached from the old coordinator, and a detached
-  session no longer tells anyone when its turns end. Check each by its `local_…` id
-  (`mcp__ccd_session_mgmt__get_session`); follow a live one as any session the watcher doesn't cover
-  (`notify_when_idle: true`, the coordinator skill's Rules). Where that doesn't take, or the handoff gives no id, name
-  it to the user as theirs to watch. A task's own reports still reach you by the reply tool.
+  session no longer tells anyone when its turns end: follow a live one as any session the watcher doesn't cover
+  (`notify_when_idle: true`, the coordinator skill's Rules). Where that doesn't take, or the handoff gives no `local_…`
+  id, name it to the user as theirs to watch. A task's own reports still reach you by the reply tool.
 - The app asks the user before an archive, except in auto and bypass permissions modes.
 
 ## Install and update

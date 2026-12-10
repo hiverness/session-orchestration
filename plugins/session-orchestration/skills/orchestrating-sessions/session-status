@@ -1278,17 +1278,27 @@ ho_field() { awk -F'\t' -v k="$1" -v v="$2" -v c="$3" '$k == v { print $c; exit 
 # ho_transcript ID: its transcript in any listed account's store, if any.
 ho_transcript() { local d _p; while IFS=$'\t' read -r d _p; do ls "$d"/projects/*/"$1".jsonl 2>/dev/null; done < <(list_accounts) | head -1; }
 # last_msg FILE: the transcript's last message, "TYPE STOP_REASON" ("assistant end_turn": its turn ended), past a slash
-# command's own reminder (a /rename's isMeta line), which starts no turn; a message from another session (isMeta too,
-# origin peer) does. A turn that ended on an API error (a synthetic row, not a tool call: a session limit, an expired
-# login, a lost connection) or an interrupt (Esc, a rejected prompt) reads as end_turn too (issue 457).
+# command's own rows (a /rename's isMeta line; this plugin's /reload-plugins <command-name> row and caveat, which
+# turn.complete runs after the turn: issue 505), which start no turn; a message from another session (isMeta too,
+# origin peer) or this plugin's other prompts (a pane answer, a Run outcome) do. A turn that ended on an API error (a synthetic row, not
+# a tool call: a session limit, an expired login, a lost connection) or an interrupt (Esc, a rejected prompt) reads as
+# end_turn too (issue 457).
 last_msg() {
   tail -n 50 "$1" | jq -rs '[.[] | select(.type == "user" or .type == "assistant" or .subtype == "local_command")]
-    | reduce .[] as $e ({c: false, l: ""}; if $e.subtype == "local_command" then .c = true
+    | reduce .[] as $e ({c: false, l: ""}; if $e.subtype == "local_command" or ($e.type == "user"
+          and $e.origin.kind? == "plugin" and $e.origin.name? == "session-orchestration"
+          and ([$e.message.content | strings, (arrays | .[].text? | strings)] | any(test("^\\s*<(command-name|local-command-caveat)>"))))
+        then .c = true
         elif $e.type == "user" and $e.isMeta and .c and $e.origin.kind != "peer" then .
         else {c: false, l: (if ($e.message.model == "<synthetic>" and $e.message.stop_reason != "tool_use")
             or ($e.type == "user" and ([$e.message.content | strings, (arrays | .[].text? | strings)]
               | any(startswith("[Request interrupted by user")))) then "assistant end_turn"
           else "\($e.type) \($e.message.stop_reason // "")" end)} end) | .l' 2>/dev/null
+}
+# renamed_last FILE: a /rename came after the transcript's last reply (the busy flag it leaves: mid_turn, issue 505)
+renamed_last() {
+  tail -n 50 "$1" | jq -se 'reduce .[] as $e (false; if $e.type == "assistant" then false
+    elif $e.subtype == "local_command" and ($e.content | strings | test("^\\s*<command-name>/rename<")) then true else . end)' >/dev/null 2>&1
 }
 # ho_next NAME: the id a Desktop successor recorded in NAME.next (--successor --started), if any
 ho_next() { cat "$HO_DIR/$1.next" 2>/dev/null; }
@@ -1317,8 +1327,14 @@ ho_shown_tty() {
     { for (i = 3; i < NF; i++) if ($i == "-n" && ($(i+1) == n || $(i+1) == n "-next")) { print "n " $1; next } }' | sort)
   echo "$c"; [ -n "$c" ] && [[ $c != *' '* ]]
 }
-# Desktop archives a session's idle side sessions with it, and only the session that started one can detach it
-dk=; [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || dk=" detach each session you started other than your successor, so archiving you leaves it (mcp__ccd_session_mgmt__list_sessions {\"linked\": true} lists them, then mcp__ccd_session_mgmt__detach_session; one that refuses: name it in an inbox entry for the user),"
+# Desktop archives a session's idle side sessions with it, and only the session that started one can detach it;
+# handover.archive_idle keeps the idle ones linked, so they go with it (issue 507)
+dk() {
+  [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] || return 0
+  local r= g=
+  [ "$(config handover.archive_idle 2>/dev/null)" != true ] || { r=" running"; g=" (an idle one stays linked: handover.archive_idle archives it with you)"; }
+  printf '%s' " detach each$r session you started other than your successor$g, so archiving you leaves it (mcp__ccd_session_mgmt__list_sessions {\"linked\": true} lists them${r:+, mcp__ccd_session_mgmt__get_session says which run}, then mcp__ccd_session_mgmt__detach_session; one that refuses: name it in an inbox entry for the user),"
+}
 if [ "${1:-}" = --name-check ]; then
   [ -n "${2:-}" ] || { echo "usage: session-status --name-check NAME" >&2; exit 2; }
   ho_live || exit 1
@@ -1388,7 +1404,7 @@ if [ "${1:-}" = --successor ]; then
   # dollar (issue 368); the done stamp written then is what the successor's --await name closes it on. Its one wait,
   # --await started, wakes it only when the successor never took NAME. Anything short of a started successor (a command
   # handed to the user, a Desktop card) keeps NAME and waits.
-  now="Then, in this turn: stop your watcher (TaskStop), forward to the inbox what came meanwhile (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin),$dk arm \`$SELF --await started\` (Bash, run_in_background: it wakes you only if no session takes \"$n\" in 15 minutes), then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn. The successor takes \"$n\" during its Start (replies reach it once it runs --start; before then they queue in the inbox it reads) and closes this session's terminal. A message that still reaches you: forward it the same way and end your turn."
+  now="Then, in this turn: stop your watcher (TaskStop), forward to the inbox what came meanwhile (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin),$(dk) arm \`$SELF --await started\` (Bash, run_in_background: it wakes you only if no session takes \"$n\" in 15 minutes), then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn. The successor takes \"$n\" during its Start (replies reach it once it runs --start; before then they queue in the inbox it reads) and closes this session's terminal. A message that still reaches you: forward it the same way and end your turn."
   # Desktop (claude-desktop, claude-desktop-3p), same account: the coordinator starts the successor as an app session
   # (start_session), so it stays in the sidebar. The successor records its id first: whether start_session's title
   # becomes the name `claude agents` lists is unverified.
@@ -1463,7 +1479,7 @@ if [ "${1:-}" = --await ]; then
     else case $what in
       ready) s=$(cat "$HO_DIR/$n.ready" 2>/dev/null)
         if [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; then
-          echo "ready: \"$n-next\" (${s:0:8}) has finished its Start. Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$dk run \`$SELF --successor --done\`, then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn."
+          echo "ready: \"$n-next\" (${s:0:8}) has finished its Start. Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$(dk) run \`$SELF --successor --done\`, then, last, rename yourself (name_session with the name \`$SELF --prev-name --title\` prints; it also titles your tab) and end your turn."
           exit 0
         fi ;;
       # Another session holds NAME (the ready stamp alone won't do: --await name's done step removes it within a poll),
@@ -1476,19 +1492,21 @@ if [ "${1:-}" = --await ]; then
         if [ -n "$h" ] || { [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ]; }; then echo "$id $$" > "$HO_DIR/$n.started"; while :; do sleep 3600; done; fi ;;
       # the rename lands when the turn ends, and nothing else would wake the old one after it
       renamed) r=$(ho_field 1 "$id" 2)
-        [ -z "$r" ] || [ "$r" = "$n" ] || { echo "renamed: you are \"$r\". Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$dk then \`$SELF --successor --done\` and end your turn."; exit 0; } ;;
+        [ -z "$r" ] || [ "$r" = "$n" ] || { echo "renamed: you are \"$r\". Now stop your watcher (TaskStop), forward to the inbox what you got meanwhile,$(dk) then \`$SELF --successor --done\` and end your turn."; exit 0; } ;;
       name) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live")
         # its tab drops the NAME-next title, or its own successor's open_view would select this tab
         # then on to `done` in the same wait: the old one wrote its stamp before renaming (an older one's comes after)
         [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done; [ "$me" = "$n" ] || nm=" Now call name_session with name $n."; continue; } ;;
-      # Busy counts as done only for the started flow (issue 387): its endless --await started (NAME.started, its pid
-      # alive) keeps it listed busy, and its rename, last in that turn, lands only when the turn ends. Never on a
-      # prompt, nor in a later turn (forwarding a message that still reached it): its transcript a minute quiet and
-      # ending its turn; no transcript found (another account's store): the stamp alone, or it would never close.
+      # Busy counts as done for a renamed old one (issues 387, 505): its rename lands only when its handover turn ends,
+      # and busy after that is the started flow's endless --await started (NAME.started) or the stuck flag the agent
+      # view keeps after a /rename queued at turn end. Never on a prompt, nor in a later turn (forwarding a message
+      # that still reached it): its transcript a minute quiet and ending its turn; no transcript found (another
+      # account's store): only NAME.started with its pid alive, or the started flow would never close.
       done) o=$(cat "$HO_DIR/$n.done" 2>/dev/null); st=; sw=; [ -z "$o" ] || st=$(ho_field 1 "$o" 8)
-        if [ -n "$o" ] && [ "$st" != waiting ] && read -r si sp 2>/dev/null < "$HO_DIR/$n.started" && [ "$si" = "$o" ] && [[ $sp =~ ^[0-9]+$ ]] &&
-          kill -0 "$sp" 2>/dev/null && [ -n "$(ho_field 1 "$o" 2)" ] && [ "$(ho_field 1 "$o" 2)" != "$n" ]; then
-          f=$(ho_transcript "$o"); [ -n "$f" ] && { [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] || [ "$(last_msg "$f")" != 'assistant end_turn' ]; } || sw=1
+        if [ -n "$o" ] && [ "$st" != waiting ] && [ -n "$(ho_field 1 "$o" 2)" ] && [ "$(ho_field 1 "$o" 2)" != "$n" ]; then
+          f=$(ho_transcript "$o")
+          if [ -n "$f" ]; then [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] || [ "$(last_msg "$f")" != 'assistant end_turn' ] || sw=1
+          elif read -r si sp 2>/dev/null < "$HO_DIR/$n.started" && [ "$si" = "$o" ] && [[ $sp =~ ^[0-9]+$ ]] && kill -0 "$sp" 2>/dev/null; then sw=1; fi
         fi
         if [ "$o" = "$id" ]; then echo "the done stamp names you (${id:0:8}), not the old coordinator: nothing closed.$nm"; inbox_note; exit 2
         elif [ -n "$o" ] && { [ "$st" != busy ] && [ "$st" != waiting ] || [ -n "$sw" ]; }; then
@@ -1497,9 +1515,12 @@ if [ "${1:-}" = --await ]; then
           if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]]; then bg=
             # exited or not (no longer listed), its sidebar row stays, pinned, until archived; stop_session only
             # interrupts a turn, and archiving it takes its side sessions (this one, until detached) with it; its other
-            # side sessions go too, so the successor looks first
+            # side sessions go too, so the successor looks first. Three batches, not one call: the app's results can't be
+            # read here, and the archive must wait on the detach's (issue 506); handover.archive_idle lets idle ones go (507)
             on=$(awk -F'\t' -v o="$o" '$1 == o { print $2; exit }' <<<"$all")
-            msg="the old coordinator (${o:0:8}${on:+, \"$on\"}) keeps its row in the app's sidebar; finish it with the ccd tools (ToolSearch them), in this order. (1) mcp__ccd_session_mgmt__get_session \"self\": its id (parentSessionId), and whether you are detached from it. (2) Not detached: mcp__ccd_session_mgmt__list_sessions {\"linked\": true}; a session it started other than you is archived with it (an idle one, or one in its folder), so with one listed leave the old one unarchived and tell the user which sessions hold it: theirs to archive. Detached already: you can't see what it holds, so leave it the same way. (3) Not detached: mcp__ccd_session_mgmt__detach_session \"self\", since archiving it takes you too. (4) Pinned (get_session on its id): pin yourself (mcp__ccd_sidebar__set_pinned \"self\") and unpin it. (5) Unless (2) held it, archive it (mcp__ccd_session_mgmt__archive_session, reason \"handed over to $n\"). Tell the user once when it stays: the archive declined or refused, it is theirs to archive; the detach refused (you share its worktree), never archive it, since that archives you too. (6) The sidebar tasks your handoff file names were detached from it, so no one hears when their turns end: check each by its local_ id (mcp__ccd_session_mgmt__get_session) and follow a live one with notify_when_idle, else name it to the user as theirs to watch (${SELF%/*}/../../interfaces/claude-desktop.md, Succeeding)"
+            hold="a session it started other than you is listed (the app archives an idle one, or one in its folder, with it)"; ai=
+            [ "$(config handover.archive_idle 2>/dev/null)" != true ] || { hold="one of them is running (handover.archive_idle is on: the idle ones are archived with it)"; ai=" and on each session it started other than you"; }
+            msg="the old coordinator (${o:0:8}${on:+, \"$on\"}) keeps its row in the app's sidebar; finish it with the ccd tools (ToolSearch them) in three batches, each one's calls made together. (1) With the name_session this line ends with, if any: mcp__ccd_session_mgmt__get_session \"self\" (its parentSessionId is the old one's id; whether you are detached from it), mcp__ccd_session_mgmt__list_sessions {\"linked\": true} (the sessions it started), and get_session on each sidebar task your handoff file names, by its local_ id. (2) Not detached: mcp__ccd_session_mgmt__detach_session \"self\", since archiving it takes you too; get_session on its id (pinned?)$ai; the sidebar tasks were detached from it, so no one hears when their turns end: follow a live one with notify_when_idle, else name it to the user as theirs to watch. (3) It was pinned: pin yourself (mcp__ccd_sidebar__set_pinned \"self\") and unpin it. Archive it (mcp__ccd_session_mgmt__archive_session, reason \"handed over to $n\") unless $hold, you were detached before (1) (you can't see what it holds), or the detach refused (you share its worktree: that archives you too). Tell the user once when it stays: held, which sessions hold it; else it is theirs to archive (${SELF%/*}/../../interfaces/claude-desktop.md, Succeeding)"
           elif { [ "$(awk -F'\t' -v o="$o" '$1 == o { print $7; exit }' <<<"$all")" != background ] && t=$(ho_tty "$o"); } ||
             t=$(ho_shown_tty "$o"); then
             load_terminal; c=$(close_tty "$t" 2>&1); rc=$?
@@ -2971,12 +2992,15 @@ activity_fields() {
 read_row() { IFS=$'\037' read -r "$@" _ <<<"$(tr '\t' '\037' <<<"$row")"; }
 # The read row's session is mid-turn: busy (with no status: state working). Busy with state done is a stale flag (the
 # turn ended; a session limit can leave it busy), not mid-turn, once its last message ended the turn, or once its
-# transcript is a minute quiet. Not by quiet alone: a message to it and a /rename write there between turns.
+# transcript is a minute quiet. Not by quiet alone: a message to it and a /rename write there between turns. Busy with
+# state working is stale too once its transcript ended its turn with a /rename after it and is a minute quiet: the agent
+# view keeps a session busy for good after a /rename queued at turn end (issue 505). Without that /rename it may be a
+# background task it waits on (CI, a watcher): mid-turn.
 mid_turn() {
   if [ "$status" = busy ]; then
-    [ "$st" = done ] || return 0
     local f l; f=$(transcript_of "$id"); [ -n "$f" ] || return 0
     l=$(last_msg "$f")
+    [ "$st" = done ] || { [ "$l" != 'assistant end_turn' ] || [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] || ! renamed_last "$f"; return; }
     [ "$l" = 'assistant end_turn' ] && return 1
     [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] && return 0
     # A quiet transcript is also a long tool call: mid-turn while the last message is a tool call awaiting its result
@@ -3345,7 +3369,7 @@ if [ -n "$COMPACT" ]; then
     # a --compact between its stop and its resume would undo this stop
     [ ! -d ~/.cache/session-status/compact-"$id" ] || { echo "\"$name\" (${id:0:8}) is being compacted: try again in a minute"; exit 3; }
     [ -n "$pid" ] || { echo "\"$name\" (${id:0:8}) isn't running"; exit 0; }
-    [ "$status" != busy ] || { echo "\"$name\" (${id:0:8}) is mid-turn: not stopping it"; exit 3; }
+    ! mid_turn || { echo "\"$name\" (${id:0:8}) is mid-turn: not stopping it"; exit 3; }
     stop_session "$pre" "$id" || { echo "couldn't stop \"$name\" (${id:0:8})"; exit 1; }
     echo "stopped \"$name\" (${id:0:8})"; exit 0
   fi
@@ -3662,7 +3686,7 @@ if [ -n "$HANDOVER" ]; then
     echo "mode $hown not carried: it is looser than default and not in policy.modes, so the successor starts in the account's default mode"
   if [ -n "$self" ]; then
     # A background caller is stopped once its turn ends, as a coordinator's --handover stops it, from a detached
-    # process that outlives this call: --stop again while it says busy (3) or the listing or stop failed (1); done on
+    # process that outlives this call: --stop again while it is mid-turn (3) or the listing or stop failed (1); done on
     # 0 (stopped, or not running) and 2 (gone). An interactive one is the user's terminal: never stopped.
     [ "$kind" != background ] || (set -m; HANDOVER_STOP_ID=$id nohup bash -c 'i=${HANDOVER_STOP_TRIES:-40}; while (( i-- > 0 )); do sleep "${HANDOVER_STOP_POLL:-30}"
       bash "$0" --stop "$HANDOVER_STOP_ID"; case $? in 0|2) break ;; esac; done' "$SELF" </dev/null >/dev/null 2>&1 &)
