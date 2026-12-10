@@ -131,7 +131,7 @@ export async function readBody($: EngineInterface, path: string): Promise<AskBod
 // with relaying.md and worker.md.
 export const answerText = (a: Ask, option: string) =>
   `Approval pane answer for ${a.key}: ${oneLine(option)}. Asked: ${oneLine(a.question)}${!a.options.includes(option) ? '' : a.action ? ` Action: ${oneLine(a.action)}` : a.session ? ` Starts: ${a.session}` : ''}`
-// The asks an "Approve all merges" press answers, each with its yes: the whole question is the hook's merge action
+// The asks an "Approve all merges" press answers (this project's, and each nested project's on its own list), each with its yes: the whole question is the hook's merge action
 // (`merge app#271`, a `(KEY)` and `?` allowed), exactly one option starts "Yes", and nothing more needs reading
 // (no details), nor rechecking (OLD, stale). Anything else waits for its own click.
 export const bulkMerges = (list: Ask[], now: number, stale: Map<string, string>): [Ask, string][] =>
@@ -2947,12 +2947,14 @@ export const register: Register = on => {
     // if each Yes were clicked, so each relay still verifies for its own key.
     // Rechecked after the confirm (an ask may have gone OLD, stale or been withdrawn meanwhile), then all claimed in
     // one write, so no second press or click sends one twice.
-    const approveAll = (merges: [Ask, string][]) => async () => {
+    // A nested project's merge asks (`n`) count too: each is claimed and held as its own click would (claimAndSubmit:
+    // its store, full key, routing line, grant), before this project's, so all go in the one prompt.
+    const approveAll = (merges: [Ask, string, Nested?][]) => async () => {
       const yes = `Yes, approve all ${merges.length} merges`
       // The name check (seconds) runs while the confirm is up, so the press opens it at once; nothing is claimed before it.
       const check = answerElsewhere($)
       void check.catch(() => undefined)
-      const said = await $.ui.ask(`Approve ${merges.map(([a]) => `${a.key} (${oneLine(a.question)})`).join(', ')}?`,
+      const said = await $.ui.ask(`Approve ${merges.map(([a, , n]) => `${n ? nestedKey(n.name, a.key) : a.key} (${oneLine(a.question)})`).join(', ')}?`,
         { options: [yes, 'No'], header: 'Approval' }).catch(() => '')
       if (said !== yes) return
       const elsewhere = await check
@@ -2961,10 +2963,20 @@ export const register: Register = on => {
       const bNow = await read($, board)
       const staleNow = staleOf(bNow ? parseStatus(bNow.status) : undefined).asks
       const same = (x: Ask, a: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
+      const nestedNow = await read($, nested)
+      const nestedHeld: { key: string; sent: Promise<string | undefined> }[] = []
+      for (const [a, y, n] of merges) {
+        // Rechecked against its store as last read: still a bulk merge there (not OLD meanwhile).
+        if (!n || !bulkMerges(nestedNow.find(x => x.file === n.file)?.asks ?? [], now, new Map()).some(([x]) => same(x, a))) continue
+        const key = nestedKey(n.name, a.key)
+        const c = await claimAndSubmit($, a, y, 'Nested approval answer',
+          { grant: true, checked: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}` })
+        if (c) nestedHeld.push({ key, sent: c.sent.catch((e: unknown) => (e instanceof Error ? e.message : String(e))) })
+      }
       let claimed: [Ask, string][] = []
       await setAsks($, l => {
         const still = bulkMerges(l, now, staleNow)
-        claimed = merges.filter(([a]) => still.some(([x]) => same(x, a)))
+        claimed = merges.filter((m): m is [Ask, string] => !m[2]).filter(([a]) => still.some(([x]) => same(x, a)))
         return l.map((x): Ask => (claimed.some(([a]) => same(x, a)) ? { ...x, sending: now } : x))
       })
       logPress($, 'Approval answer all')
@@ -2983,13 +2995,23 @@ export const register: Register = on => {
         if (drop === undefined) sent.push(a)
         else { failed.push(`${a.key} (${drop})`); await dropGrant($, grant) }
       }
+      // Put back in its store by claimAndSubmit when not delivered.
+      let nestedSent = 0
+      const withdrawn: string[] = []
+      for (const { key, sent: s } of nestedHeld) {
+        const drop = await s
+        if (drop === undefined) nestedSent++
+        else if (drop === WITHDRAWN) withdrawn.push(key) // cancelled in its own project: gone, not back
+        else failed.push(`${key} (${drop})`)
+      }
       // Not delivered: answerable again in its place.
       if (failed.length) await setAsks($, l => l.map(x => (claimed.some(([a]) => same(x, a)) && !sent.some(a => same(x, a)) ? unsent(x) : x)))
       await dropAsks($, x => sent.some(a => same(x, a)))
       await syncStatus($)
-      const left = merges.length - claimed.length
-      if (failed.length || left) $.ui.toast([`Sent ${sent.length} of ${merges.length} merge answers.`,
+      const left = merges.length - claimed.length - nestedHeld.length
+      if (failed.length || withdrawn.length || left) $.ui.toast([`Sent ${sent.length + nestedSent} of ${merges.length} merge answers.`,
         failed.length ? `Not sent, back in the pane: ${failed.join(', ')}.` : '',
+        withdrawn.length ? `Withdrawn by its coordinator, not sent: ${withdrawn.join(', ')}.` : '',
         left ? `${left} changed meanwhile (answered, withdrawn, OLD or stale): answer it on its own.` : ''].filter(Boolean).join(' '))
     }
 
@@ -3056,7 +3078,12 @@ export const register: Register = on => {
 
     const st = b ? parseStatus(b.status) : undefined
     const stale = staleOf(st)
-    const merges = bulkMerges(list, now, stale.asks)
+    // This project's merge asks, then the nested projects' (their ids aren't this project's: no stale map).
+    const merges: [Ask, string, Nested?][] = [...bulkMerges(list, now, stale.asks),
+      ...nestedAsks.flatMap(n => bulkMerges(n.asks, now, new Map()).map(([a, y]): [Ask, string, Nested] => [a, y, n]))]
+    // In this project's box, else (no own asks) the first nested box.
+    const mergeAll = merges.length > 1 && <Button key="asks-merge-all" label={`Approve all ${merges.length} merges…`} onPress={approveAll(merges)} />
+    const firstNested = nestedAsks.find(n => n.asks.length)
     // Each task's facts and group, worked out once per drawing.
     // A blocked session whose waiting row is put off (Later) isn't on you: its chip says later.
     const offs = offNames(st, off)
@@ -3724,7 +3751,7 @@ export const register: Register = on => {
               <Text {...solid('permission')}> ⚑ APPROVE {list.length} </Text>
               {fresh > 0 && <Text bold color="permission"> {fresh} new</Text>}
             </Text>
-            {merges.length > 1 && <Button key="asks-merge-all" label={`Approve all ${merges.length} merges…`} onPress={approveAll(merges)} />}
+            {mergeAll}
             {[...asksBy].map(([key, as]) => {
               const gOpen = groupOpen(key)
               const nNew = as.filter(isNew).length
@@ -3752,6 +3779,7 @@ export const register: Register = on => {
               <Text {...solid('permission')}> ⚑ APPROVE · {n.name} {n.asks.length} </Text>
               <Text dimColor> {n.root}</Text>
             </Text>
+            {!list.length && n === firstNested && mergeAll}
             {n.asks.map(a => askItem(a, n))}
           </Box>
         ))}
