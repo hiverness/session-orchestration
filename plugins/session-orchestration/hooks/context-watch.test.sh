@@ -138,11 +138,32 @@ echo '{"handoff": {"at": {"task": 0}}}' > "$XDG_CONFIG_HOME/session-orchestratio
 expect off "$task" 146000 ''
 expect off "$task" 190000 ''
 
-# SessionStart (compact): chunk only, once.
+# SessionStart (compact): a chunk's handoff, once; a task nothing.
 expect sc "$chunk" 1000 'compacted mid-chunk.*c2: handoff' SessionStart
 expect sc "$chunk" 1000 '' SessionStart
 expect st "$task" 1000 '' SessionStart
-expect so "$coord" 1000 '' SessionStart
+# A (sub)coordinator: at each compaction, the skill, its Start file (gone: --start) and the plugin docs it Read since
+# the last boundary (none after it: those before it), once each, SKILL.md and other files left out.
+rd() { jq -nc --arg f "$1" '{type: "assistant", message: {content: [{type: "tool_use", id: "t1", name: "Read", input: {file_path: $f}}]}}'; }
+cb='{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}'
+o=/x/skills/orchestrating-sessions
+reads=$(rd $o/asking.md; echo "$cb"; rd $o/pane.md; rd /x/features/review-watch.md; rd $o/pane.md; rd $o/SKILL.md; rd /x/src/notes.md)
+ptr="skill again; run the status command with \`--start\` as a background Bash command.*Start context's file is gone\); and Read the plugin docs you had read: $o/pane.md, /x/features/review-watch.md\.$"
+LINE=$reads expect so "$coord" 1000 "^You were compacted: .*orchestrating-sessions $ptr" SessionStart
+LINE=$reads expect so "$coord" 1000 "$ptr" SessionStart
+touch "$XDG_CACHE_HOME/session-status/start-so.md"
+LINE="$reads"$'\n'"$cb" expect so "$coord" 1000 "skill again; Read $XDG_CACHE_HOME/session-status/start-so\.md \(your Start context\); and Read the plugin docs you had read: $o/pane.md, /x/features/review-watch.md\.$" SessionStart
+LINE=$(rd $o/SKILL.md) expect so2 "$coord" 1000 'skill again; run the status command with `--start` as a background Bash command and Read the memory files, as the skill.s Start step 1 says \(your Start context.s file is gone\)\.$' SessionStart
+out=$(LINE=$reads CARD=1 fire so3 "$sc" 1000 SessionStart)
+grep -q '^Coordinated session (session-orchestration)' <<<"$out" && grep -q "You were compacted: .*$o/pane.md" <<<"$out" || fail "sub-coordinator: card and pointer: $out"
+grep -q 'skill again; Read .*/skills/orchestrating-sessions/subcoordinator\.md whole and the `## Handoff` in PROJ-123-coordinator\.md in the replies folder (the skill.s Start isn.t yours: no --start);' <<<"$out" ||
+  fail "sub-coordinator: its own Start, not --start: $out"
+EXTRA='{"source": "resume"}' expect so "$coord" 1000 '' SessionStart
+# A compaction clears the once-per-context doc stamps (doc-inject.sh, approved-action.sh); a resume keeps them.
+x=$XDG_CACHE_HOME/session-status/handoff-so; for e in postdoc relaydoc panedoc relayingdoc; do touch "$x.$e"; done
+EXTRA='{"source": "resume"}' fire so "$coord" 1000 SessionStart >/dev/null; [ -e "$x.panedoc" ] || fail 'a resume cleared .panedoc'
+fire so "$coord" 1000 SessionStart >/dev/null
+for e in postdoc relaydoc panedoc relayingdoc; do [ ! -e "$x.$e" ] || fail "a compaction left .$e"; done
 # A resume clears the compacted-mid-chunk stamp: the next compaction says it again.
 EXTRA='{"source": "resume"}' expect sc "$chunk" 1000 '' SessionStart
 expect sc "$chunk" 1000 'compacted mid-chunk' SessionStart

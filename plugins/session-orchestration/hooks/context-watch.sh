@@ -21,6 +21,8 @@
 # - Past at: one additionalContext (reach the stop point, write the handoff, hand over by itself (a coordinator: start its successor));
 #   past hard: one more (stop now). A window other than compact.window, or one no setting gives (config), adds one
 #   line to the first one; so does a handoff.at.KIND lowered by the hard - 10000 cap (both values, the window that lifts it).
+# - SessionStart after a compaction, a (sub)coordinator: at each one, re-invoke the skill, re-read the Start context and
+#   the plugin docs it had read (below).
 # - SessionStart after a compaction, chunk sessions only: write the handoff from what's on disk and stop. A
 #   compaction or resume also clears the stamps (a resume may bring another window: the thresholds too, and the
 #   compacted-mid-chunk stamp).
@@ -108,7 +110,8 @@ if [ -n "${CW_DETACHED:-}" ]; then trap 'rm -f "$s.classifying"' EXIT
   [ -f "$tp" ] || exit 0
 elif [ "$ev" = SessionStart ]; then
   rm -f "$s.soft" "$s.hard" "$s.noted" "$s.ctx"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
-  rm -f "$s.card"; [ -e "$s.compact" ] && exit 0
+  # (the docs doc-inject.sh and approved-action.sh send once per context go again: .postdoc, .relaydoc, .panedoc, .relayingdoc)
+  rm -f "$s.card" "$s.postdoc" "$s.relaydoc" "$s.panedoc" "$s.relayingdoc"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
   [ -z "$(find "$s.classifying" -mmin -1 2>/dev/null)" ] || exit 0   # one running (a minute: it died)
   [ "$ev" != UserPromptSubmit ] || { detach
@@ -203,6 +206,23 @@ if [ "$kind" != coordinator ] && [ ! -e "$s.card" ] && { { [ "$kind $key" != 'ta
 fi
 # shortcut: a coordinator whose first prompt isn't `Act as a coordinator` is a keyless task until its first status
 # run, so a message before that gets it the card; tell it by the first prompt if retro.py loads shows coordinator cards.
+# A (sub)coordinator's compaction drops its Start context and every doc it read; only the skill stays, cut at 20,000
+# chars, and not past a restart: a pointer back to all three, at each compaction (here, so handoff.at.coordinator 0
+# gets it too). The docs: its Reads of plugin docs since the last boundary, else before it (this compaction's may be
+# written already). grep first: a 50 MB transcript takes ~50 ms.
+if [ "$ev" = SessionStart ] && [[ $kind == coordinator || $kind == subcoordinator ]]; then
+  docs=$(grep -oE '"subtype":"compact_boundary"|"name":"Read","input":\{"file_path":"[^"]*/(skills/orchestrating-sessions|features)/[^"/]+\.md"' "$tp" 2>/dev/null |
+    awk '/compact_boundary/ { p = c; c = ""; delete seen; next }
+      { sub(/.*"file_path":"/, ""); sub(/"$/, ""); if ($0 !~ /\/SKILL\.md$/ && !seen[$0]++) c = c (c == "" ? "" : ", ") $0 }
+      END { print (c != "" ? c : p) }')
+  st="Read $d/start-$sid.md (your Start context)"
+  [ -f "$d/start-$sid.md" ] || st="run the status command with \`--start\` as a background Bash command and Read the memory files, as the skill's Start step 1 says (your Start context's file is gone)"
+  [ "$kind" != subcoordinator ] || st="Read ${here%/hooks}/skills/orchestrating-sessions/subcoordinator.md whole and the \`## Handoff\` in $key-coordinator.md in the replies folder (the skill's Start isn't yours: no --start)"
+  emit "${card:+$card
+
+}You were compacted: your Start context and the docs you read are gone, and the skill may be cut. Before anything else, in one batch: invoke the session-orchestration:orchestrating-sessions skill again; $st${docs:+; and Read the plugin docs you had read: $docs}."
+  card=; exit 0
+fi
 [ ! -e "$s.hard" ] || exit 0   # past the hard stop: told to stop, nothing more (but a card still due)
 # A task or review without messages (no key, a review, handoff.at.task=0) only waits to turn coordinator: its own
 # tool call (stdin, coord_re's tool_name branch) decides, without the tail, grep and jq (~39 ms on a 45 MB transcript).

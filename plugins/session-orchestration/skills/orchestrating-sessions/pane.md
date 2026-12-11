@@ -1,9 +1,10 @@
 # The coordinator pane
 
-The coordinator's rules for the pane's buttons. Read this on a `Coordinator pane action for …`, `Coordinator pane
-reply for the session …`, `Coordinator pane: the user ran the command …`, `Coordinator pane: the user cancelled the stale ask …`, `Coordinator pane: the user wants
-to talk about the ask …` or `Coordinator pane: the user pressed Run on the command …` prompt, before you press or set up an Actions button, and before you edit
-`.claude/coordinator-actions.json`. Groups, keys and card buttons in detail: [status-reference.md](status-reference.md#the-pane-in-detail).
+The coordinator's rules for the pane's buttons. Read this on a `Coordinator pane action for …` or `reply for the
+session …` prompt, a `Coordinator pane: the user …` one (ran or pressed Run on a command, pressed a project action,
+cancelled a stale ask, wants to talk about one; a hook sends this file with the first in a context), before you press
+or set up an Actions button, and before you edit `.claude/coordinator-actions.json`. Groups, keys and card buttons in
+detail: [status-reference.md](status-reference.md#the-pane-in-detail).
 
 `open_pane` renames you `<project>-coordinator` when its turn ends (the root folder's name, lowercased, other
 characters as `-`, e.g. `myproj-coordinator`). The root is `session-status --root`: the nearest folder up with an

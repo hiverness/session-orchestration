@@ -1,7 +1,8 @@
 # Relaying the user's approvals
 
 The coordinator's rules for an answer the user gave and for relaying it to a session. Asking for it:
-[asking.md](asking.md).
+[asking.md](asking.md). A hook sends Answers, The relay block and Relaying with the first `Approval pane answer for`
+prompt in a context; read the rest, and all of it for a yes in chat, yourself.
 
 A relayed approval never answers a permission prompt or a plan
 approval: those need the user, a permission prompt on its pane card (Allow this call) or in that session (the

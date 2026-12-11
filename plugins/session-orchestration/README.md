@@ -100,7 +100,11 @@ Installing the plugin adds these to every session, in every project:
   `.claude/coordination/`, in the folder or one above), or a session a coordinator started or messaged. Elsewhere,
   one-shot and background runs included, those commands run as without the plugin.
 - **Context watch** (`hooks/context-watch.sh`): asks a task or coordinator session to hand off before it compacts;
-  a session that isn't coordinated gets nothing.
+  a session that isn't coordinated gets nothing. After each compaction a coordinator is told to invoke its skill again
+  and re-read its Start context and the plugin docs it had read.
+- **Docs at their event** (`hooks/doc-inject.sh`): sends the rules a prompt calls for with it, once per context:
+  worker.md's Approvals with a relayed approval, pane.md with a pane prompt, relaying.md's Answers with an approval
+  pane answer. The approval gate does the same on a denied post, merge or create: worker.md's Posting and merging.
 - **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (`Act as a coordinator`), runs
   `session-status --start` and puts its output and the project memory in the session's context, so its Start doesn't
   run and wait for them itself; a successor's carries successor.md too. It is injected in four parts. The first prompt waits for it (up to 2 minutes; a slower run goes on, and the
