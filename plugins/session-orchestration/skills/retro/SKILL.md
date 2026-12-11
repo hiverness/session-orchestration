@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Measure how efficiently sessions turn tokens into finished work (cost per merged PR, context size, waste, time to done) for one project or the plugin, check last run's proposals, rank the next changes. Use for /retro [project|plugin|both], a scheduled retro (retro-run), or when asked how the sessions perform.
+description: Measure how efficiently sessions turn tokens into finished work. Use for /retro, retro-run, or when asked how sessions perform.
 ---
 
 # retro

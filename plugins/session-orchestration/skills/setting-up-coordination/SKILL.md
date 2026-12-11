@@ -1,6 +1,6 @@
 ---
 name: setting-up-coordination
-description: Sets a project up for coordinated sessions (adapter, config). Use for "coordinate this project", checking setup, when open_pane says the folder isn't set up, or to change a coordination config value (tracker, terminal, approvals, features, retro …).
+description: Sets a project up for coordinated sessions. Use for "coordinate this project", open_pane saying the folder isn't set up, checking setup, or changing a config value.
 ---
 
 # Setting up coordination
