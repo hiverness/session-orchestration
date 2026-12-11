@@ -19,7 +19,9 @@
 # verified with KEY (a yes under another task's key that started this session with its landing); a keyless create
 # (no #ID) is verified with this session's task key, then its name, as context-watch.sh's relay check does. Then: allow, once per relay
 # (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge). The command must be that one CLI call alone (a gh one: beside
-# read-only gh calls only, see ghro below). Anything else on
+# read-only gh calls only, see ghro below). gh stack view|push|sync|rebase and other branch moves pass; gh stack
+# submit|link (they open PRs) pass on approvals.pr_create outside an apply session; any other gh stack verb (merge,
+# unstack, alias …) can't be relayed: asked, when attended. Anything else on
 # those commands: deny, with the exact action to report. A GitHub inline PR comment, gh api -X POST
 # repos/OWNER/REPO/pulls/N/comments, is gated like a post: its body only as -F body=@ABSOLUTE_PATH, its other fields
 # (path, line, side, commit_id, start_line, start_side) plain literals, sides RIGHT only, and its Action names "inline
@@ -504,8 +506,8 @@ ops='bitbucketdc-cli[^[:space:]]*.*[[:space:]]pr[[:space:]]+(merge|create|commen
 msind='(=["'"'"']?|\$\(|`)[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?msgraph(-cli)?([^A-Za-z0-9_.-]|$)|\$[^[:space:]]*[[:space:]]+'"$msv"
 ghw='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)'
 # gh, then pr/issue and a merge, comment or review, or api, in the same command (flags may sit between): what a gated
-# gh call looks like. gh pr view or gh issue list don't.
-ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|api)([[:space:]]|$)'
+# gh call looks like (and a gh stack verb that opens, lands or drops PRs, or runs something). gh pr view or gh issue list don't.
+ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|api)([[:space:]]|$)'
 # gh named through a variable or $(…): x=gh, $(which gh), `command -v gh`, and read as a file: bash <(gh …).
 ghind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?gh([^A-Za-z0-9_.-]|$)'
 # A read-only gh call (pr view|checks, run watch, …), as landing a PR polls it: chained with the merge (then it
@@ -715,7 +717,7 @@ toks=()
 while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
 # starts) as GROUP VERB TARGET with its flags anywhere.
-groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key status variable version workflow '
+groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key stack status variable version workflow '
 calls=0 ghcalls=0 apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
@@ -903,6 +905,25 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     # A create misread above (a value flag before the verb: gh pr -B main create) still counts.
     'pr '*|'issue '*) [[ " ${pos[*]:2} " != *" create "* ]] || [[ ${pos[1]} =~ ^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$ ]] ||
         attended "Blocked: gh ${pos[0]} with a flag before create can't be checked by the approval hook. Put the flags after: gh ${pos[0]} create -R OWNER/REPO …"
+      continue ;;
+    # gh stack: help, and the verbs that only read or move branches, pass. submit and link open a PR for each branch
+    # without one (text from its commits, nothing the approval could name): they pass on approvals.pr_create, but
+    # never in an apply session (its PRs are scrubbed). Every other verb (merge lands the whole stack, unstack drops
+    # it on GitHub, alias writes a wrapper the hook can't see, feedback opens a browser, one unknown here) asks.
+    stack|'stack '*) [ -z "$hp" ] || continue
+      # A flag before the verb may take a value the walk reads as the verb (gh stack --remote origin merge).
+      [ "${args[1]:-}" = "${pos[1]:-}" ] ||
+        attended "Blocked: gh stack with a flag before its subcommand can't be checked by the approval hook. Put the flags after: gh stack SUBCOMMAND …"
+      case "${pos[1]:-}" in
+        ''|view|push|sync|rebase|init|add|checkout|switch|up|down|top|bottom) ;;
+        submit|link)
+          { [ -f "$tp" ] && first_prompt "$tp" | head -n 1 | grep -qE '^Work on [^ :]+: Apply plugin feedback: '; } &&
+            attended "Blocked: gh stack ${pos[1]} opens PRs with text from their commits, which an apply session can't scrub. Open each with gh pr create --title … --body-file …."
+          [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" = true ] ||
+            attended "Blocked: gh stack ${pos[1]} opens a PR for each branch without one, and approvals.pr_create isn't true. Open each with gh pr create, or hand the user the command with hand_command." ;;
+        merge) attended "Blocked: gh stack merge lands every PR in the stack at once, and an approval names one PR. Merge each with gh pr merge (one relay each), or hand the user the command with hand_command." ;;
+        *) attended "Blocked: gh stack ${pos[1]} changes the stack on GitHub or runs something the approval hook can't check. Hand the user the command with hand_command." ;;
+      esac
       continue ;;
     # gh api sends fields as a POST unless -X says otherwise. A graphql query given inline (no =@file, --input, $
     # outside '…' (a GraphQL $variable inside one is text), or unquoted brace or glob that could rebuild one) with no
