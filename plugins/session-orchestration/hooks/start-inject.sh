@@ -46,8 +46,7 @@ if [ "$part" = 1 ]; then
   (CLAUDE_CODE_SESSION_ID=$sid bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
   i=0; while [ ! -e "$out.rc" ] && (( i < budget * 2 )); do sleep 0.5; i=$((i + 1)); done
   root=$(find_root)
-  mem=$(sed -nE 's/.*Project memory[^`]*`([^`]+)`.*/\1/p' "$root/CLAUDE.md" "$root/CLAUDE.local.md" "$root/.claude/CLAUDE.md" 2>/dev/null | head -1)
-  mem=${mem/#\~/$HOME}; case $mem in ''|/*) ;; *) mem=$root/$mem ;; esac
+  mem=$(memory_path "$root")
   succ=; [[ $prompt =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
   {
     echo "# Start context (session-orchestration hook)"
@@ -60,7 +59,7 @@ if [ "$part" = 1 ]; then
     else
       printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ]; do sleep 2; done; cat %s`, and use its output as Start step 3 says)\n' "$budget" "$out" "$out" "$out"
     fi
-    if [ -z "$mem" ]; then printf '\n(no `Project memory` line in CLAUDE.md: read the memory files yourself, if the project has any)\n'; fi
+    if [ -z "$mem" ]; then printf '\n(no project memory found: read the memory files yourself, if the project has any)\n'; fi
     for m in "$mem" "${mem%/*}/memory/coordinator.md"; do
       [ -n "$mem" ] && [ -f "$m" ] && printf '\n## %s\n%s\n' "$m" "$(cat "$m")"
     done

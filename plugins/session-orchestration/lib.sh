@@ -148,12 +148,40 @@ find_root() {
   # cd and pwd -P: git prints C:/... on Windows (Git Bash) where the walk prints /c/...
   if d=$(git rev-parse --show-toplevel 2>/dev/null); then (cd "$d" 2>/dev/null && pwd -P) || echo "$d"; else pwd -P; fi
 }
-# replies_path [ROOT]: the replies folder ROOT's CLAUDE.md section names (ROOT: $ROOT, else find_root), absolute; empty when it
-# names none.
-replies_path() {
-  local root=${1:-${ROOT:-$(find_root)}} r
-  r=$(cd "$root" && sed -nE 's/.*[Rr]eplies folder[^`]*`([^`]+)`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+# claude_line RE [ROOT]: the backticked text right after RE (a sed ERE from the line's start up to the backtick: the
+# label) on the first line of ROOT's CLAUDE.md, else its CLAUDE.local.md, that has it (ROOT: $ROOT, else find_root), as
+# written; empty when none. The one recognizer of the setup section's path lines (or a person's line with the same
+# label): the resolvers below and setup read them through it.
+claude_line() { (cd "${2:-${ROOT:-$(find_root)}}" 2>/dev/null && sed -nE "s/$1\`([^\`]+)\`.*/\1/p" CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1); return 0; }
+# claude_path RE [ROOT]: claude_line's text as an absolute path (relative: to ROOT; ~: HOME), no trailing /.
+claude_path() {
+  local root=${2:-${ROOT:-$(find_root)}} r; r=$(claude_line "$1" "$root")
   r=${r%/}; r=${r/#\~/$HOME}; case $r in ''|/*) echo "$r" ;; *) echo "$root/$r" ;; esac
+}
+# state_path NAME [ROOT]: NAME in ROOT's state folder (proj_dir), where setup puts it, when ROOT has an adapter
+# (adapter_path, as setup counts one); empty otherwise. A path's fallback once its CLAUDE.md line is gone.
+state_path() {
+  local root=${2:-${ROOT:-$(find_root)}}
+  (cd "$root" 2>/dev/null && coord_memo= && adapter_path . >/dev/null 2>&1) && echo "$(proj_dir "$root")/$1"; return 0
+}
+# replies_path [ROOT]: the replies folder ROOT's CLAUDE.md names, else P/replies (state_path); absolute, empty when
+# neither.
+replies_path() {
+  local root=${1:-${ROOT:-$(find_root)}} r; r=$(claude_path '.*[Rr]eplies folder[^`]*' "$root")
+  echo "${r:-$(state_path replies "$root")}"
+}
+# memory_path [ROOT]: the project memory's index ROOT's CLAUDE.md names (project-memory's `Project memory:` line; the
+# label's colon keeps a sentence that mentions the project memory and quotes another path out), else P/memory.md when it
+# exists (setup's memory-init writes it); absolute, empty when neither.
+memory_path() {
+  local root=${1:-${ROOT:-$(find_root)}} r; r=$(claude_path '^[^`]*[Pp]roject memory[^`]*: ' "$root")
+  [ -n "$r" ] || { r=$(state_path memory.md "$root"); [ -f "$r" ] || r=; }; echo "$r"
+}
+# handoff_path [ROOT]: the coordinator's handoff file: config pending.file, else the one ROOT's CLAUDE.md names
+# (`handoff file: PATH`), else P/pending.md (state_path); absolute, empty when none.
+handoff_path() {
+  local root=${1:-${ROOT:-$(find_root)}} r; r=$(cd "$root" 2>/dev/null && coord_memo= && pending_path "$root")
+  [ -n "$r" ] || r=$(claude_path '.*[Hh]andoff file: ' "$root"); echo "${r:-$(state_path pending.md "$root")}"
 }
 # proj_dir [ROOT]: ROOT's own folder in the state dir (replies/, memory.md, the handoff file, the briefs, tasks/), outside
 # every checkout so a worktree-isolated session writes there; ROOT's physical path, other characters as -.
