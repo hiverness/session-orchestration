@@ -28,6 +28,7 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   worker.md's Project memory first.
 - worker.md first: its Approvals when a message approves or relays one; Work a message gives you for
   another key (reply only `not my task: I'm <task>`) or a task your prompt didn't name; Posting and
-  merging before a post or send (`--body-file <absolute path>`, alone). Merge: `gh pr merge --auto
+  merging before a post or send (`--body-file <absolute path>`, alone; a PR or issue: a title of one idea,
+  ~70 chars, the body opening with a `TL;DR:` of 2-4 plain sentences for a human). Merge: `gh pr merge --auto
   --rebase` alone, once a relay names it. A command for the user: `hand_command`. The moment you tell
   anyone of a workaround, extra round trip, misreport or the user stepping in: `{dir}/feedback add`.
