@@ -1,6 +1,6 @@
 ---
 name: orchestrating-sessions
-description: The coordinator's playbook - start, resume and message a project's sessions, read their status, relay the user's approvals. Use when acting as the coordinator (first prompt "Act as a coordinator", or first line `Coordinate KEY: …`) or asked to coordinate sessions. Not for a session that reports to a coordinator: its reply card covers that.
+description: The coordinator's playbook: start, resume, message and track sessions, relay approvals. Use on "Act as a coordinator", `Coordinate KEY: …`, or to coordinate sessions.
 ---
 
 # Coordinating sessions
