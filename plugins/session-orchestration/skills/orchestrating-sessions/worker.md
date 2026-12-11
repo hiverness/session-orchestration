@@ -178,6 +178,16 @@ counts like your own coordinator's.
 
 ## Posting and merging
 
+A PR or issue you open is read by a human reviewer first, not an agent. Its title is one idea in about 70 chars
+(`<plugin>: <text>` here counts the same), with no list of every case: the detail goes in the body. The body opens
+with `TL;DR:` and 2-4 plain sentences: what changes, why, and what a reviewer should check. The detail, `Fixes #N`
+lines and test output follow it. An issue filed from a feedback case: that line above the case text.
+A PR or issue already open without one (a backfill): write the `TL;DR:` paragraph, a blank line and its current body
+(`gh pr view N -R OWNER/REPO --json body -q .body`) to a file, show the user the TL;DR and ask `edit body of
+OWNER/REPO#N to FILE (sha256 X)`. Only on their yes run `gh pr edit N -R OWNER/REPO --body-file FILE` (`gh issue
+edit` for an issue): it goes out under their name, and the approval hook doesn't gate an edit, so the yes is yours to
+wait for.
+
 The approval hook sends this section with its first denial of one of these commands in a context. The commands in the approval hook's list (`hooks/approved-action.sh`'s header: PR and Jira comment posts, reviews and
 PR merges, `gh pr|issue create` and `forgejo-cli`/`bitbucketdc-cli pr create` unless `approvals.pr_create` lets a PR through or `feedback.send` lets plugin feedback through, Teams and mail sends; a mail send from `--body-file`, a forward from `--comment-file`, no attachments) are
 hook-gated: they run only on a relayed approval naming exactly that action, or the user's grant of it on the

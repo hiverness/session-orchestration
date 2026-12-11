@@ -121,9 +121,9 @@ footer's `— apply?` is then answered already.
 
 | Mode | When it's the default | What the session does |
 |---|---|---|
-| `pr` | `feedback.repo_dir` is set (you can push to the plugin repo) | Issue first: before any code change, one issue per case as in the `issue` row (one step 2 found counts), each case marked `sent <its issue url>` at once. Then a worktree in `feedback.repo_dir`, one branch and PR per case (related ones together), the repo's own release checks (its `CLAUDE.md`), the PR body a `Fixes #N` line per issue |
+| `pr` | `feedback.repo_dir` is set (you can push to the plugin repo) | Issue first: before any code change, one issue per case as in the `issue` row (one step 2 found counts), each case marked `sent <its issue url>` at once. Then a worktree in `feedback.repo_dir`, one branch and PR per case (related ones together), the repo's own release checks (its `CLAUDE.md`), the PR body a `TL;DR:` first, then a `Fixes #N` line per issue, and `feedback scrub` on that body file before it is sent |
 | `fork-pr` | `gh auth status` succeeds | The same (issues first) in a fork: `gh repo fork REPO --clone` (in an existing clone: `gh repo fork --remote --remote-name fork`, with no REPO, since gh refuses `--remote` with one; a fork that exists already: `git remote add fork <its url>`), then a PR from the fork |
-| `issue` | neither | One issue per case: `gh issue create -R REPO --label LABEL --title '<case title>' --body-file <case file>`; without `gh`, print the scrubbed case for the user to file |
+| `issue` | neither | One issue per case: `gh issue create -R REPO --label LABEL --title '<case title>' --body-file <file>`, the file a `TL;DR:` line (worker.md, Posting and merging) above the case text, and `feedback scrub` on that file too (the TL;DR is new text); without `gh`, print the scrubbed case for the user to file |
 | `local` | set `feedback.mode` to `local` | Nothing is sent; the cases stay files |
 
    An issue's label, in every mode, takes triage access or more: without it GitHub drops the label and `gh` still
