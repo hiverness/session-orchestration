@@ -1299,9 +1299,9 @@ check "git --no-pager log --grep 'gh pr merge 5 -R a/b'" pass "git --no-pager lo
 hd() { printf "python3 - <<'EOF'\n"; printf 'x = "a b gh pr view" # it'"'"'s\n%.0s' $(seq "$1"); printf EOF; }
 ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 t0=$(ms); check "$(hd 200)" pass "a 5 KB heredoc"; t1=$(ms); check "$(hd 2000)" pass "a 50 KB heredoc"; t2=$(ms)
-# Red only when it is both slow (15 s) and out of line with the small one (8 times): a slow runner stretches both, a
-# fast machine whose scan cost shows (up to 10 times, linear) stays quick; the regression took minutes against seconds.
-[ $((t2 - t1)) -lt 15000 ] || [ $((t2 - t1)) -lt $((8 * (t1 - t0))) ] || { echo "FAIL: a 50 KB heredoc took $((t2 - t1)) ms, a 5 KB one $((t1 - t0)) ms"; exit 1; }
+# Red only when it is both slow (15 s) and out of line with the small one (30 times): linear is up to 10 times, which a
+# slow runner reaches (19 s against 2 s on macOS CI) once the scan outweighs startup; the quadratic regression was 100.
+[ $((t2 - t1)) -lt 15000 ] || [ $((t2 - t1)) -lt $((30 * (t1 - t0))) ] || { echo "FAIL: a 50 KB heredoc took $((t2 - t1)) ms, a 5 KB one $((t1 - t0)) ms"; exit 1; }
 fi
 
 if section attended; then
