@@ -895,7 +895,31 @@ printf '%s\n' $'session\tts\tkind\tdetail\tdetail2\ttest' \
   $'s1\t2026-10-12T10:00:00\tbash\tgh pr merge 7 --rebase\t\t' \
   $'s1\t2026-10-12T10:01:00\tbash\tgh pr merge 7 --rebase\t\t' > "$tmp/w/events.tsv"
 printf '%s\n' $'session\tts\tminutes\ttool\tdecision\tinput\tsleep' $'s1\t2026-10-12T10:00:00\t9\tBash\t\tgh pr checks 7 --watch\t' > "$tmp/w/waits.tsv"
+# An Edit refused as unread, then its Read and the edit again (2 calls); a self-handover before any edit (its two
+# requests' tokens, the streamed one counted at its final usage); one after an edit and one quoted in a grep: not counted
+cat > "$a/ed170001-1111.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-12T10:00:00.000Z","requestId":"e1","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"e1a","name":"Edit","input":{"file_path":"/r/a.md"}}]}}
+{"type":"user","timestamp":"2026-10-12T10:00:01.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"e1a","is_error":true,"content":"<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:02.000Z","requestId":"e2","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"e2a","name":"Read","input":{"file_path":"/r/a.md"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:03.000Z","requestId":"e3","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"e3a","name":"Edit","input":{"file_path":"/r/a.md"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:04.000Z","requestId":"e4","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"e4a","name":"Bash","input":{"command":"/p/session-status --handover --self"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:05.000Z","requestId":"e5","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"e5a","name":"Read","input":{"file_path":"/r/retro.py"}}]}}
+{"type":"user","timestamp":"2026-10-12T10:00:06.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"e5a","is_error":true,"content":"... \"File has not been read yet\" in str(...)"}]}}
+EOF
+cat > "$a/ed170003-1111.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-01T10:00:00.000Z","requestId":"g1","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"g1a","name":"Write","input":{"file_path":"/r/c.md"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:00.000Z","requestId":"g2","message":{"usage":{"output_tokens":5},"content":[{"type":"tool_use","id":"g2a","name":"Bash","input":{"command":"/p/session-status --handover --self"}}]}}
+EOF
+cat > "$a/ed170002-1111.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-10-12T10:00:00.000Z","requestId":"f1","message":{"usage":{"output_tokens":1,"cache_read_input_tokens":1000000},"content":[{"type":"tool_use","id":"f1a","name":"Read","input":{"file_path":"/r/b.md"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:00.000Z","requestId":"f1","message":{"usage":{"output_tokens":1000,"cache_read_input_tokens":1000000},"content":[{"type":"text","text":"x"}]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:01.000Z","requestId":"f2","message":{"usage":{"output_tokens":1,"cache_read_input_tokens":999999},"content":[{"type":"tool_use","id":"f2a","name":"Bash","input":{"command":"grep -n 'session-status --handover --self' doc.md; cd /p && \"/p/session-status\" --handover --self"}}]}}
+EOF
 out=$(retro waste "$tmp/w" 2>&1)
+grep -q '^edits refused as unread 1 (their Read and repeated edit: 2 calls)$' <<<"$out" &&
+  grep -q '^self-handovers before any edit 1 sessions, tokens 2.0M usd .*: ed170002$' <<<"$out" ||
+  fail "waste: edits refused as unread, self-handovers before any edit" "$(grep -e unread -e self-handover <<<"$out")"
+rm "$a"/ed17000*-1111.jsonl
 grep -q "^deny 1 {'refusal': 1}" <<<"$out" && grep -q "^retries 1 " <<<"$out" && grep -q "^waits 1 minutes 9 \[('ci-watch', 1, 9)\]" <<<"$out" ||
   fail "waste: deny class, retry, waits by class" "$out"
 grep -q '^relays verified 1 rejected 1 sessions 1 (with a rejection: 1)$' <<<"$out" &&

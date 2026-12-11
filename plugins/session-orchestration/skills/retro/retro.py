@@ -38,7 +38,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   waste DIR [days=7]              the waste counts of a retro folder's sessions/events/waits/usage.tsv (each
                                   optional) and the denial log: spend totals, denials by class and their retries,
                                   hook blocks (on landing commands too), `!` handoffs, waits by class, relayed
-                                  approvals verified/rejected (by reason, per session), usage faults
+                                  approvals verified/rejected (by reason, per session), edits refused as unread
+                                  (and the calls each cost), self-handovers before any edit (their tokens), usage faults
   merges DIR PRS_JSON [days=7] [OWNER/REPO] [RUNS_JSON]
                                   DIR/units.tsv's merge rows against the host's PR list (number, createdAt, mergedAt):
                                   distinct, duplicate, not merged, merge command -> merged, open -> merged, session
@@ -2317,6 +2318,60 @@ def relays():
           " ".join(f"{s}:{c['verified']}/{c['rejected']}" for s, c in sorted(per.items(), key=lambda x: -x[1]["rejected"])[:15]))
 
 
+EDITS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+
+
+def edit_waste():
+    """Two waste counts from the window's transcripts: edits refused because the file wasn't read yet (with the Read of
+    that file and the repeated edit after each, the calls the refusal cost), and sessions that ran
+    `session-status --handover --self` before any Edit or Write (their tokens and USD)."""
+    unread, follow, idle = 0, 0, []   # idle: (session, tokens, usd) handed over before their first edit
+    for f in transcripts():
+        sid, best, calls, owed = os.path.basename(f)[:8], {}, {}, {}   # owed: path -> calls still due after a refusal
+        edited = handed = False
+        for _, o in lines(f):
+            m = o.get("message")
+            if not isinstance(m, dict):
+                continue
+            inwin = not out_of(o.get("timestamp") or "")   # state runs over the whole session; only the counts keep to the window
+            c = m.get("content")
+            if o.get("type") == "assistant":
+                rid, u = o.get("requestId") or m.get("id"), m.get("usage") or {}
+                if inwin and rid and u and m.get("model") != "<synthetic>" and u.get("output_tokens", 0) >= best.get(rid, ({},))[0].get("output_tokens", -1):
+                    best[rid] = (u, m.get("model"))   # a request's lines repeat its usage as it streams: the most output is the final one
+                for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict) or b.get("type") != "tool_use":
+                        continue
+                    name, inp = b.get("name"), b.get("input") if isinstance(b.get("input"), dict) else {}
+                    path = inp.get("file_path") or inp.get("notebook_path")
+                    calls[b.get("id")] = (name, path)
+                    if path in owed and (name == "Read") == (owed[path] == 2):   # first its Read, then the edit again
+                        follow += inwin
+                        owed[path] -= 1
+                        if not owed[path]:
+                            del owed[path]
+                    if name in EDITS:
+                        edited = True
+                    elif name == "Bash" and not edited and not handed:
+                        cmd = str(inp.get("command") or "")
+                        hm = HANDOVER.search(cmd)
+                        handed = inwin and bool(hm) and hm.group(1) == "handover" and re.search(r"--self\b", cmd) is not None
+            elif o.get("type") == "user":
+                for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict) or b.get("type") != "tool_result" or not b.get("is_error"):
+                        continue
+                    name, p = calls.get(b.get("tool_use_id"), (None, None))
+                    if name in EDITS and "File has not been read yet" in str(b.get("content")):   # not a Read or grep quoting it
+                        unread += inwin
+                        if p:
+                            owed[p] = 2
+        if handed:
+            idle.append((sid, sum(sum(req_tokens(u)) for u, _ in best.values()), sum(req_usd(u, md) for u, md in best.values())))
+    print(f"edits refused as unread {unread} (their Read and repeated edit: {follow} calls)")
+    print(f"self-handovers before any edit {len(idle)} sessions, tokens {sum(x[1] for x in idle) / 1e6:.1f}M "
+          f"usd {sum(x[2] for x in idle):.2f}:", " ".join(s for s, _, _ in sorted(idle, key=lambda x: -x[1])[:15]))
+
+
 def waste(d="", days=7, opening_chars=24):
     """The waste counts of a retro folder: DIR's sessions.tsv, events.tsv, waits.tsv and usage.tsv (each optional, as
     this script's commands wrote them) and the denial log, in the window. Counts and ids only."""
@@ -2385,6 +2440,7 @@ def waste(d="", days=7, opening_chars=24):
                   sorted(((k, *v) for k, v in byc.items()), key=lambda x: -x[2])[:10])
         print("waits by decision:", collections.Counter(r["decision"] for r in w).most_common(6))
     relays()
+    edit_waste()
     dn, p = [], f"{HOME}/.cache/session-status/denied.jsonl"
     rset = {os.path.abspath(os.path.expanduser(ROOT)), os.path.realpath(os.path.expanduser(ROOT))} if ROOT else set()
     for _, o in lines(p) if os.path.exists(p) else []:

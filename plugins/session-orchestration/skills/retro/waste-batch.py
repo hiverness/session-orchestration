@@ -51,7 +51,8 @@ Waste types:
 retro.py already counts (heuristic "counted"): permission denials and a retry of the same command within 5 minutes;
 `! cmd` handoffs to the user; admitted mistakes ("my mistake", "I was wrong"); background tasks that never sent a
 notice; task sessions idle 6 h+ that wrote no report; tool calls whose result took 5+ minutes; compactions, context
-size, requests over 200K context. "countable": a new simple count or regex over the transcript would catch it.
+size, requests over 200K context; an Edit or Write refused because the file wasn't read yet, with the Read and the
+repeated edit after it; a self-handover (`session-status --handover --self`) before the session's first Edit or Write. "countable": a new simple count or regex over the transcript would catch it.
 "judgment": only reading the session finds it.
 
 Report only waste the timeline shows; a session with none gets an empty findings list. Estimate turns as model

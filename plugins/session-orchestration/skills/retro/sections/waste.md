@@ -22,7 +22,12 @@ Classifier refusals, retries after a denial (same command opening, ≤5 min), `!
 wrong relayed claims (`self` rows plus corrections), lost reports (bg tasks SILENT, `replies.tsv` rows; a
 `NO NOTICE YET` task was still running at the window's end: not lost), relayed approvals verified against rejected
 (`waste.txt`'s `relays` lines: by reason and per session, from the hook's `relay verified:`/`relay rejected:` lines; a
-session that rejected one asked the user again), waits over 5 minutes, those tagged `sleep` (the
+session that rejected one asked the user again), edits refused because the file wasn't read yet (`waste.txt`'s
+`edits refused as unread` line: each, plus the Read of that file and the repeated edit after it), self-handovers
+before any edit (`waste.txt`'s `self-handovers before any edit` line: sessions that ran `session-status --handover
+--self` with no Edit or Write before it, their tokens and $: broad reads or a multi-case batch filled the context
+first; a review or research session edits nothing by design and counts too, so check the listed ids before you call it
+waste), waits over 5 minutes, those tagged `sleep` (the
 machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
 figures stay comparable run to run): subagent transcripts (`<session>/subagents/*.jsonl`), and history a fork copied
 from its parent is counted again in the fork's row. Name them when a figure hinges on them.
