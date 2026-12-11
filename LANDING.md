@@ -41,7 +41,8 @@ Read this before your first commit on a plugin change, and before you install or
    hook refuses a loop, `$(…)` or a variable around it); `BEHIND` needs nothing, only a conflict (`DIRTY`) does:
    `git fetch origin && git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone (the approval
    hook lets a session force-push its own open PR's branch in that one form; worker.md, "A PR event on your PR"). Auto-merge stays on and merges once CI
-   is green. No merge queue: GitHub offers it only to organization repos.
+   is green. No merge queue, though this public organization repo could have one: `main` moves on every landing
+   anyway (release.yml's release commit), and a queue would add a pre-merge CI run per PR to the run on `main` below.
    Since no PR is tested on top of the others, `test.yml` runs again on each push to `main`. Once yours is merged, watch
    the run on its landing commit (`gh pr view <N> -R OWNER/REPO --json mergeCommit` names it;
    `gh run list -R OWNER/REPO -w test -c <sha>` finds the run, listed a few seconds after the merge;
