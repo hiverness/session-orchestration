@@ -1771,4 +1771,27 @@ land land-d-1.json
 check "gh pr merge 85 -R acme/app --auto --rebase" allow "a fresh land grant from an interactive coordinator"
 unset GH_STUB; rm -rf "$root/.git"
 fi
+
+if section postdoc; then
+# A denied gated post, merge or create carries worker.md's Posting and merging, once per context (.postdoc, which a
+# compaction clears); not an ask, a coordinator's, a subagent's (AG), a read-only gh call's, nor one for a session id
+# that isn't one.
+sr() { jq -nc --arg c "$2" --arg cwd "$root" --arg tp "$w" --arg s "$1" --arg a "${AG:-}" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp, session_id: $s} + if $a == "" then {} else {agent_id: $a} end' |
+  (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh") 2>/dev/null |
+  jq -r '"\(.hookSpecificOutput.permissionDecision) \(.hookSpecificOutput.permissionDecisionReason)"'; }
+pr="gh pr comment 98 -R acme/app -F $tmp/body.txt" mk='The rules for these commands (worker.md, sent once per context):'
+s=$home/.cache/session-status/handoff
+doc=$(awk '$0 == "## Posting and merging" { p = 1; print; next } p && /^## / { exit } p' "$here/../skills/orchestrating-sessions/worker.md")
+[[ $doc == '## Posting and merging'$'\n'*'gh pr merge'* && $doc != *$'\n## '* ]] || { echo "FAIL: worker.md's Posting and merging section: $doc"; exit 1; }
+out=$(sr pd1 "$pr")
+[[ $out == 'deny Blocked: '*'needs your approval: '*$'\n\n'"$mk"$'\n\n'"$doc" ]] || { echo "FAIL: the first denied post carries the section: $out"; exit 1; }
+(( ${#out} < 10000 )) || { echo "FAIL: the deny reason with the section passes 10,000 chars (${#out}): Claude Code shows a preview"; exit 1; }
+out=$(sr pd1 "gh pr merge 97 -R acme/app"); [[ $out == 'deny '* && $out != *"$mk"* ]] || { echo "FAIL: once per context: $out"; exit 1; }
+rm "$s-pd1.postdoc"; [[ $(sr pd1 "gh pr merge 97 -R acme/app") == *"$mk"* ]] || { echo "FAIL: again after a compaction"; exit 1; }
+out=$(CLAUDE_CODE_SESSION_ATTENDED=1 sr pd2 "$pr"); [[ $out == 'ask '* && $out != *"$mk"* && ! -e $s-pd2.postdoc ]] || { echo "FAIL: an ask carries none: $out"; exit 1; }
+echo 'coordinator - - 0 0' > "$s-pd3.kind"; out=$(sr pd3 "$pr"); [[ $out == 'deny '* && $out != *"$mk"* ]] || { echo "FAIL: a coordinator gets none: $out"; exit 1; }
+out=$(sr pd4 "gh pr view 5 -R acme/app | sh"); [[ $out == 'deny '* && $out != *"$mk"* ]] || { echo "FAIL: a read-only gh call's denial carries none: $out"; exit 1; }
+out=$(sr '../pd5' "$pr"); [[ $out == 'deny '* && $out != *"$mk"* ]] || { echo "FAIL: a session id with a / gets none: $out"; exit 1; }
+out=$(AG=a1 sr pd6 "$pr"); [[ $out == 'deny '* && $out != *"$mk"* && ! -e $s-pd6.postdoc ]] || { echo "FAIL: a subagent gets none and leaves its parent's once: $out"; exit 1; }
+fi
 echo ok

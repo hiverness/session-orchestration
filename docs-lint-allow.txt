@@ -28,7 +28,6 @@ dup	plugins/session-orchestration/features/remote.md | plugins/session-orchestra
 dup	plugins/session-orchestration/skills/orchestrating-sessions/starting.md | plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: ask_approval key reason start anyway on a separate branch leave it on start anyway
 
 # A doc index row quotes its doc's trigger words, so a session matches them to what it sees.
-dup	plugins/session-orchestration/skills/orchestrating-sessions/SKILL.md | plugins/session-orchestration/skills/orchestrating-sessions/pane.md: coordinator pane the user wants to talk about the ask or coordinator pane the
 dup	plugins/session-orchestration/skills/orchestrating-sessions/SKILL.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: took an extra round trip misreported because of a script's output or a file
 
 # The reply card is worker.md's always-loaded summary; worker.md is read only on the card's triggers.

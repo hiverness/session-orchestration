@@ -34,6 +34,7 @@
 # until the user's click (interfaces/app.md). Fails closed: any error
 # here exits 2, which blocks (hooks.json also sets onFailure: block, for a timeout). Every other command exits 0 at once, with no decision,
 # and so does every command outside coordinated work (coordinated(), below).
+# A denial of a gated post, merge or create also carries worker.md's Posting and merging, once per context (posting_rules()).
 # gh counts as a call where a command starts. gh itself must be named plainly (not through a variable, $(…), an alias
 # or xargs), and a gated call's target, its verb and a gh api call hold no variable, or it is denied (asked, when
 # attended); a read-only call may take a variable as an argument (gh pr view $n), but $(…) in gh's words always asks
@@ -83,11 +84,12 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/grants.sh" || exit 1   # pane_def and upstream's pane grants (grant_lines, grant_backed)
 pass() { done=1; exit 0; }
-hit= apply= prc=
+hit= apply= prc= postdoc=
 # fault NAME KIND [N [AT]]: lib.sh usage, a telemetry=full fault line (never fails, prints nothing).
 fault() { ( l=${here:-${0%/*}}/../lib.sh; cd "${cwd:-.}" 2>/dev/null; . "$l" && usage "$@" ) >/dev/null 2>&1; }
 decide() {
-  done=1; jq -nc --arg d "$1" --arg r "$2" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
+  local r=$2; [ "$1" != deny ] || [ -z "$postdoc" ] || r+=$(posting_rules)
+  done=1; jq -nc --arg d "$1" --arg r "$r" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
   [ "$1" = allow ] || fault "approved-action-$1" block "" "hooks/approved-action.sh:${BASH_LINENO[${#BASH_LINENO[@]}-2]}"   # the top-level line whose call decided
   exit 0
 }
@@ -106,6 +108,21 @@ app() {
     p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
   done
   [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]
+}
+# posting_rules: worker.md's Posting and merging, for a denial of a gated post, merge or create (postdoc set below), once
+# per context (the stamp .postdoc, which context-watch.sh clears at a compaction): 79-85% of the sessions that merged
+# or posted hadn't read it. Not on an ask (the user reads that reason), nor for a coordinator (not its doc) or a
+# subagent (it would take its parent's once). Its
+# section ends where worker.md's next `## ` heading starts.
+posting_rules() {
+  local s=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid k=
+  [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  [ -z "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ] || return 0   # a subagent's call carries its parent's sid
+  { read -r k _ < "$s.kind"; } 2>/dev/null || :
+  case $k in coordinator|subcoordinator) return 0 ;; esac
+  mkdir -p "${s%/*}" 2>/dev/null && (set -C; : > "$s.postdoc") 2>/dev/null || return 0
+  printf '\n\nThe rules for these commands (worker.md, sent once per context):\n\n'
+  awk '$0 == "## Posting and merging" { p = 1; print; next } p && /^## / { exit } p' "$here/../skills/orchestrating-sessions/worker.md"
 }
 attended() { local d=deny; if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ] || app; then d=ask; fi; decide "$d" "$1"; }
 ask_for() {
@@ -606,6 +623,8 @@ gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
   grep -qE '(^|[^A-Za-z0-9_.-])git[[:space:]]([^;&|]*[[:space:]])?(-c[[:space:]]*[^-[:space:]=][^[:space:]=]*=|--config-env[=[:space:]]|config([[:space:]]|$))|(^|[^A-Za-z0-9_])GIT_[A-Z0-9_]*=' <<<"$gq" &&
   attended "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
 [ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
+# a gated post, merge or create (not a read-only gh call): a denial from here on carries Posting and merging
+{ [ -n "$bbops" ] || grep -qE "$ghops" <<<"$uq"$'\n'"$uqa"; } && postdoc=1
 # A read-only gh call can still run code: the browser --web or gh browse opens (gh config set picks it), another gh
 # or config a variable picks (PATH=/x gh, HOME=…; gh, export, zsh's path, a function named gh), and a program its
 # output is piped into (| xargs env, | sh, >(…)). Each asks (denied unattended), wherever the call sits: chained, or
