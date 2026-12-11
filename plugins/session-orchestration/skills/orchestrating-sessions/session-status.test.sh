@@ -3377,6 +3377,23 @@ c=$(init "$a" --check)
 rp=$(cd "$a" && . "$here/../../lib.sh" && p=$(pwd -P) && r=$(replies_path "$p") && echo "${r:-$(proj_dir "$p")/replies}") && mkdir -p "$rp" &&
   touch -t 202001010000 "$rp/retro-project-1.md" && c=$(init "$a" --check) &&
   grep -qE '^  retro overdue \(project\): newest report [0-9]+ days old$' <<<"$c" && rm "$rp/retro-project-1.md" || { echo "retro overdue: $c"; exit 1; }
+# lib.sh's path resolvers: CLAUDE.md's line wins (relative: to the root); with no line, the state folder's, only where
+# the root has an adapter (a person file alone gives none); handoff: pending.file, the line, then P/pending.md;
+# P/memory.md only once it exists. claude_line gives a line as written (setup's question: is it there).
+rv=$(mkdir -p "$tmp/rv/.claude" && cd "$tmp/rv" && pwd -P); rvp=$tmp/state/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$rv")
+rs() { (cd "$rv" && HOME=$tmp XDG_STATE_HOME=$tmp/state && . "$here/../../lib.sh" && echo "$(replies_path)|$(memory_path)|$(handoff_path)"); }
+echo '{}' > "$rv/.claude/coordination.local.json"
+[ "$(rs)" = '||' ] || { echo "resolvers, person file only: $(rs)"; exit 1; }
+printf '#!/bin/sh\n' > "$rv/.claude/session-status-adapter"; chmod +x "$rv/.claude/session-status-adapter"
+[ "$(rs)" = "$rvp/replies||$rvp/pending.md" ] || { echo "resolvers, adapter and no lines: $(rs)"; exit 1; }
+mkdir -p "$rvp" && touch "$rvp/memory.md" && [ "$(rs)" = "$rvp/replies|$rvp/memory.md|$rvp/pending.md" ] || { echo "resolvers, P/memory.md: $(rs)"; exit 1; }
+printf -- '- Replies folder (reports): `rp/`.\n- Project memory: `~/m/memory.md`. Coordinator handoff file: `h.md`.\n' > "$rv/CLAUDE.local.md"
+# CLAUDE.md is read first: a sentence naming the project memory or a handoff file with another backticked path isn't the line
+printf -- '- **Project memory** (`project-memory` skill), or the project memory, see `docs/how.md`.\n- The handoff file: no, see `x.md`.\n' > "$rv/CLAUDE.md"
+[ "$(rs)" = "$rv/rp|$tmp/m/memory.md|$rv/h.md" ] &&
+  [ "$(cd "$rv" && . "$here/../../lib.sh" && claude_line '.*[Rr]eplies folder[^`]*' "$rv")" = rp/ ] || { echo "resolvers, the lines: $(rs)"; exit 1; }
+echo '{"pending":{"file":"p/pending.md"}}' > "$rv/.claude/coordination.local.json"
+[ "$(rs)" = "$rv/rp|$tmp/m/memory.md|$rv/p/pending.md" ] || { echo "resolvers, pending.file: $(rs)"; exit 1; }
 echo "{\"feedback\":{\"repo_dir\":\"$b\"},\"retro\":{\"scope\":\"plugin\"}}" > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a" retro.scope 2>&1)" = "$(printf 'warning: retro.scope=plugin runs only from feedback.repo_dir'"'"'s root (%s): project\nproject' "$b")" ] ||
   { echo "retro.scope away from the plugin root: $(cfg "$a" retro.scope 2>&1)"; exit 1; }

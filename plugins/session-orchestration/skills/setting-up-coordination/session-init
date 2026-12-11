@@ -131,9 +131,11 @@ fi
 # The adapter: the local one, else a committed one the person trusts (lib.sh adapter_path).
 adapter=; [ -n "$(adapter_path "$root" 2>/dev/null)" ] && adapter=1
 noexec=; [ -e "$root/.claude/session-status-adapter" ] && [ -z "$adapter" ] && noexec=1   # never rewritten: chmod +x
-replies=$(cd "$root" && sed -nE 's/.*[Rr]eplies folder[^`]*`([^`]+)`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+# The section's lines as written (lib.sh claude_line: the resolvers' recognizer, without their state-folder fallback:
+# setup asks whether the line is there).
+replies=$(claude_line '.*[Rr]eplies folder[^`]*' "$root")
 # The section's orch folder: its memory line's, else the replies folder's parent (sections written before that line).
-mem=$(cd "$root" && sed -nE 's/.*Project memory: `([^`]+)\/memory\.md`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+mem=$(claude_line '^[^`]*[Pp]roject memory[^`]*: ' "$root"); case $mem in */memory.md) mem=${mem%/memory.md} ;; *) mem= ;; esac
 # at PATH: absolute (relative: to the root; ~/: HOME), no trailing /.
 at() { local r=${1%/}; r=${r/#\~\//$HOME/}; case $r in /*) echo "$r" ;; *) echo "$root/$r" ;; esac; }
 # The project's state folder (lib.sh proj_dir): replies, memory, handoff, briefs and tasks of a setup from the release
@@ -179,7 +181,7 @@ retro_brief() {
 # The handoff file: config pending.file, else the section's handoff line (absolute; empty when neither names one).
 hand=$(cd "$root" && pending_path "$root") hand_cfg=$hand   # a configured one is the person's choice: --move leaves it
 # The section's handoff line (absolute; empty: none): a backticked path, else a bullet's bare path ending .md.
-hline=$(cd "$root" && sed -nE 's/.*[Hh]andoff file: `([^`]+)`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+hline=$(claude_line '.*[Hh]andoff file: ' "$root")
 [ -n "$hline" ] || hline=$(cd "$root" && sed -nE 's/^- .*[Hh]andoff file: ([^][()` ]+\.md).*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
 [ -z "$hline" ] || hline=$(at "$hline")
 [ -n "$hand" ] || hand=$hline

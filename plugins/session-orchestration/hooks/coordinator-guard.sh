@@ -15,7 +15,7 @@
 #   default false) lets all three through: the user chose sidebar tasks over the status's view of them.
 #   Only the user turns it on: the person config files are guarded in every session (below).
 # - Edit/Write/MultiEdit/NotebookEdit of a file inside the project root: allowed only in .claude/ (not its settings*.json
-#   or hooks/), the replies folder, the handoff file (pending.file), the project memory CLAUDE.md names (the file and its memory/ folder)
+#   or hooks/), the replies folder, the handoff file (pending.file), the project memory (lib.sh memory_path: the file and its memory/ folder)
 #   and the root's CLAUDE.local.md while git doesn't track it (a worktree session can't reach it); never in
 #   a task's worktree (.worktrees/, .claude/worktrees/). The path is resolved first (`..`, symlinks).
 #   Outside the root (scratch, ~/.claude) is not the rule's business.
@@ -469,7 +469,7 @@ path=$(real "$path") || exit 0
 under() { [ -n "$2" ] && case $1 in "${2%/}"/*) true ;; *) false ;; esac; }
 cd "$root" && ROOT=$root
 abs() { local r=${1/#\~/$HOME}; case $r in '') ;; /*) real "$r" ;; *) real "$root/$r" ;; esac; }
-memory() { local m; m=$(abs "$(sed -nE 's/^[^`]*[Pp]roject memory[^`]*`([^`]+)`.*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)")
+memory() { local m; m=$(abs "$(memory_path)")
   [ -n "$m" ] && { [ "$path" = "$m" ] || under "$path" "$(dirname "$m")/memory"; }; }
 # A sub changes only its own files in the replies folder (KEY.md, KEY-*.md: the plan, briefs, its handoff) and the
 # project memory, wherever they live (the replies folder is often outside the root); anything else in the replies
@@ -487,7 +487,7 @@ if ! under "$path" "$root/.claude/worktrees" && ! under "$path" "$root/.worktree
   under "$path" "$root/.claude" && case ${path#"$root/.claude/"} in settings*.json|hooks/*) ;; *) exit 0 ;; esac
   under "$path" "$(abs "$(replies_path)")" && exit 0
   p=$(config pending.file 2>/dev/null) && [ -n "$p" ] && [ "$path" = "$(abs "$p")" ] && exit 0
-  # the project memory: CLAUDE.md's "Project memory: `PATH`" (project-memory's setup line)
+  # the project memory (lib.sh memory_path: CLAUDE.md's "Project memory: `PATH`", project-memory's setup line)
   memory && exit 0
   # an untracked CLAUDE.local.md: no worktree has it, so no session can make the edit
   [ "$path" = "$root/CLAUDE.local.md" ] && ! git ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1 && exit 0
