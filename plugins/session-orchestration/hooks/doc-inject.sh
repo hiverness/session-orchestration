@@ -12,8 +12,8 @@
 # preview. Its own hook entry, so context-watch.sh's text on the same prompt has its own budget. The stamps are
 # ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<name>; context-watch.sh clears them at a compaction (which
 # drops this context), a resume keeps them. Subagents skipped.
-# shortcut: a relay queued mid-turn or inside a tool result fires no UserPromptSubmit and gets none (16% of relays);
-# the module's prompt.submit hook would reach them, once a probe shows it sees them.
+# A relay queued mid-turn fires UserPromptSubmit too, after the tool result and before the next model call (probed on
+# CLI 2.1.346; every queued relay since 2026-11-26 has a hook text after it), so it gets this here as well.
 # Self-test: bash doc-inject.test.sh
 input=$(cat)
 [[ $input == *'APPROVAL relayed from the user'* || $input == *'Coordinator pane'* || $input == *'Approval pane answer for '* ]] || exit 0

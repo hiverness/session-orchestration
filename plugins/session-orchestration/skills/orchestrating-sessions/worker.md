@@ -100,8 +100,7 @@ prints (a name, or a `uds:` address as it is), then the next.
 
 ## Approvals
 
-A hook sends this section with the first relayed approval in a context; one queued mid-turn or inside a tool result
-gets none, so read it then. Who approves an action is set by the project: its `CLAUDE.md`, plus the config key `approvals.delegate`
+A hook sends this section with the first relayed approval in a context, one queued mid-turn too; one that came any other way gets none, so read it then. Who approves an action is set by the project: its `CLAUDE.md`, plus the config key `approvals.delegate`
 (`session-status --config approvals.delegate`, run from the project). Three kinds:
 - *Allowed outright:* actions the project lets a session take without asking (e.g. a conflict rebase, or opening
   your task's PR when `session-status --config approvals.pr_create` prints `true`). The session checks that rule's
