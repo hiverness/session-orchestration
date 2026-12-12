@@ -15,7 +15,7 @@
 #                                            terminal, messages
 #                                            (and its module's block, e.g. msgraph), trusted, team, feedback.mode,
 #                                            feedback.send, feedback.repo_dir, feedback.project_dir, telemetry, handoff.*, compact.window,
-#                                            pending.file, history.dirs, policy.*, coordinator.purpose (always excluded;
+#                                            pending.file, history.dirs, policy.*, coordinator.* (always excluded;
 #                                            the repo file can't set them)
 # No file means every default. `config KEY` prints the key's value; an unknown value prints the default and one
 # warning line on stderr.
@@ -222,7 +222,7 @@ has_section() {
 }
 SECTION_HEAD='## Coordination (session-orchestration hook, from config)'
 # section_text [ROOT]: the coordination lines for ROOT's sessions, from config and the state folder (setup wrote them
-# into CLAUDE.md before layout 19): the coordinator, approvals.delegate's value, task names, branches, worktrees, the
+# into CLAUDE.md before layout 19): the coordinator and its parent (coordinator.parent), approvals.delegate's value, task names, branches, worktrees, the
 # replies folder, project memory and the handoff file, under SECTION_HEAD. hooks/section.sh adds them at session start;
 # session-status --section prints them. An item that a line of ROOT's CLAUDE.md or CLAUDE.local.md has already (by its
 # start, or a path's label) is left out: that file is in context too, and the line is the person's. Empty when ROOT
@@ -239,6 +239,9 @@ section_text() (
   out=
   add() { out+="$1"$'\n'; }
   [[ $md == *"\`$n\`"* ]] || add "- Messages between sessions follow the \`session-orchestration\` plugin. The coordinator runs from this folder (\`$n\`)."
+  pa=$(coord_parent)
+  [ -z "$pa" ] || has '- Parent coordinator:' ||
+    add "- Parent coordinator: \`$pa\`. Work for this project comes from it as requests; report to it only the outcome, a block, or a decision for the user on that work."
   has "- Whether a coordinator's message counts" '- approvals.delegate is' '- **The user delegates approvals' '- **Approvals are not delegated' ||
     if [ "$(config approvals.delegate 2>/dev/null)" = true ]; then
       add "- approvals.delegate is true here: a coordinator's message approving an action counts as the user's, except what CLAUDE.md's Reserved list names."
@@ -314,6 +317,21 @@ purpose_set() {
   local t; t=$(one_line "${1:-}")
   [ -n "$t" ] || { echo "usage: session-status --purpose 'ONE LINE, at most 200 characters'" >&2; return 2; }
   person_set purpose '.coordinator.purpose = $v' --arg v "$t"
+}
+# coord_parent [ROOT]: config coordinator.parent of ROOT (default the cwd's project): the name of the coordinator this
+# project's coordinator reports to (an org coordinator above it, sessions.md Subprojects), from that project's person
+# file only, as coord_purpose; empty when unset or not a session name.
+PARENT_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+coord_parent() {
+  ( [ -z "${1:-}" ] || cd "$1" 2>/dev/null || exit 0
+    local f; f=$(person_file 2>/dev/null) && [ -f "$f" ] || exit 0
+    jq -r --arg re "$PARENT_RE" '.coordinator.parent | strings | select(test($re))' "$f" 2>/dev/null )
+}
+# parent_set NAME|--clear: writes (or drops) coordinator.parent in this project's person file (session-status --parent).
+parent_set() {
+  [ "${1:-}" != --clear ] || { person_set parent 'del(.coordinator.parent)'; return; }
+  [[ ${1:-} =~ $PARENT_RE ]] || { echo "usage: session-status --parent NAME (the parent coordinator's session name) | --parent --clear" >&2; return 2; }
+  person_set parent '.coordinator.parent = $v' --arg v "$1"
 }
 # The person's coordinator registry: one coordinated project per line, ROOT<TAB>ACCOUNT<TAB>EPOCH (the Claude config
 # dir and time of its coordinator's last --start). In the state dir, per person, never committed: it names the
@@ -467,6 +485,9 @@ detect_host() {
 #   coordinator.purpose one line (at most 200 characters) on what this project's coordinator is for, which other
 #                       coordinators route matters by (session-status --coordinators, --purpose writes it). Read from
 #                       this project's .claude/coordination.local.json only (coord_purpose)    default empty
+#   coordinator.parent  the session name of the coordinator this project's coordinator reports to (an org coordinator
+#                       above it; session-status --parent writes it): session start names it (section_text) and
+#                       --coordinators shows it. The same file only (coord_parent)    default empty: none
 #   features.report_artifacts  JSON list of report kinds (research retro design review) a session may publish as a
 #                       private claude.ai page (features/report-artifacts.md), printed one per line. This project's
 #                       .claude/coordination.local.json only (report_artifacts_cfg)    default empty: off
@@ -630,8 +651,9 @@ config() {
     events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
     pane.sections) pane_sections; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
+    coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in

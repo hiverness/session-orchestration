@@ -114,7 +114,7 @@ fi
 # as a file operand (not in the script: a docs edit may name it), a sed script's `w` naming it, or
 # mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate`, `--no-delegate` or `--trust`,
 # and `--migrate --apply=m1|m13` or `--decline=m13` (session-init writes approvals.delegate and .trusted without naming
-# the file; declining m13 settles delegation on). session-status's other writers (--purpose, --pane-section) don't
+# the file; declining m13 settles delegation on). session-status's other writers (--purpose, --parent, --pane-section) don't
 # touch approvals.
 # shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen; upgrade if a session does that
 # sedi_target: the person config file a sed in $c0 writes, read from its words (xargs lexes the quotes): with -i or -I

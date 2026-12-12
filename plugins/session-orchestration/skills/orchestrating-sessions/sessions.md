@@ -35,7 +35,10 @@ that coordinator's, not yours. Before you start or message a session for work in
 stay as [asking.md](asking.md) and [relaying.md](relaying.md) say. Write a handoff entry `for coordinator NAME: <request>`, so a successor
 still reports. Send NAME one message when it's done (the check that proves it) or blocked on something NAME or its
 user must resolve, plus anything you judge NAME needs to know; not your sessions' progress. NAME gone (a successor
-took over): `session-status --coordinator-of <its root>` names the live one.
+took over): `session-status --coordinator-of <its root>` names the live one. NAME coordinates a folder above your
+root (`session-status --coordinator-of <that folder>` names it) and `session-status --config coordinator.parent`
+prints nothing: record it, `session-status --parent NAME`, so session start names your parent from then on (never a
+CLAUDE.md line).
 
 ## Another project's matter
 

@@ -161,6 +161,8 @@
 #                       account or another person's, through a shared private GitHub repo (features/remote.md, Links)
 #        session-status --purpose 'LINE'   writes this project's config coordinator.purpose (what its coordinator is
 #                       for; --coordinators lists it), to the project's .claude/coordination.local.json
+#        session-status --parent NAME | --parent --clear   writes (drops) config coordinator.parent there: the
+#                       coordinator this project's coordinator reports to; session start and --coordinators name it
 #        session-status --owner KEY…   who owns each task and why: the row's session, then each candidate
 #                       (first prompt, marker, review, maybe) with its state, first prompt line and markers
 #        session-status --handover ID|--self [--model M] [--effort E] [--mode P] [--escalate] [--] 'WHAT NEXT'   a task or chunk
@@ -731,11 +733,12 @@ sent_marks() {
 }
 # After the cd to ROOT: it writes the root's person file, from a subfolder too.
 [ "${1:-}" = --purpose ] && { [ $# = 2 ] || set -- "$1" ""; purpose_set "$2"; exit; }
+[ "${1:-}" = --parent ] && { [ $# = 2 ] || set -- "$1" ""; parent_set "$2"; exit; }
 # --coordinators: every coordinated project of this person (lib.sh's coord_registry: each coordinator registers at
 # --start), newest start first, one line each: NAME · ROOT · ACCOUNT (its last --start's) · STATE · PURPOSE. STATE:
 # running (under this account: SendMessage reaches it), running under another account (with its `uds:` address when
 # features.accounts is on here and its socket is there), or not running; then
-# `no inbox` when it isn't set up for coordination: no replies folder (--inbox-add --root refuses it).
+# `no inbox` when it isn't set up for coordination: no replies folder (--inbox-add --root refuses it). `reports to NAME`: its config coordinator.parent.
 # Under any account sharing this transcript store, whatever this project's features.accounts says (as coord_live).
 # Then a Remote block, whatever the registry holds: remote.tsv's rows (--remote add).
 if [ "${1:-}" = --coordinators ]; then
@@ -769,6 +772,7 @@ if [ "${1:-}" = --coordinators ]; then
     else st='not running'; fi
     [ "$r" != "$ROOT" ] || st="$st, this project"
     [ -n "$(replies_path "$r")" ] || st="$st, no inbox (not set up for coordination: no replies folder)"
+    pa=$(coord_parent "$r"); [ -z "$pa" ] || st="$st, reports to $pa"
     p=$(coord_purpose "$r")
     printf '%s · %s · %s · %s · %s\n' "$n" "$(tilde "$r")" "$(tilde "$acct")" "$st" "${p:-(no purpose set: its coordinator sets one with --purpose)}"
   done | grep . || echo "(none set up any more: each registered root has gone or dropped its setup; $(tilde "$reg"))"
