@@ -2728,7 +2728,8 @@ export const register: Register = on => {
 
   // Another session's message (the main conversation's, mid-turn too; a SendMessage delivery framed as a notification
   // too): the stamp on which context-watch.sh gives a session without the reply card its card at the next hook. A
-  // failed write never holds the message up.
+  // failed write never holds the message up. Never pass on a rewritten text: the engine then stores the row without
+  // origin.body, the copy approved-action.sh finds relays in (probed on CLI 2.1.346), so a gated merge on it is denied.
   on('session.receive', { origin: { kind: /^peer(-send-message)?$/ } }, async ($, e, next) => {
     if (e.agentId === undefined) await $.fs.write(`${await stampDir($)}/handoff-${await $.session.id()}.msg`, '').catch(() => undefined)
     return next(e)
