@@ -4,7 +4,8 @@
 
 `start 7 > start.tsv` (each coordinator's Start by part and its `start_ctx`, the medians last), `loads 7 > loads.tsv`
 (messages, skill, `worker.md`, card and reply loads by session kind) and `reads 7 > reads.tsv 2> reads.txt` (per doc
-read: reads, re-reads, first-send and carried tokens).
+read: reads, re-reads, first-send and carried tokens), and `injections > injections.tsv` (the docs the hooks send at
+their event, before vs after the hooks' install).
 
 ## Measure
 
@@ -16,3 +17,8 @@ Start reads asking.md by design) and `loads.tsv`'s workers' skill loads (0 to re
 output). `start_ctx_cancelled` (target 0, a count with no percentage: any is a finding of its own, beside the part furthest over): Starts whose hook-injected context a cancelled hook lost, so they ran
 without it; name their sessions (`cancelled` in the `start_ctx` column). From `reads.tsv`: the docs most carried, and
 whole re-reads since the last compaction, against the protocol baseline.
+
+From `injections.tsv`: each `gate` row (posting, relaying, pane, relay) with its coverage, n, outcome against the
+before cohort's read group (relaying: the before cohort as a whole), and verdict. A `pass` lets that doc's pointer cut go ahead (the docs cleanup's PRs C1 and
+C2) once no new feedback case names the doc; a `fail` keeps the pointer: name the `coverage` or `outcome` rows behind
+it. Report the injected `bytes` per session too.

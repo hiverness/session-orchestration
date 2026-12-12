@@ -47,7 +47,7 @@ and no heading.
 | `feedback` | this project's friction cases, grouped into patterns, one fix proposed per pattern | the plugin's case store: open cases most seen first, and which of last run's cases landed |
 | `coordinator` | this coordinator's wakes and cost by trigger; handoff entries (`pending.file`) | no |
 | `memory` | memory size; the graduate pass's Gather and Propose | no |
-| `protocol` | no | Start cost by part against its targets, skill and card loads, reply cost |
+| `protocol` | no | Start cost by part against its targets, skill and card loads, reply cost, the injected docs' gates |
 | `features` | no | feature use over 30 days, unused candidates |
 | `sizing` | no | planner ratio per kind, the trial's arms, cost and done share per kind |
 
