@@ -128,6 +128,9 @@ A key a live sub-coordinator runs gets no per-PR events in yours: its own watche
 …)`, and the sub sends each to the session whose PR it is. Its all-merged still shows in yours, owned by the sub, so a
 sub whose watcher has stopped is woken to move KEY on.
 The script lists each PR, event and head SHA once.
+Config `events.<type>` (`ci_failed`, `conflict`, `changes_requested`, `comment`, `merged`) changes that: `off` neither
+sends nor lists it, `batch` holds an unsent one for a later wake (`Batched events`), `forward` sends it, drops an
+unsent one and leaves its rows out of `Forwarded` (status-reference.md, `--changes`).
 
 **A CI failure or changes request is triaged before it is sent.** The watcher first has a read-only copy of the owner (a
 `--fork-session` on haiku with no hooks and git denied, reading through gh, `pr-triage ID8` while it runs, up to
