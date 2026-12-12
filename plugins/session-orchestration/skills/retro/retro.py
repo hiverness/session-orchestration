@@ -55,6 +55,14 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   model, trigger and context size; rebuilds of big contexts, wakes, test runs, gh
                                   calls, handovers (--handover, a coordinator's --successor). Writes
                                   DIR/spend-{req,sess,wakes,ev}.tsv first
+  injections [--since D] [--until D]  the "read DOC when EVENT" pointers doc-inject.sh and posting_rules cover, per
+                                  context, sessions split by start at their install (2026-12-11T19:15; --since
+                                  defaults 28 days before it, --until to now): `coverage` rows (arose, read, covered =
+                                  read or injected; relays by prompt vs mid-turn), `outcome` rows (repeat denials,
+                                  --body-file posts, relay failures, hand-written relays, pane repeats) by covered or
+                                  not, relays the worker's hook rejected by cohort, `bytes` injected per doc, and a
+                                  `gate` row per doc for the docs cleanup's pointer cuts (wait: < 7 days or n < 30;
+                                  wait: no baseline; fail; pass)
   triggers SESSION_PREFIX|NAME [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other;
                                   a NAME sums every session that held it, NAME-next or NAME-prev-K
   usage [days=30]                 one row per plugin feature (pane button, tool, skill, doc, session-status flag,
@@ -2318,6 +2326,318 @@ def relays():
           " ".join(f"{s}:{c['verified']}/{c['rejected']}" for s, c in sorted(per.items(), key=lambda x: -x[1]["rejected"])[:15]))
 
 
+# ---------- injections: the "read DOC when EVENT" pointers doc-inject.sh and approved-action.sh's posting_rules now
+# cover, judged per context (from the session start or a compact_boundary to the next), before vs after their install.
+INJ_SPLIT = "2026-12-11T19:15"   # 0.304.0 installed here: doc-inject.sh and posting_rules from then on
+I_SINCE = {"relaying.md": "2026-11-29T10:15"}   # a doc judged only in sessions started once it existed (93b8e049)
+INJ_HEAD = re.compile(r"^(?:From \S*/)?([\w-]+\.md)\b[^\n]*sent once per context")   # doc-inject.sh's header line
+INJ_POST = "The rules for these commands (worker.md, sent once per context):"   # posting_rules' marker in a denial
+I_HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\s*\1[ \t]*(?=\n|$)", re.S)
+I_MENTION = re.compile(r"^(grep|rg|jq|python3?|sed|cat|git log|echo|printf|awk|head|tail|wc)\b")
+I_READ = re.compile(r"^(cat|head|tail|sed -n|rtk read|less|bat)\b")
+I_READONLY = re.compile(r"^(cat|head|tail|sed -n|less|grep|rg|ls|wc|find|jq|stat|file|rtk (read|grep|ls|find|git (log|show|diff|status))|"
+                        r"git (-C \S+ )?(log|show|diff|status|branch|rev-parse|merge-base|ls-files)|cd|pwd|echo|printf|date|which|type)\b")
+I_PANE = re.compile(r"^Coordinator pane( action for | reply for the session |: the user (ran the command session |pressed Run on the "   # doc-inject.sh's
+                    r"command session |pressed a project action,|cancelled the stale ask |wants to talk about the ask ))", re.M)
+I_RELAY = re.compile(r"(^|\n)APPROVAL relayed from the user\nQuote:")
+I_DENY = re.compile(r"PreToolUse:\w+ hook error|denied|[Pp]ermission to use")
+I_POST = re.compile(r"gh\s+((pr|issue)\s+comment\b|.*--body-file\b|api\s.*comments.*(-f|-F|--field|--raw-field)\s+body)")
+
+
+def text_of(c):
+    """A message content's text: its text blocks and tool results' text, joined."""
+    if isinstance(c, str):
+        return c
+    return "\n".join(b.get("text", "") if b.get("type") == "text" else text_of(b.get("content")) if b.get("type") == "tool_result" else ""
+                     for b in c or [] if isinstance(b, dict))
+
+
+def i_segs(cmd):
+    """A Bash command's simple commands: heredoc bodies, leading assignments and wrappers (rtk proxy, exec…) dropped."""
+    out = []
+    for s in re.split(r"&&|\|\||;|\||\n", I_HEREDOC.sub("\n", cmd or "")):
+        s = re.sub(r"^(rtk proxy|command|exec|time|nohup)\s+", "", re.sub(r"^(\w+=\S*\s+)+", "", s.strip().lstrip("({ ").strip()))
+        if s:
+            out.append(s)
+    return out
+
+
+def i_bash(e, test):
+    """e is a Bash call one of whose commands (not one that only mentions it: grep, echo…) passes test."""
+    return e[0] == "tool" and e[1] == "Bash" and any(test(s) for s in i_segs(e[2].get("command", "")) if not I_MENTION.match(s))
+
+
+def i_reads(e, doc):
+    k, a, b = e[:3]
+    if k == "file":
+        return a.endswith("/" + doc)
+    if k == "tool" and a == "Read":
+        return str(b.get("file_path", "")).endswith("/" + doc)
+    return k == "tool" and a == "Bash" and any(I_READ.match(s) and re.search(r"(^|[/\s'\"])" + re.escape(doc) + r"\b", s)
+                                               for s in i_segs(b.get("command", "")))
+
+
+def i_action(e):
+    """A tool call that acts (not a read, a search or a read-only Bash command)."""
+    if e[0] != "tool" or e[1] in ("Read", "Grep", "Glob", "LS", "ToolSearch", "Skill", "TaskGet", "TaskList", "TaskOutput", "advisor"):
+        return False
+    ss = i_segs(e[2].get("command", "")) if e[1] == "Bash" else []
+    return e[1] != "Bash" or not (ss and all(I_READONLY.match(s) for s in ss))
+
+
+def i_body(s):
+    s = re.sub(r"^(Another Claude session sent a message:|The session-orchestration plugin sent a message:)\s*", "", s)
+    return re.sub(r"^<cross-session-message[^>]*>\s*", "", s)
+
+
+def i_ss(e, flag):
+    w = lambda s: (s.split() or [""])[0]
+    return i_bash(e, lambda s: (w(s) == "session-status" or w(s).endswith("/session-status")) and re.search(r"\s" + flag + r"\b", s))
+
+
+i_merge = lambda e: i_bash(e, lambda s: re.match(r"gh\s+pr\s+merge\b", s))
+i_post = lambda e: i_bash(e, lambda s: I_POST.match(s))
+I_GATED = re.compile(r"gh\s+pr\s+(merge|review)\b|gh\s+(pr|issue)\s+(comment|create)\b|gh\s+api\s.*(comments|reviews)|(\S*/)?session-status\s.*--land\b|"
+                     r"(bitbucketdc-cli|forgejo-cli)\s+pr\s+(comment\s+(create|update)|create)\b|jiradc-cli\s+issue\s+comment\s+(create|update)\b|msgraph\s+(message|mail)\s")
+i_gated = lambda e: i_bash(e, lambda s: I_GATED.match(s)) or i_post(e)   # posting_rules' reach: a merge, a post or a send
+i_pane = lambda e: e[0] == "prompt" and I_PANE.search(e[1]) is not None   # doc-inject.sh greps each line of the prompt
+i_answer = lambda e: e[0] == "prompt" and re.search(r"^Approval pane answer for ", e[1], re.M) is not None
+i_relay_in = lambda e: (e[0] == "prompt" or (e[0] == "tres" and "session-status" not in e[2])) \
+    and "<cross-session-message" in e[1] and I_RELAY.search(e[1]) is not None
+i_midturn = lambda e: e[0] == "tres" or e[2] == "queued"
+i_msg = lambda e: e[0] == "tool" and (e[1] == "SendMessage" or e[1].endswith("__reply"))
+
+# (kind, situation, doc, trigger, mode): mode before = read before the trigger (or injected by the trigger's own
+# result); after = read or injected by the first action after it (or the next prompt, when the turn acts on none).
+I_SITS = [
+    ("coord", "pane.md after a Coordinator pane prompt", "pane.md", i_pane, "after"),
+    ("coord", "relaying.md after an Approval pane answer prompt", "relaying.md", i_answer, "after"),
+    ("coord", "relaying.md before the first --relay", "relaying.md", lambda e: i_ss(e, "--relay"), "before"),
+    ("task", "worker.md after a relay block arrives", "worker.md#approvals", i_relay_in, "after"),
+    ("task", "worker.md before gh pr merge", "worker.md#posting", i_merge, "before"),
+    ("task", "worker.md before a gh comment / --body-file post", "worker.md#posting", i_post, "before"),
+    ("task", "worker.md at the first denied gated call", "worker.md#posting", lambda e: e[0] == "tres" and e[4][1] and e[4][2], "before"),
+]
+# Each doc's gate: the situation its coverage is read from, and its outcome metric (a bad outcome's share).
+I_GATE = {"posting": ("worker.md at the first denied gated call", "repeat deny"),
+          "relaying": ("relaying.md after an Approval pane answer prompt", "relay rejected (worker hook)"),
+          "pane": ("pane.md after a Coordinator pane prompt", "pressed again in 15 min or a hook denial"),
+          "relay": ("worker.md after a relay block arrives [prompt]", "first action failed or approval re-asked")}
+
+
+def i_load(f, until):
+    """A main-thread transcript as (name, first prompt, start, contexts); each context a list of events (kind, a, b, ts, x):
+    prompt (text, source), hook (text, event), inj (doc, bytes), file (name), tool (name, input, id: x),
+    tres (text, the call's input as JSON, x = (id, errored, a denied merge or post)). Lines after until are left out."""
+    ctxs, cur, name, first, start, tools = [], [], "", None, None, {}
+    for _, d in lines(f):
+        ts = d.get("timestamp") or ""
+        if not isinstance(d, dict) or d.get("isSidechain") or ts[:16] >= until:
+            continue
+        start = start or ts[:16] or None
+        t = d.get("type")
+        if t in ("custom-title", "agent-name"):
+            name = d.get("customTitle") or d.get("agentName") or name
+        elif t == "system" and d.get("subtype") == "compact_boundary":
+            ctxs.append(cur)
+            cur = []
+        elif t == "user":
+            c = (d.get("message") or {}).get("content")
+            res = [b for b in c if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(c, list) else []
+            for b in res:
+                s, call = text_of(b.get("content")), tools.get(b.get("tool_use_id"))
+                err = bool(b.get("is_error"))
+                gated = bool(call) and i_gated(call) and err and I_DENY.search(s) is not None
+                cur.append(("tres", s, json.dumps(call[2])[:600] if call else "", ts, (b.get("tool_use_id"), err, gated)))
+                if err and INJ_POST in s and re.match(r"PreToolUse:\w+ hook error", s):   # not a grep or diff quoting it
+                    cur.append(("inj", "worker.md#posting", len(s[s.index(INJ_POST):].encode()), ts, None))
+            s = "" if res else text_of(c)
+            if s.strip():
+                src = str((d.get("origin") or {}).get("kind") or "none")
+                if first is None and src in ("human", "none") and not re.match(r"<|Base directory for this skill|Stop hook|\[|This session is being continued", s):
+                    first = s
+                cur.append(("prompt", s, src, ts, None))
+        elif t == "attachment":
+            a = d.get("attachment") or {}
+            if a.get("type") == "queued_command":
+                p = a.get("prompt")
+                cur.append(("prompt", p if isinstance(p, str) else text_of(p), "queued", ts, None))
+            elif a.get("type") == "hook_additional_context":
+                c = a.get("content")
+                for s in c if isinstance(c, list) else [str(c)]:
+                    s = str(s)
+                    cur.append(("hook", s, str(a.get("hookEvent")), ts, None))
+                    m = INJ_HEAD.match(s)
+                    if m:   # worker.md's is its approvals rules (its posting rules come in a denial, INJ_POST)
+                        doc = m.group(1) + ("#approvals" if m.group(1) == "worker.md" and "rules for a relayed approval" in m.group(0) else "")
+                        cur.append(("inj", doc, len(s.encode()), ts, None))
+            elif a.get("type") == "file":
+                cur.append(("file", str(a.get("filename") or ""), "", ts, None))
+        elif t == "assistant":
+            for b in (d.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    e = ("tool", b.get("name") or "", b.get("input") or {}, ts, b.get("id"))
+                    cur.append(e)
+                    tools[b.get("id")] = e
+    ctxs.append(cur)
+    return name, first or "", start or "", ctxs
+
+
+def i_turn_end(ctx, i):
+    """The index of the first action after i, or of the next prompt when the turn acts on none."""
+    j = i + 1
+    while j < len(ctx) and not i_action(ctx[j]) and not (ctx[j][0] == "prompt" and ctx[j][2] in ("human", "peer", "plugin", "queued")):
+        j += 1
+    return j
+
+
+def i_judge(ctx, i, doc, mode):
+    """(read, covered) for the trigger at i. doc may name a section (worker.md#posting): a read of the file counts,
+    an injection only of that section."""
+    has = lambda upto, inj: any(i_reads(e, doc.split("#")[0]) or (inj and e[0] == "inj" and e[1] == doc) for e in ctx[:upto])
+    if mode == "after":
+        j = i_turn_end(ctx, i)
+        return has(j, False), has(j, True)
+    k = i + 1   # before: the trigger call's own result (posting_rules arrives with its denial) counts as covering
+    if ctx[i][0] == "tool":
+        k = next((n + 1 for n in range(i, len(ctx)) if ctx[n][0] == "tres" and ctx[n][4][0] == ctx[i][4]), i)
+    while 0 < k < len(ctx) and ctx[k][0] == "inj" and ctx[k - 1][0] in ("tres", "inj"):
+        k += 1
+    return has(i, False), has(k, True)
+
+
+def i_epoch(ts):
+    return calendar.timegm(time.strptime(ts[:16], "%Y-%m-%dT%H:%M")) if ts else 0
+
+
+def i_outcomes(kind, ctx):
+    """This context's outcomes: {metric: (n, bad, (read, covered))}: the doc read, and read or injected, at the event."""
+    out = {}
+    if kind == "task":
+        den = [n for n, e in enumerate(ctx) if e[0] == "tres" and e[4][2]]
+        if den:   # posting: another merge or post denied after the first one
+            out["repeat deny"] = (1, len(den) > 1, i_judge(ctx, den[0], "worker.md#posting", "before"))
+        posts = [e for e in ctx if i_post(e)]
+        if posts:   # posting: every post's body from --body-file <absolute path>
+            out["post from --body-file /abs"] = (len(posts), sum(not re.search(r"--body-file[ =]['\"]?/", e[2].get("command", "")) for e in posts),
+                                                 i_judge(ctx, ctx.index(posts[0]), "worker.md#posting", "before"))
+        r = next((n for n, e in enumerate(ctx) if i_relay_in(e) and not i_midturn(e)), None)
+        if r is not None:   # relay: the first action after it failed, or the session asked for an approval again
+            j = i_turn_end(ctx, r)
+            failed = j < len(ctx) and ctx[j][0] == "tool" and any(e[0] == "tres" and e[4][0] == ctx[j][4] and e[4][1] for e in ctx[j:])
+            reask = any(i_msg(e) and "approv" in json.dumps(e[2]).lower() and "?" in json.dumps(e[2]) for e in ctx[r:])
+            out["first action failed or approval re-asked"] = (1, failed or reask, i_judge(ctx, r, "worker.md#approvals", "after"))
+        return out
+    a = next((n for n, e in enumerate(ctx) if i_answer(e)), None)
+    if a is not None:   # relaying: a relay block written by hand (the worker's hook rejections: injections' main loop)
+        hand = any(e[0] == "tool" and e[1] != "Bash" and "APPROVAL relayed from the user" in json.dumps(e[2]) for e in ctx[a:])
+        out["relay written by hand"] = (1, hand, i_judge(ctx, a, "relaying.md", "after"))
+    p = next((n for n, e in enumerate(ctx) if i_pane(e)), None)
+    if p is not None:   # pane: a prompt pressed again within 15 min (not acted on), or a hook denial in its turn
+        seen, again = {}, False
+        for e in ctx[p:]:
+            if i_pane(e):
+                b, t = i_body(e[1]).strip(), i_epoch(e[3])
+                again |= b in seen and t - seen[b] <= 900
+                seen[b] = t
+        end = next((n for n in range(p + 1, len(ctx)) if ctx[n][0] == "prompt" and ctx[n][2] in ("human", "peer", "plugin")), len(ctx))
+        denied = any(e[0] == "tres" and e[4][1] and "hook error" in e[1] for e in ctx[p:end])
+        out["pressed again in 15 min or a hook denial"] = (1, again or denied, i_judge(ctx, p, "pane.md", "after"))
+    return out
+
+
+def injections(*args):
+    """Coverage and outcome of the docs doc-inject.sh and posting_rules send, before vs after their install (INJ_SPLIT).
+    Cohorts by session start: before = [--since, split), after = [split, --until). Prints TSV: `coverage` rows per
+    situation (arose, read, covered = read or injected, coverage), `outcome` rows per metric and group (covered at the
+    event or not; all, for a metric unlinkable to the read), `bytes` rows per doc (injected bytes, sessions, bytes per
+    session of the cohort), and a `gate` row per doc: after-cohort coverage and n, its outcome against the before
+    cohort's read group (its all group, if it has one), and the verdict
+    (wait: under 7 days or n < 30; fail: coverage < 93% or the outcome worse by over 5 points and significantly)."""
+    global CUT, CUT_ISO, END_ISO
+    o = dict(zip(args[::2], args[1::2]))
+    if len(args) % 2 or set(o) - {"--since", "--until"}:
+        sys.exit("usage: retro.py injections [--since YYYY-MM-DD[THH:MM]] [--until YYYY-MM-DD[THH:MM]]")
+    until = o.get("--until", time.strftime("%Y-%m-%dT%H:%M", time.gmtime(END)))[:16]
+    since = o.get("--since", time.strftime("%Y-%m-%dT%H:%M", time.gmtime(i_epoch(INJ_SPLIT) - 28 * 86400)))[:16]
+    since, until = (s if "T" in s else s + "T00:00" for s in (since, until))
+    CUT, CUT_ISO, END_ISO = i_epoch(since), since, until
+    cov = collections.defaultdict(lambda: [0, 0, 0])   # (cohort, situation) -> arose, read, covered
+    oc = collections.defaultdict(lambda: [0, 0])   # (cohort, metric, group) -> n, bad
+    inj = collections.defaultdict(lambda: [0, 0, set()])   # (cohort, doc) -> injections, bytes, sessions
+    nses = collections.Counter()
+    for f in transcripts():
+        if "probe" in os.path.basename(os.path.dirname(f)) or headless(f):
+            continue
+        name, first, start, ctxs = i_load(f, until)
+        if not start or start < since:
+            continue
+        coh = "after" if start >= INJ_SPLIT else "before"
+        kind = "coord" if re.match(r"Act as a coordinator|Coordinate \S+:", first) or re.search(r"-coordinator(-prev-\d+|-next)?$", name) else "task"
+        nses[coh] += 1
+        for ctx in ctxs:
+            for k, label, doc, trig, mode in I_SITS:
+                i = next((n for n, e in enumerate(ctx) if trig(e)), None) if k == kind and start >= I_SINCE.get(doc, "") else None
+                if i is None:
+                    continue
+                read, covered = i_judge(ctx, i, doc, mode)
+                for lb in (label, label + (" [mid-turn]" if i_midturn(ctx[i]) else " [prompt]")) if trig is i_relay_in else (label,):
+                    c = cov[(coh, lb)]
+                    c[0] += 1; c[1] += read; c[2] += covered
+            for m, (n, bad, (read, covered)) in i_outcomes(kind, ctx).items():
+                if m == "relay written by hand" and start < I_SINCE["relaying.md"]:
+                    continue
+                # the before cohort's group is its read group (a session started before the split may get an injection)
+                c = oc[(coh, m, "covered" if (covered if coh == "after" else read) else "not")]
+                c[0] += n; c[1] += bad
+            for e in ctx:
+                if e[0] == "inj":
+                    c = inj[(coh, e[1])]
+                    c[0] += 1; c[1] += e[2]; c[2].add(f)
+                elif e[0] == "hook" and e[3][:16] >= I_SINCE["relaying.md"]:
+                    # relaying: context-watch.sh writes the verdict in the worker's transcript, unlinkable to the
+                    # coordinator's read, so it is counted per cohort (by the verdict's time) as a whole
+                    for v, _ in RELAY.findall(e[1]):
+                        c = oc[("after" if e[3][:16] >= INJ_SPLIT else "before", "relay rejected (worker hook)", "all")]
+                        c[0] += 1; c[1] += v == "rejected"
+    pct = lambda a, b: f"{a / b:.0%}" if b else "-"
+    days = (min(i_epoch(until), time.time()) - i_epoch(INJ_SPLIT)) / 86400
+    print(f"injections since {since} until {until} split {INJ_SPLIT}: sessions before {nses['before']} after {nses['after']}, "
+          f"after-cohort days {max(days, 0):.1f}")
+    print("coverage\tcohort\tsituation\tarose\tread\tcovered\tread_rate\tcoverage")
+    for (coh, lb), (a, r, c) in sorted(cov.items(), key=lambda x: (x[0][1], x[0][0] != "before")):
+        print(f"coverage\t{coh}\t{lb}\t{a}\t{r}\t{c}\t{pct(r, a)}\t{pct(c, a)}")
+    print("outcome\tcohort\tmetric\tgroup\tn\tbad\tbad_rate")
+    for (coh, m, g), (n, bad) in sorted(oc.items(), key=lambda x: (x[0][1], x[0][0] != "before", x[0][2])):
+        print(f"outcome\t{coh}\t{m}\t{g}\t{n}\t{bad}\t{pct(bad, n)}")
+    print("bytes\tcohort\tdoc\tinjections\tbytes\tsessions\tbytes_per_session")
+    for (coh, doc), (n, b, s) in sorted(inj.items()):
+        print(f"bytes\t{coh}\t{doc}\t{n}\t{b}\t{len(s)}\t{b // max(nses[coh], 1)}")
+    print("gate\tdoc\tcoverage\tn\tbad_after\tbad_before_read\tverdict")
+    for doc, (sit, m) in I_GATE.items():
+        a, _, c = cov[("after", sit)]
+        an = sum(oc[("after", m, g)][0] for g in ("covered", "not", "all"))
+        ab = sum(oc[("after", m, g)][1] for g in ("covered", "not", "all"))
+        bn, bb = oc[("before", m, "all" if ("before", m, "all") in oc else "covered")]
+        print(f"gate\t{doc}\t{pct(c, a)}\t{min(a, an)}\t{pct(ab, an)}\t{pct(bb, bn)}\t{i_verdict(days, a, c, an, ab, bn, bb)}")
+
+
+def i_verdict(days, a, c, an, ab, bn, bb):
+    """A doc's gate (docs-cleanup plan section 2): after-cohort coverage c of a contexts, its outcome ab bad of an, against
+    the before cohort's read group, bb bad of bn. Wait under 7 days or n < 30; fail on coverage < 93%, or an outcome worse
+    by over 5 points and significantly (two-proportion z >= 1.96)."""
+    if days < 7 or min(a, an) < 30:
+        return "wait"
+    if not bn:
+        return "wait: no baseline"
+    if c < 0.93 * a:
+        return "fail: coverage"
+    pa, pb = ab / an, (bb / bn if bn else 0)
+    pool = (ab + bb) / (an + bn)
+    z = (pa - pb) / (pool * (1 - pool) * (1 / an + 1 / bn)) ** 0.5 if bn and 0 < pool < 1 else 0
+    return "fail: outcome" if pa - pb > 0.05 and z >= 1.96 else "pass (check no new feedback case)"
+
+
 EDITS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 
 
@@ -3308,7 +3628,7 @@ def writer(d="", *args):
 
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
         "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
-        "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend}
+        "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections}
 
 if __name__ == "__main__":
     a = sys.argv[1:]

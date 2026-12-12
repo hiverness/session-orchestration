@@ -1041,4 +1041,98 @@ out=$(retro tools 7)
 grep -qx $'aaaaaaaa\t2026-10-12T10:00:05\tBash\t1195.0\tdeny\treject\tclassifier\tx\t\t\tgh pr merge 7' <<<"$out" &&
   grep -q '^tt000001' <<<"$out" || fail "tools: every session's calls" "$out"
 out=$(retro tools 7 --sesion tt00 2>&1) && fail "tools: a misspelt option is refused, not read as every session" "$out"
+
+# injections, in a project of its own: a coordinator and a task session before the split (2026-12-11T19:15), one each
+# after it. Before: the pane prompt goes unread; relaying.md is read after the answer; the task's relay goes unread
+# and its hook rejects it, its first action (a merge) is denied, and so is a post after it; a second coordinator's
+# pane line follows another line in a plugin prompt. After: the hooks' texts cover the pane prompt, the answer and the
+# relay (whose hook verifies it), and a denied merge carries the posting rules; a grep that quotes that marker is no
+# injection; the next merge passes. A third task's --land is denied without them: the approvals rules it got don't
+# cover it. A session started before --since isn't read.
+i=$home/.claude/projects/-x-inj; mkdir -p "$i"
+P='{"type":"user","origin":{"kind":"plugin"},"timestamp":"%s","message":{"content":"The session-orchestration plugin sent a message:\\n%s"}}\n'
+B='{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n'
+R='{"type":"user","timestamp":"%s","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%s,"content":"%s"}]}}\n'
+H='{"type":"attachment","timestamp":"%s","attachment":{"type":"hook_additional_context","hookEvent":"UserPromptSubmit","content":["%s"]}}\n'
+RELAY='{"type":"user","origin":{"kind":"peer"},"timestamp":"%s","message":{"content":"<cross-session-message from=\\"c\\">\\nAPPROVAL relayed from the user\\nQuote: yes\\nAction: merge"}}\n'
+DENY='PreToolUse:Bash hook error: Blocked: name the repository'
+MARK='The rules for these commands (worker.md, sent once per context):'
+{ printf '{"type":"user","timestamp":"2026-12-01T10:00:00Z","message":{"content":"Act as a coordinator"}}\n'
+  printf "$P" 2026-12-01T10:01:00Z 'Coordinator pane: the user ran the command session ab handed over for k (x)'
+  printf "$B" 2026-12-01T10:02:00Z b1 'touch x'; printf "$R" 2026-12-01T10:02:01Z b1 false ok
+  printf "$P" 2026-12-01T10:03:00Z 'Approval pane answer for k: Yes'
+  printf '{"type":"assistant","timestamp":"2026-12-01T10:04:00Z","message":{"content":[{"type":"tool_use","id":"b2","name":"Read","input":{"file_path":"/p/relaying.md"}}]}}\n'
+  printf "$B" 2026-12-01T10:05:00Z b3 '/p/session-status --relay k'; printf "$R" 2026-12-01T10:05:01Z b3 false ok
+} > "$i/ii000001-0000.jsonl"
+{ printf '{"type":"user","timestamp":"2026-12-02T10:00:00Z","message":{"content":"Work on K-1"}}\n'
+  printf "$RELAY" 2026-12-02T10:01:00Z
+  printf "$H" 2026-12-02T10:01:30Z 'relay rejected: no quote (merge)'
+  printf "$B" 2026-12-02T10:02:00Z b4 'gh pr merge 5'; printf "$R" 2026-12-02T10:02:01Z b4 true "$DENY"
+  printf "$B" 2026-12-02T10:03:00Z b5 'gh pr comment 5 --body-file b.md'; printf "$R" 2026-12-02T10:03:01Z b5 true "$DENY"
+} > "$i/ii000002-0000.jsonl"
+{ printf '{"type":"user","timestamp":"2026-12-12T10:00:00Z","message":{"content":"Act as a coordinator"}}\n'
+  printf "$P" 2026-12-12T10:01:00Z 'Coordinator pane: the user ran the command session ab handed over for k (x)'
+  printf "$H" 2026-12-12T10:01:01Z 'pane.md, sent once per context:\n\n# pane'
+  printf "$B" 2026-12-12T10:02:00Z b6 'touch x'; printf "$R" 2026-12-12T10:02:01Z b6 false ok
+  printf "$P" 2026-12-12T10:03:00Z 'Approval pane answer for k: Yes'
+  printf "$H" 2026-12-12T10:03:01Z 'From /p/relaying.md (the rest: Grants), sent once per context:\n\n## Answers'
+  printf "$B" 2026-12-12T10:05:00Z b7 '/p/session-status --relay k'; printf "$R" 2026-12-12T10:05:01Z b7 false ok
+} > "$i/ii000003-0000.jsonl"
+{ printf '{"type":"user","timestamp":"2026-12-12T10:00:00Z","message":{"content":"Work on K-2"}}\n'
+  printf "$RELAY" 2026-12-12T10:01:00Z
+  printf "$H" 2026-12-12T10:01:01Z 'From /p/worker.md, the rules for a relayed approval (sent once per context):\n\n## Approvals'
+  printf "$H" 2026-12-12T10:01:30Z 'relay verified: merge'
+  printf "$B" 2026-12-12T10:02:00Z b8 'git push'; printf "$R" 2026-12-12T10:02:01Z b8 false ok
+  printf "$B" 2026-12-12T10:03:00Z b9 "grep -n 'sent once' f"; printf "$R" 2026-12-12T10:03:01Z b9 false "$MARK"
+  printf "$B" 2026-12-12T10:04:00Z c1 'gh pr merge 5'; printf "$R" 2026-12-12T10:04:01Z c1 true "$DENY\\n\\n$MARK\\n\\n## Posting and merging"
+  printf "$B" 2026-12-12T10:05:00Z c2 'gh pr merge 5 -R a/b'; printf "$R" 2026-12-12T10:05:01Z c2 false ok
+} > "$i/ii000004-0000.jsonl"
+sed 's/2026-12-01/2026-11-01/' "$i/ii000001-0000.jsonl" > "$i/ii000005-0000.jsonl"
+{ printf '{"type":"user","timestamp":"2026-12-12T11:00:00Z","message":{"content":"Work on K-3"}}\n'
+  printf "$RELAY" 2026-12-12T11:01:00Z
+  printf "$H" 2026-12-12T11:01:01Z 'From /p/worker.md, the rules for a relayed approval (sent once per context):\n\n## Approvals'
+  printf "$B" 2026-12-12T11:02:00Z c3 '/p/session-status --land o/r#5'; printf "$R" 2026-12-12T11:02:01Z c3 true "$DENY"
+} > "$i/ii000006-0000.jsonl"
+{ printf '{"type":"user","timestamp":"2026-12-03T10:00:00Z","message":{"content":"Act as a coordinator"}}\n'
+  printf "$P" 2026-12-03T10:01:00Z 'Some line\nCoordinator pane: the user pressed a project action, Deploy'
+  printf "$B" 2026-12-03T10:02:00Z c4 'touch x'; printf "$R" 2026-12-03T10:02:01Z c4 false ok
+} > "$i/ii000007-0000.jsonl"
+inj() { TZ=UTC HOME=$home CLAUDE_CONFIG_DIR=$home/.claude python3 -I "$here/retro.py" injections "$@" --project x-inj; }
+out=$(inj --since 2026-11-20 --until 2026-12-13)
+pick() { awk -F'\t' -v k="$1" -v c="$2" -v s="$3" '$1 == k && $2 == c && $3 == s' <<<"$out" | cut -f4-; }
+head -1 <<<"$out" | grep -q 'sessions before 3 after 3,' || fail "injections: three sessions each side of the split, the older one left out" "$out"
+for x in "before|pane.md after a Coordinator pane prompt|2	0	0	0%	0%" \
+         "after|pane.md after a Coordinator pane prompt|1	0	1	0%	100%" \
+         "before|relaying.md after an Approval pane answer prompt|1	1	1	100%	100%" \
+         "after|relaying.md before the first --relay|1	0	1	0%	100%" \
+         "before|worker.md after a relay block arrives [prompt]|1	0	0	0%	0%" \
+         "after|worker.md after a relay block arrives [prompt]|2	0	2	0%	100%" \
+         "before|worker.md before gh pr merge|1	0	0	0%	0%" \
+         "after|worker.md before gh pr merge|1	0	1	0%	100%" \
+         "after|worker.md at the first denied gated call|2	0	1	0%	50%" \
+         "before|worker.md before a gh comment / --body-file post|1	0	0	0%	0%"; do
+  IFS='|' read -r c s want <<<"$x"
+  [ "$(pick coverage "$c" "$s")" = "$want" ] || fail "injections coverage: $c $s" "$out"
+done
+[ "$(pick outcome after 'repeat deny')" = $'covered\t1\t0\t0%\nnot\t1\t0\t0%' ] || fail "injections outcome: after repeat deny, by group" "$out"
+for x in "before|repeat deny|not	1	1	100%" \
+         "before|relay rejected (worker hook)|all	1	1	100%" "after|relay rejected (worker hook)|all	1	0	0%" \
+         "before|relay written by hand|covered	1	0	0%" \
+         "before|first action failed or approval re-asked|not	1	1	100%" "after|first action failed or approval re-asked|covered	2	1	50%" \
+         "after|pressed again in 15 min or a hook denial|covered	1	0	0%" "before|post from --body-file /abs|not	1	1	100%"; do
+  IFS='|' read -r c s want <<<"$x"
+  [ "$(pick outcome "$c" "$s")" = "$want" ] || fail "injections outcome: $c $s" "$out"
+done
+[ "$(grep -c $'^bytes\tafter\t' <<<"$out")" = 4 ] && [ "$(pick bytes after worker.md#posting | cut -f1,3)" = $'1\t1' ] &&
+  [ "$(pick bytes after worker.md#approvals | cut -f1,3)" = $'2\t2' ] &&
+  grep -q $'^gate\tposting\t50%\t2\t0%\t-\twait$' <<<"$out" || fail "injections: bytes per doc (the grep isn't one) and a gate under n=30 waits" "$out"
+out=$(inj --since 2026-11-20 --until 2026-12-12T10:02 | grep $'^coverage\tafter\t')
+grep -q 'denied' <<<"$out" && fail "injections: --until cuts the transcript (the denial after it isn't seen)" "$out"
+out=$(inj --sinc 2026-11-20 2>&1) && fail "injections: a misspelt option is refused" "$out"
+out=$(cd "$here" && python3 -I -c 'import sys; sys.argv = ["r"]; sys.path.insert(0, "."); import retro as r
+v = r.i_verdict
+print(v(6, 40, 40, 40, 0, 40, 0), v(8, 40, 37, 29, 0, 40, 0), v(8, 40, 37, 40, 0, 40, 0), v(8, 40, 38, 40, 4, 40, 2),
+      v(8, 40, 38, 40, 20, 40, 2), v(8, 40, 38, 40, 9, 40, 5), v(8, 40, 38, 40, 4, 0, 0), sep="|")')
+[ "$out" = "wait|wait|fail: coverage|pass (check no new feedback case)|fail: outcome|pass (check no new feedback case)|wait: no baseline" ] ||
+  fail "injections: the gate's verdicts (days, n, coverage, a baseline, a worse outcome only when over 5 points and significant)" "$out"
 echo ok
