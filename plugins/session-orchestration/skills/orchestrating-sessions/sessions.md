@@ -111,9 +111,12 @@ a subfolder with its own setup. What the sub does: [subcoordinator.md](subcoordi
 ## PR events
 
 **PR events go to the owner, and the watcher sends them.** An owned open PR that newly failed CI, got a conflict or
-had changes requested, and a task whose PRs are all merged while it is still on the board (its status not moved on),
-is a PR event: `* REPO#ID EVENT @SHA (KEY) → "NAME" ID`, or `* REPO#ID[,…] all-merged (KEY, STATUS) → "NAME" ID`. The
-watcher sends the owner its nudge itself (fix and push; or deploy per the project doc, then move the task on) and
+had changes requested, one that got a new comment or COMMENTED review by the repo's owner, a member or a collaborator other than you (on it, on an issue it fixes, or
+on a `#N` key's issue; GitHub adapter), and a task whose PRs are all merged while it is still on the board (its status
+not moved on), is a PR event: `* REPO#ID EVENT @SHA (KEY) → "NAME" ID`, `* REPO#ID|#N comment by NAME[ on issue #N]
+@TIME (KEY) → "NAME" ID`, or `* REPO#ID[,…] all-merged (KEY, STATUS) → "NAME" ID`. The watcher sends the owner its
+nudge itself (fix and push; read the comment and act on it or answer it; or deploy per the project doc, then move the
+task on) and
 wakes no one for it: a retired session or one in another account through `--send-when-idle`, a live one of this
 account (or of another, by its socket's `uds:` address) through your pane's timer (keep the pane open). What it sent shows under `Forwarded` beside the next change
 that wakes you: nothing to do. A `PR events` section in the output is one it couldn't send (`not forwarded: WHY`, or

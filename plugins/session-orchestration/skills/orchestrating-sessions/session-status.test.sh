@@ -90,7 +90,8 @@ nogrants() { rm -rf "$gdir" "$udir"; mkdir -p "$gdir" "$udir"; : > "$proj/$CID.j
 notices_adapter() { cat > "$root/.claude/session-status-adapter" <<EOF
 #!/bin/sh
 case \$1 in
-  tasks) [ -f $tmp/fail ] && { echo boom; exit 1; }; printf 'ABC-12\t-\t\t%s\n' "\$([ -f $tmp/stale ] && { [ -s $tmp/prs ] && echo '(PRs as of 04:13) ' || echo '(PRs as of 04:13) | '; })\$(cat $tmp/prs 2>/dev/null)"; [ ! -f $tmp/fix ] || echo 'fix: Sign in → gh auth login' ;;
+  key-pattern) [ -f $tmp/keyre ] && cat $tmp/keyre || exit 2 ;;
+  tasks) [ -f $tmp/fail ] && { echo boom; exit 1; }; printf '%s\t-\t\t%s\n' "\$(cat $tmp/key 2>/dev/null || echo ABC-12)" "\$([ -f $tmp/stale ] && { [ -s $tmp/prs ] && echo '(PRs as of 04:13) ' || echo '(PRs as of 04:13) | '; })\$(cat $tmp/prs 2>/dev/null)"; [ ! -f $tmp/fix ] || echo 'fix: Sign in → gh auth login' ;;
   notices) cat $tmp/notices; exit \$(cat $tmp/rc) ;;
   *) exit 2 ;;
 esac
@@ -584,6 +585,43 @@ out=$(run --changes); grep -qxF '  * app#1,app#2 all-merged (ABC-12, -) → "fix
   rm "$tmp/prs" && run --changes >/dev/null && sed -i.bak '/^#all-merged$/d' "$tmp/.cache/session-status/"*.pr-events &&
   echo 'app#1 MERGED | ' > "$tmp/prs" && ! run --changes | grep -q 'all-merged' && grep -qx '#all-merged' "$tmp/.cache/session-status/"*.pr-events &&
   rm "$tmp/prs" && run --changes >/dev/null || { echo "all-merged failed: $out"; exit 1; }
+# A new comment by someone else (~NAME@TIME, @issueN: on an issue the PR fixes) on an owned open PR is one comment event,
+# once per newest comment; none on a merged PR; the first run after an upgrade (no "#comment" record) only records it.
+cev() { printf '  * app#1 comment by %s @%s (ABC-12) → "fix it" 11111111' "$1" "$2"; }
+echo 'app#1 OPEN ~boss@2026-12-11T08:00:00Z | ' > "$tmp/prs"; out=$(run --changes)
+grep -qxF "$(cev boss 2026-12-11T08:00:00Z)" <<<"$out" &&
+  grep -qxF '    nudge: PR app#1 (ABC-12): a new comment by boss on PR app#1 (2026-12-11T08:00:00Z). Read it (gh pr view 1 --comments, run in the app repo); act on it if it is within your task, ask the user about anything else, or answer it; post only with the usual approval. Reply when done, or blocked.' <<<"$out" &&
+  [ "$(run --changes | grep -c '^  \* app#1')" = 0 ] &&
+  echo 'app#1 OPEN ~owner@2026-12-11T09:00:00Z@issue7 | ' > "$tmp/prs" && out=$(run --changes) &&
+  grep -qxF "$(cev 'owner on issue #7' 2026-12-11T09:00:00Z)" <<<"$out" && grep -qF 'on issue #7 (2026-12-11T09:00:00Z). Read it (gh issue view 7 --comments, run in the app repo)' <<<"$out" &&
+  [ "$(echo 'app#1 OPEN | ' > "$tmp/prs"; run --changes)" = "no changes" ] &&
+  [ "$(echo 'app#1 OPEN ~owner@2026-12-11T09:00:00Z@issue7 | ' > "$tmp/prs"; run --changes)" = "no changes" ] &&
+  echo 'app#1 MERGED ~x@2026-12-12T00:00:00Z | ' > "$tmp/prs" && ! run --changes | grep -q ' comment by ' &&
+  sed -i.bak '/^#comment$/d' "$tmp/.cache/session-status/"*.pr-events && echo 'app#1 OPEN ~y@2026-12-13T00:00:00Z | ' > "$tmp/prs" &&
+  ! run --changes | grep -q ' comment by ' && grep -qx '#comment' "$tmp/.cache/session-status/"*.pr-events &&
+  echo 'app#1 OPEN ~z@2026-12-14T00:00:00Z | ' > "$tmp/prs" && [ "$(run --changes | grep '^  \* app#1')" = "$(cev z 2026-12-14T00:00:00Z)" ] &&
+  rm "$tmp/prs" && run --changes >/dev/null || { echo "comment events failed: $out"; exit 1; }
+# An issue's comment is one event per row: two PRs fixing it, or a PR opened later, don't fire it again.
+echo 'app#1 OPEN ~e@2026-12-15T00:00:00Z@issue7 app#2 OPEN ~e@2026-12-15T00:00:00Z@issue7 | ' > "$tmp/prs"; out=$(run --changes)
+[ "$(grep -c '^  \* app#1 comment by e on issue #7 ' <<<"$out")" = 1 ] && [ "$(grep -c '^  \* ' <<<"$out")" = 1 ] &&
+  echo 'app#3 OPEN ~e@2026-12-15T00:00:00Z@issue7 | ' > "$tmp/prs" && out=$(run --changes) && ! grep -q ' comment by ' <<<"$out" &&
+  rm "$tmp/prs" && run --changes >/dev/null || { echo "an issue comment per row failed: $out"; exit 1; }
+# A #N key's own issue word fires whatever its PRs' state (here the last is merged), and keeps its record through a
+# run without the word, a PR-less row too.
+cp "$tmp/bin/claude" "$tmp/claude.keep"; nid=13131313-2222-3333-4444-555555555555
+echo '{"type":"user","message":{"content":"Work on #11"}}' > "$proj/$nid.jsonl"
+printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"blocked\"},{\"sessionId\":\"$cid\",\"name\":\"coord\",\"cwd\":\"$root\",\"status\":\"idle\"},{\"sessionId\":\"$nid\",\"name\":\"issue\",\"cwd\":\"$root\",\"state\":\"blocked\"}]'" > "$tmp/bin/claude"
+echo '#11' > "$tmp/key"; echo '#[0-9]+|[A-Z][A-Z0-9]+-[0-9]+' > "$tmp/keyre"
+echo 'app#1 OPEN app#2 MERGED | ' > "$tmp/prs"; run --changes >/dev/null
+echo 'app#1 OPEN app#2 MERGED ~o@2026-12-16T00:00:00Z@issue11 | ' > "$tmp/prs"; out=$(run --changes)
+grep -qxF '  * #11 comment by o on issue #11 @2026-12-16T00:00:00Z (#11) → "issue" 13131313' <<<"$out" &&
+  grep -qxF '    nudge: Issue #11 (#11): a new comment by o on issue #11 (2026-12-16T00:00:00Z). Read it (gh issue view 11 --comments, run in the app repo); act on it if it is within your task, ask the user about anything else, or answer it; post only with the usual approval. Reply when done, or blocked.' <<<"$out" &&
+  echo '~o@2026-12-17T00:00:00Z@issue11 | ' > "$tmp/prs" && out=$(run --changes) &&
+  grep -qF 'on issue #11 (2026-12-17T00:00:00Z). Read it (gh issue view 11 --comments); act' <<<"$out" &&
+  : > "$tmp/prs" && ! run --changes | grep -q ' comment by ' &&
+  echo '~o@2026-12-17T00:00:00Z@issue11 | ' > "$tmp/prs" && ! run --changes | grep -q ' comment by ' ||
+  { echo "a #N key's issue comment failed: $out"; exit 1; }
+mv "$tmp/claude.keep" "$tmp/bin/claude"; rm "$tmp/prs" "$tmp/key" "$tmp/keyre" "$proj/$nid.jsonl"; run --changes >/dev/null
 # A key a live sub-coordinator runs: its PR events are the sub's watcher's. The parent's run lists none; the sub's own
 # lists it, owned by the sub, and sends nothing (not forwarded: yours): the sub passes it to the chunk whose PR it is.
 bid=12121212-2222-3333-4444-555555555555
@@ -4205,6 +4243,71 @@ grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" 
 rm -f "$pm/setup.json"; printf '%s\n' "${old11/exit 2 ;;/exit 3 ;;}" > "$a"
 rc=0; out=$(init "$m" --migrate --apply=m11) || rc=$?
 [ "$rc" = 1 ] && grep -q '^\[m11 apply\] failed: refused: ' <<<"$out" && [ "$(cat "$a")" = "${old11/exit 2 ;;/exit 3 ;;}" ] || { echo "migrate (g10) hand-edited: $out"; exit 1; }
+# migration fixture: m15
+# (g15) a GitHub adapter whose prs() and rows() are the template's from before comment events: --check names [m15 ask],
+# --apply=m15 swaps in the template's block (backed up, still executable, valid bash) and stamps; a second --migrate
+# changes nothing. One whose block was edited by hand isn't named.
+m=$(mkdir -p "$tmp/init/g15" && cd "$tmp/init/g15" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write >/dev/null
+a=$m/.claude/session-status-adapter
+gblk() { awk '/^prs\(\) \{$/ { p = 1 } /^case \$\{1:-\} in$/ { p = 0 } p' "$1"; }
+{ printf '%s\n' '#!/usr/bin/env bash' '# session-status adapter for g15 (interface: session-orchestration status-reference.md). Written by' \
+    '# `session-status --init` for a GitHub repo; edit freely.' "repo='o/g15'"
+  cat <<'EOF'
+prs() {
+  local out stamp= open merged tmp
+  mkdir -p "${cache%/*}"
+  if [ -n "$(find "$cache" -mmin -1 2>/dev/null)" ]; then out=$(cat "$cache")
+  elif [ -z "$(find "$cache.err" -size +0 -mmin -1 2>/dev/null)" ] &&
+      open=$(gh pr list -R "$repo" --state open --limit 200 \
+        --json number,headRefName,title,state,reviews,mergeable,statusCheckRollup 2>"$cache.err") &&
+      # ponytail: the last 100 merged PRs; a key merged before them reads as not started. Query by branch if that bites.
+      merged=$(gh pr list -R "$repo" --state merged --limit 100 --json number,headRefName,title,state 2>>"$cache.err"); then
+    out=$(jq -sc 'add' <<<"$open$merged")
+    tmp=$(mktemp "$cache.XXXXXX") && printf '%s' "$out" > "$tmp" && mv "$tmp" "$cache"
+  elif [ -s "$cache" ]; then out=$(cat "$cache") stamp="(PRs as of $(date -r "$cache" +%H:%M))"
+  else out='[]' stamp="(PRs unavailable: $(tail -1 "$cache.err" 2>/dev/null | tr -s ' \t' ' ' | jq -Rr '.[:80]'))"; fi
+  jq -c --arg re "$key_re" --arg stamp "$stamp" \
+    '{stamp: $stamp, prs: [.[] | . + {key: ((.headRefName | match($re).string) // null)} | select(.key)]}' <<<"$out"
+}
+
+# One row per key: STATUS (In review / Done / -), the first PR's title, and the pane's words for each PR.
+rows() {
+  jq -r --arg name "${repo##*/}" --argjson keys "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '
+    def words: "\($name)#\(.number) \(.state)" + (if .state != "OPEN" then "" else
+      # each reviewer'\''s latest approve or request-changes; bots (login ending [bot]) do not count
+      ([.reviews // [] | map(select(.author.login | test("\\[bot\\]$") | not)) | group_by(.author.login)[]
+        | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED")) | last
+        | select(.) | (if .state == "APPROVED" then "approved by " else "changes requested by " end) + .author.login]) as $r
+      | ($r | map(" " + .) | join(""))
+      + (if any($r[]; startswith("approved by ")) then "" else " no-human-approval" end)
+      + (if .mergeable == "CONFLICTING" then " CONFLICT" else "" end)
+      + (if any(.statusCheckRollup[]?; (.conclusion // .state) as $c
+          | ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"] | index($c)) then " CI-FAILED" else "" end)
+      end);
+    .stamp as $stamp | .prs as $prs | $keys[] as $k
+    | [$prs[] | select(.key == $k)] as $mine
+    | (if any($mine[]; .state == "OPEN") then "In review" elif $mine != [] then "Done" else "-" end) as $st
+    | ([$mine[] | words] + (if $stamp != "" then [$stamp] else [] end) | join(" ")) as $w
+    | [$k, $st, ($mine[0].title // ""), (if $w == "" then "" else $w + " | " end)] | @tsv'
+}
+
+case ${1:-} in
+  owner) exit 2 ;;
+  pending) cat p.md ;;
+  *) exit 2 ;;
+esac
+EOF
+} > "$a"; chmod +x "$a"; old15=$(cat "$a")
+grep -q '^\[m15 ask\] .claude/session-status-adapter gives no comment words' <<<"$(init "$m" --check)" || { echo "migrate (g15) check: $(init "$m" --check)"; exit 1; }
+out=$(init "$m" --migrate --apply=m15); d=$pm/migrate-backup/$runday
+grep -qxF '[m15 apply] done' <<<"$out" && grep -q '^stamp: layout ' <<<"$out" &&
+  [ "$(gblk "$a")" = "$(gblk "$here/../setting-up-coordination/templates/github-adapter")" ] && grep -qxF "repo='o/g15'" "$a" &&
+  [ "$(tail -3 "$a")" = "$(tail -3 <<<"$old15")" ] && [ -x "$a" ] && bash -n "$a" && [ "$(cat "$d/.claude/session-status-adapter")" = "$old15" ] &&
+  ! grep -q '^\[m15 ' <<<"$(init "$m" --check)" || { echo "migrate (g15) apply: $out / $(cat "$a")"; exit 1; }
+before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
+grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g15) again: $out"; exit 1; }
+printf '%s\n' "${old15/--limit 200 /--limit 50 }" > "$a"
+! grep -q '^\[m15 ' <<<"$(init "$m" --check)" || { echo "migrate (g15) hand-edited: $(init "$m" --check)"; exit 1; }
 # migration fixture: m12
 # (g11) transcripts kept under the readers' 30 days: --check names [m12 ask] for a value under 30 and for one unset
 # (in each account features.accounts names), not for 30 or more. A no (--decline=m12) leaves the value alone; a yes

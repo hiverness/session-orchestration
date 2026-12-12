@@ -302,6 +302,15 @@ ga_old() {
   [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" && ! grep -qE '^  (owner|claim)\)' "$f"
 }
 ga_arms() { sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/templates/github-adapter" | sed '$d'; }
+# m15: an untracked GitHub adapter whose prs() and rows() (up to its `case` line) are an older template's, untouched
+# (cksum of each release's block; the oldest with m10's review words), lacks the comment words (PR events, comment):
+# ga_block FILE prints that block; the fix swaps in the template's (no placeholders in it)
+ga_block() { awk '/^prs\(\) \{$/ { p = 1 } /^case \$\{1:-\} in$/ { p = 0 } p' "$1"; }
+ga_stale() {
+  local f=$root/.claude/session-status-adapter
+  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" &&
+    case $(ga_block "$f" | cksum) in '4099015198 2658'|'184326036 2653'|'4107727581 2611') ;; *) false ;; esac
+}
 # stays SRC: why SRC can't move (empty: it can)
 stays() {
   local s=$1 d t
@@ -542,6 +551,7 @@ if [ "$mode" = check ]; then
                   [ -n "$m10dec" ] || sed 's/^/  /' <<<"$d"
                 done <<<"$(drift_files)"
                 ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
+                ! ga_stale || echo "[m15 ask] .claude/session-status-adapter gives no comment words (GitHub adapter from before comment events): session-status --init --migrate --apply=m15 swaps in the template's prs() and rows()"
                 while IFS=$'\t' read -r f v; do
                   [ "$v" != '?' ] || { echo "m12: $(tilde "$f") couldn't be read as a JSON object, so its cleanupPeriodDays isn't checked"; continue; }
                   echo "[m12 ask] cleanupPeriodDays is $v in $(tilde "$f"), under the 30 days the retro and project memory read transcripts back: session-status --init --migrate --apply=m12 sets it to 400"
@@ -1045,6 +1055,13 @@ if [ "$mode" = migrate ]; then
             out=".claude/session-status-adapter: + the template's owner and claim arms, above its '*)' line"
             [ -n "$pv" ] || { backup "$f" && cp -p "$f" "$f.tmp" && A=$(ga_arms) awk '!d && $0 == "  *) exit 2 ;;" { print ENVIRON["A"]; d = 1 } 1' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || { rm -f "$f.tmp"; rc=1; }
           fi ;;
+      m15) f=$root/.claude/session-status-adapter
+          if ! ga_stale; then out="nothing left to swap"
+          else
+            out=".claude/session-status-adapter: prs() and rows() → the template's (comment words)"
+            [ -n "$pv" ] || { backup "$f" && cp -p "$f" "$f.tmp" && B=$(ga_block "$here/templates/github-adapter") awk '
+              /^prs\(\) \{$/ { p = 1; print ENVIRON["B"] "\n" } /^case \$\{1:-\} in$/ { p = 0 } !p' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || { rm -f "$f.tmp"; rc=1; }
+          fi ;;
       m12) # each account's settings.json --check named; written in place, so a symlinked one (dotfiles) stays a link
           while IFS=$'\t' read -r f v; do
             [ "$v" != '?' ] || continue   # --check named it as unread, not as an ask
@@ -1094,9 +1111,9 @@ if [ "$mode" = migrate ]; then
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
   failed= open= dec= waiting= tfd=
-  # every id, in run order: m8 before m7 (m9 to m13 last), so the move sees (and rewrites) the pending.file m8 brings over;
+  # every id, in run order: m8 before m7 (m9 to m15 last), so the move sees (and rewrites) the pending.file m8 brings over;
   # m14 before m7: a moved project's old state folder goes whole
-  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m12 m13 h1 h2; do
+  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m15 m12 m13 h1 h2; do
     lines=$(grep "^\[$i " <<<"$chk") || continue
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
     if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then

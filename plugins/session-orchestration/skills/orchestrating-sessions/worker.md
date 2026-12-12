@@ -265,7 +265,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   `-prev-K` rename a handoff asks for (the name `session-status --prev-name` prints); subagents never call it. Tool
   missing: call `reload_plugins`, then load it next turn.
 - **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed | conflict | changes-requested on SHA`): it's your task, so
-  start on it without asking. A triage's reading appended to it (`A read-only triage copy of you read it …`) is a
+  start on it without asking. A new comment (`PR REPO#ID (KEY): a new comment by NAME …`, or `Issue #N …`): read it
+  with the `gh … view N --comments` it names; act on it if it is within your task, ask the user about anything else,
+  or answer it; posting the answer takes Posting and merging's approval as usual. A triage's reading appended to it (`A read-only triage copy of you read it …`) is a
   small model's guess: check it. Read the failed build's log, merge the base branch in, or read the review comments,
   then fix, commit and push. After a rebase, force-push your own branch (the one named after this session) while the PR
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as

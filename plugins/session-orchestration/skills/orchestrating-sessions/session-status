@@ -21,6 +21,9 @@
 #                    CONFLICT              merge conflict (Resolve conflicts)
 #                    CI-FAILED             the PR's latest build failed (Fix CI)
 #                    ↩MM-DD NAME→STATUS    the tracker sent it back
+#                    ~NAME@TIME[@issueN]   the newest comment by a collaborator not you, after its PR's words (on an
+#                                          issue the PR fixes: @issueN), or alone on a #N key's row (its issue):
+#                                          a new TIME is a `comment` PR event for the owner
 #                    (PRs as of HH:MM)     the PR words are from that time
 #                  Anything else shows only in the item's details.
 #                  A line `fix: LABEL → COMMAND` instead of a task (on success or failure) is printed as is after the
@@ -2547,7 +2550,7 @@ if [ "${1:-}" = --changes ]; then
   # Resolved needs nothing, so its section isn't compared (kept aside in $last.resolved): an item moving there
   # from Leftovers wakes no one, nor does it going away.
   : > "$last.resolved"
-  new=$(SESSION_STATUS_FINISHED_OUT=$last.fin.$$ SESSION_STATUS_PRS_OUT=$last.prs.$$ SESSION_STATUS_NO_FEEDBACK=1 SESSION_STATUS_STRICT=1 "$SELF" "$@" | sed -E '/^  \* /!s/ \(PRs as of [0-9]{1,2}:[0-9]{2}\)//; /^  \* /!s/" (idle|busy)/"/; /^  \* /!s/ closed [0-9]+h/ closed/; /^  \* /!s/ \(maybe [0-9a-f]+: [0-9]+ mentions\)//; /^  \* \(failed\) .*auth/!s/^(  \* \(failed\) [^:]*):.*/\1/; s/^(  \* \(failed\) [^:]*):.*auth.*/\1: sign-in/' |
+  new=$(SESSION_STATUS_FINISHED_OUT=$last.fin.$$ SESSION_STATUS_PRS_OUT=$last.prs.$$ SESSION_STATUS_NO_FEEDBACK=1 SESSION_STATUS_STRICT=1 "$SELF" "$@" | sed -E '/^  \* /!s/ \(PRs as of [0-9]{1,2}:[0-9]{2}\)//; /^  \* /!s/ ~[^ @]+@[0-9][^ ]*//g; /^  \* /!s/" (idle|busy)/"/; /^  \* /!s/ closed [0-9]+h/ closed/; /^  \* /!s/ \(maybe [0-9a-f]+: [0-9]+ mentions\)//; /^  \* \(failed\) .*auth/!s/^(  \* \(failed\) [^:]*):.*/\1/; s/^(  \* \(failed\) [^:]*):.*auth.*/\1: sign-in/' |
     sed -E '/^[^ ].* \| sess:"[^"]*"[a-z ]* \| sub: /s/^([^ ]+) .*(\| sess:"[^"]*"[a-z ]* \| sub: [^;|]*).*$/\1 \2/' |
     awk -v r="$RESOLVED:" -v out="$last.resolved" '/^fix:/ {next} $0 == "Other sessions:" || $0 == "Stale prompts:" || $0 == "Sent (session-status --inbox --sent):" {drop = 1; next} drop && /^  / {next} {drop = 0} $0 == r {skip = 1; next} skip && /^  / {print > out; next} {skip = 0; print}') ||
     { rm -f "$last.fin.$$" "$last.fin.$$.wt"; echo "$new"; exit 1; }
@@ -2633,22 +2636,39 @@ if [ "${1:-}" = --changes ]; then
   # PR events: an open PR of a row with an owner newly failing CI (CI-FAILED), in conflict (CONFLICT) or with changes
   # requested (!NAME, `changes requested by`) is a line `* REPO#ID EVENT @SHA (KEY) → "NAME" ID`; a row whose PRs are
   # all MERGED while it is still on the board (its status not moved to done) is `* REPO#ID[,…] all-merged (KEY,
-  # STATUS) → "NAME" ID`, or `→ no owner`. Each comes with the nudge for its owner (sessions.md, PR events). At most once
+  # STATUS) → "NAME" ID`, or `→ no owner`. A new comment by a collaborator not you (~NAME@TIME[@issueN]: on the open PR or an
+  # issue it fixes; a #N key's row, on that issue) is `* REPO#ID|#N comment by NAME[ on issue #N] @TIME (KEY) → …`.
+  # Each comes with the nudge for its owner (sessions.md, PR events). At most once
   # per PR, event and head SHA ($last.pr-events): CI and a conflict again only on a new head; changes requested not
-  # again while it stays (a push doesn't clear it, a review does); all-merged once per task and PR set. The SHA is the
+  # again while it stays (a push doesn't clear it, a review does); a comment once per newest comment (kept while its
+  # PR or key is on the board, so a run without the word, gh or the login unread, doesn't fire it again); all-merged once
+  # per task and PR set. The SHA is the
   # PR's repo's worktree head as pushed (the only one, when the names differ), else `-`.
   # shortcut: `-` (no pushed worktree found) fires once per PR and event; an adapter giving each PR's head would fix it.
   # Entries go with their PR (task) leaving the board. The first run only records what's there (a peek too, then); a
   # later peek records nothing.
   ev= first=1; [ ! -f "$last.pr-events" ] || first=0
   [ -f "$last.prs.$$" ] && ev=$(awk -F'\t' -v sent="$last.pr-events" -v out="$last.pr-events.$$" -v first=$first '
-    BEGIN { while ((getline l < sent) > 0) old[l]; firstm = first || !("#all-merged" in old) }
+    BEGIN { while ((getline l < sent) > 0) old[l]; firstm = first || !("#all-merged" in old); firstc = first || !("#comment" in old) }
     function emit(k, line, text, f) { if (!(k in cur) && !(k in old) && !f)
         printf "  * %s → %s\037%s\037%s\037%s\n", line, ($2 == "" ? "no owner" : "\"" $3 "\" " substr($2, 1, 8)), $2, $3, text
       cur[k] }
     { delete h; nh = split($4, hs, " "); for (i = 1; i <= nh; i++) { split(hs[i], kv, "="); h[kv[1]] = kv[2] }
       n = split($5, w, /[ \t]+/); pr = ""; np = nm = 0; delete ps; board[$1]
       for (i = 1; i <= n; i++) { x = w[i]; if (x == "|") break
+        # ~NAME@TIME[@issueN]: the newest comment by a collaborator not you, on an open PR or a #N key row
+        # the own issue word of a #N key comes after the words of all its PRs (whatever their state); any other follows
+        # its open PR. An issue comment is keyed by row and issue, so a second PR fixing it, or a PR opened later, does
+        # not fire it again.
+        if (x ~ /^~[^@]+@/) { if ($2 == "" || $7 != "") continue
+          split(substr(x, 2), c, "@"); kw = $1 ~ /^#[0-9]+$/ && c[3] == "issue" substr($1, 2)
+          if (!kw && (pr == "" || !open)) continue
+          t = kw ? $1 : pr; on = c[3] != "" ? "issue #" substr(c[3], 6) : "PR " t
+          # the nudge names the repo for a multi-repo task (the row has its name only, not its owner)
+          rp = pr != "" ? ", run in the " substr(pr, 1, index(pr, "#") - 1) " repo" : ""
+          emit((c[3] != "" ? $1 : t) " comment " c[2] c[3], sprintf("%s comment by %s%s @%s (%s)", t, c[1], c[3] != "" ? " on " on : "", c[2], $1),
+            sprintf("%s (%s): a new comment by %s on %s (%s). Read it (gh %s view %s --comments%s); act on it if it is within your task, ask the user about anything else, or answer it; post only with the usual approval. Reply when done, or blocked.", kw || pr == "" ? "Issue " $1 : "PR " pr, $1, c[1], on, c[2], c[3] != "" ? "issue" : "pr", c[3] != "" ? substr(c[3], 6) : substr(t, index(t, "#") + 1), rp), firstc)
+          continue }
         if (x ~ /#[0-9]+$/) { pr = x; open = w[i + 1] == "OPEN"; board[pr]; np++; nm += (w[i + 1] == "MERGED")
           for (j = np - 1; j > 0 && ps[j] > pr; j--) ps[j + 1] = ps[j]; ps[j + 1] = pr   # sorted: an adapter may list them in another order
           rn = substr(pr, 1, index(pr, "#") - 1); sub(/.*\//, "", rn)
@@ -2662,8 +2682,9 @@ if [ "${1:-}" = --changes ]; then
       prs = ""; for (j = 1; j <= np; j++) prs = prs (j > 1 ? "," : "") ps[j]
       if (np && nm == np) emit($1 " all-merged " prs, sprintf("%s all-merged (%s, %s)", prs, $1, $6),
         sprintf("%s (%s): all merged, and the task is still %s. Unless you already have: deploy per the project doc (a deploy only with the usual approval), then move the task on if nothing blocks. Reply when done, or blocked.", prs, $1, $6), firstm) }
-    # "#all-merged": all-merged events are recorded, so the first run after an upgrade only records them too.
-    END { for (k in old) { split(k, p, " "); if ((p[1] in board) && (p[2] != "changes-requested" || k in cur)) cur[k] }; cur["#all-merged"]
+    # "#all-merged", "#comment": those events are recorded, so the first run after an upgrade only records them too.
+    END { for (k in old) { split(k, p, " "); if ((p[1] in board) && (p[2] != "changes-requested" || k in cur)) cur[k] }
+      cur["#all-merged"]; cur["#comment"]
       printf "" > out; for (k in cur) print k > out }' "$last.prs.$$")
   [ -n "${SESSION_STATUS_PEEK:-}" ] && [ "$first" = 0 ] || ! [ -f "$last.pr-events.$$" ] || mv "$last.pr-events.$$" "$last.pr-events"
   rm -f "$last.pr-events.$$" "$last.prs.$$"
@@ -4167,8 +4188,9 @@ tr '\t' '\037' < "$TMP/tasks" | while IFS=$'\037' read -r k st title extra; do
   seg=$(sub_seg "$k"); [ -z "$seg" ] || title="$seg${title:+ | $title}"
   echo "$line${title:+ | $title}"
   # a key a live sub runs is the sub's watcher's (--watch KEY): the parent's run lists none of its per-PR events, only
-  # all-merged (to its owner, the sub: that wakes a sub whose watcher has stopped, so the task still moves on)
-  [ -z "${SESSION_STATUS_PRS_OUT:-}" ] || ! grep -qE '#[0-9]+( |$)' <<<"$extra" ||
+  # all-merged (to its owner, the sub: that wakes a sub whose watcher has stopped, so the task still moves on). A row
+  # naming a PR, and a #N key's (its issue's comments; always, so a run without its word keeps their record)
+  [ -z "${SESSION_STATUS_PRS_OUT:-}" ] || ! { [[ $k =~ ^#[0-9]+$ ]] || grep -qE '#[0-9]+( |$)' <<<"$extra"; } ||
     pr_owner "$k" "$extra" "$st" "$(awk -v k="$k" -v me="${CLAUDE_CODE_SESSION_ID:-}" '$1 == k && $2 != me {print "sub"; exit}' "$TMP/subs")" >> "$TMP/prs"
 done | tee "$TMP/rows"
 [ -z "${SESSION_STATUS_PRS_OUT:-}" ] || cp "$TMP/prs" "$SESSION_STATUS_PRS_OUT"
