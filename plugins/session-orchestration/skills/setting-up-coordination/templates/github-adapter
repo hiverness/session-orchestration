@@ -3,8 +3,9 @@
 # `session-status --init` for a GitHub repo; edit freely. Unanswered calls exit 2 and session-status uses its defaults.
 # session-status finds the task keys (session names, first prompts, worktree branches), asks `done` which are
 # finished (a merged PR, none open: they show under Leftovers) and looks the rest up with `tasks KEY…`, which adds
-# each key's PR words from GitHub. A PR belongs to the key in its branch name. The PR lists (open, then merged: two
-# gh queries) are cached for a minute; when gh fails, it isn't retried for a minute and the last good lists are used,
+# each key's PR words from GitHub. A PR belongs to the key in its branch name. An open PR's words end with the newest
+# comment by an owner, member or collaborator other than you on it or on an issue it fixes (~NAME@TIME[@issueN]), a
+# #N key's with its issue's. The PR lists (open, then merged), the open issues and your login (four gh queries) are cached for a minute; when gh fails, it isn't retried for a minute and the last good lists are used,
 # marked `(PRs as of HH:MM)`. `mine` lists the tasks you own (shared mode: a coordinator forwards notices only for
 # these): your open PRs' keys, and #N of the open issues assigned to you or, unassigned, closed by one of your PRs.
 # `owner KEY…` (ownership on start: session-status --claim) prints KEY<TAB>me|other|none: #N by the issue's
@@ -16,25 +17,40 @@ key_re='{{key_re}}'
 cache=$HOME/.cache/session-status/$(tr '/:' '--' <<<"$repo").gh.json
 
 prs() {
-  local out stamp= open merged tmp
+  local out stamp= open merged issues tmp
   mkdir -p "${cache%/*}"
   if [ -n "$(find "$cache" -mmin -1 2>/dev/null)" ]; then out=$(cat "$cache")
   elif [ -z "$(find "$cache.err" -size +0 -mmin -1 2>/dev/null)" ] &&
       open=$(gh pr list -R "$repo" --state open --limit 200 \
-        --json number,headRefName,title,state,reviews,mergeable,statusCheckRollup 2>"$cache.err") &&
+        --json number,headRefName,title,state,reviews,mergeable,statusCheckRollup,comments,body 2>"$cache.err") &&
       # ponytail: the last 100 merged PRs; a key merged before them reads as not started. Query by branch if that bites.
       merged=$(gh pr list -R "$repo" --state merged --limit 100 --json number,headRefName,title,state 2>>"$cache.err"); then
-    out=$(jq -sc 'add' <<<"$open$merged")
+    # the open issues' comments (a #N key's, and those of the issues an open PR fixes), optional: issues may be off
+    # shortcut: gh gives a PR's or issue's first 100 comments and the newest 200 open issues; past those a new comment
+    # raises no word. Query `comments(last: 1)` by GraphQL if that bites.
+    issues=$(gh issue list -R "$repo" --state open --limit 200 --json number,comments 2>/dev/null) || issues='[]'
+    # your login (a day), so your own comments raise no comment word; none read: no comment words
+    [ -n "$(find "$cache.me" -size +0 -mtime -1 2>/dev/null)" ] || { tmp=$(mktemp "$cache.XXXXXX") &&
+      gh api user --jq .login > "$tmp" 2>/dev/null; mv "$tmp" "$cache.me"; }
+    out=$(jq -sc 'add' <<<"$open$merged$(jq -c 'map(. + {issue: true})' <<<"$issues")")
     tmp=$(mktemp "$cache.XXXXXX") && printf '%s' "$out" > "$tmp" && mv "$tmp" "$cache"
   elif [ -s "$cache" ]; then out=$(cat "$cache") stamp="(PRs as of $(date -r "$cache" +%H:%M))"
   else out='[]' stamp="(PRs unavailable: $(tail -1 "$cache.err" 2>/dev/null | tr -s ' \t' ' ' | jq -Rr '.[:80]'))"; fi
-  jq -c --arg re "$key_re" --arg stamp "$stamp" \
-    '{stamp: $stamp, prs: [.[] | . + {key: ((.headRefName | match($re).string) // null)} | select(.key)]}' <<<"$out"
+  jq -c --arg re "$key_re" --arg stamp "$stamp" --arg me "$(cat "$cache.me" 2>/dev/null)" \
+    '{stamp: $stamp, me: $me, issues: [.[] | select(.issue)],
+      prs: [.[] | select(.issue | not) | . + {key: ((.headRefName | match($re).string) // null)} | select(.key)]}' <<<"$out"
 }
 
-# One row per key: STATUS (In review / Done / -), the first PR's title, and the pane's words for each PR.
+# One row per key: STATUS (In review / Done / -), the first PR's title, and the pane's words for each PR; a #N key's
+# row, the comment word of its issue.
 rows() {
   jq -r --arg name "${repo##*/}" --argjson keys "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '
+    .stamp as $stamp | .prs as $prs | (.issues // []) as $iss | (.me // "") as $me
+    # the newest comment or COMMENTED review by an owner, member or collaborator other than you (anyone else,
+    # a bot too, gives no session instructions): ~NAME@TIME on the PR, ~NAME@TIME@issueN on issue N
+    | def note: map(select(.a != null and .t != null and .a != $me and (.r | IN("OWNER", "MEMBER", "COLLABORATOR")))) | max_by(.t)
+        | if . != null and $me != "" then " ~\(.a)@\(.t)\(.at // "")" else "" end;
+      def talk($n): [$iss[] | select(.number == $n) | .comments[]? | {a: .author.login, t: .createdAt, r: .authorAssociation, at: "@issue\($n)"}];
     def words: "\($name)#\(.number) \(.state)" + (if .state != "OPEN" then "" else
       # each reviewer'\''s latest approve or request-changes; bots (login ending [bot]) do not count
       ([.reviews // [] | map(select(.author.login | test("\\[bot\\]$") | not)) | group_by(.author.login)[]
@@ -45,11 +61,17 @@ rows() {
       + (if .mergeable == "CONFLICTING" then " CONFLICT" else "" end)
       + (if any(.statusCheckRollup[]?; (.conclusion // .state) as $c
           | ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"] | index($c)) then " CI-FAILED" else "" end)
+      + ([.comments[]? | {a: .author.login, t: .createdAt, r: .authorAssociation}]
+        + [.reviews[]? | select(.state == "COMMENTED") | {a: .author.login, t: .submittedAt, r: .authorAssociation}]
+        + [.body // "" | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #([0-9]+)") | .[0] | tonumber | talk(.)[]] | note)
       end);
-    .stamp as $stamp | .prs as $prs | $keys[] as $k
+    $keys[] as $k
     | [$prs[] | select(.key == $k)] as $mine
     | (if any($mine[]; .state == "OPEN") then "In review" elif $mine != [] then "Done" else "-" end) as $st
-    | ([$mine[] | words] + (if $stamp != "" then [$stamp] else [] end) | join(" ")) as $w
+    | [$mine[] | words] as $pw
+    | ($pw + [$k | select(test("^#[0-9]+$")) | talk(.[1:] | tonumber) | note | ltrimstr(" ") | select(. != "")
+        | select(. as $n | any($pw[]; contains($n)) | not)]
+      + (if $stamp != "" then [$stamp] else [] end) | join(" ")) as $w
     | [$k, $st, ($mine[0].title // ""), (if $w == "" then "" else $w + " | " end)] | @tsv'
 }
 
