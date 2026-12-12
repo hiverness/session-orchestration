@@ -2793,6 +2793,18 @@ printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"typ
 out=$(as "$x" --await done --timeout 2)
 [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] ||
   { echo "--await done, renamed old one, its turn ended: $out"; exit 1; }
+# 10 s quiet: closed with its live started stamp (5 s will do), not without one (a minute), nor mid-turn.
+ago10=$(date -d "-10 sec" +%Y%m%d%H%M.%S 2>/dev/null || date -v-10S +%Y%m%d%H%M.%S)
+for s in "$o $live_pid" '' "$o $live_pid tool_use"; do
+  echo "$o_stamp" > "$hd/p-coordinator.done"; rm -f "$hd/p-coordinator.started"; [ -z "$s" ] || echo "${s% tool_use}" > "$hd/p-coordinator.started"
+  printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command"}' \
+    '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' > "$ot"
+  [[ $s != *tool_use ]] || printf '%s\n' '{"type":"assistant","message":{"stop_reason":"tool_use"}}' >> "$ot"
+  touch -t "$ago10" "$ot"; out=$(as "$x" --await done --timeout 1) && rc=0 || rc=$?
+  if [ "$s" = "$o $live_pid" ]; then [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ]
+  else [ "$rc" = 1 ]; fi || { echo "--await done, transcript 10 s quiet, started stamp '$s': $rc $out"; exit 1; }
+done
+echo "$o $live_pid" > "$hd/p-coordinator.started"
 # Past this plugin's /reload-plugins rows after its turn (turn.complete runs it before the /rename, issue 505): closed,
 # with no started stamp too (the stuck busy flag of that /rename); a pane answer after it (origin plugin, a plain
 # prompt) starts a turn: not closed.

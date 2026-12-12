@@ -164,7 +164,8 @@ on run argv
 							close tab t
 							return "closed tab"
 						end if
-						close term
+						-- by id: term is positional (item k of terminals of tab j of window i)
+						close (terminal id (id of term))
 						return "closed split"
 					end if
 				end repeat

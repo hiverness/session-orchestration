@@ -37,6 +37,12 @@ out=$(. "$P/terminals/ghostty.sh"; TERMINAL_QUIET=1; split_tty --account "$HOME/
 [ "$out" = "tty|/tmp|ttys005|$HOME/.claude-work|0|claude x|1|" ] || { echo "FAIL ghostty split_tty: $out"; fails=$((fails + 1)); }
 out=$(. "$P/terminals/ghostty.sh"; export OSA_NONE=1; split_tty ttys005 /tmp claude x 2>&1); rc=$?
 [ "$rc" = 1 ] && [ "$out" = "no Ghostty terminal on ttys005" ] || { echo "FAIL ghostty split_tty, no such tty: $rc $out"; fails=$((fails + 1)); }
+# close_tty (--await done): close and the TTY, /dev/ dropped; the AppleScript closes a split by its id, never by the
+# positional `term` of its loop
+out=$(. "$P/terminals/ghostty.sh"; close_tty /dev/ttys005 2>&1)
+[ "$out" = "close|ttys005||" ] || { echo "FAIL ghostty close_tty: $out"; fails=$((fails + 1)); }
+grep -q 'close (terminal id (id of term))' "$P/terminals/ghostty.sh" && ! grep -qE 'close term$' "$P/terminals/ghostty.sh" ||
+  { echo "FAIL ghostty close_tty: the split isn't closed by id"; fails=$((fails + 1)); }
 PS_OUT= check "Ghostty not running" 2 "Ghostty is not running" --open split /tmp -- claude logs ab
 check "bad mode" 1 usage --open tab /tmp -- x
 
