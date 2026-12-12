@@ -2247,6 +2247,8 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   let porcelain = { exitCode: 0, stdout: ' M a.ts\n?? b.ts\n' }
   let ahead = { exitCode: 0, stdout: '0\n' }
   let forkHead = ''
+  let remotes = 'origin\n'
+  let revList: string[] = []
   const row = (extra: string, title = 'Fix', status = 'In review') => `PROJ-1    ${status.padEnd(14)} ${extra} | wt dirty:0 unpushed:0 | sess:"x" working | ${title}\n`
   let board = row('-')
   const ran: unknown[] = []
@@ -2255,7 +2257,9 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
     const a = e.argv
     ran.push([a[0] === 'bash' && a[1] !== '-c' ? a.slice(2) : a.slice(0, 3), e.init?.cwd])
     if (a[1] === '-c') checked = a.slice(4)
-    const r = a[0] === 'git' ? (a[1] === 'status' ? porcelain : a[1] === 'rev-parse' ? { exitCode: 0, stdout: 'abc\n' } : ahead)
+    if (a[0] === 'git' && a[1] === 'rev-list') revList = a
+    const r = a[0] === 'git' ? (a[1] === 'status' ? porcelain : a[1] === 'rev-parse' ? { exitCode: 0, stdout: 'abc\n' }
+        : a[1] === 'remote' ? { exitCode: 0, stdout: remotes } : a[1] === 'branch' ? { exitCode: 0, stdout: 'PROJ-1\n' } : ahead)
       : a[0] === 'gh' ? { exitCode: 0, stdout: `${forkHead}\n` }
       : a[2] === LINK_FREE ? { exitCode: 0, stdout: a.slice(4).filter(p => p === 'node_modules').map(p => `${p}\n`).join('') }
       : a[1] === '-c' ? { exitCode: 0, stdout: a.slice(4).filter(p => p.includes('gone')).map(p => `${p}\n`).join('') }
@@ -2278,6 +2282,14 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toBe('reply: not sent, done pushed doesn\'t hold yet: 2 commit(s) not pushed: push them. Fix that and reply again (worker.md, Done).')
   expect(ran).toContainEqual([['git', 'rev-list', '--count'], '/work/proj/.claude/worktrees/PROJ-1']) // on no remote, not @{u}
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).deny).toContain('2 commit(s) not pushed')
+  expect(revList.slice(-2)).toEqual(['--not', '--remotes'])
+  // no remote (a local landing, issue 359): counted against the other local branches, not the remotes
+  remotes = ''
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).deny).toContain('2 commit(s) on no other branch, and the repo has no remote: land them (session-status --land <branch>)')
+  expect(revList.slice(-3)).toEqual(['--not', '--exclude=PROJ-1', '--branches'])
+  ahead = { exitCode: 0, stdout: '0\n' }
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).result).toBe('Sent to proj-coordinator.')
+  ahead = { exitCode: 0, stdout: '2\n' }; remotes = 'origin\n'
   // a fork PR's head: HEAD is an open PR's headRefOid, though no remote has it
   forkHead = 'abc'; board = row('app#3 OPEN')
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).result).toStartWith('Sent to proj-coordinator.')

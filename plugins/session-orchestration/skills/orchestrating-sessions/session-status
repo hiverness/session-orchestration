@@ -431,7 +431,11 @@ if [ "${1:-}" = --land ]; then
   [ $# = 2 ] && git check-ref-format --branch "$2" >/dev/null 2>&1 || { echo "usage: session-status --land TARGET-BRANCH | OWNER/REPO#N" >&2; exit 2; }
   # A typo would push a new branch, and your own branch is a no-op: both exit 0 with nothing landed.
   git rev-parse -q --verify "refs/heads/$2" >/dev/null || { echo "no branch $2 to land on" >&2; exit 1; }
-  [ "$(git branch --show-current)" != "$2" ] || { echo "$2 is this worktree's own branch: name the branch to land on" >&2; exit 1; }
+  # Your own branch is the commonest slip (a brief or relay naming the task's branch): name the target, and the relay it needs.
+  if [ "$(git branch --show-current)" = "$2" ]; then
+    t=$(git worktree list --porcelain | sed -n '1,/^$/s#^branch refs/heads/##p')
+    echo "$2 is this worktree's own branch: --land takes the branch to land on${t:+, the one the main checkout has out: session-status --land $t, approved as merge $t (<session name>); a relay naming $2 does not match it, so ask for that one}" >&2; exit 1
+  fi
   git push --receive-pack='git -c receive.denyCurrentBranch=updateInstead receive-pack' . "HEAD:refs/heads/$2"; exit
 fi
 # --kind KIND [NAME]: `--model M --effort E` from plan.models.KIND for a plain task start's `claude --bg` line, logged as

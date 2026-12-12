@@ -132,7 +132,10 @@ theirs, on your pane, so a reserved action's yes holds as on any ask.
 - **A hook-gated action's yes** ([asking.md](asking.md), Hook-gated posts and merges): pass its Action whole as ACTION
   to `session-status --relay KEY ACTION`, which builds the block (or the go note). Landing a task's own PR:
   `session-status --relay KEY 'merge OWNER/REPO#ID (<session name>)'`, KEY being the key the starting yes was given
-  under (`--relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
+  under (`--relay` adds `approved under` itself when that isn't the session's own). A project that lands by
+  fast-forward: `'merge <target branch> (<session name>)'`, the branch landed on (the one the main checkout has out,
+  e.g. `main`), never the task's branch, and in the brief or note the command `session-status --land <target branch>`
+  with that same branch. The grammar, what one relay
   allows and its time limit: [worker.md](worker.md#posting-and-merging), the one home.
 - Never relay an approval for something that was denied or blocked in your own session.
 - A review-inbox decision isn't relayed: the user's click on the inbox page is their approval to post that row
