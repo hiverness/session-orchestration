@@ -51,6 +51,7 @@ result seen.
 | Event of the contract | Here |
 |-----------------------|------|
 | A session's first prompt | As claude-cli.md |
+| A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md |
 | Each prompt, and each tool call | As claude-cli.md |
 | Before a Bash command | As claude-cli.md |
 | Before a session start, an edit or a message | As claude-cli.md, plus `start_session`, `hand_off_to_session` and `spawn_task` (App sessions) |

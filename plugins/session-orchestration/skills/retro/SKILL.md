@@ -104,7 +104,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   scrubbed timeline by the Message Batches API (about 2¢ a session on Sonnet 5.5). It spends the user's money and
   sends transcripts off the machine, so a run never sends it, scheduled or not: propose it, and the user runs it.
   Its flow: `sections/waste.md`.
-- Replies folder: the one the project's `CLAUDE.md` names (its "Replies folder" line). None named: stop and
+- Replies folder: the one your session-start context names (its "Replies folder" line). None named: stop and
   say so. Below, `<R>` is that folder.
 - Reports, one series per scope, each with its own number, baselines and "Next run" section:
   `<R>/retro-project-<N>.md` and `<R>/retro-plugin-<N>.md`, an `.html` beside each. Data:

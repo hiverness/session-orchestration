@@ -1,13 +1,13 @@
 ---
 name: project-memory
-description: Project memory, friction cases, skill drafts. Use at task start when CLAUDE.md names it, on "remember this" about the project, when the project cost you a workaround, round trip, whole-tree search or the user's help, or a 3+ step procedure recurs.
+description: Project memory, friction cases, skill drafts. Use at task start when CLAUDE.md or the session-start context names it, on "remember this" about the project, when the project cost you a workaround, round trip, whole-tree search or the user's help, or a 3+ step procedure recurs.
 ---
 
 # Project memory
 
 What one task learned that another needs: decisions the user made, pitfalls, conventions found the hard way. It lives
-in the project as an index (`memory.md`) over topic files (`memory/*.md`), and the project's `CLAUDE.md` names the
-index with a line like ``Project memory: `docs/claude/memory.md` ``.
+in the project as an index (`memory.md`) over topic files (`memory/*.md`), and the project's `CLAUDE.md` or the
+session-start context names the index with a line like ``Project memory: `docs/claude/memory.md` ``.
 
 ## Reading and appending (any session)
 

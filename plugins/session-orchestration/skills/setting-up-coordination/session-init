@@ -158,6 +158,15 @@ for x in "$mem" "$replies"; do
   done <<<"$r"
   break
 done
+# Once no line names a path (a section from layout 19 on, or after m16), the old root is the one a state folder's
+# P/setup.json records (--write, --moved and the migrate stamp do): gone, with this folder's name, the only such one,
+# while this folder's own records none.
+if [ -z "$ostate$mem$replies" ] && [ -z "$(jq -r '.root // empty' "$P/setup.json" 2>/dev/null)" ]; then
+  r=$(for f in "$SD"/projects/*/setup.json; do [ "$f" != "$P/setup.json" ] && [ -f "$f" ] && echo "$f"; done |
+    while IFS= read -r f; do x=$(jq -r '.root // empty | strings' "$f" 2>/dev/null)
+      [ -n "$x" ] && [ "${x##*/}" = "${root##*/}" ] && [ ! -e "$x" ] && printf '%s\t%s\n' "${f%/setup.json}" "$x"; done)
+  [ -z "$r" ] || [[ $r == *$'\n'* ]] || ostate=${r%%$'\t'*} oroot=${r#*$'\t'}
+fi
 # --migrate's stamp (P/setup.json) past LAYOUT: a newer plugin moved this project to a layout this one doesn't know,
 # so --check warns and --write (--move too) writes nothing.
 sl=$(jq -r '.layout // 0' "$P/setup.json" 2>/dev/null); [[ $sl =~ ^[0-9]+$ ]] || sl=0
@@ -245,12 +254,6 @@ drift_tbl=$(
   r nodeleg '' $'  session, or via a relayed approval verified with the plugin\'s `verify-approval.sh`.' "$w2"
   r - '- **Reserved**, whatever' '- **Reserved**, whatever the above says: the user approves in your session, or via a verified relayed approval:' \
     '- **Reserved**, even when approvals are delegated: the user approves in your session, or via a verified relayed approval:'
-  r - $'- Replies folder (the plugin\'s' $'- Replies folder (the plugin\'s "folder for this"): `{{k}}`.' '- Replies folder (status reports, plans, review reports): `{{k}}`.'
-  s3=$'- A task is its session\'s name, `{{k}}`: start it with `claude --bg --model M --effort E -n {{k}}` (M, E: what `session-status --kind <kind> {{k}}` prints; paste the rest it prints too: ` --advisor A`, ` --disallowedTools=…`).'
-  r - '' $'- A task is its session\'s name, `{{k}}`: start it with `claude --bg --model M --effort E -n {{k}}` (M, E: what `session-status --kind <kind> {{k}}` prints; paste a ` --advisor A` it prints too).' "$s3"
-  r - $'- A task is its session\'s name, `' $'- A task is its session\'s name, `{{k}}`: start it with `claude --bg -n {{k}}`.' "$s3"
-  r - '' $'- A task is its session\'s name, `{{k}}`: start it with `claude --bg --model M --effort E -n {{k}}` (M, E: what `session-status --kind <kind>` prints).' "$s3"
-  r - '' $'- A task is its session\'s name, `{{k}}`: start it with `claude --bg --model M --effort E -n {{k}}` (M, E: what `session-status --kind <kind> {{k}}` prints).' "$s3"
   r gh '        | select(.) | (if .state == "APPROVED" then ' '        | select(.) | (if .state == "APPROVED" then "+" else "!" end) + .author.login]) as $r' \
     '        | select(.) | (if .state == "APPROVED" then "approved by " else "changes requested by " end) + .author.login]) as $r'
   r gh '      + (if any($r[]; startswith(' '      + (if any($r[]; startswith("+")) then "" else " no-human-approval" end)' \
@@ -295,6 +298,118 @@ drift_files() {
     [ -f "$f" ] || continue; [ "${f##*/}" != session-status-adapter ] || ! tracked "$f" 2>/dev/null || continue; echo "$f"
   done
 }
+# m16: the lines setup's section held up to layout 18, which hooks/section.sh adds at session start now (lib.sh
+# section_text): the coordinator, the approvals pointer, the team pointers, the task line with its Branches line,
+# Worktrees, and the replies, memory and handoff paths where they are the ones the resolvers give without the line (the
+# state folder's, pending.file). As rendered (the current forms, and the older task and replies forms m10 rewrote),
+# with the coordinator and the paths filled in. The Reserved list and every other line are the person's.
+# gen FILE [check]: FILE without them; an item (with its continuation lines) goes whole or stays whole, and its heading
+# goes once nothing but blank lines is left under it. Its facts (task key, branches, worktree command) go into the
+# config keys that aren't set, unless the default says the same (gen_facts: `KEY<TAB>VALUE` lines). An item stays, named,
+# when it was edited by hand, disagrees with a key that is set, names a path of the person's choosing, or has a
+# continuation line of its own. check: `- LINE` per line it drops, `+ config KEY=VALUE` per fact, `kept: line N: …` per
+# item it keeps; fails when it drops nothing.
+gen() {
+  local f=$1 ck=${2:-} cn sk ln=() l nx i=0 j n g ok pf dl=' ' o=() t m out=
+  local w1=$'- Whether a coordinator\'s message counts as the user\'s approval is `approvals.delegate` in'
+  local w2='  `.claude/coordination.local.json` (`session-status --config approvals.delegate`).'
+  local m1='- Messages between sessions follow the `session-orchestration` plugin. The coordinator runs from this folder'
+  local t1=$'- Messages between sessions follow the `session-orchestration` plugin. Each person\'s coordinator, replies'
+  local t2=$'  folder and project memory are in each person\'s own CLAUDE.local.md; nothing here is one person\'s.'
+  local tp=$'- The team\'s rules (approvals, reserved actions, task names, worktrees): CLAUDE.md, "Coordinated sessions (team)".'
+  local s='- A task is its session'"'"'s name, `{{k}}`: start it with `claude --bg'
+  local st=("$s --model M --effort E -n {{k}}\` (M, E: what \`session-status --kind <kind> {{k}}\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`)."
+    "$s --model M --effort E -n {{k}}\` (M, E: what \`session-status --kind <kind> {{k}}\` prints; paste a \` --advisor A\` it prints too)."
+    "$s -n {{k}}\`." "$s --model M --effort E -n {{k}}\` (M, E: what \`session-status --kind <kind>\` prints)."
+    "$s --model M --effort E -n {{k}}\` (M, E: what \`session-status --kind <kind> {{k}}\` prints).")
+  local re_tk='^- Task sessions start with "Work on ([^"`]+)" and are named `-n ([^`]+)-<short-desc>`\.$'
+  local re_wt='^- Worktrees: `([^`]+)` \(the project'"'"'s worktree place\), then work in it by absolute path\.$'
+  local re_rp='^- Replies folder \((status reports, plans, review reports|the plugin'"'"'s "folder for this")\): `([^`]+)`\.$'
+  local re_mp='^- Project memory: `([^`]+)`\. Coordinator handoff file: `([^`]+)`\.$'
+  local re_br='^  Branches: `([^`]+)` from `origin/([A-Za-z0-9._/-]+)`\.$'
+  # the config as it is now: a fix earlier in this run (m8) may have changed it
+  local coord_memo; coord_memo=$(coord_json 2>/dev/null) || coord_memo='{}'
+  local hp; hp=$(pending_path "$root"); hp=${hp:-$P/pending.md}
+  cn=$(coord_name "$root"); sk=${cn%-coordinator}-'<short-desc>'
+  gen_facts=
+  # fact KEY VALUE: VALUE is what config gives already (0), or KEY is unset and VALUE goes in pf (0); else 1
+  fact() {
+    [ "$2" = "$(config "$1" 2>/dev/null)" ] && return 0
+    coord_json 2>/dev/null | jq -e --arg k "$1" 'getpath($k | split(".")) == null' >/dev/null || return 1
+    pf+="$1"$'\t'"$2"$'\n'
+  }
+  while IFS= read -r l || [ -n "$l" ]; do ln+=("$l"); done < "$f"
+  n=${#ln[@]}
+  while [ "$i" -lt "$n" ]; do
+    l=${ln[i]} nx=${ln[i+1]:-} g=1 ok=1 pf=
+    if [ "$l" = "$m1" ]; then g=2; [ "$nx" = "  (\`$cn\`)." ] || ok=
+    elif [ "$l" = "$t1" ]; then g=2; [ "$nx" = "$t2" ] || ok=
+    elif [ "$l" = "$w1" ]; then g=2; [ "$nx" = "$w2" ] || ok=
+    elif [ "$l" = "$tp" ]; then :
+    elif [[ $l =~ $re_tk ]]; then
+      [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && fact tasks.example "${BASH_REMATCH[1]}" || ok=
+    elif [[ $l == "- A task is its session's name, \`"* ]]; then
+      ok=; for t in "${st[@]}"; do [ "$l" != "${t//"{{k}}"/$sk}" ] || ok=1; done
+      [ -z "$(config tasks.example 2>/dev/null)" ] || ok=
+    elif [[ $l =~ $re_wt ]]; then
+      fact worktrees.command "${BASH_REMATCH[1]}" || ok=
+    elif [[ $l =~ $re_rp ]]; then
+      [ "$(at "${BASH_REMATCH[2]}")" = "$P/replies" ] || ok=
+    elif [[ $l =~ $re_mp ]]; then
+      m=${BASH_REMATCH[2]}; [ "$(at "${BASH_REMATCH[1]}")" = "$P/memory.md" ] && [ "$(at "$m")" = "$hp" ] || ok=
+    else i=$((i + 1)); continue; fi
+    # the task line's Branches line goes with it
+    if [[ $l == "- Task sessions start with "* || $l == "- A task is its session's name, "* ]] && [[ $nx == "  "* ]]; then
+      g=2
+      if [[ $nx =~ $re_br ]]; then
+        t=${BASH_REMATCH[2]}; fact tasks.branch "${BASH_REMATCH[1]}" && fact default_branch "$t" || ok=
+      else ok=; fi
+    fi
+    [[ ${ln[i+g]:-} != "  "* ]] || ok=   # a continuation line of its own would be left hanging
+    if [ -n "$ok" ]; then
+      j=0; while [ "$j" -lt "$g" ]; do dl+="$((i + j)) "; [ -z "$ck" ] || out+="- ${ln[i+j]}"$'\n'; j=$((j + 1)); done
+      gen_facts+=$pf
+    elif [ -n "$ck" ]; then out+="kept: line $((i + 1)): $l"$'\n'; fi
+    i=$((i + g))
+  done
+  [ "$dl" != ' ' ] || { [ -z "$ck" ] || return 1; cat "$f"; return 0; }
+  i=0; while [ "$i" -lt "$n" ]; do [[ $dl == *" $i "* ]] || o+=("${ln[i]}"); i=$((i + 1)); done
+  # a heading left with only blank lines under it (up to the next heading) goes with them
+  n=${#o[@]} i=0 dl=' '
+  while [ "$i" -lt "$n" ]; do
+    if [ "${o[i]}" = '## Cross-session messages' ] || [ "${o[i]}" = "$team_head" ]; then
+      j=$((i + 1)); while [ "$j" -lt "$n" ] && [[ ${o[j]} =~ ^[[:space:]]*$ ]]; do j=$((j + 1)); done
+      if [ "$j" = "$n" ] || [[ ${o[j]} == '#'* ]]; then
+        [ -z "$ck" ] || out+="- ${o[i]} (nothing left under it)"$'\n'
+        while [ "$i" -lt "$j" ]; do dl+="$i "; i=$((i + 1)); done; continue
+      fi
+    fi
+    i=$((i + 1))
+  done
+  if [ -n "$ck" ]; then
+    while IFS=$'\t' read -r t m; do [ -z "$t" ] || out+="+ config $t=$m"$'\n'; done <<<"$gen_facts"
+    printf '%s' "$out"; return 0
+  fi
+  # the file's blank lines at its end go too, so the drop leaves no gap
+  ln=(); i=0; while [ "$i" -lt "$n" ]; do [[ $dl == *" $i "* ]] || ln+=("${o[i]}"); i=$((i + 1)); done
+  n=${#ln[@]}; while [ "$n" -gt 0 ] && [[ ${ln[n-1]} =~ ^[[:space:]]*$ ]]; do n=$((n - 1)); done
+  i=0; while [ "$i" -lt "$n" ]; do printf '%s\n' "${ln[i]}"; i=$((i + 1)); done
+}
+# m16_lines: --check's m16 lines (fails when none): auto, asked instead while other sessions run (the run loop: their
+# old hooks.json has no section hook to add them back at a compaction); a tracked CLAUDE.md's go by team PR, so asked.
+# Declined: the line only, as m10's. The run loop asks it again after m7 or m14, which rewrite the path lines.
+m16_lines() {
+  local f d x dec c=auto
+  dec=$(jq -r '.declined // [] | index("m16") // empty' "$P/setup.json" 2>/dev/null)
+  x=$(for f in "$root/CLAUDE.md" "$root/CLAUDE.local.md"; do
+        [ -f "$f" ] && d=$(gen "$f" check) || continue
+        echo "[m16 C] ${f#"$root"/} has setup's generated lines (coordinator, approvals, task names, branches, worktrees, replies, memory): hooks/section.sh adds them at session start now"
+        [ -n "$dec" ] || sed 's/^/  /' <<<"$d"
+      done)
+  [ -n "$x" ] || return 1
+  ! grep -q '^\[m16 C\] CLAUDE.md ' <<<"$x" || ! git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 || c=ask
+  sed "s/^\[m16 C\] /[m16 $c] /" <<<"$x"
+}
 # m11: an untracked GitHub adapter written before ownership on start lacks the owner and claim arms (--write never
 # overwrites an adapter); ga_arms: those arms from the template (no placeholders in them), added above its `*)` line
 ga_old() {
@@ -321,7 +436,7 @@ stays() {
   else git -C "$d" ls-files --error-unmatch -- "$(basename "$s")" >/dev/null 2>&1; fi || return 0
   [ "$t" = "$top0" ] || [ -n "$(git -C "$t" remote 2>/dev/null)" ] && echo "tracked by git in $t"
 }
-memf=; [ -z "$mem" ] || memf=$(at "$mem")/memory.md
+memf=$(memory_path "$root"); [[ $memf == */memory.md ]] || memf=   # the line's, else P/memory.md (m6 and h1 read it)
 # What --move looks at (--check too), KIND<TAB>SRC: section items (their line moves even when the files stay), then
 # extras (inside the root only). A configured pending.file isn't one, nor is a brief beside it (but one in the memory
 # folder is, wherever the handoff file is).
@@ -366,9 +481,13 @@ term_found=plain term_note=
 [ "${TERM_PROGRAM:-}" = ghostty ] && [ "$(uname)" = Darwin ] && term_found=ghostty
 [ -z "${TMUX:-}" ] || [ "$term_found" != plain ] || term_note=" (tmux found: no tmux terminal yet, so plain)"
 term_set=; jq -e '.terminal != null' "$person_src" >/dev/null 2>&1 && term_set=1
-if [ -n "$adapter" ] && [ -n "$replies" ]; then state=configured
+# configured: an adapter, a replies folder (lib.sh replies_path: the section's line, else the state folder's) and the
+# section with the Reserved list (lib.sh has_section): without it --write adds the section.
+# set_up: setup ran here: a replies line (up to layout 18), or the root --write records in P/setup.json
+set_up=$replies; [ -n "$set_up" ] || set_up=$(jq -r '.root // empty' "$P/setup.json" 2>/dev/null)
+if [ -n "$adapter" ] && [ -n "$(replies_path "$root")" ] && has_section "$root"; then state=configured
 elif [ -z "$adapter$noexec" ] && [ -n "$parent" ] && [ -z "$own" ]; then state=parent
-elif [ -n "$adapter$replies$noexec" ]; then state=partial
+elif [ -n "$adapter$set_up$noexec" ]; then state=partial
 else state=unconfigured; fi
 team_head='## Coordinated sessions (team)'   # the team section's heading in a committed CLAUDE.md (shared mode)
 # short_keep (m12): `SETTINGS<TAB>VALUE` per account list_accounts names whose settings.json keeps transcripts under 30
@@ -550,6 +669,7 @@ if [ "$mode" = check ]; then
                   echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
                   [ -n "$m10dec" ] || sed 's/^/  /' <<<"$d"
                 done <<<"$(drift_files)"
+                m16_lines || :
                 ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
                 ! ga_stale || echo "[m15 ask] .claude/session-status-adapter gives no comment words (GitHub adapter from before comment events): session-status --init --migrate --apply=m15 swaps in the template's prs() and rows()"
                 while IFS=$'\t' read -r f v; do
@@ -586,11 +706,11 @@ if [ "$mode" = check ]; then
                   echo "[h2 hand] the adapter reads msgraph while messages is none: a session moves that to the msgraph messages module (config messages=msgraph)"
                 exit 0 ;;
     parent) echo "covered by a parent: $parent ($(slug "$(basename "$parent")")-coordinator) covers this folder"; exit 3 ;;
-    partial|unconfigured) [ -z "$replies" ] && [ -z "$noexec" ] && [ -n "$sd" ] && git -C "$sd" ls-files --error-unmatch coordination.json >/dev/null 2>&1 &&
+    partial|unconfigured) [ -z "$set_up" ] && [ -z "$noexec" ] && [ -n "$sd" ] && git -C "$sd" ls-files --error-unmatch coordination.json >/dev/null 2>&1 &&
                { echo "$state: shared coordination found: run setup (committed in ${sd#"$root"/}/; session-status --init proposes only your own files)"; exit 1; }
              [ "$state" = partial ] || { echo "unconfigured: $root has no adapter and no replies folder line"; exit 1; }
-             m="the CLAUDE.md section naming a replies folder"; [ -n "$adapter" ] || m="the adapter (.claude/session-status-adapter)"
-             [ -n "$adapter" ] || [[ " ${review[*]-} " != *" session-status-adapter@"* ]] || m="the committed .claude/coordination/session-status-adapter isn't trusted yet: run setup to review it"
+             m="the adapter (.claude/session-status-adapter)"
+             [[ " ${review[*]-} " != *" session-status-adapter@"* ]] || m="the committed .claude/coordination/session-status-adapter isn't trusted yet: run setup to review it"
              [ -z "$noexec" ] || m=".claude/session-status-adapter is not executable: chmod +x it"
              echo "partial: $m"; exit 1 ;;
   esac
@@ -756,7 +876,7 @@ if [ "$mode" = moved ]; then
   if ! jq -e --arg o "$old" '.former_roots // [] | index($o)' "$P/setup.json" >/dev/null 2>&1; then
     say "record $old in $(tilde "$P/setup.json")'s former_roots"
     [ -n "$dry" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
-      jq --arg o "$old" '.former_roots = ((.former_roots // []) + [$o] | unique)' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
+      jq --arg o "$old" --arg r "$root" '.former_roots = ((.former_roots // []) + [$o] | unique) | .root = $r' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
   fi
   # 6. the worktrees git lists, each at its place now (the main checkout's own line first: skipped)
   if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
@@ -1071,6 +1191,27 @@ if [ "$mode" = migrate ]; then
               printf '%s\n' "$x" > "$f" && [ "$(jq .cleanupPeriodDays "$f")" = 400 ] || { out+="refused: $(tilde "$f") couldn't be read or written"$'\n'; rc=1; }
           done < <(short_keep)
           [ -n "$out" ] || out="nothing left to set" ;;
+      m16) # each file's generated lines (an item it keeps stays, named): their facts into the repo file (the person file
+          # for a personal file's when the repo file is the team's) and the root into P/setup.json first (m14 finds a
+          # moved checkout by it once no path line is left), then the file
+          for f in "$root/CLAUDE.md" "$root/CLAUDE.local.md"; do
+            [ -f "$f" ] && d=$(gen "$f" check) || continue
+            out+="${f#"$root"/}$(tnote "$f")"$'\n'"$d"$'\n'
+            [ -n "$pv" ] && continue
+            g=$(tf "$f") || { out+="$g"$'\n'; rc=1; continue; }
+            cp -p "$g" "$g.tmp" && gen "$g" > "$g.tmp" || { rm -f "$g.tmp"; rc=1; continue; }
+            if [ -n "$gen_facts" ]; then
+              x=$cfg_repo; [ "$g" != "$f" ] || [ ! -f "$x" ] || ! tracked "$x" 2>/dev/null || x=$cfg_person
+              c=$(tf "$x") || { out+="$c"$'\n'; rm -f "$g.tmp"; rc=1; continue; }
+              { [ "$c" != "$x" ] || backup "$x"; } || { rm -f "$g.tmp"; rc=1; continue; }
+              while IFS=$'\t' read -r k v; do
+                [ -z "$k" ] || jset "$c" --arg k "$k" --arg v "$v" 'setpath($k | split("."); $v)' || { rc=1; break; }
+              done <<<"$gen_facts"
+              coord_memo=; [ "$rc" = 0 ] || { rm -f "$g.tmp"; continue; }
+            fi
+            { [ -n "$ostate" ] || jset "$P/setup.json" --arg r "$root" '.root = $r'; } && { [ "$g" != "$f" ] || backup "$f"; } && mv "$g.tmp" "$g" || { rm -f "$g.tmp"; rc=1; }
+          done
+          [ -n "$out" ] || out="nothing left to remove" ;;
       *) out="no fix for $i in this plugin (a session does it by hand)"; return 1 ;;
     esac
     return "$rc"
@@ -1103,6 +1244,7 @@ if [ "$mode" = migrate ]; then
       run_fix "$i" apply || rc=1
       [ "$rc" = 1 ] || [ ! -f "$stamp" ] || jset "$stamp" --arg i "$i" '.declined = ((.declined // []) - [$i])'
     elif [ "$i" = m7 ] && ! grep -q '^\[m7 hand\] ' <<<"$chk"; then echo "m7: not declined, put off: it's asked again while other sessions run, and moves unasked once none does"
+    elif [ "$i" = m16 ] && grep -q '^\[m16 auto\] ' <<<"$chk"; then echo "m16: not declined, put off: it's asked again while other sessions run, and goes unasked once none does"
     elif grep -q "^\[$i auto\] " <<<"$chk"; then echo "$i: an automatic fix: nothing to decline"
     else
       jset "$stamp" --arg i "$i" '.layout //= 0 | .declined = ((.declined // []) + [$i] | unique)' || exit 1
@@ -1110,16 +1252,20 @@ if [ "$mode" = migrate ]; then
     fi
     bash "$0" --migrate || rc=1; exit "$rc"
   fi
-  failed= open= dec= waiting= tfd=
+  failed= open= dec= waiting= tfd= ran=
   # every id, in run order: m8 before m7 (m9 to m15 last), so the move sees (and rewrites) the pending.file m8 brings over;
-  # m14 before m7: a moved project's old state folder goes whole
-  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m15 m12 m13 h1 h2; do
-    lines=$(grep "^\[$i " <<<"$chk") || continue
+  # m14 before m7: a moved project's old state folder goes whole; m16 after m10 (which rewrites the lines it then knows)
+  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m15 m12 m13 m16 h1 h2; do
+    if [ "$i" = m16 ] && [[ $ran == *' m7 '* || $ran == *' m14 '* ]]; then lines=$(m16_lines) || continue
+    else lines=$(grep "^\[$i " <<<"$chk") || continue; fi
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi
-    if [ "$i" = m7 ] && grep -q '^\[m7 auto\] ' <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
-      x=${lines#*outside }; x=${x%%: run session-status*}
+    # m7 and m16 while other sessions run: asked (they keep the old paths; started without the section hook, they lose
+    # m16's lines at their next compaction), and done unasked once none does
+    if { [ "$i" = m7 ] || [ "$i" = m16 ]; } && grep -q "^\[$i auto\] " <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
       [ "$n" = '?' ] && n="maybe other running sessions (listing them failed)" || n="$n other running session(s)"
-      lines="[m7 ask] coordinator files outside $x, and $n of this project keep the old paths until they restart: move now (--apply=m7) or wait"
+      if [ "$i" = m7 ]; then x=${lines#*outside }; x=${x%%: run session-status*}
+        lines="[m7 ask] coordinator files outside $x, and $n of this project keep the old paths until they restart: move now (--apply=m7) or wait"
+      else lines="[m16 ask] setup's generated lines in CLAUDE.md files, and $n of this project, started without the section hook, lose them at their next compaction: remove now (--apply=m16) or wait"; fi
     fi
     if ! grep -q "^\[$i auto\] " <<<"$lines"; then
       # its team PR open (this person's or a teammate's): not asked again (open_pane queues only ask and hand lines)
@@ -1136,6 +1282,7 @@ if [ "$mode" = migrate ]; then
     fi
     [ -z "$dry" ] || { echo "would fix: $lines"; continue; }
     run_fix "$i" auto || failed+=" $i"
+    ran+=" $i "
   done
   [ -z "$dec" ] || echo "declined:$dec (--check still names them; --apply=ID applies one)"
   if [ -n "$dry" ]; then
@@ -1156,8 +1303,8 @@ if [ "$mode" = migrate ]; then
   um=$(grep '^unmeasured: ' <<<"$c2" | paste -sd';' -); [ -z "$um" ] || { echo "stamp: not yet ($um)"; exit 0; }
   dec=$(jq -c '.declined // []' "$stamp" 2>/dev/null); ver=$(jq -r .version "$LIB_DIR/.claude-plugin/plugin.json")
   fr=$(jq -c '.former_roots // empty' "$stamp" 2>/dev/null)   # --moved's record outlives the stamp
-  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" --argjson f "${fr:-null}" \
-    '{layout: $l, plugin: $v, at: $at, declined: $d} + (if $f then {former_roots: $f} else {} end)' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
+  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" --argjson f "${fr:-null}" --arg r "$root" \
+    '{layout: $l, plugin: $v, at: $at, declined: $d, root: $r} + (if $f then {former_roots: $f} else {} end)' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
   echo "stamp: layout $LAYOUT → $(tilde "$stamp")"; exit 0
 fi
 if [ "$state" = parent ]; then
@@ -1335,6 +1482,9 @@ else
   key_note="session names, $name-<short-desc> (no tracker key in 20% of commits and branches${prefix:+; the commonest, $prefix, is in $share%})"
   [ "$host" = github ] && [ "$issues" -ge 20 ] && key_note="$key_note; #N issue references are in $issues%, which session names don't track"
 fi
+# The facts config records (an earlier --write, m16, or the user) win over the inference, as tracker does below.
+x=$(config tasks.example 2>/dev/null)
+[ -z "$x" ] || { prefix=${x%-*}; keys=tracker key_re="$prefix-[0-9]+" key_example=$x key_note="$x (config tasks.example)"; }
 # The tracker's ticket URL, from the project's docs.
 tracker_url=
 if [ "$keys" = tracker ]; then
@@ -1361,6 +1511,9 @@ elif [ "${#repos[@]}" = 0 ]; then worktree_cmd="none (no git repo here)"
 elif [ "${#repos[@]}" -gt 1 ] || [ -d "$first/.worktrees" ]; then
   worktree_cmd="git -C <repo> worktree add <repo>/.worktrees/<branch>" worktree_line=1
 else worktree_cmd="EnterWorktree (under .claude/worktrees/)"; fi
+x=$(config worktrees.command 2>/dev/null); [ -z "$x" ] || worktree_cmd=$x worktree_line=1
+x=$(config tasks.branch 2>/dev/null); [ "$x" = '<key>' ] || [ -z "$x" ] || branch_pattern=$x
+x=$(coord_json 2>/dev/null | jq -r '.default_branch // empty | strings'); [ -z "$x" ] || default_branch=$(config default_branch 2>/dev/null)
 # Where things go: the section in CLAUDE.local.md when CLAUDE.md is tracked; the files in the state folder P.
 section_file=CLAUDE.md
 [ -n "$top" ] && git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 && section_file=CLAUDE.local.md
@@ -1549,15 +1702,14 @@ if [ "$mode" = team_memory ]; then
   [ -z "$prnote" ] || echo "$prnote"
   exit 0
 fi
-# The team section: claude-section.md's rule lines (team_sec) in the committed CLAUDE.md. Once this checkout's
-# CLAUDE.md has it, the personal section keeps only its own lines (local_sec): the coordinator, replies, memory,
-# handoff; until the team PR merges it stays whole, so no session goes without the rules. Shared mode adds it in one
+# The team section: claude-section.md's Reserved list (team_sec) in the committed CLAUDE.md. Once this checkout's
+# CLAUDE.md has it, no personal section is written (has_section: hooks/section.sh adds the rest); until the team PR
+# merges the personal one holds the list, so no session goes without it. Shared mode adds it in one
 # repo only (a workspace's sessions start above the team repo and wouldn't read its CLAUDE.md), and the personal
 # section then goes to CLAUDE.local.md, unless section_file= was said.
-team_sec= local_sec= tsec_need= srel=
+team_sec= tsec_need= srel=
 if [ -n "$top" ]; then
   srel=${root#"$top"}; srel=${srel#/}; srel=${srel:+$srel/}
-  git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 && grep -qxF "$team_head" "$root/CLAUDE.md" && local_sec=1
   if [ -n "$shared" ] && [ "$trepo" = "$top" ]; then
     tsec_need=1; [[ " ${over[*]-} " == *" section_file="* ]] || section_file=CLAUDE.local.md
   fi
@@ -1571,7 +1723,13 @@ tsec_missing() { ! git -C "$trepo" show "origin/$tdb:${srel}CLAUDE.md" 2>/dev/nu
 review_inbox=false
 [ -z "$inbox" ] || { case $cfg_host in github|bitbucket|forgejo) review_inbox=true ;; *) cfg_note="$cfg_note (review inbox found: off, it needs host=github, bitbucket or forgejo)" ;; esac; }
 accounts=false; [ "$accounts_n" -lt 2 ] || accounts=true
-cfg_repo_json=$(jq -cn --arg t "$tracker" --arg h "$cfg_host" --argjson r "$review_inbox" '{tracker: $t, host: $h, features: {review_inbox: $r}}')
+# The facts hooks/section.sh tells sessions (task names, branches, worktrees), each only when it isn't the default
+x=; [ "$default_branch" = "$(git_default_branch "$root")" ] || x=$default_branch
+cfg_repo_json=$(jq -cn --arg t "$tracker" --arg h "$cfg_host" --argjson r "$review_inbox" --arg ex "$([ "$keys" != tracker ] || echo "$key_example")" \
+  --arg br "$([ "$branch_pattern" = '<key>' ] || echo "$branch_pattern")" --arg wt "$([ -z "$worktree_line" ] || echo "$worktree_cmd")" --arg db "$x" \
+  '{tracker: $t, host: $h, features: {review_inbox: $r}} + if $ex == "" then {} else {tasks: {example: $ex}} end
+   | if $br == "" then . else .tasks.branch = $br end | if $wt == "" then . else .worktrees.command = $wt end
+   | if $db == "" then . else .default_branch = $db end')
 # approvals.delegate: true (the default) in a new setup, false with --no-delegate; --delegate and --no-delegate also
 # change a value set (below). Unset in a folder set up already, it stays unset without a flag: m13 tells the user.
 # Set person-wide (user_config), it stays unset without a flag too: the project inherits it.
@@ -1600,7 +1758,7 @@ if [ "${#review[@]}" -gt 0 ]; then
   for t in "${review[@]}"; do shared_lines+="     ${sd#"$root"/}/${t%@*} (sha256 ${t##*@})"$'\n'; done
   shared_lines+="   To trust them as they are now: --trust=$(sed 's/ / --trust=/g' <<<"${review[*]}")$( [[ " ${review[*]} " == *" session-status-adapter@"* ]] && [ -z "$(adapter_path "$root" 2>/dev/null)" ] && printf ' (the committed adapter is then used, no local one written)')"$'\n'
 fi
-[ -z "$shared" ] || shared_lines+="   Shared (a team PR, read by every collaborator once merged): $([ -n "$repo_tracked" ] && printf '%s is committed already, so only ' "$trel/coordination.json" || printf '%s (repo keys only: tracker, host, features.review_inbox) and ' "$trel/coordination.json")the .gitattributes line $gattr$([ -n "$tsec_need" ] && printf ', and a team section "%s" in %sCLAUDE.md (approvals, reserved actions, task names, worktrees; no paths or names)' "${team_head#\#\# }" "$srel"), committed on $tb in a worktree from origin/$tdb. Personal (out of git, this machine only): everything else here."$'\n'
+[ -z "$shared" ] || shared_lines+="   Shared (a team PR, read by every collaborator once merged): $([ -n "$repo_tracked" ] && printf '%s is committed already, so only ' "$trel/coordination.json" || printf '%s (repo keys only: tracker, host, features.review_inbox, the task, branch and worktree facts) and ' "$trel/coordination.json")the .gitattributes line $gattr$([ -n "$tsec_need" ] && printf ', and a team section "%s" in %sCLAUDE.md (the reserved actions; no paths or names)' "${team_head#\#\# }" "$srel"), committed on $tb in a worktree from origin/$tdb. Personal (out of git, this machine only): everything else here."$'\n'
 # A newcomer's clone: the committed repo file answers the repo keys, so none is asked; the team files found are named.
 if [ -n "$repo_tracked" ] && [ "$state" != configured ] && [ "$mode" = propose ]; then
   tfl=(); for x in "memory.md memory:memory" review-brief.md:review-brief session-status-adapter:adapter; do
@@ -1632,7 +1790,9 @@ fi
 
 # --- Plan: each file, written only if it's missing --------------------------------------------------------------
 plan=()   # "template<TAB>target"
-[ -n "$replies" ] || plan+=("claude-section.md	$section_file")
+# The section (its heading and the Reserved list; hooks/section.sh adds the rest at session start): unless one is there
+# already (lib.sh has_section: its heading, the committed team section's, or an older one's replies line)
+has_section "$root" || plan+=("claude-section.md	$section_file")
 # One GitHub repo with gh: the adapter that puts its PRs in the pane. Else the minimal one (pending, keys, links).
 adapter_tpl=session-status-adapter; [ -n "$gh" ] && [ "${#repos[@]}" = 1 ] && adapter_tpl=github-adapter
 [ -n "$adapter$noexec" ] || plan+=("$adapter_tpl	.claude/session-status-adapter")
@@ -1675,7 +1835,7 @@ if [ "$mode" = propose ]; then
    approves nothing. Say \"delegate\" to let my messages count as yours (merges into $default_branch, deploys and messages as
    you stay reserved either way)."; }
   cat <<EOF
-This folder isn't set up for coordination yet${adapter:+ (it has an adapter but no CLAUDE.md section)}${replies:+ (its CLAUDE.md section is there, the adapter is not)}. From the repo I found:
+This folder isn't set up for coordination yet${replies:+ (its CLAUDE.md section is there, the adapter is not)}. From the repo I found:
 1. Task keys: $key_note.${tracker_url:+ Tickets: $tracker_url.} Branches $branch_pattern from $default_branch.
 2. Code host: ${url:-none} ($host, $layout)$([ -n "$gh" ] && printf ', gh installed')$([ "$host" = github ] && [ -z "$gh" ] && printf ', gh not installed')$([ "$adapter_tpl" = github-adapter ] && [ -z "$adapter$noexec" ] && printf ' → GitHub adapter: open PRs, approvals, conflicts and CI in the pane').
 3. Files: $(paste -sd, - <<<"$targets" | sed 's/,/, /g')$([ -n "$top" ] && printf '; the new ones added to .git/info/exclude'). Config: $cfg_line.
@@ -1708,7 +1868,7 @@ if [ -n "$shared" ]; then
       '($b | [paths(type != "object") | join(".")]) as $kb | [$a | paths(type != "object") | join(".") | select(. as $k | $kb | index([$k]) | not)] | join(", ")')
     [ -z "$pk" ] || { echo "refused: --shared: ${cfg_repo#"$root"/} has person keys, which never go in a team file: $pk (move them to .claude/coordination.local.json); setup stopped before writing"; exit 1; }
     bad=$(team_scrub "$trel/coordination.json (as committed)" "$tj" | sort -u)
-    [ -z "$bad" ] || { echo "refused: --shared: these lines would put personal details in a team file (fix them in ${cfg_repo#"$root"/}); setup stopped before writing:"; sed 's/^/  /' <<<"$bad"; exit 1; }
+    [ -z "$bad" ] || { echo "refused: --shared: these lines would put personal details in a team file (fix them in ${cfg_repo#"$root"/}, or correct the fact with KEY=VALUE); setup stopped before writing:"; sed 's/^/  /' <<<"$bad"; exit 1; }
   fi
   ga_old=$(git -C "$trepo" show "origin/$tdb:.gitattributes" 2>/dev/null)
   ga_need=$(while IFS= read -r l; do grep -qxF -- "$l" <<<"$ga_old" || echo "$l"; done <<<"$gattr")
@@ -1740,7 +1900,7 @@ fill() { # template, then flags: lines starting {{?FLAG}} kept when FLAG is set,
 }
 tsec=
 if [ -n "$tsec_need" ]; then
-  tsec=$(team_sec=1 local_sec='' fill claude-section.md)
+  tsec=$(team_sec=1 fill claude-section.md)
   bad=$(team_scrub "${srel}CLAUDE.md (team section)" "$tsec" | sort -u)
   [ -z "$bad" ] || { echo "refused: --shared: these lines would put personal details in a team file (correct the fact with KEY=VALUE); setup stopped before writing:"; sed 's/^/  /' <<<"$bad"; exit 1; }
 fi
@@ -1767,6 +1927,10 @@ if [ -n "$delegate$nodelegate" ] && [ "$(jq -r .approvals.delegate "$cfg_person"
   jq --argjson d "$deleg" '.approvals.delegate = $d' "$cfg_person" > "$cfg_person.tmp" && mv "$cfg_person.tmp" "$cfg_person" || exit 1
   wrote+=(".claude/coordination.local.json (approvals.delegate=$deleg)")
 fi
+# P/setup.json records the root: m14 finds a moved checkout's state folder by it once no CLAUDE.md line names a path.
+# Not while m14 is open (ostate): a root recorded here turns its detector off; --moved records it then.
+[ -n "$ostate" ] || [ "$(jq -r '.root // empty' "$P/setup.json" 2>/dev/null)" = "$root" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
+  jq --arg r "$root" '.root = $r' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
 # Keep them out of git: the repo's own .git/info/exclude (shared .gitignore untouched).
 if [ -n "$top" ]; then
   ex=$(git -C "$root" rev-parse --git-path info/exclude); case $ex in /*) ;; *) ex=$root/$ex ;; esac
@@ -1833,7 +1997,7 @@ if [ -n "$shared" ]; then
       f=$wt/${srel}CLAUDE.md; mkdir -p "$(dirname "$f")" || tfail "writing ${srel}CLAUDE.md failed"
       [ ! -s "$f" ] || { [ -z "$(tail -c1 "$f")" ] || echo; echo; } >> "$f"
       printf '%s\n' "$tsec" >> "$f" || tfail "writing ${srel}CLAUDE.md failed"
-      tf+=("${srel}CLAUDE.md (team section \"${team_head#\#\# }\": approvals, reserved actions, task names, worktrees; no paths or names)")
+      tf+=("${srel}CLAUDE.md (team section \"${team_head#\#\# }\": the reserved actions; no paths or names)")
     fi
     tmsg="coordination: shared setup ($([ -n "$tj" ] && printf 'repo keys, ')$([ -n "$tsec" ] && printf 'team CLAUDE.md section, ')$([ -n "$plug_need" ] && printf 'plugin enablement, ')merge=union for team memory)"
     # -f: an ignore rule (this clone's own exclude, or one like .claude/*) would hide the team folder

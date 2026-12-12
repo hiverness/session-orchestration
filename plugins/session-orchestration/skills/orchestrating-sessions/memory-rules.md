@@ -38,7 +38,7 @@ or act on a retro's approved proposals.
 
 ## Project memory
 
-The project's `CLAUDE.md` may name a project memory file, e.g. ``Project memory: `~/.local/state/session-orchestration/projects/-home-u-app/memory.md` ``,
+Session start (or the project's `CLAUDE.md`) may name a project memory file, e.g. ``Project memory: `~/.local/state/session-orchestration/projects/-home-u-app/memory.md` ``,
 as it names the replies folder. It holds what one task learned that another needs: decisions the user made,
 pitfalls, conventions found the hard way. Any session appends to it and every new session reads it
 ([worker.md](worker.md), Project memory).

@@ -134,34 +134,11 @@ else
   # what it finds, keyless when nothing
   [ -n "$first" ] || [ -z "$(sed -n '51{p;q;}' "$tp")" ] || first=$(first_prompt "$tp")
   [ -n "$first" ] || [ -n "$(sed -n '51{p;q;}' "$tp")" ] || exit 0
-  key=-; n=-; cached=
+  cached=
   rm -f "$s.cmdfirst"; [[ ! $first =~ ^\<(command-(name|message)|local-command-[a-z]+|bash-(input|stdout|stderr))\> ]] || { mkdir -p "$d"; : > "$s.cmdfirst"; }
   # ponytail: the adapter at the session's cwd (the project root as a rule); a subfolder session misses its status-names
   a=$(adapter_path . 2>/dev/null)
-  if [ -z "$first" ]; then kind=task
-  elif c=$(chunk_of "$first"); then kind=chunk; key=${c% *}; n=${c#* }
-  # the adapter's key pattern only for a `Coordinate` first line: it costs a process, and classifying races the 5s kill
-  elif grep -m 1 . <<<"$first" | grep -qE '^[[:space:]]*Coordinate ' && KEYRE=$(key_re "$a") && sk=$(sub_key "$first"); then
-    kind=subcoordinator key=$sk
-  elif grep -q '^Act as a coordinator' <<<"$first"; then kind=coordinator
-  elif grep -qE '^Session task: [^ ]+ review([.,;:!)]|$)' <<<"$first"; then kind=review
-  # a retro section (retro-run's split run): keyed by scope and group, its own mark text, no handover
-  elif c=$(grep -m1 -E '^Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+' <<<"$first"); then
-    [[ $c =~ scope\ ([a-z]+),\ section\ group\ ([a-z0-9_-]+) ]]; kind=section key=retro-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
-  else kind=task
-    if c=$(grep -m1 -E '^Session task: ' <<<"$first"); then key=${c#Session task: }; key=${key%% *}
-      # retro-run's `retro run, scope S`: one key per scope, or two scopes at once share one handoff file
-      [[ ! $c =~ ^Session\ task:\ retro\ run,\ scope\ ([a-z]+) ]] || key=retro-${BASH_REMATCH[1]}
-    else KEYRE=$(key_re "$a"); key=$(first_key "$first")
-      # a bare `KEY:` start names a task only where the project is coordinated; `Work on KEY` and `Task KEY` everywhere
-      [ -n "$a" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$first" | grep -qE '^[[:space:]]*([Ww]ork on |Task [^ ]+ \()' || key=
-      # no key: a `Work on NAME` or `Task NAME (KIND)` start naming its own -n name (a tracker-less project's task) is keyed by that name
-      if [ -z "$key" ] && nm=$(head -n 50 "$tp" | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""') &&
-        [ -n "$nm" ] && l=$(grep -m1 . <<<"$first") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* ]] || l="Work on $nm"; } &&
-        [[ $l == [Ww]"ork on $nm" || $l == [Ww]"ork on $nm"[!A-Za-z0-9_-]* ]]; then key=$nm; fi
-    fi
-  fi
-  key=${key//[^A-Za-z0-9_.-]/}; while [[ $key == *. ]]; do key=${key%.}; done; key=${key:--}   # retro.py strips .,;:!) too
+  classify "$first" "$tp" "$a"   # lib.sh: sets kind, key and n
   # a keyed task or a review runs session-status --start/--watch only to test or measure it: only open_pane counts
   case "$kind $key" in 'task -') [ -z "$a" ] || names=$("$a" status-names 2>/dev/null); re=$(coord_re "${names:-}") ;;
     task*|review*) re=$(coord_pane_re) ;; esac

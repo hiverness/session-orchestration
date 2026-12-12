@@ -9,7 +9,7 @@ too big for one session: [plans.md](plans.md).
 
 A new task (its kind and size: [choosing-model-effort](../choosing-model-effort/SKILL.md)): `session-status --launch <KEY>-<short-desc> --kind <kind> --
 '<what>' '<who needs it, what it unblocks>' '<the end state of the whole job and the check that proves it>'`, as its
-own call. It runs `--kind` (below), builds the brief, adds "Read <memory file> first." when CLAUDE.md names one,
+own call. It runs `--kind` (below), builds the brief, adds "Read <memory file> first." when the project has one,
 starts the session and prints `started "NAME" (ID8) · KIND M/E`, then an `also changed by #N (session X): PATHS` line
 per open PR or running session's worktree that already changes a path the brief names (a backticked word, or one with a
 `/` or a file extension; shared files such as README.md left out): a warning, never a refusal. Pass it on to the user

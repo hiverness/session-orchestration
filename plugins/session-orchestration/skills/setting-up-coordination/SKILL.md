@@ -5,8 +5,8 @@ description: Sets a project up for coordinated sessions. Use for "coordinate thi
 
 # Setting up coordination
 
-A folder not set up for coordination has no adapter and no `CLAUDE.md` section naming a replies folder, so the
-coordinator has nothing to read. `open_pane` checks (`session-status --init --check`) and says so in its result.
+A folder not set up for coordination has no adapter, so no replies folder (the state folder's, or one a `CLAUDE.md`
+line names) and nothing for the coordinator to read. `open_pane` checks (`session-status --init --check`) and says so in its result.
 `session-status` is in the `orchestrating-sessions` skill's folder; `--init` runs `session-init`, next to this file.
 
 ## Check
@@ -64,11 +64,17 @@ by a parent. Configured adds:
   was on by default, with no value in its person file or the person-wide config (and no delegation line in `CLAUDE.md`:
   that's m1). Apply keeps it off (writes `false`); Decline takes the new default. Both settle delegation, so a session
   never runs them: the coordinator guard refuses them, like `--delegate`.
+- `[m16 auto|ask] FILE has setup's generated lines (…): hooks/section.sh adds them at session start now`: the lines an
+  older setup wrote (coordinator, approvals pointer, task line and Branches, Worktrees, the replies, memory and
+  handoff paths). `--migrate` drops them, their facts into the config keys below, and keeps a line edited by hand,
+  disagreeing with a key that is set, or naming a path of the person's; asked while other sessions run (an old
+  plugin adds nothing back at a compaction), and by team PR for a tracked `CLAUDE.md`. `session-status --section`
+  prints what session start adds.
 
 Each line that names an older layout starts with `[mN CLASS] ` (m1 delegation, m2 terminal, second account or review
 inbox, m3 Stop hook, m4 brief name, m5 crontab, m6 start mode, m7 files outside P, m8 repo-file keys, m9 adapter
-paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
-the repo file is tracked, m7 while other sessions of the project run; m7 is `hand` when the tracked `CLAUDE.md` holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
+paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default, m15 adapter comment words, m16 generated section lines). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
+the repo file is tracked, m7 and m16 while other sessions of the project run, m16 also for a tracked `CLAUDE.md`; m7 is `hand` when the tracked `CLAUDE.md` holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
 `--migrate [--dry-run]` runs the check, then fixes each auto one in the order m1–m6, m8, m7, m9, backing up the
 files it rewrites to `P/migrate-backup/<date>/` and logging each step to `P/migrate.log` (a run after one that
 stopped midway resumes from it), lists the ask ones as open, and stamps `P/setup.json` with the layout once none is
@@ -104,8 +110,8 @@ tracks goes to a team PR on `coordination/migrate-<id>`, never the checkout: han
   theirs to give or keep: it makes the coordinator's messages count as theirs), and each correction as `KEY=VALUE` (the names on the
   proposal's `Facts:` line; `tracker=` and `host=` among them), then `session-status --purpose 'LINE'` when they gave a
   purpose, then `session-status --init --migrate --apply=m12` on a yes to 4 or `--migrate --decline=m12` on a no (so
-  the pane doesn't ask again; `m12: not open` means every account keeps them 30 days or more already). It writes only missing files, appends the section to
-  an existing `CLAUDE.md`/`CLAUDE.local.md` that lacks one, and keeps the new ones out of git through
+  the pane doesn't ask again; `m12: not open` means every account keeps them 30 days or more already). It writes only missing files, appends the section (its heading and
+  Reserved list: session start adds the rest, `hooks/section.sh`) to an existing `CLAUDE.md`/`CLAUDE.local.md` that lacks one, and keeps the new ones out of git through
   `.git/info/exclude`, the config files first. Then `session-status --init --check` (expect `configured`), call
   `open_pane` again (it names the session `<folder>-coordinator` only now), and carry on with the coordinator's start.
 - **Covered by a parent**: a folder above this one has an adapter and its coordinator covers this folder. Tell the
@@ -163,18 +169,18 @@ excluded) with the person's git identity, so the main checkout stays clean:
   command uses it, so `git status` stays clean. `--shared --plugin` also puts `.claude/settings.json` (the plugin
   enabled, its marketplace added) in the team PR: off by default, since it offers the plugin to every collaborator.
 - **Shared** (read by every collaborator once merged): `.claude/coordination/coordination.json` (repo keys only:
-  tracker, host, features.review_inbox, plus any repo key set in this checkout's file) and the `.gitattributes` lines
+  tracker, host, features.review_inbox, the task, branch and worktree facts (`tasks.example`, `tasks.branch`,
+  `worktrees.command`, `default_branch`), plus any repo key set in this checkout's file) and the `.gitattributes` lines
   `/.claude/coordination/memory.md merge=union` and `/.claude/coordination/memory/*.md merge=union`, so two people's
   team memory appends merge on rebase (the coordinator's prune adds them with `--team-memory`, memory topic by topic:
   orchestrating-sessions' memory-rules.md). This checkout's exclude hides only the repo file, not the folder, so team
   files added there later show in `git status`. In one repo (not a workspace, whose sessions start above the team
-  repo), also the team section `## Coordinated sessions (team)` appended to `CLAUDE.md`: the section template's rule
-  lines (approvals, the reserved list, task names, branches, worktrees), no path, name or coordinator.
+  repo), also the team section `## Coordinated sessions (team)` appended to `CLAUDE.md`: its Reserved list (task
+  names, branches and worktrees are the committed repo file's keys), no path, name or coordinator.
 - **Personal** (out of git, this machine only): everything else it writes, as in a solo setup; the section goes to
-  `CLAUDE.local.md`, whole until the team PR merges (no session goes without the rules). A clone whose committed
-  `CLAUDE.md` has the team section gets a personal section with only its own lines (coordinator name, replies
-  folder, memory, handoff) and a pointer to the team section. A whole section written earlier keeps its rule lines
-  (a duplicate, harmless; delete them by hand).
+  `CLAUDE.local.md` until the team PR merges (no session goes without the Reserved list). A clone whose committed
+  `CLAUDE.md` has the team section gets no personal section: session start adds the coordinator, paths and facts
+  (m16 removes an older one's generated lines).
 
 Before writing anything it refuses a repo file with a person key or a line naming a home path, an email, a session
 ID or a coordinator session name, and names each line. Its `Team PR:` line gives the diff command and the push + PR
@@ -206,7 +212,8 @@ for trust.
 Two JSON files, each the nearest one up from the cwd within the project (a folder with its own adapter ends the
 walk, so a subproject never reads its parent's), merged key by key (the person's file wins); a session in a worktree
 below reads the project's:
-- `.claude/coordination/coordination.json`, the repo's: `tracker`, `host`, `key_pattern`, `features.review_inbox`;
+- `.claude/coordination/coordination.json`, the repo's: `tracker`, `host`, `key_pattern`, `features.review_inbox`,
+  `tasks.example`, `tasks.branch`, `worktrees.command`, `default_branch`;
 - `.claude/coordination.local.json`, the person's: `approvals.*`, `start.*`, `terminal`, `messages` and its module's block
   (e.g. `msgraph`), `features.accounts`, `features.accounts_weekly_switch`, `features.notify`, `features.answers`, `features.phone_inbox`, `features.remote`, `features.retro` and the `retro` block, `pane.sections`, `ui.language`, `features.report_artifacts` and the `report_artifacts` block, `trusted`, `team`, `feedback` (ignored in the repo file: a
   committed file never delegates or trusts for anyone, nor starts a scheduled retro, and the terminal, messages, accounts, notifications and feedback
@@ -231,6 +238,10 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `tracker` | `none` \| `github` \| `jira` (keys only; ticket status needs your own adapter) | detected at setup: `jira` for Jira-style keys, `github` for a GitHub remote with `#123` refs, else `none` |
 | `host` | `github` \| `bitbucket` \| `forgejo` \| `none` | from the `origin` remote |
 | `key_pattern` | an extended regex matching a task key | not written by setup (your override); unset: the adapter's `key-pattern`, else `[A-Z][A-Z0-9]+-[0-9]+` |
+| `tasks.example` | a tracker key task sessions start with (`PROJ-123`); one line, no backtick | unset: a task is its session's name, `<folder>-<short-desc>`; setup writes it for tracker keys |
+| `tasks.branch` | a task's branch pattern (`feature/PROJ-123-<desc>`); one line, no backtick | `<key>`; setup writes it only when the history shows another pattern |
+| `worktrees.command` | the project's worktree command (`x-wt <key>`); one line, no backtick | unset: the host's own worktree tool; setup writes it when it finds a `*-wt` script or a `.worktrees/` place |
+| `default_branch` | the branch tasks start from, `[A-Za-z0-9._/-]+` | origin/HEAD's branch, else `main` (`master` when only that exists); setup writes it only when it differs |
 | `approvals.delegate` | `true` \| `false` | `true`; person-only (a committed file never sets it) |
 | `approvals.pr_create` | `true` \| `false`: a session opens its own task's PR (`gh`, `forgejo-cli` or `bitbucketdc-cli pr create`; `gh stack submit` or `link`, one per branch of the stack) without an ask; issues and fork PRs still ask (`../orchestrating-sessions/worker.md`, Approvals) | `true` in the plugin coordinator's project (`feedback.repo_dir`'s), else `false`; person-only; setup doesn't write it |
 | `approvals.from_ancestor` | `true` \| `false`: the coordinator of a project above this one lists this project's asks with an action on its pane and relays their answers (`../orchestrating-sessions/relaying.md`, Nested projects' asks) | `false`; person-only; setup doesn't write it |

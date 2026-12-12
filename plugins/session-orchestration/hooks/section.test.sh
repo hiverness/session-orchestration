@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Self-check for section.sh. Run: bash section.test.sh  (prints "ok" or the failure).
+set -euo pipefail
+unset CLAUDE_PROJECT_DIR   # a session running this has it set to its own project
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export XDG_STATE_HOME=$tmp/state XDG_CONFIG_HOME=$tmp/cfg XDG_CACHE_HOME=$tmp/cache
+st=$XDG_CACHE_HOME/session-status; mkdir -p "$st"
+# root: set up (an adapter and setup's section); bare: an adapter but no section; plain: neither
+root=$(mkdir -p "$tmp/proj/.claude" && cd "$tmp/proj" && pwd -P)
+bare=$(mkdir -p "$tmp/bare/.claude" && cd "$tmp/bare" && pwd -P)
+for d in "$root" "$bare"; do printf '#!/bin/sh\n' > "$d/.claude/session-status-adapter"; chmod +x "$d/.claude/session-status-adapter"; done
+printf '## Cross-session messages\n\n- **Reserved**: merging into main.\n' > "$root/CLAUDE.local.md"
+echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
+plain=$(mkdir -p "$tmp/plain" && cd "$tmp/plain" && git init -q && pwd -P)
+head='## Coordination (session-orchestration hook, from config)'
+fail() { echo "FAIL $1"; exit 1; }
+# mk FILE PROMPT…: a transcript whose user rows are the PROMPTs
+mk() { local f=$tmp/$1.jsonl p; shift; : > "$f"; for p in "$@"; do jq -nc --arg p "$p" '{type: "user", message: {role: "user", content: $p}}' >> "$f"; done; echo "$f"; }
+# fire EVENT SID [SOURCE] [TRANSCRIPT] [PROMPT] [AGENT_ID] [CWD]: the context section.sh adds (empty when none); fails on
+# output that isn't EVENT's JSON
+fire() {
+  local o; o=$(jq -nc --arg e "$1" --arg i "$2" --arg s "${3:-}" --arg t "${4:-}" --arg p "${5:-}" --arg a "${6:-}" --arg c "${7:-$root}" \
+    '{hook_event_name: $e, session_id: $i, source: $s, transcript_path: $t, cwd: $c} + (if $p == "" then {} else {prompt: $p} end)
+      + (if $a == "" then {} else {agent_id: $a} end)' | bash "$here/section.sh")
+  [ -z "$o" ] || jq -er --arg e "$1" 'select(.hookSpecificOutput.hookEventName == $e) | .hookSpecificOutput.additionalContext' <<<"$o"
+}
+P=$XDG_STATE_HOME/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
+work=$(mk work 'Work on PROJ-1: fix the bug.'); chat=$(mk chat 'What does this function do?')
+
+# the gate: nothing at startup; a coordinated first prompt gets it once, a plain one never until a message
+[ -z "$(fire SessionStart k1 startup)" ] || fail 'startup adds nothing'
+o=$(fire UserPromptSubmit k1 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.'); [ "$(head -1 <<<"$o")" = "$head" ] || fail 'a keyed first prompt (no transcript yet)'
+[ -z "$(fire UserPromptSubmit k1 '' "$work" 'go on')" ] && [ -z "$(fire PostToolUse k1 '' "$work")" ] || fail 'once per context'
+for p in 'Act as a coordinator.' 'Coordinate PROJ-9: the big one.' 'Chunk: PROJ-1/2' 'Session task: PROJ-1 review'; do
+  [ -n "$(fire UserPromptSubmit "c$RANDOM" '' "$tmp/none.jsonl" "$p")" ] || fail "a coordinated first prompt: $p"
+done
+[ -z "$(fire UserPromptSubmit p1 '' "$tmp/none.jsonl" 'What does this function do?')" ] && [ "$(cat "$st/handoff-p1.section")" = - ] || fail 'a plain first prompt: nothing, stamped plain'
+[ -z "$(fire UserPromptSubmit p1 '' "$chat" 'Work on PROJ-1: later.')" ] || fail 'a later keyed prompt does not reclassify'
+[ -z "$(fire PostToolUse p1 '' "$chat")" ] || fail 'a plain tool call'
+: > "$st/handoff-p1.msg"; [ -n "$(fire PostToolUse p1 '' "$chat")" ] || fail 'a plain session at its first message, mid-turn'
+[ -z "$(fire PostToolUse p1 '' "$chat")" ] || fail 'the message adds it once'
+fire UserPromptSubmit p2 '' "$chat" 'hi' >/dev/null
+[ -n "$(fire UserPromptSubmit p2 '' "$chat" '<cross-session-message from="x">hello</cross-session-message>')" ] || fail 'a prompt that is a peer message'
+[ -z "$(fire UserPromptSubmit p3 '' "$tmp/none.jsonl" '/model')" ] && [ ! -e "$st/handoff-p3.section" ] || fail 'a slash command first decides nothing'
+[ -n "$(fire UserPromptSubmit p3 '' "$work" 'Work on PROJ-1: fix the bug.')" ] || fail 'the prompt after a slash command decides'
+
+# compact: .kind, else the transcript; a session that got a message counts as coordinated
+printf 'coordinator - - 0 0\n' > "$st/handoff-m1.kind"; printf 'task - - 0 0\n' > "$st/handoff-m2.kind"
+[ -n "$(fire SessionStart m1 compact "$chat")" ] || fail 'compact: a coordinator by .kind'
+[ -z "$(fire SessionStart m2 compact "$work")" ] || fail 'compact: a keyless task by .kind'
+[ -n "$(fire SessionStart m3 compact "$work")" ] && [ -z "$(fire SessionStart m4 compact "$chat")" ] || fail 'compact without .kind: the first prompt'
+: > "$st/handoff-m2.msg"; [ -n "$(fire SessionStart m2 compact "$chat")" ] || fail 'compact: a plain session that got a message'
+[ -z "$(fire UserPromptSubmit m2 '' "$chat" 'go on')" ] || fail 'compact stamps it sent'
+[ -z "$(fire SessionStart m5 clear "$(mk empty)")" ] || fail 'clear with no prompt yet'
+for s in clear compact; do o=$(fire SessionStart "s$s" "$s" "$work"); [ "$(head -1 <<<"$o")" = "$head" ] || fail "$s adds the section"; done
+grep -qF "Replies folder (status reports, plans, review reports): \`$P/replies/\`" <<<"$o" || fail 'the replies folder in the state folder'
+grep -qF '(`proj-coordinator`)' <<<"$o" && grep -qF 'approvals.delegate is false here' <<<"$o" || fail 'coordinator and the delegate value'
+grep -qF -- '- Branches: `<key>` from `origin/main`.' <<<"$o" && ! grep -q Worktrees <<<"$o" || fail 'default branches, no worktrees line'
+grep -qF "Coordinator handoff file: \`$P/pending.md\`" <<<"$o" && ! grep -q 'Project memory' <<<"$o" || fail 'handoff, and no memory before memory.md exists'
+
+# resume: the section's hook row since the last compaction means a plain resume, whose startup text is sent again
+w=$(jq -nc --arg p 'Work on PROJ-1: fix the bug.' '{type: "user", message: {role: "user", content: $p}}')
+row() { jq -nc --arg m "$o" --arg e "$1" '{attachment: {type: "hook_additional_context", content: [$m], hookEvent: $e}, type: "attachment"}'; }
+bnd='{"parentUuid":null,"isSidechain":false,"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}'
+quote=$(jq -nc --arg m "$o" '{type: "user", message: {content: [{type: "tool_result", content: $m}]}}')
+pre=$(jq -nc --arg m "rtk: echo '$head'" '{attachment: {type: "hook_additional_context", content: [$m], hookEvent: "PreToolUse"}, type: "attachment"}')
+printf '%s\n%s\n' "$w" "$(row SessionStart)" > "$tmp/seen.jsonl"
+printf '%s\n%s\n' "$w" "$(row UserPromptSubmit)" > "$tmp/seenups.jsonl"
+printf '%s\n%s\n%s\n' "$w" "$(row SessionStart)" "$bnd" > "$tmp/compacted.jsonl"
+printf '%s\n%s\n' "$w" "$quote" > "$tmp/quoted.jsonl"
+printf '%s\n%s\n' "$w" "$pre" > "$tmp/pretool.jsonl"
+[ -z "$(fire SessionStart r1 resume "$tmp/seen.jsonl")" ] && [ "$(cat "$st/handoff-r1.section")" = sent ] || fail 'a plain resume adds it again'
+[ -z "$(fire SessionStart r2 resume "$tmp/seenups.jsonl")" ] || fail 'a resume whose section came at the first prompt'
+[ -n "$(fire SessionStart r3 resume "$tmp/compacted.jsonl")" ] || fail 'a resume whose section row is only before a compaction'
+[ -n "$(fire SessionStart r4 resume "$tmp/quoted.jsonl")" ] || fail 'a resume where only a tool result quotes the header'
+[ -n "$(fire SessionStart r5 resume "$tmp/pretool.jsonl")" ] || fail "a resume where only a PreToolUse hook row holds the header"
+[ -z "$(fire SessionStart r6 resume "$chat")" ] || fail 'a plain session resumed'
+
+mkdir -p "$root/.worktrees/x"
+[ "$(fire SessionStart w1 compact "$work" '' '' "$root/.worktrees/x")" = "$(fire SessionStart w2 compact "$work")" ] || fail "a task session's worktree gets its project's section"
+[ -z "$(fire UserPromptSubmit a1 '' "$work" 'Work on PROJ-1: x' agent-1)" ] || fail 'a subagent'
+[ -z "$(fire SessionStart g1 compact "$work" '' '' "$plain")" ] || fail 'a git repo that is not set up'
+[ -z "$(fire SessionStart g2 compact "$work" '' '' "$bare")" ] || fail 'an adapter but no section (no Reserved list)'
+[ "$(export CLAUDE_PROJECT_DIR=$root; fire SessionStart g3 compact "$work" '' '' "$plain" | head -1)" = "$head" ] || fail 'CLAUDE_PROJECT_DIR over a .cwd the shell left'
+# a CLAUDE.md line leaves its item out, the rest stay; set keys show
+printf -- '- Replies folder (reports): `notes/`\n' > "$root/CLAUDE.md"
+mkdir -p "$root/.claude/coordination" "$P"; : > "$P/memory.md"
+echo '{"tasks":{"example":"PROJ-123","branch":"feature/<key>"},"worktrees":{"command":"wt add <key>"},"default_branch":"dev"}' > "$root/.claude/coordination/coordination.json"
+o=$(fire SessionStart g4 compact "$work")
+! grep -q 'Replies folder' <<<"$o" && grep -qF 'proj-coordinator' <<<"$o" || fail 'a CLAUDE.md line leaves only its item out'
+grep -qF '"Work on PROJ-123"' <<<"$o" && grep -qF -- '- Branches: `feature/<key>` from `origin/dev`.' <<<"$o" &&
+  grep -qF -- '- Worktrees: `wt add <key>`' <<<"$o" && grep -qF "Project memory: \`$P/memory.md\`." <<<"$o" ||
+  fail 'tasks.example, tasks.branch, default_branch, worktrees.command and memory.md'
+# it runs inside a compaction's wait (5 s hook timeout): 2 s, plus 4 × what 10 bare jq starts take here, since an
+# on-access scanner slows each process start (about 40, classifying included: no session-status, which starts hundreds)
+ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
+t0=$(ms); for _ in 1 2 3 4 5 6 7 8 9 10; do jq -n 1 >/dev/null; done; t=$(ms); b=$(( 2000 + 4 * (t - t0) ))
+fire SessionStart t1 compact "$work" >/dev/null; t0=$(ms); (( t0 - t < b )) || fail "took $((t0 - t)) ms (budget $b)"
+echo ok

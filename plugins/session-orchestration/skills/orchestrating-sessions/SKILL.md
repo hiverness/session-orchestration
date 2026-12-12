@@ -13,7 +13,8 @@ the sessions do the tasks. Every wake re-sends your whole context, so keep it sm
 command, the tracker and the handoff file. The status command is the project's own if its `CLAUDE.md` names one,
 else `session-status` next to this file by its full path, with no `cd` (a hook refuses it; use absolute paths or
 `git -C`); never a guessed path or an `a || b` chain (one named only in the project's coordinator doc: read that
-first). The project's `CLAUDE.md` section names the files (replies folder, project memory, handoff file). The other
+first). The coordination lines session start adds name the files (replies folder, project memory, handoff file;
+`session-status --section` prints them). The other
 files here are read when their event comes up: the index at the end.
 
 ## Start

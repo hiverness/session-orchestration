@@ -10,7 +10,7 @@ where each one goes, applies what the user approves, and empties what it resolve
 
 ## 1. Gather
 
-- **Memory**: the index the project's `CLAUDE.md` names (`Project memory: …`) and every topic file. The index's
+- **Memory**: the index the project's `CLAUDE.md` or the session-start context names (`Project memory: …`) and every topic file. The index's
   Graduation section states the thresholds (default: 7+ days old and still true, or cited by 3+ sessions) and how to
   count citations (a `grep -l` over the project's transcripts). Then the other way round, with no LLM call:
   `unused memory INDEX` (beside the project-memory skill) lists each entry no session cited in 14 days (`stale`), or
@@ -44,7 +44,7 @@ where each one goes, applies what the user approves, and empties what it resolve
 ## 2. Propose
 
 Check each item against the code and docs before you propose (an entry may be stale, a task already done). Write the
-proposal to a file (the replies folder the project's `CLAUDE.md` names, else `.claude/graduate-<date>.md`) and give
+proposal to a file (the replies folder the project's `CLAUDE.md` or the session-start context names, else `.claude/graduate-<date>.md`) and give
 the user the path and the counts. One numbered line per item, so the user can answer "yes to all but 4":
 
 ```

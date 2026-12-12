@@ -23,7 +23,7 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   question box or plan mode.
 - Start no other session (worker.md): name the need in your report. Your own self-handover at the context
   mark (`session-status --handover --self`) is the sanctioned exception: run it when the context-watch hook asks.
-- Starting a task: read the project memory your CLAUDE.md names; add to it as its header says (so too
+- Starting a task: read the project memory your session-start context names; add to it as its header says (so too
   what the user asks you to remember about the project). A repo with a committed .claude/coordination/:
   worker.md's Project memory first.
 - worker.md first: its Approvals when a message approves or relays one; Work a message gives you for
