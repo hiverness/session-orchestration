@@ -3,7 +3,7 @@
 > **Read when**: running the session-orchestration `retro` skill in this project. The skill holds the default brief;
 > this file only adds {{name}}'s parts.
 
-Replies folder and project memory: CLAUDE.md, "Cross-session messages".
+Replies folder and project memory: your session-start context (`session-status --section`).
 
 ## Units
 

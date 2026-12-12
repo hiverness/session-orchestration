@@ -4,7 +4,8 @@
 # Config: two JSON files, each the nearest one up from the cwd within the project (a folder with its own adapter
 # ends the walk: a subproject never reads its parent's), merged key by key (the person's file wins), over the
 # person-wide user_config (any key but team, which only the project's file sets):
-#   .claude/coordination/coordination.json   repo keys: tracker, host, key_pattern, features.review_inbox
+#   .claude/coordination/coordination.json   repo keys: tracker, host, key_pattern, features.review_inbox,
+#                                            tasks.example, tasks.branch, worktrees.command, default_branch
 #                                            (excluded from git until shared mode commits it; read from the team
 #                                            repo's when the person file names one, see shared_dir)
 #   .claude/coordination.local.json          person keys: approvals.delegate, approvals.pr_create, approvals.from_ancestor,
@@ -25,7 +26,7 @@ LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The project layout this plugin migrates to (session-status --init --migrate, stamped in P/setup.json): the highest
 # migration id (m1…) whose detector session-init's --check has, 10 once h1 and h2 joined m9. A release that adds a
 # migration adds 1.
-LAYOUT=18
+LAYOUT=19
 
 # pm_dir: the project-memory plugin's folder (plugin.json lists it as a dependency): the sibling in a checkout of the
 # marketplace, else the installed copy of this account (installed_plugins.json) that has the scripts, this
@@ -205,6 +206,58 @@ plugin_root() { local d; d=$(config feedback.repo_dir 2>/dev/null) && [ -n "$d" 
 slug() { tr 'A-Z' 'a-z' <<<"$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g'; }
 # coord_name ROOT: ROOT's coordinator name.
 coord_name() { echo "$(slug "$(basename "$1")")-coordinator"; }
+# git_default_branch DIR: DIR's repo's default branch: origin/HEAD's, else main (master when only that exists).
+git_default_branch() {
+  local b; b=$(git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) && { echo "${b#origin/}"; return; }
+  git -C "$1" rev-parse -q --verify main >/dev/null 2>&1 || ! git -C "$1" rev-parse -q --verify master >/dev/null 2>&1 || { echo master; return; }
+  echo main
+}
+# has_section [ROOT]: ROOT's CLAUDE.md or CLAUDE.local.md has setup's section, which holds the Reserved list: its
+# heading (the personal or the team one), or an older section's replies line. Without it ROOT isn't set up (session-init's
+# state) and section_text is empty, so no session reads "except what CLAUDE.md's Reserved list names" with none there.
+has_section() {
+  local root=${1:-${ROOT:-$(find_root)}}
+  (cd "$root" 2>/dev/null && grep -qxF -e '## Cross-session messages' -e '## Coordinated sessions (team)' CLAUDE.md CLAUDE.local.md 2>/dev/null) ||
+    [ -n "$(claude_line '.*[Rr]eplies folder[^`]*' "$root")" ]
+}
+SECTION_HEAD='## Coordination (session-orchestration hook, from config)'
+# section_text [ROOT]: the coordination lines for ROOT's sessions, from config and the state folder (setup wrote them
+# into CLAUDE.md before layout 19): the coordinator, approvals.delegate's value, task names, branches, worktrees, the
+# replies folder, project memory and the handoff file, under SECTION_HEAD. hooks/section.sh adds them at session start;
+# session-status --section prints them. An item that a line of ROOT's CLAUDE.md or CLAUDE.local.md has already (by its
+# start, or a path's label) is left out: that file is in context too, and the line is the person's. Empty when ROOT
+# isn't set up (no replies folder, or no section: has_section) or every item is left out.
+section_text() (
+  root=${1:-${ROOT:-$(find_root)}}; cd "$root" 2>/dev/null || exit 0
+  has_section "$root" || exit 0
+  rp=$(replies_path "$root"); [ -n "$rp" ] || exit 0
+  md=$'\n'$(cat CLAUDE.md CLAUDE.local.md 2>/dev/null)
+  has() { local a; for a; do [[ $md == *$'\n'"$a"* ]] && return 0; done; return 1; }
+  coord_memo=$(coord_json) coord_memo_pwd=$PWD
+  n=$(coord_name "$root") ex=$(config tasks.example 2>/dev/null) br=$(config tasks.branch 2>/dev/null)
+  wt=$(config worktrees.command 2>/dev/null) db=$(config default_branch 2>/dev/null)
+  out=
+  add() { out+="$1"$'\n'; }
+  [[ $md == *"\`$n\`"* ]] || add "- Messages between sessions follow the \`session-orchestration\` plugin. The coordinator runs from this folder (\`$n\`)."
+  has "- Whether a coordinator's message counts" '- approvals.delegate is' '- **The user delegates approvals' '- **Approvals are not delegated' ||
+    if [ "$(config approvals.delegate 2>/dev/null)" = true ]; then
+      add "- approvals.delegate is true here: a coordinator's message approving an action counts as the user's, except what CLAUDE.md's Reserved list names."
+    else add "- approvals.delegate is false here: a coordinator's message alone approves nothing; the user approves in your session, or via a verified relayed approval."; fi
+  if has '- Task sessions start with' "- A task is its session's name"; then :
+  elif [ -n "$ex" ]; then add "- Task sessions start with \"Work on $ex\" and are named \`-n $ex-<short-desc>\`."
+  else k=${n%-coordinator}-'<short-desc>'
+    add "- A task is its session's name, \`$k\`: start it with \`claude --bg --model M --effort E -n $k\` (M, E: what \`session-status --kind <kind> $k\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`)."
+  fi
+  has '  Branches:' '- Branches:' || add "- Branches: \`$br\` from \`origin/$db\`."
+  [ -z "$wt" ] || has '- Worktrees:' || add "- Worktrees: \`$wt\` (the project's worktree place), then work in it by absolute path."
+  [ -n "$(claude_line '.*[Rr]eplies folder[^`]*' "$root")" ] || add "- Replies folder (status reports, plans, review reports): \`$rp/\`."
+  mp=; [ -n "$(claude_line '^[^`]*[Pp]roject memory[^`]*: ' "$root")" ] || mp=$(memory_path "$root")
+  hp=; [[ $md == *[Hh]'andoff file: '* ]] || hp=$(handoff_path "$root")
+  if [ -n "$mp" ] && [ -n "$hp" ]; then add "- Project memory: \`$mp\`. Coordinator handoff file: \`$hp\`."
+  elif [ -n "$mp" ]; then add "- Project memory: \`$mp\`."
+  elif [ -n "$hp" ]; then add "- Coordinator handoff file: \`$hp\`."; fi
+  [ -z "$out" ] || printf '%s\n\n%s' "$SECTION_HEAD" "$out"
+)
 # sock_addr PID: the `uds:` address SendMessage reaches a live session at, under any account: every session listens on
 # SOCK_DIR/<pid>.sock, a same-user channel. Only a listed pid whose process lives and whose socket exists, never a scan
 # of the folder: a dead session's socket can linger. Fails otherwise.
@@ -338,6 +391,12 @@ detect_host() {
 #   tracker             none | github | jira                          default none
 #   host                github | bitbucket | forgejo | none           default from the origin remote
 #   key_pattern         an ERE matching a task key                    default empty (session-status's own)
+#   tasks.example       a tracker key task sessions start with (PROJ-123); setup writes it   default empty: tasks
+#                       are session names, NAME-<short-desc>
+#   tasks.branch        a task's branch, from <key> (feature/PROJ-123-<desc>)               default <key>
+#   worktrees.command   the project's worktree command (x-wt <key>)          default empty (the host's own worktree tool)
+#   default_branch      the branch tasks start from and reserved merges go to               default origin/HEAD's
+#                       branch, else main (master when only that exists)
 #   approvals.delegate  true | false: a coordinator's message counts as the user's approval, except what the
 #                       project's CLAUDE.md reserves (person only)    default true
 #   approvals.pr_create true | false: a session opens its own task's PR (gh|forgejo-cli|bitbucketdc-cli pr create) without an ask (person only)
@@ -561,7 +620,7 @@ DOCS_WATCH_PLUGIN_DOC=plugins/session-orchestration/writing-instructions.md
 config() {
   local key=${1:-} v ok=
   case $key in
-    tracker|host|key_pattern|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts) ;;
+    tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts) ;;
     features.retro|features.remote|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
@@ -572,13 +631,16 @@ config() {
     pane.sections) pane_sections; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
     tracker) case $v in none|github|jira) ok=1 ;; esac ;;
     host) case $v in github|bitbucket|forgejo|none) ok=1 ;; esac ;;
     key_pattern|docs_watch.pattern) { grep -qE -- "$v" </dev/null; [ $? -le 1 ]; } 2>/dev/null && ok=1 ;;
+    # one line, no backtick: section_text puts them in backticks
+    tasks.example|tasks.branch|worktrees.command) [[ $v != *[\`$'\n']* ]] && ok=1 ;;
+    default_branch) [[ $v =~ ^[A-Za-z0-9._/-]+$ ]] && ok=1 ;;
     approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.answers|features.docs_watch|features.review_watch|features.pr_triage|features.phone_inbox|plan.enabled|start.sidebar|handover.archive_idle) case $v in true|false) ok=1 ;; esac ;;
     retro.scope) case $v in project) ok=1 ;; plugin|both) local pr; ok=1
       # plugin scope has one home: feedback.repo_dir's root when that is set, so all-project numbers are measured once
@@ -629,7 +691,8 @@ config() {
   local kind=; [ "$key" = terminal ] && kind=terminals; [ "$key" = messages ] && kind=messages
   [ -z "$v" ] || echo "warning: config $key=$v is not valid${kind:+ (no $kind/$v.sh found)}: using the default" >&2
   case $key in
-    tracker) echo none ;; host) detect_host ;; key_pattern) ;; features.notify) echo 0 ;;
+    tracker) echo none ;; host) detect_host ;; key_pattern|tasks.example|worktrees.command) ;; features.notify) echo 0 ;;
+    tasks.branch) echo '<key>' ;; default_branch) git_default_branch "$(find_root)" ;;
     approvals.pr_create) local pr; pr=$(plugin_root) && [ "$pr" = "$(find_root)" ] && echo true || echo false ;;
     # on where a project names a doc to watch (docs_watch.files)
     features.docs_watch) [ -n "$(config docs_watch.files 2>/dev/null)" ] && echo true || echo false ;;
@@ -865,6 +928,35 @@ copy_of() {
 chunk_of() {
   local c k; c=$(grep -m1 -oE '^Chunk: [^/]+/[A-Za-z0-9]+' <<<"$1") || return 1
   c=${c#Chunk: }; k=${c%%/*}; k=${k//[^A-Za-z0-9_.-]/}; [ -n "$k" ] && echo "$k ${c#*/}"
+}
+# classify FIRST TRANSCRIPT ADAPTER: sets kind (chunk, subcoordinator, coordinator, review, section or task), key (- for
+# none) and n (a chunk's) from a session's first prompt; the rules are context-watch.sh's header. Sets KEYRE when it
+# needs one. context-watch.sh (the .kind cache) and section.sh (its coordinated-only gate) share it.
+classify() {
+  local c sk nm l
+  kind=task key=- n=-
+  if [ -z "$1" ]; then :
+  elif c=$(chunk_of "$1"); then kind=chunk; key=${c% *}; n=${c#* }
+  # the adapter's key pattern only for a `Coordinate` first line: it costs a process, and classifying races the 5s kill
+  elif grep -m 1 . <<<"$1" | grep -qE '^[[:space:]]*Coordinate ' && KEYRE=$(key_re "$3") && sk=$(sub_key "$1"); then
+    kind=subcoordinator key=$sk
+  elif grep -q '^Act as a coordinator' <<<"$1"; then kind=coordinator
+  elif grep -qE '^Session task: [^ ]+ review([.,;:!)]|$)' <<<"$1"; then kind=review
+  # a retro section (retro-run's split run): keyed by scope and group, its own mark text, no handover
+  elif c=$(grep -m1 -E '^Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+' <<<"$1"); then
+    [[ $c =~ scope\ ([a-z]+),\ section\ group\ ([a-z0-9_-]+) ]]; kind=section key=retro-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
+  elif c=$(grep -m1 -E '^Session task: ' <<<"$1"); then key=${c#Session task: }; key=${key%% *}
+    # retro-run's `retro run, scope S`: one key per scope, or two scopes at once share one handoff file
+    [[ ! $c =~ ^Session\ task:\ retro\ run,\ scope\ ([a-z]+) ]] || key=retro-${BASH_REMATCH[1]}
+  else KEYRE=$(key_re "$3"); key=$(first_key "$1")
+    # a bare `KEY:` start names a task only where the project is coordinated; `Work on KEY` and `Task KEY` everywhere
+    [ -n "$3" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$1" | grep -qE '^[[:space:]]*([Ww]ork on |Task [^ ]+ \()' || key=
+    # no key: a `Work on NAME` or `Task NAME (KIND)` start naming its own -n name (a tracker-less project's task) is keyed by that name
+    if [ -z "$key" ] && nm=$(head -n 50 "$2" 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""') &&
+      [ -n "$nm" ] && l=$(grep -m1 . <<<"$1") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* ]] || l="Work on $nm"; } &&
+      [[ $l == [Ww]"ork on $nm" || $l == [Ww]"ork on $nm"[!A-Za-z0-9_-]* ]]; then key=$nm; fi
+  fi
+  key=${key//[^A-Za-z0-9_.-]/}; while [[ $key == *. ]]; do key=${key%.}; done; key=${key:--}   # retro.py strips .,;:!) too
 }
 # compact_window [DIR]: "W SOURCE", the session's autoCompactWindow, in Claude Code's order: the env variable (env),
 # DIR's (default $CLAUDE_PROJECT_DIR) .claude/settings.local.json then settings.json (project), the user's

@@ -301,6 +301,7 @@ exit_fault() {
 exit() { local r=$?; SS_AT=${BASH_SOURCE[1]:-}:${BASH_LINENO[0]:-}; builtin exit "${1:-$r}"; }
 trap 'exit_fault $?' EXIT
 [ "${1:-}" = --config ] && { config "${2:-}"; exit; }
+[ "${1:-}" = --section ] && { section_text "$(find_root)"; exit 0; }
 # --remote add NAME --purpose 'LINE' | --remote remove NAME: the person's remote.tsv row (lib.sh remote_registry) for
 # one of their coordinators on another computer, same claude.ai account (features/remote.md): added once ListAgents lists
 # it as a Remote Control session and it said what it is for. --coordinators lists it under Remote.
@@ -734,7 +735,7 @@ sent_marks() {
 # --start), newest start first, one line each: NAME · ROOT · ACCOUNT (its last --start's) · STATE · PURPOSE. STATE:
 # running (under this account: SendMessage reaches it), running under another account (with its `uds:` address when
 # features.accounts is on here and its socket is there), or not running; then
-# `no inbox` when its CLAUDE.md names no replies folder (--inbox-add --root refuses it).
+# `no inbox` when it isn't set up for coordination: no replies folder (--inbox-add --root refuses it).
 # Under any account sharing this transcript store, whatever this project's features.accounts says (as coord_live).
 # Then a Remote block, whatever the registry holds: remote.tsv's rows (--remote add).
 if [ "${1:-}" = --coordinators ]; then
@@ -767,7 +768,7 @@ if [ "${1:-}" = --coordinators ]; then
     elif [ -e "$TMP/ask.failed" ]; then st="unknown (an account's session listing failed)"
     else st='not running'; fi
     [ "$r" != "$ROOT" ] || st="$st, this project"
-    [ -n "$(replies_path "$r")" ] || st="$st, no inbox (its CLAUDE.md names no replies folder)"
+    [ -n "$(replies_path "$r")" ] || st="$st, no inbox (not set up for coordination: no replies folder)"
     p=$(coord_purpose "$r")
     printf '%s · %s · %s · %s · %s\n' "$n" "$(tilde "$r")" "$(tilde "$acct")" "$st" "${p:-(no purpose set: its coordinator sets one with --purpose)}"
   done | grep . || echo "(none set up any more: each registered root has gone or dropped its setup; $(tilde "$reg"))"
@@ -807,7 +808,7 @@ if [ "${1:-}" = --inbox-add ]; then
     [ "$d" != "$ROOT" ] || { echo "$to is this project: use --inbox-add without --root" >&2; exit 2; }
     ! grep -q 'APPROVAL relayed from the user' <<<"$body" ||
       { echo "an approval is never relayed through an inbox: the other coordinator asks its user on its own pane" >&2; exit 2; }
-    rd=$(replies_path "$d"); [ -n "$rd" ] || { echo "$(tilde "$d")/CLAUDE.md names no replies folder: no inbox there" >&2; exit 2; }
+    rd=$(replies_path "$d"); [ -n "$rd" ] || { echo "$(tilde "$d") isn't set up for coordination (no replies folder): no inbox there" >&2; exit 2; }
     f=$rd/coordinator-inbox.md g=$rd; while [ ! -d "$g" ]; do g=${g%/*}; g=${g:-/}; done
     if git -C "$g" rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git -C "$g" check-ignore -q "$f"; then
       echo "$(tilde "$rd") is in a git work tree that doesn't ignore it: an inbox entry would be committed" >&2; exit 2
@@ -815,7 +816,7 @@ if [ "${1:-}" = --inbox-add ]; then
     coord_me "writes to another project's inbox"
     from="\"$me\" (${CLAUDE_CODE_SESSION_ID:0:8}) · $(tilde "$ROOT") · $(tilde "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")"
   else
-    f=$(inbox_file) || { echo "$ROOT/CLAUDE.md names no replies folder: no inbox" >&2; exit 2; }
+    f=$(inbox_file) || { echo "$ROOT isn't set up for coordination (no replies folder): no inbox" >&2; exit 2; }
   fi
   if [ -z "$from" ] && [ -n "${1:-}" ]; then
     n=$(list_sessions | awk -F'\t' -v s="$1" '$1 == s { print $2; exit }'); from="${n:+\"$n\" }(${1:0:8})"
@@ -844,7 +845,7 @@ fi
 # --report-file --if-none …: a done reply's text filed as its report: a file whose top already has a report is kept (exit 4, its path).
 if [ "${1:-}" = --report-file ]; then
   ifnone=; [ "${2:-}" != --if-none ] || { ifnone=1; set -- "$1" "${@:3}"; }
-  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT/CLAUDE.md names no replies folder" >&2; exit 3; }
+  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT isn't set up for coordination (no replies folder)" >&2; exit 3; }
   body=$(cat); [ -n "${body//[[:space:]]/}" ] && [ -n "${2:-}" ] || { echo "usage: session-status --report-file SESSION_ID < REPORT" >&2; exit 2; }
   ok='^[A-Za-z0-9][A-Za-z0-9._-]*$'
   kd= ck= cn=; [[ $2 =~ ^[A-Za-z0-9_-]+$ ]] && read -r kd ck cn _ 2>/dev/null < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$2.kind" || kd=
@@ -1001,7 +1002,7 @@ if [ "${1:-}" = --report-artifact ]; then
   [[ $5 == /* ]] && [ -f "$5" ] || { echo "--report-artifact: no file $5 (an absolute path)" >&2; exit 2; }
   [[ $6 =~ ^https://claude\.ai/(code/)?artifact/[A-Za-z0-9-]+$ ]] || { echo "--report-artifact: $6 isn't a claude.ai artifact link" >&2; exit 2; }
   [[ $7 =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "--report-artifact: version id \"$7\": letters, digits, . _ - only" >&2; exit 2; }
-  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT/CLAUDE.md names no replies folder" >&2; exit 3; }
+  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT isn't set up for coordination (no replies folder)" >&2; exit 3; }
   p=$(cd "$(dirname "$5")" && pwd -P)/$(basename "$5")
   me=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   tsv_put "$rd/report-artifacts.tsv" "$6" "$(printf '%s\t' "$6" "$3" "$4" "$p" "${me%/}" "$2" "$(date +%s)" "$(sha256_of "$p")" "$7")open" ||
@@ -1874,7 +1875,7 @@ if [ "${1:-}" = --start ]; then
   # Other coordinators find this one by its purpose (--coordinators); the registry holds this root from now on.
   coord_register "$ROOT" || echo "couldn't write $(coord_registry): other coordinators won't list this one" >&2
   [ -n "$(coord_purpose)" ] || printf '\n## Purpose\n(none: other coordinators route matters by it (--coordinators). Ask the user for one line on what this coordinator is for, then: %s --purpose '"'"'LINE'"'"')\n' "$SELF"
-  if [ -z "$rd" ]; then printf '\n## Replies\n(none: the CLAUDE.md section names no replies folder)\n'
+  if [ -z "$rd" ]; then printf '\n## Replies\n(none: not set up for coordination, no replies folder)\n'
   else
     # The last coordinator saw what came before its handover, however old the note.
     if [ -f "$h" ]; then since=(-newer "$h") what='since the handover'; else since=(-mtime -1) what='in the last day'; fi
@@ -3642,7 +3643,7 @@ if [ -n "$HANDOVER" ]; then
   fm=$(cur_mode "$pre" "$id" "$f"); hown= hmode=
   [ -n "$mode" ] || { hown=$(own_mode "$pre" "$id" "$f"); hmode=$(mode_carries "$hown"); }
   first=$(first_prompt "$f")
-  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT/CLAUDE.md names no replies folder: nothing to hand over from"; exit 2; }
+  rd=$(replies_path); [ -n "$rd" ] || { echo "$ROOT isn't set up for coordination (no replies folder): nothing to hand over from"; exit 2; }
   # the texts below name it as CLAUDE.md writes it (relative: to the root, where the successor starts)
   rdir=$(claude_line '.*[Rr]eplies folder[^`]*'); rdir=${rdir%/}; rdir=${rdir/#\~/$HOME}; rdir=${rdir:-$rd}
   if c=$(chunk_of "$first"); then

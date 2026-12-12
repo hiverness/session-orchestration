@@ -64,6 +64,7 @@ the approval gate's parsing, the reply card, reports, project memory and the res
 | Event of the contract | Here |
 |-----------------------|------|
 | A session's first prompt | As claude-cli.md: `start-inject.sh` |
+| A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md: `section.sh` |
 | Each prompt, and each tool call | As claude-cli.md. The hook's context mark isn't app-aware yet: when it asks for `session-status --handover --self` before the app's own mark, don't run it; write the handoff into your report and wait for the app's (Handover) |
 | Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`) |
 | Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `--launch` rule meets no call |

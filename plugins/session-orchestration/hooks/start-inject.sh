@@ -9,8 +9,8 @@
 # - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds, 120; past it the run goes on, never killed
 #   mid-migration, and the text says how to wait for it) and writes the whole text to start-<sid>.md in the cache
 #   folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file. Text: a header, a successor's
-#   successor.md, --start's output, then the project memory index and its coordinator.md topic (CLAUDE.md's `Project
-#   memory` line).
+#   successor.md, --start's output, then the project memory index and its coordinator.md topic (lib.sh
+#   memory_path).
 # - Claude Code saves an additionalContext over 10,000 characters to a file and shows a preview, so each part carries
 #   one piece of at most 9,500 bytes, cut at line ends; part 4 points to the file when the text needs more pieces.
 # Self-test: bash start-inject.test.sh

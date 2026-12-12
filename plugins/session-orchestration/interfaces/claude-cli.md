@@ -50,6 +50,7 @@ Each of [README.md](README.md#capabilities)'s:
 | Event of the contract | Hook event (`hooks/hooks.json`) |
 |-----------------------|---------------------------------|
 | A session's first prompt | `UserPromptSubmit` (`start-inject.sh` in four parts) |
+| A coordinated session's first prompt or message, clear, resume or compaction | `UserPromptSubmit` (the first prompt classifies), `PostToolUse` on every tool (a `.msg` stamp: a message mid-turn), and `SessionStart` on clear, compact, and resume when the transcript has no section after its last `compact_boundary` (`section.sh`); nothing at startup; a subagent gets none (it has CLAUDE.md alone) |
 | Each prompt, and each tool call | `UserPromptSubmit`, and `PostToolUse` on every tool (`context-watch.sh`); `UserPromptSubmit` (`doc-inject.sh`) |
 | Before a Bash command | `PreToolUse` on Bash (`approved-action.sh`) |
 | Before a session start, an edit or a message | `PreToolUse` on Bash, the edit tools, `SendMessage`, `reply` and the app's session starts (`coordinator-guard.sh`) |
