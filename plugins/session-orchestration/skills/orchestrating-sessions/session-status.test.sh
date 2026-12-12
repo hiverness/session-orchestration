@@ -294,6 +294,12 @@ echo '{"coordinator": {"purpose": "requests to the IT team"}}' > "$pb/.claude/co
 out=$(run --coordinators) && [ "$(grep -c . <<<"$out")" = 2 ] &&
   [[ $(head -1 <<<"$out") == "proj-coordinator · "*" · not running, this project, no inbox (not set up for coordination: no replies folder) · this machine's setup" ]] &&
   [[ $(tail -1 <<<"$out") == "b-coordinator · "*"/xb/b · "*"cfg · not running · requests to the IT team" ]] || { echo "--coordinators: $out"; exit 1; }
+# --parent: a session name or --clear, written to the person file; --coordinators shows it as `reports to NAME`.
+for a in "" "'a b'" "'-x'"; do rc=0; eval "run --parent $a" >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "--parent $a: rc=$rc"; exit 1; }; done
+run --parent org-coordinator && [ "$(run --config coordinator.parent)" = org-coordinator ] &&
+  [[ $(run --coordinators | head -1) == *" · not running, this project, no inbox ("*"), reports to org-coordinator · this machine's setup" ]] &&
+  run --parent --clear && [ -z "$(run --config coordinator.parent)" ] && [ "$(run --config coordinator.purpose)" = "this machine's setup" ] ||
+  { echo "--parent: $(run --config coordinator.parent) $(run --coordinators | head -1)"; exit 1; }
 co() { (cd "$root" && AGENTS_JSON="[{\"sessionId\":\"s7\",\"name\":\"$1\",\"cwd\":\"$pb\",\"status\":\"idle\"}]" HOME=$pt XDG_STATE_HOME=$tmp/state \
   CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status" --coordinators | tail -1); }
 # A successor shows by the name it runs under: NAME-next, or a Desktop app title recorded by id in NAME.next.
