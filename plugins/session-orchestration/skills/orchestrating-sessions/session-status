@@ -1307,7 +1307,7 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 and name_session ask it) or NAME already (a name_session to it is a no-op)
 # A successor's --await exits early (exit 3, first line NOT DONE) on an unread inbox entry (it prints them): act on
 # them, mark them read, re-arm.
-# Each --await polls every SESSION_STATUS_AWAIT_S (10) seconds and gives up after --timeout SECS, exit 1: 3600, or 86400 for
+# Each --await polls every SESSION_STATUS_AWAIT_S (10, 3 for name and done) seconds and gives up after --timeout SECS, exit 1: 3600, or 86400 for
 # ready (a successor may sit on a prompt the user answers hours later; a timed-out ready left the handover undone).
 HO_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handover
 # ho_live: list_sessions into $all, its live ones (not failed, stopped or done) into $live; fails when an account's listing did.
@@ -1501,7 +1501,8 @@ if [ "${1:-}" = --await ]; then
   [ "${1:-}" = --timeout ] && { tmo=${2:-}; shift 2 2>/dev/null || shift $#; }
   case $what in ready|renamed|name|done|started) ;; *) what= ;; esac
   [ -n "$what" ] && [[ $tmo =~ ^[1-9][0-9]*$ ]] && [ $# = 0 ] || { echo "usage: session-status --await ready|renamed|name|done|started [--timeout SECS]"; exit 2; }
-  every=${SESSION_STATUS_AWAIT_S:-10}; end=$(( $(date +%s) + tmo )); id=${CLAUDE_CODE_SESSION_ID:-}
+  # name/done last a minute or so: poll every 3 s (the old tab closes ~5-10 s after its last turn)
+  every=${SESSION_STATUS_AWAIT_S:-10}; [ -n "${SESSION_STATUS_AWAIT_S:-}" ] || { [ "$what" != name ] && [ "$what" != done ]; } || every=3; end=$(( $(date +%s) + tmo )); id=${CLAUDE_CODE_SESSION_ID:-}
   ho_live || exit 1; me=$(ho_name "$id")
   [ -n "$id" ] && [ -n "$me" ] || { echo "this session isn't listed (CLAUDE_CODE_SESSION_ID ${id:-unset})"; exit 2; }
   n=$(ho_base "$me"); mkdir -p "$HO_DIR"
@@ -1541,13 +1542,18 @@ if [ "${1:-}" = --await ]; then
       # Busy counts as done for a renamed old one (issues 387, 505): its rename lands only when its handover turn ends,
       # and busy after that is the started flow's endless --await started (NAME.started) or the stuck flag the agent
       # view keeps after a /rename queued at turn end. Never on a prompt, nor in a later turn (forwarding a message
-      # that still reached it): its transcript a minute quiet and ending its turn; no transcript found (another
+      # that still reached it): its transcript quiet (5 s once NAME.started names it with its pid alive, else a
+      # minute) and ending its turn; no transcript found (another
       # account's store): only NAME.started with its pid alive, or the started flow would never close.
       done) o=$(cat "$HO_DIR/$n.done" 2>/dev/null); st=; sw=; [ -z "$o" ] || st=$(ho_field 1 "$o" 8)
         if [ -n "$o" ] && [ "$st" != waiting ] && [ -n "$(ho_field 1 "$o" 2)" ] && [ "$(ho_field 1 "$o" 2)" != "$n" ]; then
-          f=$(ho_transcript "$o")
-          if [ -n "$f" ]; then [ $(( $(date +%s) - $(mtime "$f") )) -lt 60 ] || [ "$(last_msg "$f")" != 'assistant end_turn' ] || sw=1
-          elif read -r si sp 2>/dev/null < "$HO_DIR/$n.started" && [ "$si" = "$o" ] && [[ $sp =~ ^[0-9]+$ ]] && kill -0 "$sp" 2>/dev/null; then sw=1; fi
+          f=$(ho_transcript "$o"); ql=60
+          # its endless --await started runs (NAME.started, pid alive) and it is renamed, so its handover turn ended (the
+          # rename lands only then): 5 s of quiet will do. shortcut: a Stop hook running >5 s past end_turn, then
+          # blocking, gets closed mid-turn; raise ql if one shows up
+          read -r si sp 2>/dev/null < "$HO_DIR/$n.started" && [ "$si" = "$o" ] && [[ $sp =~ ^[0-9]+$ ]] && kill -0 "$sp" 2>/dev/null && ql=5
+          if [ -n "$f" ]; then [ $(( $(date +%s) - $(mtime "$f") )) -lt "$ql" ] || [ "$(last_msg "$f")" != 'assistant end_turn' ] || sw=1
+          elif [ "$ql" = 5 ]; then sw=1; fi
         fi
         if [ "$o" = "$id" ]; then echo "the done stamp names you (${id:0:8}), not the old coordinator: nothing closed.$nm"; inbox_note; exit 2
         elif [ -n "$o" ] && { [ "$st" != busy ] && [ "$st" != waiting ] || [ -n "$sw" ]; }; then
