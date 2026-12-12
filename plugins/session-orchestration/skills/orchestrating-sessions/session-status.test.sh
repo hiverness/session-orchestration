@@ -166,9 +166,13 @@ out=$(run4) && [ "$out" = "$row" ] && [ "$(run4 ABC-12)" = "$row"$'\n\nUnder ABC
   { echo "fold, the parent's sweep: $out"; run4 ABC-12; exit 1; }
 # The sub's own sweep keeps them; a prompt (blocked:) reaches the parent's Waiting on you.
 grep -qx '  "fix it" (claude attach 11111111)' <<<"$(CLAUDE_CODE_SESSION_ID=$bid run4)" || { echo "fold, the sub's sweep"; CLAUDE_CODE_SESSION_ID=$bid run4; exit 1; }
+run4 --changes ABC-12 >/dev/null
 mkdir -p "$tmp/.cache/session-status/blocked"; echo "{\"time\":$(date +%s),\"tool\":\"Bash\",\"input\":\"rm x\"}" > "$tmp/.cache/session-status/blocked/$sid.json"
 grep -qx '  "fix it" (claude attach 11111111) — blocked: Bash `rm x`' <<<"$(run4)" || { echo "fold, a prompt"; run4; exit 1; }
-rm "$tmp/.cache/session-status/blocked/$sid.json"
+# events.blocked off: the sub's watcher drops a folded session's prompt line (its STATE word before the parenthesis)
+echo '{"events": {"blocked": "off"}}' > "$root/.claude/coordination.local.json"
+out=$(SESSION_STATUS_FORWARD=1 run4 --changes ABC-12) && [ "$out" = "no changes" ] || { echo "fold, events.blocked off: $out"; exit 1; }
+rm "$tmp/.cache/session-status/blocked/$sid.json" "$root/.claude/coordination.local.json"
 # --changes: a chunk landing (the plan count) is no change, the report's state is, and so is the sub going: its row
 # unfolds (sub gone, ABC-12 unfinished), and its sessions are back in the footer. A restarted sub folds them again.
 run4 --changes >/dev/null; printf '## c2: done\n## c1: done\n' > "$tmp/replies/ABC-12-build.md"
@@ -924,6 +928,59 @@ git -C "$root" remote remove origin   # it takes origin/main and origin/HEAD wit
 git -C "$root" update-ref refs/remotes/origin/main "$c" && git -C "$root" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 mv "$tmp/agents.keep" "$tmp/agents.json"; rm "$proj/$s3.jsonl"
 mv "$tmp/claude.keep" "$tmp/bin/claude"; unset SESSION_STATUS_STOP_AFTER_S
+fi
+
+if section events; then
+# The watcher's reaction per event type (config events.<type>): wake by default, forward only on a PR event's type (a
+# bad value warns and wakes), events.batch_s 900 by default.
+cl=$root/.claude/coordination.local.json bh='Batched events (config events.<type> batch, held up to events.batch_s):'
+[ "$(run --config events.idle):$(run --config events.batch_s)" = wake:900 ] || { echo "events defaults: $(run --config events.idle 2>&1)"; exit 1; }
+echo '{"events": {"ci_failed": "forward", "idle": "forward", "batch_s": 60}}' > "$cl"
+[ "$(run --config events.ci_failed):$(run --config events.batch_s)" = forward:60 ] &&
+  [ "$(run --config events.idle 2>&1)" = "$(printf 'warning: config events.idle=forward is not valid: using the default\nwake')" ] ||
+  { echo "events config: $(run --config events.ci_failed 2>&1) / $(run --config events.idle 2>&1)"; exit 1; }
+# Setup as watch's: the adapter, a claude whose session state is $tmp/sstate and that logs a --bg call (a resume: it
+# lists no pid), and a PR events record.
+notices_adapter; echo blocked > "$tmp/sstate"; rm "$cl"
+printf '#!/bin/sh\nprintf %s "$(cat %s/sstate)"\n' "'[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"%s\"}]'" "$tmp" > "$tmp/claude.s"
+{ echo '#!/bin/sh'; echo "[ \"\$1\" != --bg ] || { echo \"\$*\" >> $tmp/calls; echo \"backgrounded · \$(echo \"\$3\" | cut -c1-8)\"; exit 0; }"
+  sed 1d "$tmp/claude.s"; } > "$tmp/bin/claude"
+run --changes >/dev/null; echo 'app#1 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; rm "$tmp/prs"; run --changes >/dev/null
+ss=$tmp/.cache/session-status; e=$(ls "$ss/"*.pr-events); e=${e%.last.pr-events}
+# blocked batch: a committing --watch run holds a blocked line in the watcher's batch file, and nothing is left to wake on
+echo '{"events": {"blocked": "batch"}}' > "$cl"; run --changes >/dev/null; mkdir -p "$ss/blocked"; sleep 1
+echo '{"type":"permission_prompt","tool":"Bash","input":"rm -rf build"}' > "$ss/blocked/$sid.json"
+bl='now:   "fix it" (claude attach 11111111) — blocked: Bash `rm -rf build`'
+out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ "$out" = "no changes" ] && [ "$(cut -f2- "$e.batch")" = "$(printf '\t%s' "$bl")" ] ||
+  { echo "events.blocked batch: $out / $(cat "$e.batch" 2>&1)"; exit 1; }
+# The watcher's next wake brings the held lines along under Batched events and empties the file.
+echo 'app#3 OPEN | ' > "$tmp/prs"; out=$(SESSION_STATUS_CONFIRM_S=1 run --watch --every 1) &&
+  grep -q '^now: ABC-12 .* app#3 OPEN |' <<<"$out" && [ "$(tail -2 <<<"$out")" = "$(printf '%s\n%s' "$bh" "$bl")" ] &&
+  [ ! -e "$e.batch" ] || { echo "a wake without the batch: $out"; exit 1; }
+# conflict off: a new conflict is neither sent to its owner nor listed (the PR's row change is still news)
+echo '{"events": {"conflict": "off"}}' > "$cl"; echo 'app#1 OPEN CONFLICT | ' > "$tmp/prs"; : > "$tmp/calls"
+out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ "$out" != "no changes" ] && ! grep -qe '^PR events' -e '^Forwarded' -e 'conflict @' <<<"$out" &&
+  [ -z "$(calls)" ] && [ ! -s "$e.forwarded" ] && [ ! -s "$e.outbox" ] || { echo "events.conflict off: $out / $(cat "$tmp/calls")"; exit 1; }
+# conflict forward: one its owner wasn't sent (a failed send) wakes no one and isn't listed again; the caller's own
+# (yours: it passes it on) still wakes.
+echo '{"events": {"conflict": "forward"}}' > "$cl"
+printf 'failed\tapp#8 conflict @- (ABC-12) → "fix it" 11111111\tno such session\n' | run --outbox-done
+[ "$(SESSION_STATUS_FORWARD=1 run --changes)" = "no changes" ] && [ ! -s "$e.forwarded" ] && [ "$(run --changes)" = "no changes" ] ||
+  { echo "events.conflict forward, a failed send: $(cat "$e.forwarded")"; exit 1; }
+echo 'app#4 OPEN CONFLICT | ' > "$tmp/prs"; out=$(CLAUDE_CODE_SESSION_ID=$sid SESSION_STATUS_FORWARD=1 run --changes) &&
+  grep -qxF '  * app#4 conflict @- (ABC-12) → "fix it" 11111111 (not forwarded: yours: send it to the session whose PR it is)' <<<"$out" &&
+  grep -q '^PR events' <<<"$out" && [ -z "$(calls)" ] || { echo "events.conflict forward, yours: $out"; exit 1; }
+run --changes >/dev/null   # the baseline this caller's runs diff against again
+# conflict forward: a sent one isn't listed under Forwarded beside other news either; a wake type's still is.
+printf 'ok\tapp#9 conflict @- (ABC-12) → "fix it" 11111111\tsent\nok\tapp#9 ci-failed @- (ABC-12) → "fix it" 11111111\tsent\n' | run --outbox-done
+echo 'app#5 OPEN | ' > "$tmp/prs"; out=$(SESSION_STATUS_FORWARD=1 run --changes) &&
+  [ "$(sed -n '/^Forwarded/,$p' <<<"$out")" = "$(printf '%s\n%s' 'Forwarded (PR events sent to their owners; nothing to do):' '  * app#9 ci-failed @- (ABC-12) → "fix it" 11111111 (sent)')" ] &&
+  [ ! -s "$e.forwarded" ] || { echo "events.conflict forward, a sent one: $out"; exit 1; }
+run --changes >/dev/null
+# Alone, held lines wake the watcher once the oldest is events.batch_s old.
+echo '{"events": {"batch_s": 1}}' > "$cl"; printf '1\t\tIdle: x (abc): hi\n' > "$e.batch"
+out=$(SESSION_STATUS_TICK_S=1 run --watch --every 5) && [ "$out" = "$(printf '%s\n%s' "$bh" 'Idle: x (abc): hi')" ] && [ ! -e "$e.batch" ] ||
+  { echo "batch_s wake: $out"; exit 1; }
 fi
 
 if section triage; then
@@ -5078,8 +5135,9 @@ bg='{"run_in_background":true,"command":"sleep 9"}'
 agentId: a1b2 (internal ID)'; use 4 t2 TaskStop '{"task_id":"a1b2"}'; res 5 t2 'Successfully stopped task: a1b2'; done_ 6; } |
   check idle 'a background Agent stopped'
 # --watch's idle tick: the session files ($tmp/cfg/sessions), each one's transcript in $proj; a live pid (sleep), a
-# dead one. Only a project background session idle for a tick, whose turn neither replied nor waits, is printed.
-sleep 300 & live=$!; trap 'kill $live 2>/dev/null || true; rm -rf "$tmp"' EXIT
+# dead one. Only a project background session idle for a tick, whose turn neither replied nor waits, is printed. The
+# live one outlives a slow run (a loaded machine takes 400 s+): once dead, its reused pid reports sessions at random.
+sleep 3600 & live=$!; trap 'kill $live 2>/dev/null || true; rm -rf "$tmp"' EXIT
 sleep 0 & dead=$!; wait "$dead" || true
 uid() { echo "$1$1$1$1$1$1$1$1-0000-0000-0000-000000000000"; }
 old=$(( $(date +%s) * 1000 - 600000 )) fresh=$(( $(date +%s) * 1000 + 3600000 )); mkdir -p "$tmp/cfg/sessions"
@@ -5103,6 +5161,12 @@ run --changes >/dev/null; out=$(CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_T
 sf 14 n new bg idle; run --changes >/dev/null
 out=$(CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 run --watch --every 30) && [ "$out" = 'Idle: new (nnnnnnnn): Done.' ] ||
   { echo "second idle tick printed: $out"; exit 1; }
+# events.idle batch: a tick holds the Idle: line, which wakes the watcher once events.batch_s old, under Batched events.
+sf 22 v quiet bg idle; run --changes >/dev/null; echo '{"events": {"idle": "batch", "batch_s": 1}}' > "$root/.claude/coordination.local.json"
+out=$(CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 run --watch --every 30) &&
+  [ "$out" = "$(printf '%s\n%s' 'Batched events (config events.<type> batch, held up to events.batch_s):' 'Idle: quiet (vvvvvvvv): Done.')" ] ||
+  { echo "events.idle batch: $out"; exit 1; }
+rm "$root/.claude/coordination.local.json" "$tmp/cfg/sessions/22.json"
 # A sub-coordinator (ABC-7-coordinator) reads idle to the parent's watcher, its chunk (ABC-7-c1) doesn't: that is the
 # sub's watcher's (--watch ABC-7), which shows only ABC-7's sessions, under its own seen file.
 sf 16 p ABC-7-coordinator bg idle; sf 17 q ABC-7-c1 bg idle; sf 18 r ABC-8-c1 bg idle; run --changes >/dev/null; run --changes ABC-7 >/dev/null

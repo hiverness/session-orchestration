@@ -679,6 +679,43 @@ inbox_lock() {
   exec 9>>"$1.flock" && perl -MFcntl=:flock -e 'alarm 60; open(my $l, ">>&=", 9) or exit 1; flock($l, LOCK_EX) or exit 1' ||
     echo "session-status: couldn't lock $1; going on unlocked" >&2
 }
+# The watcher's reaction per event type (config events.<type>; issue #539): react filters the lines a --watch wake would
+# print. A line's type decides: wake prints it, batch holds it in BATCH (its watcher's state file; `EPOCH TAB HEADER
+# TAB LINE`), off drops it, forward drops a PR event no owner was sent (one the caller owns stays). An item's `    nudge:`
+# line goes with it, a section header (PR events, Stopped, Logins restored) only with a line. Other lines always wake.
+# RX, when set, is reactions' output already computed.
+EVENT_TYPES='ci_failed conflict changes_requested comment merged blocked idle stalled report'
+reactions() { local t r; for t in $EVENT_TYPES; do r=$(config "events.$t" 2>/dev/null); [ "$r" = wake ] || printf '%s=%s ' "$t" "$r"; done; }
+react() {
+  local r; r=${RX-$(reactions)}; [ -n "$r" ]|| { cat; return 0; }
+  mkdir -p "${BATCH%/*}"
+  awk -v R="$r" -v now="$(date +%s)" -v B="$BATCH.$$" '
+    BEGIN { n = split(R, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); re[kv[1]] = kv[2] }; printf "" > B }
+    function typ(l,   w, x) {
+      if (l ~ /^Idle: /) return "idle"; if (l ~ /^Stalled: /) return "stalled"
+      # a folded session in a key lookup has its STATE word before the parenthesis
+      if (l ~ /^now:   ".*"( [a-z]+)? \(.*attach [0-9a-f]+\) — blocked: /) return "blocked"
+      if (l ~ /^now:   ".*"( [a-z]+)? \(.*attach [0-9a-f]+\) — stalled: /) return "stalled"
+      if (l ~ /^now:   \* report written: /) return "report"
+      if (h ~ /^PR events/ && l ~ /^  \* /) { split(l, w, " "); x = w[3]; gsub(/-/, "_", x); return x == "all_merged" ? "merged" : x }
+      return "" }
+    function act(k) { if (k == "wake") { if (h != "" && !hs) { print h; hs = 1 }; print; return }
+      if (k == "batch") printf "%s\t%s\t%s\n", now, h, $0 > B }
+    function kind(t) { k = (t in re) ? re[t] : "wake"; if (k == "forward") k = index($0, "(not forwarded: yours: ") ? "wake" : "off" }
+    /^    nudge: / { act(k); next }
+    /^  / { kind(typ($0)); act(k); next }
+    { hs = 0; if (/^(PR events|Stopped|Logins restored) \(/) { h = $0; next }; h = ""; kind(typ($0)); act(k) }'
+  [ ! -s "$BATCH.$$" ] || ( inbox_lock "$BATCH"; cat "$BATCH.$$" >> "$BATCH" ); rm -f "$BATCH.$$"
+}
+# batched_out: BATCH's lines under their headers, the file emptied (any wake of its watcher, and nap once the oldest is
+# events.batch_s old)
+batched_out() {
+  local t; [ -s "${BATCH:-}" ] || return 0
+  t=$( inbox_lock "$BATCH"; awk -F'\t' '{ l = $0; sub(/^[^\t]*\t[^\t]*\t/, "", l); if (!($2 in g)) o[++n] = $2; g[$2] = g[$2] l "\n" }
+    END { for (i = 1; i <= n; i++) printf "%s%s", (o[i] == "" ? "" : o[i] "\n"), g[o[i]] }' "$BATCH"; rm -f "$BATCH" )
+  [ -z "$t" ] || printf '\nBatched events (config events.<type> batch, held up to events.batch_s):\n%s\n' "$t"
+}
+wake_extras() { batched_out; [ -n "${IDLE_SCOPE:-}" ] || held_out; }
 # What this project's coordinator queued in other projects' inboxes (--inbox-add --root): a line FILE, N, DIR, WHEN each
 # in a personal cache file. sent_marks prints MARK, DIR, N, WHEN and the text's first line per entry, tab-separated, MARK
 # unread, read, or gone (its file or entry no longer there; an entry N of another WHEN is a recreated inbox's).
@@ -2054,7 +2091,7 @@ limit_check() {
 idle_check() {
   local seen=~/.cache/session-status/$ENC${IDLE_SCOPE:+-$(printf '%s' "$IDLE_SCOPE" | cksum | cut -d' ' -f1)}.idle
   local tick=${SESSION_STATUS_TICK_S:-60} dir pid id upd started name idle t how s all subs subre=
-  local keep= out=() line
+  local keep= out=() line kept
   all=$(live_bg "$tick")
   if [ -z "${IDLE_SCOPE:-}" ] && [ -n "${IDLE_KEYRE:-}" ]; then
     subs=$(cut -f5 <<<"$all" | grep -E "^$IDLE_KEYRE-coordinator\$" | sed 's/-coordinator$//' | paste -sd'|' -)
@@ -2080,7 +2117,8 @@ idle_check() {
   done <<<"$all"
   [ -n "$keep" ] || [ -f "$seen" ] && { mkdir -p ~/.cache/session-status; printf '%s' "$keep" > "$seen"; }
   [ ${#out[@]} -gt 0 ] || return 0
-  usage wake wake "${#out[@]}"; printf '%s\n' "${out[@]}"; [ -n "${IDLE_SCOPE:-}" ] || held_out; exit 0
+  kept=$(printf '%s\n' "${out[@]}" | react); [ -n "$kept" ] || return 0
+  usage wake wake "$(grep -c . <<<"$kept")"; echo "$kept"; wake_extras; exit 0
 }
 # cold_check (the coordinator's own watcher): its caller, idle COLD_S since its transcript last changed with a context
 # of COLD_CTX or more (its last reply's usage), is woken once while its prompt cache (1h TTL) is still warm: its next
@@ -2116,7 +2154,7 @@ cold_check() {
   [ "${ctx:-0}" -ge "$COLD_CTX" ] && cold_idle || return 0
   usage wake wake 1
   echo "Cache: idle $(( age / 60 ))m at $(( ctx / 1000 ))K context. Your prompt cache expires at 60m and the next turn would write all of it again: hand over now, while it's warm (handover.md)."
-  held_out; exit 0
+  wake_extras; exit 0
 }
 # nap SECS: sleep SECS in pieces of at most SESSION_STATUS_TICK_S, running idle_check after each (and cold_check unscoped).
 # Unscoped and with links (features/remote.md, Links), it fetches them every LINK_POLL_S too: a new message lands in the
@@ -2124,17 +2162,21 @@ cold_check() {
 # shortcut: a fixed 120 s poll (SESSION_STATUS_LINK_POLL_S in tests); make it a config key if someone needs another.
 LINK_POLL_S=${SESSION_STATUS_LINK_POLL_S:-120} link_next=0
 nap() {
-  local left=$1 tick=${SESSION_STATUS_TICK_S:-60} s out
+  local left=$1 tick=${SESSION_STATUS_TICK_S:-60} s out b
   while [ "$left" -gt 0 ]; do s=$((left < tick ? left : tick)); sleep "$s"; left=$((left - s)); idle_check
     # scheduled starts (--launch --at | --after-reset) and limit resumes (limit_check, queued by --due itself): due ones
     # start now, and a start's result is the wake. Only its stdout: a warning on stderr with nothing due would end the
     # watcher at every tick.
     if [ -z "${IDLE_SCOPE:-}" ]; then cold_check
-      out=$("$SELF" --launch --due); [ -z "$out" ] || { usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; held_out; exit 0; }
+      out=$("$SELF" --launch --due); [ -z "$out" ] || { usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; wake_extras; exit 0; }
       # a held report wakes the watcher CONFIRM_S after the first, so reports held meanwhile join it
       touch "$WATCHING"; [ ! -f "$HOLD_WAKE" ] || { rm -f "$HOLD_WAKE"; held_due=${held_due:-$(( $(date +%s) + confirm ))}; }
       if [ -n "${held_due:-}" ] && [ "$(date +%s)" -ge "$held_due" ]; then held_due=; out=$(held_out)
-        [ -z "$out" ] || { usage wake wake 1; echo "${out#$'\n'}"; exit 0; }; touch "$WATCHING"; fi
+        [ -z "$out" ] || { usage wake wake 1; echo "${out#$'\n'}"; batched_out; exit 0; }; touch "$WATCHING"; fi
+    fi
+    # batched events (react): a wake once the oldest held one is events.batch_s old
+    if [ -s "$BATCH" ] && read -r b _ < "$BATCH" && [ $(( $(date +%s) - ${b:-0} )) -ge "$batch_s" ]; then
+      out=$(batched_out); [ -z "$out" ] || { usage wake wake 1; echo "${out#$'\n'}"; [ -n "${IDLE_SCOPE:-}" ] || held_out; exit 0; }
     fi
     if [ -z "${IDLE_SCOPE:-}" ] && [ "$(date +%s)" -ge "$link_next" ] && compgen -G "$LINKS/*.json" >/dev/null; then
       link_next=$(( $(date +%s) + LINK_POLL_S )); [ -z "$("$SELF" --link fetch 2>/dev/null)" ] || return 0
@@ -2180,6 +2222,9 @@ fi
 # A failed poll (Jira or Bitbucket timing out, a jq error) logs one line to stderr and is retried at the next tick
 # (SECS; CONFIRM_S while confirming a change). WATCH_TRIES (3) failures in a row end the wait with "gave up after N"
 # and the last error. stderr passes through. Every sleep is a nap: idle_check runs each SESSION_STATUS_TICK_S (60).
+# Its committing run and idle_check give each line its type's reaction (react, config events.<type>): a batched one
+# rides along with the next wake (Batched events) or wakes it once the oldest is events.batch_s old. A change that is
+# all batched or dropped still costs the peek and its confirming run.
 if [ "${1:-}" = --watch ]; then
   shift; every=1800; [ "${1:-}" = --every ] && { every=${2:-}; shift; shift; }
   case $every in ''|*[!0-9]*|0) echo "--every needs a positive number of seconds"; exit 2 ;; esac
@@ -2188,6 +2233,8 @@ if [ "${1:-}" = --watch ]; then
   case $tries in ''|*[!0-9]*|0) echo "SESSION_STATUS_WATCH_TRIES needs a positive number"; exit 2 ;; esac
   case ${SESSION_STATUS_TICK_S:-60} in *[!0-9]*|0*) echo "SESSION_STATUS_TICK_S needs a positive number of seconds"; exit 2 ;; esac
   fails=0 seen=
+  # react's held lines: --changes' state file for these args (its `last`), .batch for .last
+  BATCH=~/.cache/session-status/$ENC${*:+-$(printf '%s' "$*" | cksum | cut -d' ' -f1)}.batch batch_s=$(config events.batch_s 2>/dev/null)
   # idle_check's scope: the args that are keys (a sub's `--watch KEY`); a live sub's own sessions skip the parent's
   IDLE_KEYRE=$(key_re "$(adapter_path "$ROOT")") IDLE_SCOPE=$(for a in "$@"; do grep -xE "$IDLE_KEYRE" <<<"$a"; done | paste -sd'|' -)
   # the coordinator's watcher: the reply tool holds reports for it only while it runs (held_out)
@@ -2209,7 +2256,7 @@ if [ "${1:-}" = --watch ]; then
     fi
     fails=0
     if [ "$out" = "no changes" ]; then seen=; nap "$every"
-    elif [ -n "$seen" ]; then usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; [ -n "${IDLE_SCOPE:-}" ] || held_out; exit 0
+    elif [ -n "$seen" ]; then usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; wake_extras; exit 0
     else seen=1; nap "$confirm"
     fi
   done
@@ -2539,6 +2586,8 @@ fi
 # adapter adds and drops it as lookups fail and recover) and a `(maybe …)` guess (not an
 # owner). A `(failed) SOURCE: why` notice compares as `(failed) SOURCE`: its wording (server, usage error) flaps while
 # it stays failed, and nothing is to do about that; an auth failure as `(failed) SOURCE: sign-in`, the user's to fix. One state file per arg list.
+# Under --watch (SESSION_STATUS_FORWARD, not a peek) its lines get their event types' reactions (react); a manual run
+# prints them all.
 # ponytail: a manual --changes run with the watcher's args consumes the change the watcher would report.
 if [ "${1:-}" = --changes ]; then
   shift; last=~/.cache/session-status/$ENC${*:+-$(printf '%s' "$*" | cksum | cut -d' ' -f1)}.last; mkdir -p ~/.cache/session-status
@@ -2693,9 +2742,14 @@ if [ "${1:-}" = --changes ]; then
   # pane's timer sends (--outbox). What was sent shows under Forwarded beside the next change that wakes the
   # coordinator, not as one; what wasn't stays a PR event, with why. An outbox entry no pane took in OUTBOX_S (600)
   # comes back as a PR event too.
-  fw=$(fwd_file forwarded) ob=$(fwd_file outbox) evl=
+  # An event whose type is events.<type> off is neither sent nor shown there (react drops its line); a forward one's
+  # rows (sent, or not sent by triage) aren't listed under Forwarded. rx: the reactions, once per committing --watch run.
+  fw=$(fwd_file forwarded) ob=$(fwd_file outbox) evl= rx=
+  [ -z "${SESSION_STATUS_FORWARD:-}" ] || [ -n "${SESSION_STATUS_PEEK:-}" ] || rx=" $(reactions)"
   if [ -n "$ev" ]; then
     while IFS=$'\037' read -r line id name text; do
+      read -r _ e _ <<<"${line#  \* }"; e=${e//-/_}; [ "$e" != all_merged ] || e=merged
+      [[ $rx != *" $e=off "* ]] || continue
       # the caller owns it (a sub-coordinator's own KEY): never a send to itself; it passes it to the session whose PR it is
       if [ -n "$id" ] && [ "$id" = "${CLAUDE_CODE_SESSION_ID:-}" ]; then line+=" (not forwarded: yours: send it to the session whose PR it is)"
       elif [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ] && [ -n "$id" ]; then
@@ -2747,7 +2801,8 @@ if [ "${1:-}" = --changes ]; then
     [ -n "${SESSION_STATUS_PEEK:-}" ] && [ -f "$last.when" ] || printf '%s\n' "$held" > "$last.when"
   fi
   [ -z "$restored" ] || ev+=${ev:+$'\n'}$'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, session-status --send-when-idle ID TEXT):\n'${restored%$'\n'}
-  sent=$(awk -F'\t' '$1 == "ok" { print "  * " $2 " (" $3 ")" }' <<<"$fwc")
+  sent=$(awk -F'\t' -v rx="$rx" '$1 == "ok" { split($2, w, " "); t = w[2]; gsub(/-/, "_", t); if (t == "all_merged") t = "merged"
+    if (index(rx, " " t "=forward ")) next; print "  * " $2 " (" $3 ")" }' <<<"$fwc")
   # A baseline another session wrote (a predecessor's, hours old) would wake this coordinator on rows and reports it
   # read at its --start: this run only records its own baseline, a peek too, so --watch's next poll diffs against it.
   # PR events keep their own state: a peek leaves them for that next poll, a committing run shows them.
@@ -2791,7 +2846,7 @@ if [ "${1:-}" = --changes ]; then
         /^now: / && (key($0) in was) && st($0) != wst[key($0)] && flip(st($0)) && flip(wst[key($0)]) { drop[NR]; drop[was[key($0)]] }
         /^now:   ".*" \(.*attach [0-9a-f]+\)$/ { drop[NR] }
         /^now:   \* session ".*" \([0-9a-f]+\).*: decision not on the pane$/ { drop[NR] }   # a waiting session again, as above
-        /^was:   ".*" \(.*attach [0-9a-f]+\)( — (blocked|stalled): .*)?$/ { match($0, /attach [0-9a-f]+\)/); id = substr($0, RSTART + 7, RLENGTH - 8)
+        /^was:   ".*"( [a-z]+)? \(.*attach [0-9a-f]+\)( — (blocked|stalled): .*)?$/ { match($0, /attach [0-9a-f]+\)/); id = substr($0, RSTART + 7, RLENGTH - 8)
           if (id in live && live[id] != "done") drop[NR] }
         END {
           for (i = 1; i <= NR; i++) if (line[i] ~ /^(was|now): (Waiting on you:|Notices:|Stale:|Reports:|Weekly limit:|Inbox \(act on each, then mark it read: session-status --inbox --read N\):|Feedback \(feedback list --plugin\):|Issues \(feedback issues\):|Under .*-coordinator:)?$/|| line[i] == "was: Leftovers (task finished):") drop[i]
@@ -2799,11 +2854,18 @@ if [ "${1:-}" = --changes ]; then
   else
     echo "$new"; [ -z "$ev" ] || printf '\n%s\n' "$ev"
   fi; } > "$last.out.$$"
-  # Forwarded rides along with news; alone it is none, and waits for the next (put back, when taken).
+  # Under --watch a committing run gives each line its event type's reaction (react): none left is no change.
+  if [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ] && [ "$(cat "$last.out.$$")" != "no changes" ]; then
+    RX=${rx# } BATCH=${last%.last}.batch react <"$last.out.$$" > "$last.out.$$.r"; grep -q . "$last.out.$$.r" || echo "no changes" > "$last.out.$$.r"
+    mv "$last.out.$$.r" "$last.out.$$"
+  fi
+  # Forwarded rides along with news; alone it is none, and waits for the next (put back, when taken). A failed one
+  # react held or dropped goes.
   cat "$last.out.$$"
   if [ "$(cat "$last.out.$$")" != "no changes" ]; then
     [ -z "$sent" ] || printf 'Forwarded (PR events sent to their owners; nothing to do):\n%s\n' "$sent"
     [ -n "${SESSION_STATUS_PEEK:-}" ] || [ -z "$fwc" ] || locked_drop "$fw" "$fwc"
+  elif [ -z "${SESSION_STATUS_PEEK:-}" ]; then fwf=$(grep '^failed' <<<"$fwc"); [ -z "$fwf" ] || locked_drop "$fw" "$fwf"
   fi
   rm -f "$last.out.$$"
   [ -n "${SESSION_STATUS_PEEK:-}" ] && [ -z "$stale" ] || { echo "$new" > "$last"; printf '%s\n' "$me" > "$last.by"; [ ! -f "$last.rt.$$" ] || mv "$last.rt.$$" "$last.rt"; }
