@@ -58,6 +58,14 @@ grep -qF "Replies folder (status reports, plans, review reports): \`$P/replies/\
 grep -qF '(`proj-coordinator`)' <<<"$o" && grep -qF 'approvals.delegate is false here' <<<"$o" || fail 'coordinator and the delegate value'
 grep -qF -- '- Branches: `<key>` from `origin/main`.' <<<"$o" && ! grep -q Worktrees <<<"$o" || fail 'default branches, no worktrees line'
 grep -qF "Coordinator handoff file: \`$P/pending.md\`" <<<"$o" && ! grep -q 'Project memory' <<<"$o" || fail 'handoff, and no memory before memory.md exists'
+! grep -q 'Parent coordinator' <<<"$o" || fail 'no parent line while coordinator.parent is unset'
+# coordinator.parent: its line, unless CLAUDE.md's own line names the parent already
+echo '{"approvals":{"delegate":false},"coordinator":{"parent":"org-coordinator"}}' > "$root/.claude/coordination.local.json"
+grep -qxF -- '- Parent coordinator: `org-coordinator`. Work for this project comes from it as requests; report to it only the outcome, a block, or a decision for the user on that work.' <<<"$(fire SessionStart q1 compact "$work")" || fail 'the parent line'
+printf -- '- Parent coordinator: `org-coordinator`, by hand.\n' >> "$root/CLAUDE.local.md"
+o=$(fire SessionStart q2 compact "$work"); [ -n "$o" ] && [ "$(grep -c 'Parent coordinator' <<<"$o")" = 0 ] || fail 'a hand-written parent line is not repeated'
+printf '## Cross-session messages\n\n- **Reserved**: merging into main.\n' > "$root/CLAUDE.local.md"
+echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
 
 # resume: the section's hook row since the last compaction means a plain resume, whose startup text is sent again
 w=$(jq -nc --arg p 'Work on PROJ-1: fix the bug.' '{type: "user", message: {role: "user", content: $p}}')
