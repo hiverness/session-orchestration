@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-check for no-question-box.sh. Run: bash no-question-box.test.sh  (prints "ok" or the failure).
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); unset CLAUDE_PROJECT_DIR
+here=$(cd "$(dirname "$0")" && pwd); unset CLAUDE_PROJECT_DIR SO_HOST   # not in the hivemind app, even when run in one
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; t=$(cd "$t" && pwd -P)
 # A session started in $t/home; another repo with its own worktree in $t/other; a symlink out of home's.
 mkdir -p "$t/home/.claude/worktrees/fix-1" "$t/other/.claude/worktrees/x" "$t/app/.worktrees/PROJ-1"
@@ -31,6 +31,34 @@ check unset worktree "{\"path\":\"$t/app/.worktrees/PROJ-1\"}" allow
 check 1 worktree "{\"path\":\"$t/app/.worktrees/PROJ-1\"}" allow
 check 1 ask '{}' allow
 check '' plan '{}' allow
+# A hivemind app session shows AskUserQuestion as its question card: allowed; plan and worktree stay denied. The hook
+# runs as the app runs it: node (the app, setting SO_HOST and SO_APP_PID) → the CLI (python3 here) → the hook. A claude
+# a session starts from its Bash (a shell between) inherits both and is denied, so is one a shell starts with
+# SO_APP_PID=$$, and SO_HOST=app alone.
+cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+app_run() { # $1 app | nested | shell | env, $2 mode
+  local hook=(python3 -I -c "$cli" bash "$here/no-question-box.sh" "$2")
+  case $1 in
+    app) node -e "$appjs" "${hook[@]}" ;;
+    nested) node -e "$appjs" bash -c '"$@"; exit $?' _ "${hook[@]}" ;;
+    shell) bash -c 'export SO_HOST=app SO_APP_PID=$$; "$@"; exit $?' _ "${hook[@]}" ;;
+    env) SO_HOST=app "${hook[@]}" ;;
+  esac
+}
+app_check() { # $1 app | nested | shell | env, $2 mode, $3 want
+  local out got
+  out=$(jq -nc --arg p "$t/app/.worktrees/PROJ-1" '{tool_input: {path: $p}}' | CLAUDE_CODE_SESSION_ATTENDED=0 app_run "$1" "$2")
+  got=$( [ -n "$out" ] && jq -r .hookSpecificOutput.permissionDecision <<<"$out" || echo allow)
+  [ "$got" = "$3" ] || { echo "FAIL $1 $2: $got, want $3"; exit 1; }
+}
+app_check app ask allow
+app_check app plan deny
+app_check app worktree deny
+app_check nested ask deny   # a claude an app session starts from its Bash: no card answers it
+app_check shell ask deny    # a shell that sets SO_APP_PID to itself
+app_check env ask deny      # SO_HOST=app alone
 # No cwd in the input: $PWD is the start dir.
 out=$(cd "$t/home" && jq -nc '{tool_input: {path: ".claude/worktrees/fix-1"}}' | CLAUDE_CODE_SESSION_ATTENDED=0 bash "$here/no-question-box.sh" worktree)
 [ -z "$out" ] || { echo "FAIL no cwd in input: $out"; exit 1; }
