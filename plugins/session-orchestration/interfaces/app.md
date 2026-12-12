@@ -97,8 +97,9 @@ again resumes the ones that were live.
 ## Permission prompts and trust
 
 - Every prompt goes to the app's `canUseTool`, shown in the Decisions column with Approve and Deny: the auto-mode
-  classifier's asks, `AskUserQuestion`, and the approval hook's asks (its reason says which reserved action). It
-  waits with no deadline. The pane's Allow this call has nothing here.
+  classifier's asks and the approval hook's asks (its reason says which reserved action). `AskUserQuestion` shows
+  there as a question card that returns the user's answers (project-memory's no-question-box hook lets it through
+  in an app session only). It waits with no deadline. The pane's Allow this call has nothing here.
 - The page's Approve takes a cookie only the user's browser holds (the token the app prints once), so a session
   can't approve its own call over localhost.
 - Trust: as claude-cli.md, per folder.
