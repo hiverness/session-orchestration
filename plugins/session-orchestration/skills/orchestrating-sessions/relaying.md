@@ -53,7 +53,10 @@ force-push (a session's own branch, main) gets neither: the hook takes it from n
 and `--relay` refuse it; its session hands the user the command with `hand_command`. A send by an MCP
 tool (a message platform's reply tool) gets neither: the hook gates only commands, so nothing takes its grant, and a
 relay doesn't get it past the auto-mode classifier either; route it to the pane card's Allow this call
-([worker.md](worker.md), Relayed approvals).
+([worker.md](worker.md), Relayed approvals). A relayed grant never binds the classifier: a worker-local merge it
+refuses goes to the pane for the user to run, so don't relay it again: have the worker `hand_command` it at once
+([worker.md](worker.md), Handing the user a command), or name that merge in the task's start brief (one ask, start and
+land).
 
 A settings ask's Yes (key `settings-ID8`) is a grant that `session-status --set` and `--handover` take themselves, in
 your own session: [agent-settings.md](../../features/agent-settings.md#who-may-change-what) has the rule.
@@ -112,6 +115,8 @@ theirs, on your pane, so a reserved action's yes holds as on any ask.
   grant as usual ([Grants](#grants)), so `--relay` prints the go note.
 - **Then tell NAME in one line** that its ask #ID is answered and relayed: the ask is already gone from its store, and
   it relays and approves nothing for it.
+- **A retired target** (the send fails "not reachable"): you never wake a nested project's session. Send NAME the go
+  note or block as is, asking it to wake the session and deliver it as its own message.
 
 ## Relaying
 
