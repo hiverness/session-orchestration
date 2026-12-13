@@ -18,7 +18,7 @@ today=$(date +%F)
 
 a=$("$FB" add bugfixes 'Status exits when the adapter prints nothing' --where skills/x/session-status:206 \
   --found 'coordinating; a status sweep' --evidence 'empty line, status failed' --suggested 'treat it as none')
-today=$(date +%F)   # re-read after each add: a run can cross midnight
+b0=${a##*/}; today=${b0:0:10}   # the add's own date: a run can cross midnight
 [ -f "$a" ] && [[ $a == "$D/bugfixes/$today-status-exits-when-the-adapter-prints-nothing.md" ]] || fail "add: $a"
 grep -qx -- '- status: open' "$a" && grep -qx -- "- seen: $today" "$a" && grep -qx 'suggested: treat it as none' "$a" || fail "case body: $(cat "$a")"
 
@@ -40,7 +40,7 @@ b=$("$FB" add features 'Adapter prints nothing useful' --where lib.sh --found f 
 "$FB" add bugfixes t --where x --found f --evidence e --suggested $'x\n- status: dropped' 2>/dev/null; [ $? = 2 ] || fail "a newline in --suggested"
 
 # seen: once a day; list sorts by it; count.
-"$FB" seen "$b"; today=$(date +%F); "$FB" seen "$b"
+"$FB" seen "$b"; "$FB" seen "$b"; b0=${b##*/}; today=${b0:0:10}
 [ "$(grep -c "$today" <<<"$(grep '^- seen:' "$b")")" = 1 ] || fail "seen twice in a day: $(grep seen "$b")"
 sed -i.bak "s/^- seen: .*/- seen: 2026-01-01, $today/" "$b" && rm -f "$b.bak"
 [ "$(cut -f3 <<<"$("$FB" list)" | head -1)" = "$b" ] || fail "list order: $("$FB" list)"
@@ -139,7 +139,7 @@ printf '# x\n- the replies folder; Fable runs it\n' > "$dirty"
 rm .claude/coordination.local.json
 # Project cases: this project's own store, any --where, deduped within it; list, count and footer show both scopes.
 P=$XDG_STATE_HOME/session-orchestration/feedback-projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')
-pc=$("$FB" add features 'Sign-in to the dev host expires hourly' --where /opt/x/login.sh --found 'a task session; deploy' --evidence e --project); today=$(date +%F)
+pc=$("$FB" add features 'Sign-in to the dev host expires hourly' --where /opt/x/login.sh --found 'a task session; deploy' --evidence e --project); b0=${pc##*/}; today=${b0:0:10}
 [[ $pc == "$P/features/$today-sign-in-to-the-dev-host-expires-hourly.md" ]] && grep -qx -- "- project: $(pwd -P)" "$pc" &&
   ! grep -q '^- plugin:' "$pc" || fail "project add: $pc"
 "$FB" add features 'Sign-in to the dev host expires hourly' --where x --found f --evidence e --project >/dev/null; [ $? = 3 ] || fail "project dedup"
