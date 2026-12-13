@@ -59,5 +59,9 @@ elif [ -z "$msg" ]; then
   coordinated "$f" || { stamp -; exit 0; }
 fi
 m=$(section_text) && [ -n "$m" ] || exit 0
+# the mark context-watch.sh worked out (.kind's 4th field), else the kind's configured one before its first tool call
+at=; [ ! -f "$s.kind" ] || read -r _ _ _ at _ < "$s.kind"
+[ -n "$at" ] || [ -z "${kind:-}" ] || { k=${kind#sub}; [ "$k" != section ] || k=task; at=$(config "handoff.at.$k" 2>/dev/null); }
+l=$(limits_line "$at"); [ -z "$l" ] || m+=$'\n'$l
 stamp sent
 jq -nc --arg e "$ev" --arg m "$m" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $m}}'
