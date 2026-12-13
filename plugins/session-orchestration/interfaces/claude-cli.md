@@ -42,7 +42,7 @@ Each of [README.md](README.md#capabilities)'s:
 | Reload | `reload_plugins`, which runs `/reload-plugins` when the turn ends |
 | Run in the background | Bash with `run_in_background`; TaskStop ends it |
 | Load a tool | `ToolSearch` (`select:NAME` loads one by name) |
-| Hand over | `claude --model M --effort E -n NAME-next 'Act as a coordinator. You succeed …'`, interactive, which `--successor` opens |
+| Hand over | `claude --model M --effort E -n NAME-next 'You succeed "NAME" (ID8).'`, interactive, which `--successor` opens |
 | Isolate work | `git worktree add`; `EnterWorktree` is off in a task `--launch` starts where the project root has `.worktrees/` (What the status reads here) |
 
 ## Events
@@ -84,8 +84,8 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   `ScheduleWakeup`, `Agent` except for `research` and `review`, and `EnterWorktree` where the project root has
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
   successor line adds none.
-- `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'Act as a coordinator. You
-  succeed …'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
+- `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'You succeed
+  "NAME" (ID8).'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
   the project folder; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
 - The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.
 

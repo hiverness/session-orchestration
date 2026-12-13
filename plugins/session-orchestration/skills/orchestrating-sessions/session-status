@@ -1278,7 +1278,7 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 
 # Coordinator handover (handover.md), with NAME the coordinator's name:
 #   --successor [--account DIR]   the old coordinator starts NAME-next, interactive, in a split of its own tab
-#                                 (split_tty), else a tab, of the configured terminal under DIR (default its own account), first prompt `Act as a coordinator`,
+#                                 (split_tty), else a tab, of the configured terminal under DIR (default its own account), first prompt `You succeed "NAME" (ID8).`,
 #                                 on the model and effort the caller runs on (lib.sh last_model), else config
 #                                 plan.models.coordinator;
 #                                 its own tab is titled NAME first (title_tty), so a NAME-next title left from its
@@ -1400,7 +1400,7 @@ if [ "${1:-}" = --successor ]; then
       r=$(ho_next "$2"); [ -z "$r" ] || [ "$r" = "$id" ] || [ "$(ho_name "$r")" != "$2-next" ] ||
         { echo "\"$2-next\" is recorded already (${r:0:8}, live): not recorded"; exit 3; }
       mkdir -p "$HO_DIR"; echo "$id" > "$HO_DIR/$2.next"
-      echo "recorded: you count as \"$2-next\" whatever your name; go on with your Start."; exit 0 ;;
+      echo "recorded: you count as \"$2-next\" whatever your name. You are a coordinator, succeeding \"$2\": act as one (the orchestrating-sessions skill), go on with your Start and end it with the successor step (${SELF%/*}/successor.md)."; exit 0 ;;
   esac
   acct=${acct/#\~/$HOME}; acct=${acct%/}
   [ $# = 0 ] && [ -d "$acct" ] || { echo "usage: session-status --successor [--account CONFIG_DIR] | --successor --done | --successor --started NAME"; exit 2; }
@@ -1444,7 +1444,7 @@ if [ "${1:-}" = --successor ]; then
   # its advisor too, where it still pairs with that model and, for fable, the account has it (the terminal line only)
   sa=$(last_advisor "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id".jsonl 2>/dev/null | head -1)")
   [ -z "$sa" ] || { FABLE_OK=1 advisor_ok "$sm" "$sa" && { [ "$sa" != fable ] || ! fable_no "$acct"; }; } || sa=
-  cmd="${SESSION_STATUS_CLAUDE:-claude} --model $(printf %q "$sm")${se:+ --effort $se}${sa:+ --advisor $sa}$(remote_flag "$ROOT") -n $n-next 'Act as a coordinator. You succeed \"$n\" (${id:0:8}): end your Start with the successor step (${SELF%/*}/successor.md).'"
+  cmd="${SESSION_STATUS_CLAUDE:-claude} --model $(printf %q "$sm")${se:+ --effort $se}${sa:+ --advisor $sa}$(remote_flag "$ROOT") -n $n-next 'You succeed \"$n\" (${id:0:8}).'"
   next="Then arm \`$SELF --await ready\` (Bash, run_in_background) and end your turn. From now on act on no message: forward each to the inbox (\`$SELF --inbox-add --from '<sender name> (<id8>)'\`, its text on stdin)."
   # Started (rc 0): the old one hands NAME over in this same turn, since a wake on its near-full context cost about a
   # dollar (issue 368); the done stamp written then is what the successor's --await name closes it on. Its one wait,
@@ -1464,7 +1464,7 @@ if [ "${1:-}" = --successor ]; then
       echo "  initiation \"user_asked\" if the user asked for this handover in this turn, else \"own_initiative\" (a card the user starts; config start.handover at_once, a person key, starts it at once),"
     fi
     echo "  background: goal, decisions and constraints from <replies>/coordinator-handover.md,"
-    echo "  prompt: Act as a coordinator. You succeed \"$n\" (${id:0:8}). First run \`$SELF --successor --started $n\`, then end your Start with the successor step (${SELF%/*}/successor.md)."
+    echo "  prompt: You succeed \"$n\" (${id:0:8}). First run \`$SELF --successor --started $n\`."
     [ -z "$(remote_flag "$ROOT")" ] || echo "features.remote is on, and an app session can't be started with Remote Control: once it holds \"$n\", tell the user to turn it on there (/remote-control) for your other computers to reach it (features/remote.md)."
     echo "Leave your pin and never archive this session yourself: the successor moves the pin and archives this one once it holds \"$n\" (archiving it before then takes the successor with it). Pass the prompt above unchanged: the successor's relays of answers the user gave you verify only because this start_session call sent it."
     echo "$next"; exit 2

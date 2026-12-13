@@ -229,7 +229,7 @@ CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           
 # (session-status --successor's command line) names it, that one's own --successor call started it at most an hour
 # before, and that one went by the name the prompt gives and never ran in the background. A later prompt, a peer's
 # message, another name, a bg predecessor, or the same prompt with no such call (any session can be started with it:
-# claude -n x 'Act as a coordinator. You succeed …', issue 379) doesn't count.
+# claude -n x 'You succeed …', issue 379) doesn't count.
 grep -qF "You succeed \\\"\$n\\\" (\${id:0:8})" "$here/session-status" || { echo "FAIL session-status no longer starts a successor with 'You succeed \"NAME\" (ID8)'"; exit 1; }
 sid=88888888-2222-3333-4444-555555555555 mid=77777777-2222-3333-4444-555555555555
 chain="$no ABC-1 in it or in the message it answers; the predecessor chain stopped:"
@@ -238,7 +238,7 @@ sv() { (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$
 first() { jq -nc --arg t "$1" --arg ts "$now" --arg k "${2:-human}" '{type: "user", origin: {kind: $k}, timestamp: $ts, message: {content: $t}}'; }
 sc() { [ "$(sv "$1" "$2")" = "$3" ] || { echo "FAIL successor ($4): got '$(sv "$1" "$2")'"; exit 1; }; }
 echo '{"type":"agent-name","agentName":"coord"}' >> "$proj/$cid.jsonl"
-first 'Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.' > "$proj/$sid.jsonl"
+first 'You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
 unsent="$chain no successor call of \"coord\" (99999999)'s (session-status --successor, or a Desktop start_session) started this session"
 sc ABC-1 yes "$unsent" "no --successor call: a session started with the prompt by anyone"
 # call TS [COMMAND] [IS_ERROR]: the predecessor's Bash call and its result.
@@ -275,30 +275,33 @@ printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord\",\"cw
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "renamed since the relay"
 first 'Act as a coordinator.' > "$proj/$sid.jsonl"
 sc ABC-1 yes "rejected: sender isn't the source session" "a NAME-next sender, no successor prompt"
-first 'Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.' > "$proj/$sid.jsonl"
+first 'You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord-next\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 sc ABC-4 "Yes, deploy ABC-4" "$no ABC-4 in it or in the message it answers" "stale"
-{ first 'Act as a coordinator. You succeed "coord" (99999999).'; echo '{"type":"agent-name","agentName":"coord"}'; call "$now"; } > "$proj/$mid.jsonl"
-first 'Act as a coordinator. You succeed "coord" (77777777).' > "$proj/$sid.jsonl"
+{ first 'You succeed "coord" (99999999).'; echo '{"type":"agent-name","agentName":"coord"}'; call "$now"; } > "$proj/$mid.jsonl"
+first 'You succeed "coord" (77777777).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "two hops"
-first 'Act as a coordinator. You succeed "other" (99999999).' > "$proj/$sid.jsonl"
+first 'You succeed "other" (99999999).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "$chain \"other\" (99999999) never went by that name" "another name"
-first 'Act as a coordinator. You succeed "coord" (12345678).' > "$proj/$sid.jsonl"
+first 'You succeed "coord" (12345678).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "$chain no single transcript of the \"coord\" (12345678) it succeeds in this project" "no such predecessor"
 { first 'Look around'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
   first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "later prompt"
 # Before the first reply, a second prompt counts too, and a subagent's reply doesn't end that stretch.
-{ first 'Look around'; first 'Act as a coordinator. You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
+{ first 'Look around'; first 'You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "a second prompt before the first reply"
-{ first 'Look around'; first 'You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
+{ first 'Look around'; first 'Work on X: You succeed "coord" (99999999)'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$unsent" "a prompt naming the line but not the --successor one"
+# The long prompt --successor gave before the short one: a successor started then still verifies.
+first 'Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.' > "$proj/$sid.jsonl"
+sc ABC-1 yes "verified, answering: Merge ABC-1?" "the old long prompt"
 { echo '{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}'
-  first 'Act as a coordinator. You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
+  first 'You succeed "coord" (99999999).'; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "verified, answering: Merge ABC-1?" "a sidechain reply before it"
 first 'You succeed "coord" (99999999)' peer > "$proj/$sid.jsonl"
 sc ABC-1 yes "$no ABC-1 in it or in the message it answers" "peer message"
-first 'Act as a coordinator. You succeed "coord" (88888888).' > "$proj/$sid.jsonl"
+first 'You succeed "coord" (88888888).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "$chain its prompt names itself as the \"coord\" (88888888) it succeeds" "names itself"
 # NAME is a session name ([A-Za-z0-9._-]): one holding a newline would put a path of the prompt's choosing on a line of
 # its own, which the caller would read as a transcript (here a file holding a typed yes, and another project's
@@ -310,12 +313,12 @@ op=$home/.claude/projects/-other; mkdir -p "$op"; ot=$op/aaaaaaaa-2222-3333-4444
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-88?"}]}}'
   jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "yes"}}'; } > "$ot"
 for k in human sdk; do for id8 in 12345678 88888888; do
-  first "Act as a coordinator. You succeed \"x${nl}${forged}${nl}\" ($id8)." $k > "$proj/$sid.jsonl"
+  first "You succeed \"x${nl}${forged}${nl}\" ($id8)." $k > "$proj/$sid.jsonl"
   [[ $(sv ABC-77 "yes, merge ABC-77") == rejected:* ]] || { echo "FAIL a newline in NAME ($k, $id8) verified a forged file"; exit 1; }
 done; done
-first "Act as a coordinator. You succeed \"other${nl}${forged}${nl}\" (99999999)." > "$proj/$sid.jsonl"
+first "You succeed \"other${nl}${forged}${nl}\" (99999999)." > "$proj/$sid.jsonl"
 [[ $(sv ABC-77 "yes, merge ABC-77") == rejected:* ]] || { echo "FAIL a newline in NAME (another name) verified a forged file"; exit 1; }
-first "Act as a coordinator. You succeed \"x${nl}${ot}${nl}\" (12345678)." sdk > "$proj/$sid.jsonl"
+first "You succeed \"x${nl}${ot}${nl}\" (12345678)." sdk > "$proj/$sid.jsonl"
 [[ $(sv ABC-88 yes) == rejected:* ]] || { echo "FAIL a newline in NAME verified another project's answer"; exit 1; }
 # Each defence on its own: the NAME pattern keeps such a line out of the chain, and the caller reads no path the chain
 # prints unless it is a session transcript beside the source's (here a chain that prints the forged files).
@@ -331,9 +334,9 @@ rm -rf "$op" "$forged" "$tmp/p"
 # session-status --successor prints) sent it before the prompt arrived, and the app's record of this session was
 # created at or after that call. A peer's message, a session with no such record (claude -p) or one the app made
 # before the call, another call quoting the line, or an older line in the app's text before it never does.
-grep -qF 'prompt: Act as a coordinator. You succeed \"$n\" (${id:0:8})' "$here/session-status" &&
+grep -qF 'prompt: You succeed \"$n\" (${id:0:8})' "$here/session-status" &&
   grep -qF 'title `NAME-next`' "$here/../../interfaces/claude-desktop.md" || { echo "FAIL session-status no longer prints the Desktop successor call this checks"; exit 1; }
-sp='Act as a coordinator. You succeed "coord" (99999999): end your Start with the successor step.'
+sp='You succeed "coord" (99999999).'
 { first 'Background: the app'"'"'s context.' sdk; first "$sp" sdk; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$unsent" "Desktop successor, no start_session"
 cp "$proj/$cid.jsonl" "$tmp/c.jsonl"
@@ -341,7 +344,7 @@ ss() { jq -nc --arg p "$1" --arg n "${2:-mcp__ccd_session__start_session}" --arg
 rec=$home/Library/Application\ Support/Claude/claude-code-sessions/s/s; mkdir -p "$rec"
 mkrec() { echo "{\"cliSessionId\":\"$sid\",\"createdAt\":$1}" > "$rec/local_ssssssss-1111-2222-3333-444444444444.json"; }
 mkrec "$(( $(date +%s) * 1000 ))"
-ss 'Act as a coordinator. You succeed "coord" (99999999): wrap up.' >> "$proj/$cid.jsonl"
+ss 'You succeed "coord" (99999999): wrap up.' >> "$proj/$cid.jsonl"
 ss 'Act as a coordinator.' >> "$proj/$cid.jsonl"
 ss "$sp" mcp__other__start_session >> "$proj/$cid.jsonl"
 ss "$sp" mcp__ccd_session__start_session 2999-01-01T00:00:00.000Z >> "$proj/$cid.jsonl"
@@ -365,7 +368,7 @@ first "$(for i in $(seq 0 11); do printf 'You succeed "a%s" (%08x). ' "$i" "$i";
 sc ABC-1 yes "$chain no single transcript of the \"a0\" (00000000) it succeeds in this project" "12 lines before the real one"
 # A too-old predecessor named first doesn't hide a later line's reason.
 touch -t 202001010000 "$proj/abcdef01-2222-3333-4444-555555555555.jsonl"
-first 'Act as a coordinator. You succeed "a" (abcdef01). You succeed "other" (99999999).' > "$proj/$sid.jsonl"
+first 'You succeed "a" (abcdef01). You succeed "other" (99999999).' > "$proj/$sid.jsonl"
 sc ABC-1 yes "$chain \"other\" (99999999) never went by that name" "a too-old predecessor, then another name"
 rm "$proj/abcdef01-2222-3333-4444-555555555555.jsonl"
 first "$sp" peer > "$proj/$sid.jsonl"
@@ -376,7 +379,7 @@ sc ABC-1 yes "$unsent" "a session the app made before the call"
 rm -rf "$home/Library/Application Support/Claude/claude-code-sessions/s"
 sc ABC-1 yes "$unsent" "no app record (claude -p, an SDK session)"
 cp "$tmp/c.jsonl" "$proj/$cid.jsonl"
-first 'Act as a coordinator. You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
+first 'You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
 echo '{"type":"user","sessionKind":"bg","message":{"content":"go"}}' >> "$proj/$cid.jsonl"
 sc ABC-1 yes "$chain \"coord\" (99999999) ran a background turn" "bg predecessor"
 cp "$tmp/t.jsonl" "$proj/$cid.jsonl"; rm "$proj/$sid.jsonl" "$proj/$mid.jsonl"

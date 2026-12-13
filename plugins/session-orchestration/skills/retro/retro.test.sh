@@ -820,6 +820,7 @@ assert not retro.HANDOVER.search("grep -n \"session-status --successor\\|--await
 assert not retro.HANDOVER.search("gh pr create --title \"x: a session running session-status --successor\"")
 assert retro.HANDOVER.search("env -u CLAUDECODE /p/sdm-status --handover KEY")
 assert retro.SUP.search("Act as a coordinator. You succeed \"boss\" (0123abcd). First run x").group(1) == "0123abcd"
+assert retro.SUP.search("You succeed \"boss\" (0123abcd).").group(1) == "0123abcd"
 assert not retro.SUP.search("Work on X: test that You succeed \"boss\" (0123abcd) verifies")
 assert retro.strip_action("sessionId is not a UUID (merge o/r#2 (x (y)))") == "sessionId is not a UUID"
 assert retro.strip_action("no (paren) end") == "no (paren) end" and retro.strip_action("a b)") == "a b)"
@@ -872,7 +873,7 @@ rm "$a/c0de000a-1111.jsonl"
 # A coordinator chain longer than 50 (~20 a week): one chain, its whole length; chunks --session sums every session (60 turns)
 for i in $(seq 10 69); do
   m=$(printf %02d $((i - 10)))
-  { [ "$i" = 10 ] || printf '{"type":"user","timestamp":"2026-10-12T10:%s:00.000Z","message":{"content":"Act as a coordinator. You succeed \\"ch\\" (c4a1e0%s). Go"}}\n' "$m" "$((i - 1))"
+  { [ "$i" = 10 ] || printf '{"type":"user","timestamp":"2026-10-12T10:%s:00.000Z","message":{"content":"You succeed \\"ch\\" (c4a1e0%s). Go"}}\n' "$m" "$((i - 1))"
     printf '{"type":"user","timestamp":"2026-10-12T10:%s:00.000Z","message":{"content":"Act as a coordinator"}}\n{"type":"assistant","timestamp":"2026-10-12T10:%s:01.000Z","requestId":"ch%s","message":{"usage":{"output_tokens":10}}}\n' "$m" "$m" "$i"
   } > "$a/c4a1e0$i-1111.jsonl"
 done

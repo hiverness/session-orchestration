@@ -71,6 +71,7 @@ t() { jq -nc --arg p "$2" '{type: "user", message: {content: $p}}' > "$tmp/$1.js
   jq -nc --arg s "$1" --arg tp "$tmp/$1.jsonl" --arg c "$root/src" '{session_id: $s, transcript_path: $tp, tool_name: "Bash", tool_input: {command: "cd /x"}, cwd: $c}' |
     HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r '.hookSpecificOutput.permissionDecision // empty' | grep . || echo allow; }
 check "$(t nk1 'Act as a coordinator')" deny 'no kind cached, a coordinator first prompt'
+check "$(t nk6 'You succeed "c" (12345678).')" deny 'no kind cached, a successor coordinator first prompt'
 check "$(t nk2 'Work on PROJ-1: fix it.')" allow 'no kind cached, a task first prompt'
 check "$(t nk3 $'Coordinate PROJ-1.\nAct as a coordinator for it')" deny 'no kind cached, a sub-coordinator (the cd rule is its too)'
 check "$(t nk4 $'Chunk: PROJ-1/2\nAct as a coordinator')" allow 'no kind cached, a chunk'
