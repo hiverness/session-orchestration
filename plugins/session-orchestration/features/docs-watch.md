@@ -6,10 +6,12 @@ default wherever `docs_watch.files` names a doc, and the plugin repo's own proje
 
 ## What it does
 
-Once a day the sweep fetches the public docs indexes (`platform.claude.com/llms.txt` and
-`code.claude.com/docs/llms.txt`) into `~/.cache/session-status/docs-index.txt`, shared by every project. Each page
-is a slug: a platform page's path after `docs/en/` less its first folder (`prompt-engineering/overview`,
-`agent-skills/best-practices`), a `code.claude.com` page's as `cc/<path>` (`cc/hooks-guide`). For every doc in
+Once a day the sweep fetches the public docs indexes (`platform.claude.com/llms.txt`,
+`code.claude.com/docs/llms.txt` and the claude.dev blog's `claude.dev/llms.txt`) into
+`~/.cache/session-status/docs-index.txt`, shared by every project. Each page is a slug: a platform page's path after
+`docs/en/` less its first folder (`prompt-engineering/overview`, `agent-skills/best-practices`), a `code.claude.com`
+page's as `cc/<path>` (`cc/hooks-guide`), a blog post's as `blog/<name>` (`blog/unhobbling-agent-harnesses`; every
+post is watched, its `.md` link gives its Markdown). For every doc in
 `docs_watch.files`, each watched slug (`docs_watch.pattern` matches it) on neither of that doc's lists (below)
 prints one Notices line:
 
@@ -17,8 +19,8 @@ prints one Notices line:
 docs watch: new page prompt-engineering/prompting-claude-opus-6, re-review docs/prompting.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)
 ```
 
-The fetch is tried once a day whether it works or not; unless both sites answer with pages, the last index stays.
-Nothing is sent but the two GETs. `docs watch: DOC is missing, …` means a listed doc isn't there: fix
+The fetch is tried once a day whether it works or not; unless both docs sites answer with pages, the last index
+stays; a failed blog fetch keeps the last index's posts. Nothing is sent but the three GETs. `docs watch: DOC is missing, …` means a listed doc isn't there: fix
 `docs_watch.files` or the doc's path.
 
 ## The reviewed list

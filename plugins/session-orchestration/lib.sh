@@ -636,7 +636,7 @@ last_model() {
   echo "$m${e:+ $e}"
 }
 # docs_watch (features/docs-watch.md): the watched docs pages' slugs, and the plugin's own reviewed list, from the root
-DOCS_WATCH_PATTERN='^(prompt-engineering|agent-skills|strengthen-guardrails)/|^cc/(memory|best-practices|skills|sub-agents|hooks-guide|context-window|cross-session-messaging|large-codebases|agent-teams|workflows|goal|plugins/components)$|^cc/.*(claude-md|instruction)'
+DOCS_WATCH_PATTERN='^blog/|^(prompt-engineering|agent-skills|strengthen-guardrails)/|^cc/(memory|best-practices|skills|sub-agents|hooks-guide|context-window|cross-session-messaging|large-codebases|agent-teams|workflows|goal|plugins/components)$|^cc/.*(claude-md|instruction)'
 DOCS_WATCH_PLUGIN_DOC=plugins/session-orchestration/writing-instructions.md
 config() {
   local key=${1:-} v ok=
