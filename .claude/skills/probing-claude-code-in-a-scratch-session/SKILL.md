@@ -14,6 +14,12 @@ description: Use when a design or fix depends on how Claude Code itself behaves 
    Another account: set `CLAUDE_CONFIG_DIR` on the command.
 3. **One answer:** `claude -p --model haiku --output-format json --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup
    '<exact steps>'`, then jq its `.result`, `.usage` or `.session_id`. A task session may run this.
+   **What a session loads** (an Agent SDK session too, without the SDK: it spawns the CLI so): `claude -p
+   --output-format stream-json --verbose 'Reply with exactly: OK'` and read its `system/init` line (`apiKeySource`,
+   plugins, tools, MCP servers, skills, `slash_commands`). **What a plugin costs a plain session:** that prompt with
+   `--output-format json` in an empty non-git folder, with the plugin on and off (`--settings
+   '{"enabledPlugins":{"<plugin>@<marketplace>":false}}'`), and diff input + cache_creation + cache_read; split it by
+   part by diffing the two transcripts' rendered `api-request-blob` text.
    **Several turns, or a hook firing:** `claude --bg -n spike-<x> --model sonnet --permission-mode auto [--plugin-dir …]
    'Throwaway probe, change nothing else. In ONE response, make exactly these calls: …'`. A task session in a
    coordinated project can't start one (the coordinator guard refuses `claude --bg`): put what to probe and why in

@@ -41,7 +41,11 @@ still records `Head:`, so it clears.
 ## Acting on a notice (the coordinator)
 
 - **A review session for the PR is live** (Other sessions shows `reviews NAME`): do nothing. Once it reports done,
-  read the sweep's line for that PR again: a head that moved meanwhile is a re-review then.
+  read the sweep's line for that PR again: a head that moved meanwhile goes by the next bullet.
+- **`pushed since your review`**: a re-review only when the last round's `Blocking:` count isn't 0, or a file changed
+  since its head (`git fetch origin pull/ID/head`, then `git diff --name-only OLD FETCH_HEAD`: names only, never the
+  diff's text) isn't on its `Files:` line. Then the pane ask below. Otherwise no ask, the line stays until the next
+  push or comment, and the author's own review and green CI land it.
 - **Otherwise, a pane ask** (`ask_approval`): `<repo>#<id> by <author> @<sha7>: <reason>. Start a review session?`,
   Yes / No. Build the ask from the line's fields only. A No leaves the line, which wakes nobody until the PR's next
   push or comment.
@@ -72,8 +76,9 @@ Report: <replies folder>/PR-<repo>-<id>.md (append a dated round; keep earlier r
 - **A re-review** reads only the old head's diff to the new one, then marks each earlier finding fixed, not fixed or
   partly fixed.
 - **Comments**: draft replies only in the user's own threads and to mentions of the user.
-- **Write the round** in the report: date, verdict, findings and drafted replies, then `Head: <the full SHA you
-  reviewed>` and `Read to: <the newest comment's time you read>` (omit `Read to:` when the PR has no comments).
+- **Write the round** in the report: date, verdict, findings (each `blocking`, `should` or `nit`) and drafted
+  replies, then `Blocking: <N>` (the round's blocking findings, 0 for none), `Files: <the files its findings name,
+  space-separated>`, `Head: <the full SHA you reviewed>` and `Read to: <the newest comment's time you read>` (omit `Read to:` when the PR has no comments).
 - **Posting**: the project's review brief says how. With no GitHub review inbox, that is one body file, a pane ask
   naming its sha256, then `gh pr review --comment --body-file` once relayed, with general comments only.
 - **Finish**: report done.
