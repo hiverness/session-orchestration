@@ -365,16 +365,16 @@ grep -q $'^config\ttracker\t' <<<"$out" && grep -q $'^config\tplan.max_parallel\
 # (14:10) and an older build chunk for the ratio.
 cat > "$a/abcdef01-1111.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T13:00:00.000Z","message":{"content":"Session task: PROJ-1\nChunk: PROJ-1/1\nRead the brief."}}
-{"type":"assistant","timestamp":"2026-10-12T13:00:01.000Z","requestId":"m1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10000},"content":[{"type":"tool_use","id":"m9","name":"Bash","input":{"command":"gh pr merge 31"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T13:00:01.000Z","requestId":"m1","message":{"model":"claude-opus-5","usage":{"input_tokens":10000},"content":[{"type":"tool_use","id":"m9","name":"Bash","input":{"command":"gh pr merge 31"}}]}}
 {"type":"user","timestamp":"2026-10-12T13:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"m9","content":"merged"}]}}
-{"type":"assistant","timestamp":"2026-10-12T13:01:00.000Z","requestId":"m2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":20000,"cache_creation_input_tokens":9990}}}
+{"type":"assistant","timestamp":"2026-10-12T13:01:00.000Z","requestId":"m2","message":{"model":"claude-opus-5","usage":{"input_tokens":10,"cache_read_input_tokens":20000,"cache_creation_input_tokens":9990}}}
 {"type":"user","timestamp":"2026-10-12T13:02:00.000Z","message":{"content":"<command-name>/plug:code-review</command-name>"}}
 {"type":"user","timestamp":"2026-10-12T13:03:00.000Z","message":{"content":"also fix the tests"}}
 {"type":"user","timestamp":"2026-10-12T13:04:00.000Z","message":{"content":"<bash-input>git status</bash-input>"}}
 {"type":"system","subtype":"compact_boundary","timestamp":"2026-10-12T13:10:00.000Z"}
 {"type":"user","isCompactSummary":true,"timestamp":"2026-10-12T13:10:01.000Z","message":{"content":"This session is being continued from a previous conversation."}}
-{"type":"assistant","timestamp":"2026-10-12T13:11:00.000Z","requestId":"m3","message":{"model":"claude-opus-5-5","usage":{"input_tokens":50000}}}
-{"type":"assistant","timestamp":"2026-10-12T13:12:00.000Z","requestId":"m4","message":{"model":"claude-opus-5-5","usage":{"input_tokens":60000}}}
+{"type":"assistant","timestamp":"2026-10-12T13:11:00.000Z","requestId":"m3","message":{"model":"claude-opus-5","usage":{"input_tokens":50000}}}
+{"type":"assistant","timestamp":"2026-10-12T13:12:00.000Z","requestId":"m4","message":{"model":"claude-opus-5","usage":{"input_tokens":60000}}}
 EOF
 mkdir -p "$a/abcdef01-1111/subagents"
 cat > "$a/abcdef01-1111/subagents/agent-r.jsonl" <<'EOF'
@@ -387,12 +387,12 @@ EOF
 cat > "$a/nnnnnnnn-2222.jsonl" <<'EOF'
 {"type":"agent-name","agentName":"retro-cont"}
 {"type":"user","timestamp":"2026-10-12T13:30:00.000Z","message":{"content":"Work on PROJ-1: continue. Supersedes: abcdef01 (transcript x)"}}
-{"type":"assistant","timestamp":"2026-10-12T13:30:01.000Z","requestId":"n1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":20000}}}
-{"type":"assistant","timestamp":"2026-10-12T14:00:00.000Z","requestId":"n2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":25000}}}
+{"type":"assistant","timestamp":"2026-10-12T13:30:01.000Z","requestId":"n1","message":{"model":"claude-opus-5","usage":{"input_tokens":20000}}}
+{"type":"assistant","timestamp":"2026-10-12T14:00:00.000Z","requestId":"n2","message":{"model":"claude-opus-5","usage":{"input_tokens":25000}}}
 EOF
 cat > "$a/oooooooo-3333.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T15:00:00.000Z","message":{"content":"Session task: PROJ-2\nDo it."}}
-{"type":"assistant","timestamp":"2026-10-12T15:00:01.000Z","requestId":"o1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"o9","name":"Bash","input":{"command":"gh pr merge 41"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T15:00:01.000Z","requestId":"o1","message":{"model":"claude-opus-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"o9","name":"Bash","input":{"command":"gh pr merge 41"}}]}}
 {"type":"user","timestamp":"2026-10-12T15:00:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"o9","content":"merged"}]}}
 EOF
 printf '%s\n' '{"t":1791814200,"k":"chunk","what":"build","model":"opus","effort":"medium","est":50,"act":35}' \
@@ -418,15 +418,15 @@ done
 # c1 would take B (act 10).
 cat > "$a/pppppppp-1111.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T16:00:00.000Z","message":{"content":"Session task: PROJ-3\nChunk: PROJ-3/1\nGo."}}
-{"type":"assistant","timestamp":"2026-10-12T16:00:01.000Z","requestId":"p1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10000}}}
-{"type":"assistant","timestamp":"2026-10-12T16:10:00.000Z","requestId":"p2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":20000},"content":[{"type":"tool_use","id":"pd","name":"Bash","input":{"command":"session-status --plan R/PROJ-3.md --done 1"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T16:00:01.000Z","requestId":"p1","message":{"model":"claude-opus-5","usage":{"input_tokens":10000}}}
+{"type":"assistant","timestamp":"2026-10-12T16:10:00.000Z","requestId":"p2","message":{"model":"claude-opus-5","usage":{"input_tokens":20000},"content":[{"type":"tool_use","id":"pd","name":"Bash","input":{"command":"session-status --plan R/PROJ-3.md --done 1"}}]}}
 {"type":"user","timestamp":"2026-10-12T16:10:01.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"pd","content":"{\"t\":1791821400,\"k\":\"chunk\",\"what\":\"scan\",\"model\":\"opus\",\"effort\":\"low\",\"est\":11,\"act\":30}"}]}}
 EOF
 cat > "$a/qqqqqqqq-1111.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T16:20:00.000Z","message":{"content":"Session task: PROJ-3\nChunk: PROJ-3/2\nGo."}}
-{"type":"assistant","timestamp":"2026-10-12T16:20:01.000Z","requestId":"q1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10000},"content":[{"type":"tool_use","id":"qc","name":"Bash","input":{"command":"cat R/PROJ-3-build.md"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T16:20:01.000Z","requestId":"q1","message":{"model":"claude-opus-5","usage":{"input_tokens":10000},"content":[{"type":"tool_use","id":"qc","name":"Bash","input":{"command":"cat R/PROJ-3-build.md"}}]}}
 {"type":"user","timestamp":"2026-10-12T16:20:02.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"qc","content":"{\"t\":1791821400,\"k\":\"chunk\",\"what\":\"scan\"}"}]}}
-{"type":"assistant","timestamp":"2026-10-12T16:30:00.000Z","requestId":"q2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":40000},"content":[{"type":"tool_use","id":"qd","name":"Bash","input":{"command":"session-status --plan R/PROJ-3.md --done 2"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T16:30:00.000Z","requestId":"q2","message":{"model":"claude-opus-5","usage":{"input_tokens":40000},"content":[{"type":"tool_use","id":"qd","name":"Bash","input":{"command":"session-status --plan R/PROJ-3.md --done 2"}}]}}
 {"type":"user","timestamp":"2026-10-12T16:30:01.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"qd","content":[{"type":"text","text":"{\"t\":1791822600,\"k\":\"chunk\",\"what\":\"scan\",\"model\":\"opus\",\"effort\":\"low\",\"est\":22,\"act\":10}"}]}]}}
 EOF
 printf '%s\n' '{"t":1791821400,"k":"chunk","what":"scan","model":"opus","effort":"low","est":11,"act":30}' \
@@ -444,12 +444,12 @@ h() { printf %s "$1" | shasum -a 256 | cut -c1-12; }
 cat > "$a/dddddd00-1111.jsonl" <<'EOF'
 {"type":"agent-name","agentName":"kind-worker"}
 {"type":"user","timestamp":"2026-10-12T16:00:00.000Z","message":{"content":"Work on kind-worker: old"}}
-{"type":"assistant","timestamp":"2026-10-12T16:00:01.000Z","requestId":"d0","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000}}}
+{"type":"assistant","timestamp":"2026-10-12T16:00:01.000Z","requestId":"d0","message":{"model":"claude-opus-5","usage":{"input_tokens":1000000}}}
 EOF
 cat > "$a/dddddd01-1111.jsonl" <<'EOF'
 {"type":"agent-name","agentName":"kind-worker"}
 {"type":"user","timestamp":"2026-10-12T17:00:30.000Z","message":{"content":"Work on kind-worker: go"}}
-{"type":"assistant","timestamp":"2026-10-12T17:00:31.000Z","requestId":"d1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"dr","name":"mcp__session-orchestration__reply","input":{"text":"done","done":"pr"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T17:00:31.000Z","requestId":"d1","message":{"model":"claude-opus-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"dr","name":"mcp__session-orchestration__reply","input":{"text":"done","done":"pr"}}]}}
 {"type":"user","timestamp":"2026-10-12T17:01:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"dr","is_error":true,"content":"<tool_use_error>reply: not sent, done pr doesn't hold yet: no PR</tool_use_error>"}]}}
 {"type":"user","timestamp":"2026-10-12T17:05:00.000Z","message":{"content":"<cross-session-message from=\"x\">status?</cross-session-message>"}}
 {"type":"agent-name","agentName":"kind-worker-prev-1"}
@@ -457,7 +457,7 @@ EOF
 cat > "$a/dddddd02-1111.jsonl" <<'EOF'
 {"type":"agent-name","agentName":"kind-worker"}
 {"type":"user","timestamp":"2026-10-12T17:10:00.000Z","message":{"content":"Work on kind-worker: continue. Supersedes: dddddd01 (transcript x)"}}
-{"type":"assistant","timestamp":"2026-10-12T17:29:00.000Z","requestId":"d2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"ds","name":"mcp__session-orchestration__reply","input":{"text":"done","done":"pr"}}]}}
+{"type":"assistant","timestamp":"2026-10-12T17:29:00.000Z","requestId":"d2","message":{"model":"claude-opus-5","usage":{"input_tokens":1000000},"content":[{"type":"tool_use","id":"ds","name":"mcp__session-orchestration__reply","input":{"text":"done","done":"pr"}}]}}
 {"type":"user","timestamp":"2026-10-12T17:30:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"ds","content":"Sent to c."}]}}
 EOF
 cat > "$a/dddddd03-1111.jsonl" <<'EOF'
@@ -476,8 +476,9 @@ out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
 out=$(RATES=1,1,1,1 XDG_STATE_HOME=$tmp/state retro kinds 7)
 grep -q $'^build\topus\tmedium\t2\t1\t2.0\t' <<<"$out" || fail "kinds: RATES prices every model alike" "$out"
 # kind-scan started again at 18:00 (review) in dddddd04, on claude-opus-4-1 ($15 for 1M input) with 1M 5-minute cache
-# writes ($6.25 at 1.25x input), once more with the split and no total ($6.25), and a split over a zero total ($0):
-# the 17:00 start keeps only dddddd03, the 18:00 one gets dddddd04.
+# writes ($6.25 at 1.25x input), once more with the split and no total ($6.25), and a split over a zero total ($0),
+# then claude-opus-5-5 at its own rates (1M each of input, cache read, output, 1h cache write: 4+0.2+20+8 = $32.2;
+# opus 5's would be $40.5): the 17:00 start keeps only dddddd03, the 18:00 one gets dddddd04.
 cat > "$a/dddddd04-1111.jsonl" <<'EOF'
 {"type":"custom-title","customTitle":"kind-scan"}
 {"type":"user","timestamp":"2026-10-12T18:00:10.000Z","message":{"content":"Work on kind-scan: again"}}
@@ -485,17 +486,18 @@ cat > "$a/dddddd04-1111.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-12T18:00:12.000Z","requestId":"d5","message":{"model":"claude-opus-4-5-20251101","usage":{"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":1000000}}}}
 {"type":"assistant","timestamp":"2026-10-12T18:00:12.500Z","requestId":"d5y","message":{"model":"claude-opus-4-5-20251101","usage":{"cache_creation":{"ephemeral_5m_input_tokens":1000000}}}}
 {"type":"assistant","timestamp":"2026-10-12T18:00:13.000Z","requestId":"d5z","message":{"model":"claude-opus-4-5-20251101","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":1000000}}}}
+{"type":"assistant","timestamp":"2026-10-12T18:00:14.000Z","requestId":"d5w","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000,"cache_read_input_tokens":1000000,"output_tokens":1000000,"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000}}}}
 EOF
 echo "{\"t\":1791828000,\"k\":\"start\",\"what\":\"review\",\"model\":\"opus\",\"effort\":\"xhigh\",\"sess\":\"$(h kind-scan)\",\"size\":\"L\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-grep -q $'^scan\thaiku\tlow\t1\t1\t1.0\t' <<<"$out" && grep -q $'^review:L\topus\txhigh\t1\t1\t27.5\t' <<<"$out" ||
+grep -q $'^scan\thaiku\tlow\t1\t1\t1.0\t' <<<"$out" && grep -q $'^review:L\topus\txhigh\t1\t1\t59.7\t' <<<"$out" ||
   fail "kinds: a reused name joins the later start only; older opus and 5-minute cache-write rates; a split with no total is the total, over a zero total nothing" "$out"
 # kind-adv started with a fable advisor (plan.advisor.build): its own request is 1M opus input ($5) plus one advisor
 # call of 1M fable input ($8, left out of the request's totals); a subagent's call, logged twice, is 1M sonnet ($3).
 cat > "$a/dddddd05-1111.jsonl" <<'EOF'
 {"type":"custom-title","customTitle":"kind-adv"}
 {"type":"user","timestamp":"2026-10-12T17:00:10.000Z","message":{"content":"Work on kind-adv: go"}}
-{"type":"assistant","timestamp":"2026-10-12T17:00:11.000Z","requestId":"d6","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000,"iterations":[{"type":"message","input_tokens":1000000},{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":1000000}]}}}
+{"type":"assistant","timestamp":"2026-10-12T17:00:11.000Z","requestId":"d6","message":{"model":"claude-opus-5","usage":{"input_tokens":1000000,"iterations":[{"type":"message","input_tokens":1000000},{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":1000000}]}}}
 EOF
 mkdir -p "$a/dddddd05-1111/subagents"
 for i in 1 2; do echo '{"type":"assistant","timestamp":"2026-10-12T17:01:00.000Z","message":{"id":"m7","model":"claude-haiku-5-5","usage":{"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":1000000}]}}}'; done > "$a/dddddd05-1111/subagents/agent-x.jsonl"
