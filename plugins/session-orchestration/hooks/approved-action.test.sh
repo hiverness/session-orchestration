@@ -460,6 +460,22 @@ typed "yes, file the PROJ-33 issue" "$now" >> "$proj/$cid.jsonl"
 relay "yes, file the PROJ-33 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title \"Don't crash\" for PROJ-33" >> "$w"
 check "gh issue create -R acme/app --title \"Don't crash on save\" --body-file $tmp/body.txt" deny "gh issue create, a longer title than the quoted one"
 check "gh issue create -R acme/app --title \"Don't crash\" --body-file $tmp/body.txt" allow "gh issue create, the relay's title in quotes"
+# A title ending in its own ) keeps it, in the action and so in the relay check (#558, #561).
+grep -qF -- "--title \"fix(api): Don't crash (S6)\" needs" <<<"$(run_reason "gh pr create -R acme/app --title \"fix(api): Don't crash (S6)\" --body-file $tmp/body.txt")" ||
+  { echo "FAIL (a title's closing ) kept in the action)"; exit 1; }
+typed "yes, open the PROJ-36 PR" "$now" >> "$proj/$cid.jsonl"
+relay "yes, open the PROJ-36 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --title \"Don't crash (S6)\" for PROJ-36" >> "$w"
+check "gh pr create -R acme/app --title \"Don't crash (S6)\" --body-file $tmp/body.txt" allow "gh pr create, relayed, its title ending in )"
+grep -qF -- "--title Fix needs" <<<"$(run_reason "(gh pr create -R acme/app --body-file $tmp/body.txt --title Fix)")" ||
+  { echo "FAIL (the ) closing a subshell around a create cut from its last word)"; exit 1; }
+# Only an unquoted ) ends a word: a quoted file's own parens stay (counting them can't tell, once xargs drops quotes).
+echo x > "$tmp/p("; echo x > "$tmp/p)"
+grep -qF "post comment $tmp/p( on" <<<"$(run_reason "(gh pr comment 5 -R acme/app --body-file \"$tmp/p(\")")" ||
+  { echo "FAIL (a quoted body file's ( beside a subshell's ) names that file)"; exit 1; }
+grep -qF "post comment $tmp/p) on" <<<"$(run_reason "gh pr comment 5 -R acme/app --body-file \"$tmp/p)\"")" ||
+  { echo "FAIL (a quoted body file ending in ) keeps it)"; exit 1; }
+grep -qF -- "--title \"Fix :)\" needs" <<<"$(run_reason "gh pr create -R acme/app --body-file $tmp/body.txt --title 'Fix :)'")" ||
+  { echo "FAIL (a quoted title with an unmatched ) keeps it)"; exit 1; }
 # forgejo-cli pr create: the same Action, from --description-file. bitbucketdc-cli pr create can't be relayed.
 fjc="$fj pr create --repo org/app --from feat/x --title 'Fix login'"
 check "$fjc --description-file $tmp/body.txt" deny "forgejo pr create, no relay (approvals.pr_create false)"

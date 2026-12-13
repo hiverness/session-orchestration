@@ -723,12 +723,13 @@ bbn=$(sed -E 's/msgraph-cli(@[^[:space:]]*)?[[:space:]]+msgraph([[:space:]]|$)/m
 [ -z "$bbops" ] || [ "$bbn" = 1 ] ||
   decide deny "Blocked: a PR/Jira comment post, review, PR merge or Teams/mail send must be the only bitbucketdc-cli/forgejo-cli/jiradc-cli/msgraph call in its command. $alone"
 
-# Tokens, quotes honoured (xargs fails on an unbalanced quote: a heredoc's text, say). An unquoted ; becomes a token
-# of its own first, so x; ends a call and a quoted 'x;' (a --subject value) doesn't.
+# Tokens, quotes honoured (xargs fails on an unbalanced quote: a heredoc's text, say). An unquoted ; or ) becomes a
+# token of its own first, so x; ends a call and a quoted 'x;' (a --subject value) doesn't, and the ) closing a $(…)
+# or (…) ends its last word while a quoted one (a title "X (S6)", a file "/tmp/b(") stays in it.
 tokstr=$(printf '%s' "$cmd" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s)
   for (j = 1; j <= n; j++) { c = substr(s, j, 1)
     if (iq != q && c == "\\") { o = o c substr(s, j + 1, 1); j++; continue }
-    if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";") { o = o " ; "; continue } } else if (c == iq) iq = ""
+    if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";" || c == ")") { o = o " " c " "; continue } } else if (c == iq) iq = ""
     o = o c }
   printf "%s", o }' | xargs printf '%s\n' 2>/dev/null) && [ -n "$tokstr" ] ||
   { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
@@ -756,8 +757,8 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   esac
   cli=$t args=()
   while [ "$i" -lt "${#toks[@]}" ]; do
-    a=${toks[$i]}; case "$a" in '|'|'||'|'&&'|';'|'&') break ;; esac
-    i=$((i + 1)); args+=("${a%)}")
+    a=${toks[$i]}; case "$a" in '|'|'||'|'&&'|';'|'&'|')') break ;; esac
+    i=$((i + 1)); args+=("$a")
   done
   if [ "$h" = ms ]; then
     [ "${args[0]:-}" != msgraph ] || args=("${args[@]:1}")   # npx -p PKG msgraph …
