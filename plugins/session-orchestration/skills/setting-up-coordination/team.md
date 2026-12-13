@@ -34,7 +34,7 @@ opts a project in, and from then on a team file is on by its presence in T.
 - **Delegation, trust and terminal are personal.** `approvals.delegate`, `trusted`, `terminal`, `messages`, `team`
   and the other person keys are dropped from a committed repo file; a committed person file is ignored with a warning.
   A committed adapter or module runs for a person only once they trusted its sha256, and again after each change.
-- **Merging follows the project's rules.** Required reviews still apply: an approved task's `gh pr merge --auto`
+- **Merging follows the project's rules.** Required reviews still apply: an approved task's `gh pr merge ID -R OWNER/REPO --auto`
   only queues the merge. A team-file PR is reviewed by a teammate like code.
 - **Nothing personal in a team file:** no home path, email, username, hostname, session name or ID, token, or person
   key. Setup's `--shared` refuses a file with one and names the line. Paths there are relative or
