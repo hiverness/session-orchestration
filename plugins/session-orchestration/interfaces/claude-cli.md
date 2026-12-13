@@ -81,7 +81,7 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   wins in the background daemon's environment too.
 - The start lines `--kind`, `--launch` and `--plan --next` print or run are `claude --bg -n NAME --model M
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
-  `ScheduleWakeup`, `Agent` except for `research` and `review`, and `EnterWorktree` where the project root has
+  `ScheduleWakeup`, `Agent` except for `research`, `review`, `build` and `design`, and `EnterWorktree` where the project root has
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
   successor line adds none.
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'You succeed

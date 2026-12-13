@@ -4754,11 +4754,11 @@ n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
   ! run --kind build 'two words' 2>/dev/null && ! run --kind build a b 2>/dev/null &&
   ! run --kind chunky 2>/dev/null && ! run --kind 2>/dev/null || { echo "--kind"; tail -3 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }
 echo '{"telemetry": "local", "start": {"sidebar": true}}' > "$tmp/.config/session-orchestration/config.json"
-[ "$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --kind build 2>&1)" = "$(printf -- '--model opus --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup\nstart_session: model "opus", effort "medium" (an effort the model doesn'"'"'t offer, the app moves to one it does)')" ] &&
+[ "$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --kind build 2>&1)" = "$(printf -- '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup\nstart_session: model "opus", effort "medium" (an effort the model doesn'"'"'t offer, the app moves to one it does)')" ] &&
   [ "$(CLAUDE_CODE_ENTRYPOINT=cli kind build 2>&1)" = '--model opus --effort medium' ] || { echo "--kind in Desktop with start.sidebar"; exit 1; }
 # The tools a task goes without (lib.sh denied_tools): Agent but in research and review, EnterWorktree where the
 # project keeps .worktrees/, none for a coordinator.
-[ "$(run --kind build)" = '--model opus --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup' ] &&
+[ "$(run --kind build)" = '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
   [ "$(run --kind research)" = '--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
   [ "$(run --kind coordinator)" = '--model opus --effort medium' ] && mkdir "$root/.worktrees" &&
   [ "$(run --kind review)" = '--model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup,EnterWorktree' ] &&
@@ -5492,7 +5492,7 @@ cp "$tmp/bin/claude" "$tmp/claude.keep"
 ss=$tmp/.cache/session-status lf=$ss/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root").launches started='(abcdef12) · build opus/medium'
 entry() { jq -cn --argjson due "$1" --arg name "$2" '{due: $due, name: $name, kind: "build", anyway: "", what: "do x", why: "w", done: "d", label: ""}'; }
 out=$(run --launch ABC-77-fix --kind build -- 'do x.' 'it breaks y' 'the test passes') && [ "$out" = "started \"ABC-77-fix\" $started" ] &&
-  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: the test passes. Keep working until done or blocked. When finished: reply with done and the check that proves it.' ] ||
+  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: the test passes. Keep working until done or blocked. When finished: reply with done and the check that proves it.' ] ||
   { echo "plain start failed: $out"; exit 1; }
 # Desktop with start.sidebar: no `claude --bg`, the start_session call printed
 gc=$tmp/.config/session-orchestration/config.json; cp "$gc" "$tmp/gc.keep" 2>/dev/null || :
@@ -5517,7 +5517,7 @@ run --launch ABC-90 --kind review -- 'audit' 'w' 'd' >/dev/null && [[ $(calls) =
 # --brief-file: FILE's text is the first prompt, verbatim (quotes, $ and all), and --kind still runs (the start logged)
 printf '%s\n' "Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." > "$tmp/brief.txt"; : > "$tmp/calls"
 out=$(run --launch ABC-91-fb --kind build --brief-file "$tmp/brief.txt") && [ "$out" = "started \"ABC-91-fb\" $started" ] &&
-  [ "$(calls)" = "--bg --model opus --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n ABC-91-fb Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." ] || { echo "--brief-file: $out"; exit 1; }
+  [ "$(calls)" = "--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-91-fb Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." ] || { echo "--brief-file: $out"; exit 1; }
 : > "$tmp/calls"; run --launch ABC-92-coordinator --kind coordinator --brief-file "$tmp/brief.txt" >/dev/null && [[ $(calls) == *' -n ABC-92-coordinator Work on ABC-91'* ]] &&
   printf 'Session task: ABC-90 review\nReview the PR.\n' > "$tmp/rbrief.txt" &&
   run --launch ABC-90-review --kind review --brief-file "$tmp/rbrief.txt" >/dev/null || { echo "--brief-file for a sub-coordinator or a key-named review: $(calls)"; exit 1; }

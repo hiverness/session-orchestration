@@ -609,11 +609,11 @@ advisor_ok() {
 # denied_tools KIND: the `--disallowedTools=…` flag a task session of KIND starts with, else nothing (coordinator):
 # tools it never uses that every request would carry. AskUserQuestion and ScheduleWakeup always (a task asks through
 # reply; a background command or the coordinator wakes it); Agent too, except research and review (web-fetch,
-# subagents); EnterWorktree where the project's worktrees live in .worktrees/ (git worktree add: EnterWorktree is
+# subagents), build and design (a broad search kept out of their own context); EnterWorktree where the project's worktrees live in .worktrees/ (git worktree add: EnterWorktree is
 # refused there). The `=` form: a spaced list would take the brief that follows as another tool.
 denied_tools() {
   local t=AskUserQuestion,ScheduleWakeup
-  case $1 in coordinator) return 0 ;; research|review) ;; *) t=Agent,$t ;; esac
+  case $1 in coordinator) return 0 ;; research|review|build|design) ;; *) t=Agent,$t ;; esac
   [ ! -d "$(find_root)/.worktrees" ] || t+=,EnterWorktree
   printf ' --disallowedTools=%s' "$t"
 }
