@@ -2851,7 +2851,7 @@ if [ "${1:-}" = --changes ]; then
         { line[NR] = $0 } /^was: / { was[key($0)] = NR; wst[key($0)] = st($0) } /^was: / && (substr($0, 6) in res) { drop[NR] }
         /^now: / && /sess:"[^"]*" working/ && (key($0) in was) { drop[NR]; drop[was[key($0)]] }
         /^now: / && (key($0) in was) && st($0) != wst[key($0)] && flip(st($0)) && flip(wst[key($0)]) { drop[NR]; drop[was[key($0)]] }
-        /^now:   ".*" \(.*attach [0-9a-f]+\)$/ { drop[NR] }
+        /^now:   ".*"( [a-z]+)? \(.*attach [0-9a-f]+\)$/ { drop[NR] }
         /^now:   \* session ".*" \([0-9a-f]+\).*: decision not on the pane$/ { drop[NR] }   # a waiting session again, as above
         /^was:   ".*"( [a-z]+)? \(.*attach [0-9a-f]+\)( — (blocked|stalled): .*)?$/ { match($0, /attach [0-9a-f]+\)/); id = substr($0, RSTART + 7, RLENGTH - 8)
           if (id in live && live[id] != "done") drop[NR] }
