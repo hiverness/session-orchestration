@@ -100,6 +100,19 @@ o=$(fire SessionStart g4 compact "$work")
 grep -qF '"Work on PROJ-123"' <<<"$o" && grep -qF -- '- Branches: `feature/<key>` from `origin/dev`.' <<<"$o" &&
   grep -qF -- '- Worktrees: `wt add <key>`' <<<"$o" && grep -qF "Project memory: \`$P/memory.md\`." <<<"$o" ||
   fail 'tasks.example, tasks.branch, default_branch, worktrees.command and memory.md'
+# the limits line: this account's weekly and 5-hour use from its usage file, and the mark from .kind (else the config)
+mkdir -p "$st/usage"; now=$(date +%s)
+printf '91.5\t%s\n' $(( now + 86400 )) > "$st/usage/acct"; printf '42\t%s\n' $(( now + 3600 )) > "$st/usage/acct.five"
+printf 'task PROJ-1 - 120000 140000 x\n' > "$st/handoff-l1.kind"
+o=$(CLAUDE_CONFIG_DIR=$tmp/acct fire SessionStart l1 compact "$work")
+grep -qE -- "^- Limits: this account's use: weekly 91% \(resets [0-9-]+ [0-9:]+\), 5-hour 42% \(resets [0-9:]+\), as of its last reading; handoff mark: 120000 tokens of context" <<<"$o" ||
+  fail "the limits line with both windows and .kind's mark: $o"
+printf '50\t%s\n' $(( now + 86400 )) > "$st/usage/acct"; printf '42\t%s\n' $(( now - 60 )) > "$st/usage/acct.five"
+o=$(CLAUDE_CONFIG_DIR=$tmp/acct fire SessionStart l2 compact "$work")
+grep -qE -- "^- Limits: this account's use: weekly 50% \([^)]*\), as of its last reading; handoff mark: [1-9][0-9]* tokens" <<<"$o" && ! grep -q 5-hour <<<"$o" ||
+  fail "a reset 5-hour window left out, the configured mark without .kind: $o"
+o=$(CLAUDE_CONFIG_DIR=$tmp/none fire SessionStart l3 compact "$work")
+grep -q -- '^- Limits: handoff mark: ' <<<"$o" || fail "no reading: the mark alone: $o"
 # it runs inside a compaction's wait (5 s hook timeout): 2 s, plus 4 × what 10 bare jq starts take here, since an
 # on-access scanner slows each process start (about 40, classifying included: no session-status, which starts hundreds)
 ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }

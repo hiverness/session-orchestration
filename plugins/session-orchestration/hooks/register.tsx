@@ -1830,10 +1830,11 @@ export function parseOverride(text: string): { model?: string; effort?: (typeof 
   if (level) out.effort = level
   return out.model || out.effort ? out : undefined
 }
-let lastWeekly: string | undefined // the line this session last wrote
-// The usage file's line, "PERCENT<TAB>RESETS" (epoch s), from the seven_day window; undefined without one that resets.
-export function weeklyLine(limits: SessionRateLimit[]): string | undefined {
-  const w = limits.find(l => l.kind === 'seven_day')
+const lastWritten: Record<string, string> = {} // the line this session last wrote, by usage file suffix
+// A usage file's line, "PERCENT<TAB>RESETS" (epoch s), from the seven_day window (or KIND's: usage/<dir>.five keeps the
+// five_hour one, apart so the weekly file's two fields stay what older readers parse); undefined without one that resets.
+export function weeklyLine(limits: SessionRateLimit[], kind = 'seven_day'): string | undefined {
+  const w = limits.find(l => l.kind === kind)
   const resets = Date.parse(w?.resetsAt ?? '')
   return w && Number.isFinite(resets) ? `${w.percentUsed}\t${Math.floor(resets / 1000)}\n` : undefined
 }
@@ -2631,16 +2632,19 @@ export const register: Register = on => {
     return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}). Also give them \`! ${h.command}\` in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
   })
 
-  // Each account's 7-day reading, for session-status's weekly use and warning (lib.sh weekly_use): any session on
+  // Each account's 7-day and 5-hour reading, for session-status's weekly use and warning (lib.sh weekly_use) and the
+  // section's limits line (lib.sh limits_line): any session on
   // the account keeps it current. A failed write only leaves the last reading.
   on('session.measure', async ($, e, next) => {
     const done = await next(e)
-    const line = e.changed.includes('rateLimits') ? weeklyLine(e.rateLimits) : undefined
-    if (e.changed.includes('rateLimits')) fiveHourReset = Date.parse(e.rateLimits.find(l => l.kind === 'five_hour')?.resetsAt ?? '') || 0
-    if (line && line !== lastWeekly) { // a five_hour move alone rewrites nothing
+    if (!e.changed.includes('rateLimits')) return done
+    fiveHourReset = Date.parse(e.rateLimits.find(l => l.kind === 'five_hour')?.resetsAt ?? '') || 0
+    for (const [kind, suffix] of [['seven_day', ''], ['five_hour', '.five']] as const) {
+      const line = weeklyLine(e.rateLimits, kind)
+      if (!line || line === lastWritten[suffix]) continue
       const dir = (await accountOf($)) || `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/.claude`
       // shortcut: keyed by the config dir's name (list_accounts finds only ~/.claude and ~/.claude-*); a full-path key if that changes.
-      await $.fs.write(`${await stampDir($)}/usage/${dir.replace(/\/+$/, '').split('/').at(-1)}`, line).then(() => { lastWeekly = line }, () => undefined)
+      await $.fs.write(`${await stampDir($)}/usage/${dir.replace(/\/+$/, '').split('/').at(-1)}${suffix}`, line).then(() => { lastWritten[suffix] = line }, () => undefined)
     }
     return done
   })

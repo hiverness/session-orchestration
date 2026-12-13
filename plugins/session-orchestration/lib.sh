@@ -1102,6 +1102,19 @@ weekly_use() {
     printf '%s\t%s\t%s\n' "$d" "${p%.*}" "$r"
   done < <(list_accounts)
 }
+# limits_line [MARK]: the section's line on this account's weekly and 5-hour use and resets (weekly_use's file and its
+# .five, cache reads only: section.sh runs inside a compaction's wait), plus the handoff mark MARK in tokens (0 or
+# empty: none). A window with no live reading is left out; nothing when none is left.
+limits_line() {
+  local p= r= p5= r5= now out= u; now=$(date +%s)
+  u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage/$(basename "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
+  IFS=$'\t' read -r p r 2>/dev/null < "$u"; IFS=$'\t' read -r p5 r5 2>/dev/null < "$u.five"
+  [[ $p =~ ^[0-9]+(\.[0-9]+)?$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$now" ] && out="weekly ${p%.*}% (resets $(epochfmt "$r" '%m-%d %H:%M'))"
+  [[ $p5 =~ ^[0-9]+(\.[0-9]+)?$ && $r5 =~ ^[0-9]+$ ]] && [ "$r5" -gt "$now" ] && out+="${out:+, }5-hour ${p5%.*}% (resets $(epochfmt "$r5" '%H:%M'))"
+  [ -z "$out" ] || out="this account's use: $out, as of its last reading"
+  [[ ${1:-} =~ ^[1-9][0-9]*$ ]] && out+="${out:+; }handoff mark: ${1} tokens of context (the context watch tells you when you reach it)"
+  [ -z "$out" ] || printf -- '- Limits: %s.\n' "$out"
+}
 # weekly_warn [WEEKLY_USE]: one line when this account is past 90% of its weekly limit and another is under it (the
 # first listed, not the least used: that one would flip between polls), naming both; nothing otherwise. Stable while
 # it holds, so --changes reports it once.
