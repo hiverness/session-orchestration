@@ -173,6 +173,10 @@ grep -qx '  "fix it" (claude attach 11111111) — blocked: Bash `rm x`' <<<"$(ru
 echo '{"events": {"blocked": "off"}}' > "$root/.claude/coordination.local.json"
 out=$(SESSION_STATUS_FORWARD=1 run4 --changes ABC-12) && [ "$out" = "no changes" ] || { echo "fold, events.blocked off: $out"; exit 1; }
 rm "$tmp/.cache/session-status/blocked/$sid.json" "$root/.claude/coordination.local.json"
+# A folded session's state flip with no prompt (idle to blocked: a word --changes keeps) doesn't wake the sub's watcher.
+sed -i.bak 's/"state":"blocked"/"status":"idle"/' "$tmp/bin4/claude"; run4 --changes ABC-12 >/dev/null
+mv "$tmp/bin4/claude.bak" "$tmp/bin4/claude"
+out=$(run4 --changes ABC-12) && [ "$out" = "no changes" ] || { echo "fold, a state flip: $out"; exit 1; }
 # --changes: a chunk landing (the plan count) is no change, the report's state is, and so is the sub going: its row
 # unfolds (sub gone, ABC-12 unfinished), and its sessions are back in the footer. A restarted sub folds them again.
 run4 --changes >/dev/null; printf '## c2: done\n## c1: done\n' > "$tmp/replies/ABC-12-build.md"
@@ -2771,7 +2775,9 @@ rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
 # Busy, it isn't closed: still NAME (its turn not ended), or renamed with no live --await started of its own in the
 # endless wait (the earlier steps forwarding after the rename; a stale stamp under --await ready; that wait's pid
 # dead). Renamed with that wait alive (issue 387), or idle: closed.
-sleep 60 & live_pid=$!; sleep 0 & dead_pid=$!; wait "$dead_pid"
+# The live one outlives a slow run (a loaded machine takes 1000 s+): dead early, the later --await done checks fail.
+sleep 3600 & live_pid=$!; trap 'kill $live_pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+sleep 0 & dead_pid=$!; wait "$dead_pid"
 setacct cfg "$(sess "$o" p-coordinator busy 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
 echo "$o $live_pid" > "$hd/p-coordinator.started"
 as "$x" --await done --timeout 1 >/dev/null && { echo "--await done while the old one is busy and still NAME"; exit 1; }
