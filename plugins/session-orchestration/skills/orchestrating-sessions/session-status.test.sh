@@ -5313,23 +5313,36 @@ limit "$p"; jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '
 rm "$tmp/cfg/sessions/19.json"
 [ -z "$(due)" ] && [ ! -s "$e.launches" ] && [ ! -s "$e.outbox" ] || { echo "a stopped session got the limit resume: $(cat "$e.outbox")"; exit 1; }
 # A cold cache: the caller (l), its transcript idle past SESSION_STATUS_COLD_S at COLD_CTX or more (its last reply's
-# usage) on the 1h cache, its session file idle, wakes once with Cache:. On the 5m cache, under COLD_CTX, with
-# handoff.at.coordinator 0, with the caller busy (mid-turn), or idle less than COLD_S, nothing: a held report left in the
-# inbox ends those watches at the first tick, after the check.
+# usage) on the 1h cache, its session file idle or shell, wakes with Cache: (keep warm) and stamps reply-due's .note.
+# On the 5m cache, under COLD_CTX, with handoff.at.coordinator 0, with the caller busy (mid-turn), idle less than
+# COLD_S or past the 1h TTL, or past COLD_MAX_S, nothing: a held report left in the inbox ends those watches at the
+# first tick, after the check, and no .cold file is written. With a held report and a due wake, the reports alone.
+# COLD_S 900 here, the reply 20 minutes old: the run's own minutes stay far from the TTL.
 mkdir -p "$tmp/replies"; echo "Replies folder: \`$tmp/replies\`" > "$root/CLAUDE.local.md"
 held1() { printf '\n## 1 · unread · 01-01 00:00 · from w · held\nPROJ-1 · done\n' > "$tmp/replies/coordinator-inbox.md"; }
-# reply TTL: a reply at 120K context whose cache write is on the TTL cache, an hour ago
-reply() { printf '{"type":"assistant","timestamp":"2026-01-01T10:00:09Z","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$1" >> "$proj/$(uid l).jsonl"
-  touch -t "$(date -d "-1 hours" +%Y%m%d%H%M.%S 2>/dev/null || date -v-1H +%Y%m%d%H%M.%S)" "$proj/$(uid l).jsonl"; }
-cold() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_CTX=${1:-} run --watch --every 30; }
-quiet() { held1; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held reports'* && $out != *Cache:* ]] || { echo "cold cache, $1: $out"; exit 1; }; }
+ago() { touch -t "$(date -d "-$1 minutes" +%Y%m%d%H%M.%S 2>/dev/null || date -v-"$1"M +%Y%m%d%H%M.%S)" "$proj/$(uid l).jsonl"; }
+# reply TTL: a reply at 120K context whose cache write is on the TTL cache, 20 minutes ago
+reply() { printf '{"type":"assistant","timestamp":"2026-01-01T10:00:09Z","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$1" >> "$proj/$(uid l).jsonl"; ago 20; }
+cold() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_S=900 SESSION_STATUS_COLD_CTX=${1:-} run --watch --every 30; }
+cf=$tmp/.cache/session-status/$(uid l).cold nf=$tmp/.cache/session-status/handoff-$(uid l).note
+quiet() { held1; rm -f "$cf"; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ ! -e "$cf" ] || { echo "cold cache, $1: $out"; exit 1; }; }
 st() { jq -c --arg s "$1" '.status = $s' "$tmp/cfg/sessions/12.json" > "$tmp/s12" && mv "$tmp/s12" "$tmp/cfg/sessions/12.json"; }
 reply 5m; quiet 'the 5m cache'
-reply 1h; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 6'[01]'m at 120K context. Your prompt cache expires'* ]] || { echo "cold cache: $out"; exit 1; }
+# the caller reads shell while its watcher (a background shell) runs: the state it is always in at this check
+reply 1h; st shell; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K context. Re-arm the watcher and end the turn, nothing else'* ]] && [ -e "$nf" ] || { echo "cold cache: $out"; exit 1; }
+# again after the wake's turn (the transcript moved within 5 minutes of the last wake): the idle counts from before it,
+# and past SESSION_STATUS_COLD_MAX_S (6 h) it stops
+read -r _ m0 < "$cf"   # m0: the transcript's mtime, as the wake read it
+echo "$(( m0 - 60 )) $(( m0 - 3600 ))" > "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 8'[0-9]'m at 120K'* ]] || { echo "cold cache, repeat: $out"; exit 1; }
+echo "$(( m0 - 60 )) $(( m0 - 21600 ))" > "$cf"; held1; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ "$(cat "$cf")" = "$(( m0 - 60 )) $(( m0 - 21600 ))" ] || { echo "cold cache, past COLD_MAX_S: $out"; exit 1; }
+# a wake longer ago than 5 minutes before the last change: a new idle, counted from that change; with a held report
+# waiting, the wake is the reports (no Cache: line, no .note stamp)
+echo "$(( m0 - 400 )) $(( m0 - 21600 ))" > "$cf"; held1; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ ! -e "$nf" ] && [ "$(cut -d' ' -f2 "$cf")" = "$m0" ] || { echo "cold cache, new idle with a report: $out"; exit 1; }
 quiet 'under COLD_CTX' 200000
 echo '{"handoff": {"at": {"coordinator": 0}}}' > "$root/.claude/coordination.local.json"; quiet 'handoff.at.coordinator 0'
 rm "$root/.claude/coordination.local.json"; st busy; quiet 'the caller busy'
-st idle; touch "$proj/$(uid l).jsonl"; quiet 'idle less than COLD_S'
+st idle; ago 61; quiet 'past the TTL (a late tick)'
+touch "$proj/$(uid l).jsonl"; quiet 'idle less than COLD_S'
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi

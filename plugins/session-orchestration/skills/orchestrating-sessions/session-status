@@ -107,9 +107,10 @@
 #                       row (or fails 3 in a row), print it and exit; checks every SECS (default 1800). Every
 #                       SESSION_STATUS_TICK_S (60) it also prints "Idle: NAME (ID8): its last line" for each of the
 #                       project's background sessions whose turn ended without a reply or a background task to wait
-#                       on, and exits. The project's own watcher also wakes its caller once with "Cache: idle Nm at NK context. …"
-#                       when it has been idle 55 minutes (SESSION_STATUS_COLD_S) at 100K context or more
-#                       (SESSION_STATUS_COLD_CTX): hand over then, while the prompt cache is warm. Run it in the
+#                       on, and exits. The project's own watcher also wakes its caller with "Cache: idle Nm at NK context. …"
+#                       each 55 minutes idle (SESSION_STATUS_COLD_S) at 40K context or more (SESSION_STATUS_COLD_CTX),
+#                       up to 6 h idle (SESSION_STATUS_COLD_MAX_S): re-arm and end the turn, which keeps the prompt
+#                       cache warm. Run it in the
 #                       background, re-arm; no loop around it.
 #        session-status --pending       the adapter's `pending` text only
 #        session-status --pending-done LABEL [--] REASON   archive a handoff entry (config pending.file; `pending`)
@@ -2132,23 +2133,27 @@ idle_check() {
   usage wake wake "$(grep -c . <<<"$kept")"; echo "$kept"; wake_extras; exit 0
 }
 # cold_check (the coordinator's own watcher): its caller, idle COLD_S since its transcript last changed with a context
-# of COLD_CTX or more (its last reply's usage), is woken once while its prompt cache (1h TTL) is still warm: its next
-# turn past the TTL would write that whole context again, a successor's Start a fraction of it (issue #487). The wake
-# says to hand over now (handover.md). The turn it wakes writes the transcript, so it fires once per idle; one jq per
-# transcript change. COLD_CTX 0 (handoff.at.coordinator 0): off. Only on the 1h cache (a 1h cache write in the tail: on
-# the 5m one the cache is long cold by then), and only while the caller's live session file reads idle (not mid-turn on
-# a prompt or a long foreground Agent) under the same id (a /clear gives the pid's file a new one).
+# of COLD_CTX or more (its last reply's usage), is woken while its prompt cache (1h TTL) is still warm, to re-arm and
+# end the turn: that turn reads the cache (refreshing its TTL) for a few cents, where its next turn past the TTL would
+# write the whole context again ($0.5-1 at 60-130K). The turn it wakes writes the transcript, so it fires once per
+# COLD_S of quiet; one jq per transcript change. Each wake keeps the idle start in ~/.cache/session-status/ID.cold (a
+# transcript last changed within 5 minutes of the last wake moved only by that wake's turn), and past COLD_MAX_S idle
+# it stops: overnight the cache may go cold. COLD_CTX 0 (handoff.at.coordinator 0): off. Only on the 1h cache (a 1h
+# cache write in the tail: on the 5m one the cache is long cold by then), and only while the caller's live session file
+# reads idle or shell (idle with a background shell running: this watcher, so always shell here), not mid-turn on a
+# prompt or a long foreground Agent, under the same id (a /clear gives the pid's file a new one).
 # shortcut: a manual /compact with no reply after it still reads the old usage (a needless warm wake); coordinators
 # hand over before compacting. Read compact_boundary as context-watch.sh does once that misfires.
 COLD_S=${SESSION_STATUS_COLD_S:-3300}; case $COLD_S in ''|*[!0-9]*) COLD_S=3300 ;; esac
-COLD_CTX=${SESSION_STATUS_COLD_CTX:-100000}; case $COLD_CTX in ''|*[!0-9]*) COLD_CTX=100000 ;; esac
+COLD_CTX=${SESSION_STATUS_COLD_CTX:-40000}; case $COLD_CTX in ''|*[!0-9]*) COLD_CTX=40000 ;; esac
+COLD_MAX_S=${SESSION_STATUS_COLD_MAX_S:-21600}; case $COLD_MAX_S in ''|*[!0-9]*) COLD_MAX_S=21600 ;; esac
 cold_tp= cold_m=
-# cold_idle: a live session file of any account has the caller's id and status idle (a jq per file, as live_bg)
+# cold_idle: a live session file of any account has the caller's id and status idle or shell (a jq per file, as live_bg)
 cold_idle() {
   local dir f pid
   while IFS=$'\t' read -r dir _; do
     for f in "$dir"/sessions/*.json; do
-      pid=$(jq -r --arg id "$CLAUDE_CODE_SESSION_ID" 'select(.sessionId == $id and .status == "idle") | .pid // empty' "$f" 2>/dev/null)
+      pid=$(jq -r --arg id "$CLAUDE_CODE_SESSION_ID" 'select(.sessionId == $id and (.status == "idle" or .status == "shell")) | .pid // empty' "$f" 2>/dev/null)
       [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
     done
   done < <(list_accounts); return 1
@@ -2157,15 +2162,25 @@ cold_check() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "$COLD_CTX" -gt 0 ] || return 0
   [ -n "$cold_tp" ] || cold_tp=$(ho_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$cold_tp" ] || return 0
   local m age ctx; m=$(mtime "$cold_tp" 2>/dev/null) || return 0; age=$(( $(date +%s) - m ))
-  [ "$age" -ge "$COLD_S" ] && [ "$m" != "$cold_m" ] || return 0; cold_m=$m
+  # past the TTL (a late tick: the Mac slept) the cache is cold already and a wake would pay the write it exists to avoid
+  [ "$age" -ge "$COLD_S" ] && [ "$age" -lt 3600 ] && [ "$m" != "$cold_m" ] || return 0; cold_m=$m
   ctx=$(tail -c 262144 "$cold_tp" | jq -Rrn '[inputs | fromjson? | select(.type == "assistant" and (.isSidechain | not))
     | .message.usage // empty] as $u | if any($u[]; (.cache_creation.ephemeral_1h_input_tokens? // 0) > 0) | not then 0
     else [$u[] | ((.iterations | if type == "array" then map(select(.type? == "message")) | last else null end) // .)
     | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) | select(. > 0)] | last // 0 end' 2>/dev/null)
   [ "${ctx:-0}" -ge "$COLD_CTX" ] && cold_idle || return 0
-  usage wake wake 1
-  echo "Cache: idle $(( age / 60 ))m at $(( ctx / 1000 ))K context. Your prompt cache expires at 60m and the next turn would write all of it again: hand over now, while it's warm (handover.md)."
-  wake_extras; exit 0
+  local f=~/.cache/session-status/$CLAUDE_CODE_SESSION_ID.cold now ping= since=; now=$(date +%s)
+  [ ! -f "$f" ] || read -r ping since < "$f" || :
+  [[ $ping =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && [ "$m" -ge "$ping" ] && [ $(( m - ping )) -le 300 ] || since=$m
+  [ $(( now - since )) -lt "$COLD_MAX_S" ] || return 0
+  mkdir -p "${f%/*}"; echo "$now $since" > "$f"
+  local x; x=$(wake_extras); usage wake wake 1
+  # held or batched lines make it a plain wake (acting on them keeps the cache warm too); a bare one marks the handover
+  # note as checked (reply-due.sh's .note stamp): nothing changed while idle, so the wake's turn writes no note
+  if [ -n "$x" ]; then printf '%s\n' "${x#$'\n'}"; else   # without the blank line that parts extras from a wake line
+    touch "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$CLAUDE_CODE_SESSION_ID.note" 2>/dev/null || :
+    echo "Cache: idle $(( (now - since) / 60 ))m at $(( ctx / 1000 ))K context. Re-arm the watcher and end the turn, nothing else: this keeps your prompt cache warm (it expires at 60m idle)."
+  fi; exit 0
 }
 # nap SECS: sleep SECS in pieces of at most SESSION_STATUS_TICK_S, running idle_check after each (and cold_check unscoped).
 # Unscoped and with links (features/remote.md, Links), it fetches them every LINK_POLL_S too: a new message lands in the
@@ -2251,7 +2266,7 @@ if [ "${1:-}" = --watch ]; then
   # the coordinator's watcher: the reply tool holds reports for it only while it runs (held_out)
   if [ -z "$IDLE_SCOPE" ]; then
     mkdir -p "${WATCHING%/*}"; touch "$WATCHING"; rm -f "$HOLD_WAKE"; trap 'r=$?; rm -f "$WATCHING"; exit_fault $r' EXIT
-    [ "$(config handoff.at.coordinator 2>/dev/null)" != 0 ] || COLD_CTX=0   # no handover mark: no idle handover either
+    [ "$(config handoff.at.coordinator 2>/dev/null)" != 0 ] || COLD_CTX=0   # handover off: no Cache: wake either
     # leftovers of a killed watcher go at the first tick
     grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null && held_due=$(date +%s)
   fi

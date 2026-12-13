@@ -10,8 +10,8 @@
 # - Every turn end until then, not only the first: one that waits on CI or a background task ends again (the reason says
 #   so), and the turn after the wake is checked too. Never the turn this hook continued (stop_hook_active): no loop.
 # - A coordinator, attended or not (issue 508): its handover note (<replies>/coordinator-handover.md) kept fresh, so a
-#   cut-off (cache expiry, a usage limit) leaves its successor a current one. Past 100K context (context-watch.sh's .ctx,
-#   session-status's COLD_CTX default) or 90% of this account's weekly limit (lib.sh weekly_use), a note missing or over
+#   cut-off (cache expiry, a usage limit) leaves its successor a current one. Past 100K context (context-watch.sh's .ctx)
+#   or 90% of this account's weekly limit (lib.sh weekly_use), a note missing or over
 #   30 minutes old holds the turn end once; the .note stamp makes that at most every 30 minutes. Not once it renamed
 #   itself NAME-prev-K (handed over: the note is its successor's). handoff.at.coordinator 0 turns the 100K trigger off
 #   (context-watch.sh writes no .ctx then).
