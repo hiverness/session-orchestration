@@ -3553,7 +3553,7 @@ if [ -n "$SEND" ]; then
       if [ -z "$pid" ]; then
         no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4
         resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")" || exit 1
-        echo "woke \"$name\" (${id:0:8}, $st) with the text$(moved && echo ', moved to this account')"; exit 0
+        echo "woke \"$name\" (${id:0:8}, was $st) with the text$(moved && echo ', moved to this account')"; exit 0
       fi
       # Live under another account: its socket takes the message at once, mid-turn or on a prompt too.
       if [ -z "$here" ] && [ "$pre" != claude ] && addr=$(sock_addr "$pid"); then
