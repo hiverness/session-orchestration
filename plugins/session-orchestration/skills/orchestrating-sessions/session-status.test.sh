@@ -5362,6 +5362,7 @@ case "\$*" in
   *platform*) printf '%s\n' '- [O](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview.md)' \
     '- [X](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-x.md)' \
     '- [T](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools.md)' ;;
+  *claude.dev*) printf '%s\n' '- [U](https://claude.dev/blog/unhobbling/): [markdown](https://claude.dev/blog/unhobbling.md)' ;;
   *) printf '%s\n' '- [H](https://code.claude.com/docs/en/hooks-guide.md)' '- [C](https://code.claude.com/docs/en/changelog.md)' ;;
 esac
 EOF
@@ -5371,9 +5372,10 @@ printf '# Rules\n\nLast reviewed 2026-11-19 against: prompt-engineering/overview
 echo '{"docs_watch": {"files": ["doc.md", "gone.md"]}}' > "$root/.claude/coordination.local.json"
 [ "$(run --config features.docs_watch)" = true ] || { echo "docs watch: off with a doc"; exit 1; }
 out=$(run | grep 'docs watch' || true)
-[ "$out" = "$(printf '%s\n' '  * docs watch: new page prompt-engineering/prompting-claude-x, re-review doc.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)' \
+[ "$out" = "$(printf '%s\n' '  * docs watch: new page blog/unhobbling, re-review doc.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)' \
+  '  * docs watch: new page prompt-engineering/prompting-claude-x, re-review doc.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)' \
   '  * docs watch: gone.md is missing, so nothing is checked against it (tell the user: fix docs_watch.files or its path)')" ] || { echo "docs watch lines: $out"; exit 1; }
-run >/dev/null; [ "$(wc -l < "$tmp/curls" | tr -d ' ')" = 2 ] || { echo "docs watch: fetched again within a day"; exit 1; }
+run >/dev/null; [ "$(wc -l < "$tmp/curls" | tr -d ' ')" = 3 ] || { echo "docs watch: fetched again within a day"; exit 1; }
 echo '{"docs_watch": {"files": ["doc.md"], "pattern": "^cc/"}}' > "$root/.claude/coordination.local.json"
 out=$(run | grep 'docs watch' || true)
 [ "$out" = '  * docs watch: new page cc/changelog, re-review doc.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)' ] || { echo "docs watch: the pattern override: $out"; exit 1; }
@@ -5385,14 +5387,19 @@ echo '{"docs_watch": {"files": ["doc.md"]}}' > "$root/.claude/coordination.local
 [ "$(run | grep -c 'prompting-claude-x' || true)" = 1 ] || { echo "docs watch: a one-line list ran on"; exit 1; }
 # A "Skipped …:" list clears its pages too, over lines and before the reviewed one; each list is read once, so
 # prose naming one later isn't on it.
-printf "Skipped, older models' pages:\nprompt-engineering/prompting-claude-x.\nLast reviewed 2026-11-19 against: prompt-engineering/overview.\nUpdate the Last reviewed date against: cc/hooks-guide.\n" > "$root/doc.md"
+printf "Skipped, older models' pages:\nprompt-engineering/prompting-claude-x, blog/unhobbling.\nLast reviewed 2026-11-19 against: prompt-engineering/overview.\nUpdate the Last reviewed date against: cc/hooks-guide.\n" > "$root/doc.md"
 out=$(run | grep 'docs watch' || true)
 [ "$out" = '  * docs watch: new page cc/hooks-guide, re-review doc.md (offer the user a review-kind session: docs-watch.md, Acting on a notice)' ] || { echo "docs watch: the Skipped list: $out"; exit 1; }
 # A day on, one site failing keeps the last index (and is tried once that day, not every sweep).
 cp "$tmp/.cache/session-status/docs-index.txt" "$tmp/idx.before"; touch -t 202001010000 "$tmp/.cache/session-status/docs-index.tried"
 sed -i.bak 's/^  \*) printf/  *) exit 22; printf/' "$tmp/bin/curl"; : > "$tmp/curls"; run >/dev/null; run >/dev/null
-cmp -s "$tmp/idx.before" "$tmp/.cache/session-status/docs-index.txt" && [ "$(wc -l < "$tmp/curls" | tr -d ' ')" = 2 ] ||
+cmp -s "$tmp/idx.before" "$tmp/.cache/session-status/docs-index.txt" && [ "$(wc -l < "$tmp/curls" | tr -d ' ')" = 3 ] ||
   { echo "docs watch: a failed fetch replaced the index or was retried"; exit 1; }
+# A failed blog alone still updates the docs and keeps the last posts.
+mv "$tmp/bin/curl.bak" "$tmp/bin/curl"; sed -i.bak -e 's/^  \*claude.dev\*) printf/  *claude.dev*) exit 22; printf/' -e 's|en/changelog\.md|en/new.md|' "$tmp/bin/curl"
+touch -t 202001010000 "$tmp/.cache/session-status/docs-index.tried"; run >/dev/null
+grep -qx blog/unhobbling "$tmp/.cache/session-status/docs-index.txt" && grep -qx cc/new "$tmp/.cache/session-status/docs-index.txt" ||
+  { echo "docs watch: a failed blog froze the docs or dropped its posts"; exit 1; }
 # Off by default; the plugin repo's own project (feedback.repo_dir) watches the plugin's doc; the repo file can't name one.
 mkdir -p "$root/plugins/session-orchestration" "$root/.claude/coordination" && touch "$root/plugins/session-orchestration/writing-instructions.md"
 echo '{"docs_watch": {"files": ["doc.md"]}}' > "$root/.claude/coordination/coordination.json"; rm "$root/.claude/coordination.local.json"
