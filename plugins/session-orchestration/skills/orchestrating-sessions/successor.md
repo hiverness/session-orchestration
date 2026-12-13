@@ -1,6 +1,7 @@
 # Succeeding a coordinator
 
-Your first prompt says `You succeed "NAME"`: the coordinator NAME handed over to you ([handover.md](handover.md) is
+Your first prompt says `You succeed "NAME" (ID8).` (the Start hook adds that you are a coordinator and end your Start
+with this step): the coordinator NAME handed over to you ([handover.md](handover.md) is
 its side). Each step's `session-status` prints the next; flags: [status-reference.md](status-reference.md#commands-in-detail).
 
 Your name is `NAME-next`. A first prompt that says to run `session-status --successor --started NAME` first (a host

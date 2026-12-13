@@ -962,7 +962,7 @@ classify() {
   # the adapter's key pattern only for a `Coordinate` first line: it costs a process, and classifying races the 5s kill
   elif grep -m 1 . <<<"$1" | grep -qE '^[[:space:]]*Coordinate ' && KEYRE=$(key_re "$3") && sk=$(sub_key "$1"); then
     kind=subcoordinator key=$sk
-  elif grep -q '^Act as a coordinator' <<<"$1"; then kind=coordinator
+  elif grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))' <<<"$1"; then kind=coordinator
   elif grep -qE '^Session task: [^ ]+ review([.,;:!)]|$)' <<<"$1"; then kind=review
   # a retro section (retro-run's split run): keyed by scope and group, its own mark text, no handover
   elif c=$(grep -m1 -E '^Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+' <<<"$1"); then
@@ -1137,8 +1137,8 @@ desk_created() {
 # prompt before the session's first reply may hold it (a second one typed before that reply too), never a peer's
 # message; at most 10 distinct such lines are tried, the first that holds wins. It holds only when the predecessor's own
 # successor call started this session (a prompt the user typed counts no more: a command-line prompt, `claude "…"`, has
-# the same origin, so any session could claim it). A CLI successor: its prompt starts `Act as a coordinator. You succeed
-# "NAME" (ID8)` and came at most an hour after the predecessor's Bash call `…/session-status --successor [--account
+# the same origin, so any session could claim it). A CLI successor: its prompt starts `You succeed "NAME" (ID8)` (an
+# older one's after `Act as a coordinator. `) and came at most an hour after the predecessor's Bash call `…/session-status --successor [--account
 # DIR]` (or the adapter's status-names wrapper, NAMES as coord_re takes them), whatever its result (one that opened no terminal hands the user the command; the row's origin human, as a
 # command line's is). A Claude Code Desktop successor: the predecessor's mcp__ccd_session__start_session
 # call (title NAME-next, its prompt starting the same) sent exactly that prompt (the whole row), and the app's record
@@ -1182,14 +1182,14 @@ chain_transcripts() {
             # A CLI successor: its prompt is the command line of the predecessor'"'"'s own `session-status --successor` call
             # (no row tells a command-line prompt from a typed one), made at most an hour before it. Any result counts:
             # one that opened no terminal (exit 2, or a failed one) prints the command the user is handed to run.
-            elif $e.type == "assistant" and $row.h and $rt != null and ($row.t | gsub("^\\s+"; "") | startswith("Act as a coordinator. \($s)"))
+            elif $e.type == "assistant" and $row.h and $rt != null and ($row.t | gsub("^\\s+"; "") | sub("^Act as a coordinator\\. "; "") | startswith($s))
                  and (($e.timestamp // "") | tsec | . != null and . <= $rt and $rt - . <= 3600)
                  and any($e.message.content[]?; succ) then .started = true
             elif $e.type == "assistant" and $c != null and ($e.timestamp // "~") <= $row.ts
                  and (($e.timestamp // "") | tsec | . != null and . <= $c)
                  and any($e.message.content[]?; .type == "tool_use" and .name == "mcp__ccd_session__start_session"
                    and .input.title? == "\($n)-next"
-                   and (.input.prompt? | strings | . as $pr | startswith("Act as a coordinator. \($s)")
+                   and (.input.prompt? | strings | . as $pr | sub("^\\s+"; "") | sub("^Act as a coordinator\\. "; "") | startswith($s)
                    and ($row.t | gsub("^\\s+|\\s+$"; "")) == ($pr | gsub("^\\s+|\\s+$"; ""))))
               then .started = true
             else . end)

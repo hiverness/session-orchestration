@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # UserPromptSubmit, part N of 4 (hooks.json runs one entry per part, in parallel): a coordinator's Start context in its
 # first prompt, as gastown's `gt prime` does, so Start needs no --start in the background, no wait for it and no
-# memory reads (orchestrating-sessions SKILL.md, Start). A successor's (`You succeed "NAME"` in the prompt) carries
+# memory reads (orchestrating-sessions SKILL.md, Start). A successor's (first line `You succeed "NAME" (ID8)`, all
+# session-status --successor puts in its prompt) gets its coordinator role and the successor step from here, carries
 # successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
 # - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is `Act as a
-#   coordinator` (a successor's too), or `Coordinate KEY: …` (a sub-coordinator: the header alone, no --start). Not
-#   in a project with its own status command (adapter status-names): its Start runs that, as before.
+#   coordinator`, `You succeed "NAME" (ID8)` (a successor), or `Coordinate KEY: …` (a sub-coordinator: the header
+#   alone, no --start). In a project with its own status command (adapter status-names) its Start runs that, as
+#   before: a successor there gets only its role and step.
 # - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds, 120; past it the run goes on, never killed
 #   mid-migration, and the text says how to wait for it) and writes the whole text to start-<sid>.md in the cache
 #   folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file. Text: a header, a successor's
@@ -16,7 +18,8 @@
 # Self-test: bash start-inject.test.sh
 part=${1:-1} input=$(cat)
 # cheap gate first: this runs on every prompt of every session
-[[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|[[:space:]]*Coordinate\ ) ]] || exit 0
+[[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|You\ succeed\ |[[:space:]]*Coordinate\ ) ]] ||
+  [[ $input == *'\nYou succeed \"'* ]] || exit 0
 { read -r sid; read -r tp; read -r cwd; read -r agent; } < <(jq -r '.session_id // "", .transcript_path // "", .cwd // "",
   .agent_id // ""' <<<"$input" 2>/dev/null)
 # a new session's transcript doesn't exist yet at its first prompt: Claude Code writes it after this hook
@@ -34,10 +37,19 @@ if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
   exit 0
 fi
-[[ $first == 'Act as a coordinator'* ]] || exit 0
+# a successor: a line that starts with the line (a Desktop app's own text may come first; briefs defuse it)
+succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt") || [[ $first != 'Act as a coordinator'* ]] || sl=$prompt
+[[ $sl =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
+[[ $first == 'Act as a coordinator'* ]] || [ -n "$succ" ] || exit 0
+role="You are a coordinator, succeeding \"$succ\": act as one, and end your Start with the successor step"
 # a project with its own status command (adapter status-names) runs Start as before: the hook can't call it
 . "$here/../lib.sh"; a=$(adapter_path . 2>/dev/null)
-[ -z "$a" ] || [ -z "$("$a" status-names 2>/dev/null)" ] || exit 0
+if [ -n "$a" ] && [ -n "$("$a" status-names 2>/dev/null)" ]; then
+  [ -n "$succ" ] && [ "$part" = 1 ] || exit 0
+  jq -nc --arg m "Start context (session-orchestration hook): $role ($skill/successor.md). In your first batch, load the orchestrating-sessions skill and run its Start." \
+    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
+  exit 0
+fi
 if [ "$part" = 1 ]; then
   mkdir -p "$d"; rm -f "$f"; budget=${START_INJECT_BUDGET:-120} out=$d/start-$sid.$$.out   # per run: a retried prompt never reads an older run's files
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
@@ -47,12 +59,11 @@ if [ "$part" = 1 ]; then
   i=0; while [ ! -e "$out.rc" ] && (( i < budget * 2 )); do sleep 0.5; i=$((i + 1)); done
   root=$(find_root)
   mem=$(memory_path "$root")
-  succ=; [[ $prompt =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
   {
     echo "# Start context (session-orchestration hook)"
     if [ -z "$succ" ]; then ts='ToolSearch mcp__session-orchestration__open_pane'
     else ts='one ToolSearch select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session (your name wake calls name_session)'; fi
-    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below.${succ:+ You succeed \"$succ\": successor.md is below, no Read of it.}"
+    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below.${succ:+ $role: successor.md is below, no Read of it.}"
     [ -z "$succ" ] || printf '\n## %s\n%s\n' "$skill/successor.md" "$(cat "$skill/successor.md")"
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
       printf '\n## session-status --start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"

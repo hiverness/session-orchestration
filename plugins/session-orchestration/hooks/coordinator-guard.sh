@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse in a coordinator session (context-watch.sh's cached kind; none cached yet: its first prompt starts a line
-# with `Act as a coordinator`): three of SKILL.md's Rules as checks. In a task, chunk or review session: worker.md's
+# with `Act as a coordinator` or is `You succeed "NAME" (ID8)`): three of SKILL.md's Rules as checks. In a task, chunk or review session: worker.md's
 # rule that it starts no session (the last bullet).
 # - Bash with a `cd` or `pushd` command word (at the start, or after `;`, `&`, `|`, `(` or a newline): refused (the
 #   Bash tool keeps it, and `claude --bg` then starts outside the project). A quoted `; cd` is refused too.
@@ -299,7 +299,7 @@ elif [[ $input =~ \"transcript_path\":\ *\"([^\"]+)\" ]] && [ -f "${BASH_REMATCH
   read -r kind skey < <( cd "$c" 2>/dev/null; . "${0%/*}/../lib.sh" && f=$(first_prompt "$tp" 50) && { [ -n "$f" ] || [ -z "$(sed -n '51{p;q;}' "$tp")" ] || f=$(first_prompt "$tp"); } &&
     ! chunk_of "$f" >/dev/null && if grep -m 1 . <<<"$f" | grep -qE '^[[:space:]]*Coordinate '; then
       KEYRE=$(key_re "$(adapter_path . 2>/dev/null)") && echo "subcoordinator $(sub_key "$f")"
-    elif grep -q '^Act as a coordinator' <<<"$f"; then echo coordinator; fi 2>/dev/null )
+    elif grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))' <<<"$f"; then echo coordinator; fi 2>/dev/null )
 fi
 # A task, chunk or review session starts no session (worker.md), under start.sidebar too: only its start calls go on.
 # A sub-coordinator (KEY-coordinator, first line `Coordinate KEY`): the coordinator's rules, and its own limits below.

@@ -36,13 +36,26 @@ run s2 new.jsonl 'Fix the bug. Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a task prompt'
 run s3 old.jsonl 'Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a resumed session'
-LINES_N=150 run s4 new.jsonl 'Act as a coordinator. You succeed "c" (12345678).'
+LINES_N=150 run s4 new.jsonl 'You succeed "c" (12345678).'
 for i in 1 2; do grep -q "part $i of 2" "$tmp/out.$i" || fail "two parts: part $i"; done
 [ "$(LC_ALL=C wc -c < "$tmp/out.1")" -lt 10000 ] || fail 'a part under the 10,000 cap'
 [ "$(cat "$tmp/out.1" "$tmp/out.2" | grep -c '^row ')" = 150 ] || fail 'no row lost or doubled across parts'
 grep -q 'select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session' "$tmp/out.1" &&
-  grep -q 'You succeed "c": successor.md is below' "$tmp/out.1" && grep -q '^# Succeeding a coordinator' "$tmp/out.1" ||
+  grep -q 'You are a coordinator, succeeding "c": act as one, and end your Start with the successor step: successor.md is below' "$tmp/out.1" && grep -q '^# Succeeding a coordinator' "$tmp/out.1" ||
   fail 'a successor: name_session in the first ToolSearch, successor.md in part 1'
+run s10 new.jsonl 'Act as a coordinator. You succeed "c" (12345678): end your Start with the successor step.'
+grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s10' "$tmp/out.1" || fail 'the old long successor prompt'
+run s14 new.jsonl $'Background: the app\'s text.\nYou succeed "c" (12345678). First run `x --successor --started c`.'
+grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s14' "$tmp/out.1" || fail 'a Desktop successor: the line after the app text'
+run s11 new.jsonl 'You succeed at this task. Fix it.'
+[ ! -s "$tmp/out.1" ] || fail 'a task prompt starting with You succeed'
+# a project with its own status command: a successor gets its role and step only, no --start
+printf '#!/bin/sh\n[ "$1" = status-names ] && echo p-status\n' > "$root/.claude/session-status-adapter"; chmod +x "$root/.claude/session-status-adapter"
+run s12 new.jsonl 'You succeed "c" (12345678).'
+grep -q 'succeeding "c"' "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" && [ ! -s "$tmp/out.2" ] || fail 'a successor where an adapter runs Start'
+run s13 new.jsonl 'Act as a coordinator.'
+[ ! -s "$tmp/out.1" ] || fail 'a coordinator where an adapter runs Start'
+rm "$root/.claude/session-status-adapter"
 LINES_N=500 run s5 new.jsonl 'Act as a coordinator.'
 grep -q 'Read .*start-s5.md from line [0-9]' "$tmp/out.4" || fail 'part 4 points to the file when more pieces are needed'
 t=$SECONDS; SLEEP=9 START_INJECT_BUDGET=1 run s6 new.jsonl 'Act as a coordinator.'

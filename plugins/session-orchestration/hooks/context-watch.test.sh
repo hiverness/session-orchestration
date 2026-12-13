@@ -81,6 +81,8 @@ grep -q 'handover file' <<<"$(fire start2 'Fix the bug.' 146000)" || fail 'keyle
 # A Desktop successor whose first prompt didn't classify it: its first step, --successor --started, makes it one (#320).
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash /p/session-status --successor --started proj-coordinator"}}' expect succ1 'You succeed it.' 144000 ''
 grep -q '^coordinator ' "$t/cache/session-status/handoff-succ1.kind" || fail "--successor --started: not a coordinator: $(cat "$t/cache/session-status/handoff-succ1.kind")"
+expect succ2 'You succeed "proj-coordinator" (12345678).' 144000 ''
+grep -q '^coordinator ' "$t/cache/session-status/handoff-succ2.kind" || fail "a successor's short first prompt: not a coordinator: $(cat "$t/cache/session-status/handoff-succ2.kind")"
 out=$(fire chunk4 "$chunk" 151000); grep -qF -- '--handover --self' <<<"$out" && ! grep -qF -- '--coordinator' <<<"$out" || fail "chunk hard self-handover: $out"
 [ -z "$(grep -l window "$t"/cache/session-status/* 2>/dev/null)" ] || fail 'window line under the expected window'
 

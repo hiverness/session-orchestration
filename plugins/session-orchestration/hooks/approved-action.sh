@@ -225,7 +225,7 @@ coordinated() {
   sz=$(( $(wc -c < "$tp") )); [ "$n" -le "$sz" ] || n=0
   # From 64 bytes back: a marker the last read cut in two is read whole.
   # (Not a pipe: grep -q stops early, and pipefail would read tail's SIGPIPE as no match.)
-  if LC_ALL=C grep -qE '"(Work on |Chunk: )|Session task: |Act as a coordinator|APPROVAL relayed from the user|<cross-session-message from=' \
+  if LC_ALL=C grep -qE '"(Work on |Chunk: |You succeed \\")|Session task: |Act as a coordinator|APPROVAL relayed from the user|<cross-session-message from=' \
     < <(tail -c +"$(( n > 64 ? n - 63 : 1 ))" "$tp"); then
     [ -z "$c" ] || echo yes > "$c"; return 0
   fi

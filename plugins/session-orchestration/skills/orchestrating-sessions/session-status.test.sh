@@ -2485,7 +2485,7 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
 [ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] && [ "$(as "$o" --name-check p-coordinator)" = "free next" ] ||
   { echo "--name-check, one coordinator"; exit 1; }
 out=$(as "$o" --successor) && rc=0 || rc=$?
-[ "$rc" = 2 ] && grep -qF "  cd $root && CLAUDE_CONFIG_DIR=~/cfg claude --model opus --effort medium -n p-coordinator-next 'Act as a coordinator. You succeed \"p-coordinator\" (0a0a0a0a): " <<<"$out" &&
+[ "$rc" = 2 ] && grep -qF "  cd $root && CLAUDE_CONFIG_DIR=~/cfg claude --model opus --effort medium -n p-coordinator-next 'You succeed \"p-coordinator\" (0a0a0a0a).'" <<<"$out" &&
   grep -qF -- '--await ready` (Bash, run_in_background)' <<<"$out" && ! grep -q 'Claude Code Desktop' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.done" ] || { echo "--successor, plain terminal: $rc $out"; exit 1; }
 # The handover note missing, or older than the caller's start (a failed Write left the predecessor's): refused, nothing started.
@@ -2944,7 +2944,7 @@ setacct cfg "$(sess "$cid" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-
 # The renamed successor is: its first 50 lines past the pipe buffer (its Start context) break first_prompt's head
 # (SIGPIPE, or EPIPE where SIGPIPE is ignored, as in CI).
 s=0d0d0d0d-1111-3333-4444-555555555555
-{ jq -nc '{type: "user", message: {content: "Act as a coordinator. You succeed \"p-coordinator\" (0a0a0a0a)."}}'
+{ jq -nc '{type: "user", message: {content: "You succeed \"p-coordinator\" (0a0a0a0a)."}}'
   jq -nc '{type: "attachment", text: ("x" * 200000)}'
   echo '{"type":"assistant","input":{"command":"session-status --start"}}'; } > "$proj/$s.jsonl"
 setacct cfg "$(sess "$s" p-coordinator idle 1)"; [ "$(run --coordinator)" = p-coordinator ] || { echo "--coordinator lost a successor with a long Start"; exit 1; }
@@ -4937,7 +4937,7 @@ ap() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp
   jq -nc --arg ts "$(at 2.05)" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "su", name: "Bash", input: {command: "session-status --successor"}}]}}'
   jq -nc --arg ts "$(at 2.05)" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "su"}]}}'
 } > "$proj/$pre.jsonl"
-{ jq -nc --arg ts "$(at 2)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "Act as a coordinator. You succeed \"coord\" (aaaaaaaa)."}}'
+{ jq -nc --arg ts "$(at 2)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "You succeed \"coord\" (aaaaaaaa)."}}'
   echo '{"type":"agent-name","agentName":"coord"}'
   jq -nc --arg ts "$(at 1.25)" '{type: "attachment", timestamp: $ts, attachment: {type: "queued_command",
     origin: {kind: "plugin", name: "session-orchestration"}, prompt: "Approval pane answer for ABC-12: Yes. Asked: Deploy ABC-12?"}}'

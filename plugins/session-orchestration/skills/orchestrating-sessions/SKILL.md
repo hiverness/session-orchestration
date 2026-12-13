@@ -1,6 +1,6 @@
 ---
 name: orchestrating-sessions
-description: The coordinator's playbook: start, resume, message and track sessions, relay approvals. Use on "Act as a coordinator", `Coordinate KEY: …`, or to coordinate sessions.
+description: The coordinator's playbook: start, resume, message and track sessions, relay approvals. Use on "Act as a coordinator", a first prompt `You succeed "NAME" (ID8).`, `Coordinate KEY: …`, or to coordinate sessions.
 ---
 
 # Coordinating sessions
@@ -22,7 +22,7 @@ files here are read when their event comes up: the index at the end.
 Every coordinator session, first, unasked.
 
 1. One batch: one tool search for `mcp__session-orchestration__open_pane` (a successor, first prompt `You succeed
-   "NAME"`: open_pane and `name_session` in one `select:`; no other schema) and a Read of the project's coordinator doc
+   "NAME" (ID8).`, a coordinator too: open_pane and `name_session` in one `select:`; no other schema) and a Read of the project's coordinator doc
    if its `CLAUDE.md` names one. A hook has already put `--start`'s output and the memory files in your context
    ("Start context, part N of M"): do what its parts say. No Start context: add the status command with `--start` as a
    background Bash command, a Read each of the memory files and, a successor, [successor.md](successor.md). Read files

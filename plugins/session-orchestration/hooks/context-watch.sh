@@ -2,7 +2,7 @@
 # PostToolUse (every tool), UserPromptSubmit and SessionStart (compact): asks a session to hand off before it
 # compacts. ctx = input + cache read + cache write of the last assistant line with usage in the transcript's tail
 # (its last 256K, else its last 300 lines).
-# - Kind, from the first user prompt: a `Chunk: KEY/N` line (lib.sh chunk_of) is a chunk, `Act as a coordinator` a
+# - Kind, from the first user prompt: a `Chunk: KEY/N` line (lib.sh chunk_of) is a chunk, `Act as a coordinator` or `You succeed "NAME" (ID8)` a
 #   coordinator, `Coordinate KEY` a sub-coordinator (lib.sh sub_key: KEY's own coordinator; handoff.at.coordinator,
 #   the self-handover with its handoff in KEY-coordinator.md; never turned coordinator), `Session task: KEY review` a review (no messages), `Session task: retro run, scope S, section group G` a section (key retro-S-G, handoff.at.task, its own
 #   mark text: cut the section short, no handover), else a task (its `Session task: KEY` line names
@@ -120,7 +120,7 @@ elif [ ! -f "$s.kind" ]; then
     p=$(jq -r '.prompt // ""' <<<"$input" 2>/dev/null)
     # (a slash command isn't one: first_prompt skips it)
     if [[ $p != /* ]] && ! prompted && grep -qE '^Session task: [A-Za-z0-9]' <<<"$p" &&
-      ! grep -qE '^(Act as a coordinator|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
+      ! grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
       card=$(cat "$here/reply-card.txt") && emit "${card//'{dir}'/"${here%/hooks}/skills/orchestrating-sessions"}"
     fi; exit 0; }
 fi

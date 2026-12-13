@@ -1397,8 +1397,8 @@ typed "Session task: PROJ-9" "$now" >> "$tmp/solo.jsonl"
 got=$(gate "$plain" "$tmp/solo.jsonl" s1 "gh pr merge 5 -R a/b")
 [ "$got" = deny ] || { echo "FAIL coordinator-started session outside a project: got $got"; exit 1; }
 [ "$(cat "$home/.cache/session-status/coordinated/s1")" = yes ] || { echo "FAIL: yes not cached"; exit 1; }
-# The coordinator's other starts: `Work on KEY`, a chunk.
-for p in "Work on PROJ-9: fix it" "Chunk: PROJ-9/2"; do
+# The coordinator's other starts: `Work on KEY`, a chunk, a successor coordinator.
+for p in "Work on PROJ-9: fix it" "Chunk: PROJ-9/2" 'You succeed "c" (12345678).'; do
   typed "$p" "$now" > "$tmp/w.jsonl"
   got=$(gate "$plain" "$tmp/w.jsonl" "" "gh pr merge 5 -R a/b"); [ "$got" = deny ] || { echo "FAIL '$p' start ungated: got $got"; exit 1; }
 done

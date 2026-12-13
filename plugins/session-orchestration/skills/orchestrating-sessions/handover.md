@@ -25,7 +25,8 @@ succeeded (not in the same batch of calls), start your successor:
 
 1. `session-status --successor` (`--account DIR` for the weekly-limit move): it opens a split of your own tab (a new
    tab when the terminal can't, or your tab isn't found) running an interactive
-   session named `NAME-next` whose first prompt is `Act as a coordinator. You succeed …`, on the model and effort you run on
+   session named `NAME-next` whose first prompt is only `You succeed "NAME" (ID8).` (the Start hook adds the coordinator role and the successor
+   step), on the model and effort you run on
    (else config `plan.models.coordinator` for the account it starts under: `fable/medium` where `fable.accounts` lists it; remote control on with features.remote, ../../features/remote.md). It refuses while your handover note is missing or older than your start: write it (again, if your Write failed), then run it again. Nothing opened: hand the user the command it prints
    (`hand_command`, key `coordinator`). Where it prints a host call to make instead of opening a terminal (a host with
    app sessions, [interfaces/](../../interfaces/README.md)): make it; your host's doc, Handover, says what else this

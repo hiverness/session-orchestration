@@ -684,9 +684,9 @@ def heredoc_text_dropped(cmd):
 
 
 # A successor's first prompt: --handover's `Supersedes: ID`, a brief's `You replace session ID`, or a coordinator's
-# `Act as a coordinator. You succeed "NAME" (ID8)` (session-status --successor: the CLI's prompt and Desktop's
-# start_session one alike), not a brief that only quotes the form.
-SUP = re.compile(r'(?:Supersedes: |[Yy]ou replace (?:session )?|^Act as a coordinator\. You succeed "[A-Za-z0-9._-]+" \()([0-9a-f]{8})')
+# `You succeed "NAME" (ID8)` starting a line (session-status --successor: the CLI's prompt and Desktop's start_session
+# one alike; an older one after `Act as a coordinator. `), not a brief that only quotes the form.
+SUP = re.compile(r'(?:Supersedes: |[Yy]ou replace (?:session )?|^(?:Act as a coordinator\. )?You succeed "[A-Za-z0-9._-]+" \()([0-9a-f]{8})')
 
 
 def stat(f):
@@ -1550,7 +1550,7 @@ def kind_of(first, name, coord):
     """context-watch.sh's session kinds from the first prompt (coordinator, subcoordinator, chunk, review, task), with retro and other
     told apart; a session with neither a task nor retro that opened the pane or ran the status command with --start,
     --changes, --watch, --owner or --successor (lib.sh's coord_re) is a coordinator (a task that tests session-status stays a task)."""
-    if re.search(r"^Act as a coordinator", first, re.M):
+    if re.search(r'^(?:Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))', first, re.M):
         return "coordinator"
     if re.match(r"\s*Coordinate +[A-Z][A-Z0-9]*-\d+([^0-9]|$)", first):
         return "subcoordinator"
@@ -2573,7 +2573,7 @@ def injections(*args):
         if not start or start < since:
             continue
         coh = "after" if start >= INJ_SPLIT else "before"
-        kind = "coord" if re.match(r"Act as a coordinator|Coordinate \S+:", first) or re.search(r"-coordinator(-prev-\d+|-next)?$", name) else "task"
+        kind = "coord" if re.match(r'Act as a coordinator|You succeed "|Coordinate \S+:', first) or re.search(r"-coordinator(-prev-\d+|-next)?$", name) else "task"
         nses[coh] += 1
         for ctx in ctxs:
             for k, label, doc, trig, mode in I_SITS:
