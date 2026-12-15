@@ -1088,8 +1088,8 @@ else
   # An apply session's create on the plugin's own repo, under feedback.send auto (the person's standing yes for plugin
   # feedback) or approvals.pr_create, passes once feedback scrub finds nothing personal in its flags and body. A hit
   # goes the relay way with the scrub's lines, so the user can still pass a false positive.
-  # Cheapest test first: feedback repo and config each source lib.sh, and the scrub is slow (up to a minute on a busy
-  # machine: hooks.json gives this hook 180 s).
+  # Cheapest test first: feedback repo and config each source lib.sh, and the scrub is slow (minutes on a loaded
+  # machine: it is bounded below).
   if [ "$kind" = create ] && [ -n "$apply" ] && [ "$host" = gh ] && [ "$(tr A-Z a-z <<<"$repo")" = "$fbr" ]; then
     # Issue first (feedback.md, Applying step 4): the PR closes the issue of each case its first prompt names that is
     # sent to one on this repo, and at least one is. Else it asks, however configured: the user may want it without.
@@ -1120,7 +1120,15 @@ else
       for x in ${crx[@]+"${crx[@]}"}; do case $x in
         '-H '*|'--head '*) x=${x#* }; x=${x#*:}; [ "$x" = "$own" ] || [ "$x" = "$fbkey" ] || printf -- '-H %s\n' "$x" ;;
         *) printf '%s\n' "$x" ;; esac; done > "$ft"
-      out=$("$fb" scrub "$ft" "$bodyfile" 2>&1); fr=$?; rm -f "$ft"
+      # Bounded: past SO_SCRUB_SECS (120) of this hook's run it denies as timed out, well inside hooks.json's 180 s, so
+      # a loaded machine never turns into a timeout that reads as a refusal. The scrub keeps building its cached list
+      # (nohup, no fd of this hook's: it outlives the hook), so the next try reads it.
+      fo=$(mktemp) || exit 1
+      nohup "$fb" scrub --cached "$ft" "$bodyfile" > "$fo" 2>&1 < /dev/null & sp=$!
+      while kill -0 "$sp" 2>/dev/null && [ "$SECONDS" -lt "${SO_SCRUB_SECS:-120}" ]; do sleep 1; done
+      kill -0 "$sp" 2>/dev/null &&
+        decide deny "Timed out, not refused: feedback scrub of this gh $crk create didn't finish in ${SO_SCRUB_SECS:-120} s (a busy machine). It keeps building its list in the background: run the same command again in a minute or two."
+      wait "$sp"; fr=$? out=$(cat "$fo"); rm -f "$ft" "$fo"
       [ "$fr" != 0 ] || pass
       hit="feedback scrub found something personal in this gh $crk create (the flags or $bodyfile):
 ${out//"$ft"/the flags}

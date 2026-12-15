@@ -145,7 +145,8 @@ footer's `— apply?` is then answered already.
    With `feedback.send` `auto` (the person's standing yes for plugin feedback), an apply session (first prompt from
    `feedback brief`) runs its `gh pr create` or `gh issue create` on the plugin's own repo (`feedback repo`) with no
    relay, once the hook's own `feedback scrub` of its flags and body file finds nothing, and reports the URL to the
-   coordinator afterwards. Under `auto` the create takes only `-R`, `-t`/`--title`, `-F`/`--body-file <absolute path>`
+   coordinator afterwards. On a loaded machine the hook denies with "Timed out, not refused" after 120 s: that is no
+   refusal, so run the same command again (the scrub keeps building its list in the background, and the retry reads it). Under `auto` the create takes only `-R`, `-t`/`--title`, `-F`/`--body-file <absolute path>`
    (space-separated), `-l`/`--label`, `-B`/`--base`, `-H`/`--head` and `-d`/`--draft`; any other flag is refused. A
    hit asks with the scrub's lines: reword and run it again; only when every line is a false positive (a commit SHA, a
    test key in quoted code) ask the user, whose relayed yes then passes it. `-H`'s fork owner isn't scrubbed (it is
