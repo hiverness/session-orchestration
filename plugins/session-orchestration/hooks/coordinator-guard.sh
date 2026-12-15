@@ -115,9 +115,10 @@ fi
 # as a file operand (not in the script: a docs edit may name it), a sed script's `w` naming it, or
 # mv, cp, ln, install with it last (the target: a copy from it is a read). So is setup's `--delegate`, `--no-delegate` or `--trust`,
 # and `--migrate --apply=m1|m13` or `--decline=m13` (session-init writes approvals.delegate and .trusted without naming
-# the file; declining m13 settles delegation on). session-status's other writers (--purpose, --parent, --pane-section) don't
+# the file; declining m13 settles delegation on), within that command's own segment (to a ; & |, so a later echo label
+# naming the flag isn't one). session-status's other writers (--purpose, --parent, --pane-section) don't
 # touch approvals.
-# shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen; upgrade if a session does that
+# shortcut: an interpreter or script that writes it without naming it, or a write after `cd ~/.config/session-orchestration`, isn't seen, nor a setup flag passed via xargs or a variable; upgrade if a session does that
 # sedi_target: the person config file a sed in $c0 writes, read from its words (xargs lexes the quotes): with -i or -I
 # (alone, joined as -i.bak, or in a cluster as -Ei) a file operand, never the script (the first operand when no -e/-f
 # appears anywhere, GNU taking options after operands, or an -e/-f value, joined as -es/…/ or the next word); with or
@@ -176,7 +177,8 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
     Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input") c0=$c0$'\n'${c0//$'\\\n'/ }   # as written and with continuations joined (a `\\` then a newline isn't one)
       hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
       [ -n "$hit" ] || hit=$(sedi_target)
-      [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]].*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$c0" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
+      # segments end at a ; & | outside quotes, not one in a quoted value or a redirection (2>&1, &>)
+      [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]][^;&|]*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$(perl -pe 's/(\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*")/(my $q = $1) =~ tr|;&\||   |; $q/ge; s/[0-9]*>&[0-9-]*|&>|>&/ /g' <<<"$c0")" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
   esac
   if [ -n "$hit" ]; then
     r="Person config: ${hit/#"$HOME"/\~} holds the user's own settings, approvals among them (approvals.*, feedback.send, start.sidebar, start.handover), so only the user changes it; a session never does, or it could grant itself an approval. Don't route the change another way: give the user the exact change and why (in your report, or hand_command with the command), and go on without it."
