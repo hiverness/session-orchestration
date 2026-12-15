@@ -3582,6 +3582,19 @@ have=$(. "$here/../../lib.sh" && tr ' ' '\n' <<<"$PANE_SLUGS" | grep . | sort | 
 want=$(grep '^const ON_YOU = ' "$here/../../hooks/register.tsx" | grep -o "'[^']*'" | tr -d "'" | sort | tr '\n' ' ')
 have=$(. "$here/../../lib.sh" && tr ' ' '\n' <<<"$PANE_ON_YOU" | grep . | sort | tr '\n' ' ')
 [ -n "$want" ] && [ "$want" = "$have" ] || { echo "PANE_ON_YOU drifted from ON_YOU: [$have] vs [$want]"; exit 1; }
+# session-status redefines no lib.sh function: bash functions are global, so every later lib.sh caller would get the
+# copy (a tracked() without lib.sh's "is committed" warning did that).
+fns() { grep -oE '^[a-z_][a-z0-9_]*\(\)' "$1" | sort -u; }
+have=$(comm -12 <(fns "$here/session-status") <(fns "$here/../../lib.sh") | tr '\n' ' ')
+[ -z "$have" ] || { echo "session-status redefines lib.sh's $have"; exit 1; }
+# --help finds every top-level flag (a column-0 `[ "${1:-}" = --X ]` test, under `if` too, or an arm of the mode case)
+# in status-reference.md's Commands, but the coordinator pane's own (internal).
+internal=' --outbox --outbox-done '
+flags=$( { grep -oE '^(if )?\[ "\$\{1:-\}" = --[a-z-]+ \]' "$here/session-status" | grep -oE -- '--[a-z-]+'
+  awk '/^case "\$\{1:-\}" in --activity\)/,/esac/' "$here/session-status" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
+miss=; for f in $flags; do [[ $internal == *" $f "* ]] || "$here/session-status" --help "$f" >/dev/null 2>&1 || miss+=" $f"; done
+[ "$(wc -l <<<"$flags")" -gt 40 ] && [ -z "$miss" ] ||
+  { echo "--help has no row for$miss (of $(wc -l <<<"$flags") flags): add one to status-reference.md's Commands"; exit 1; }
 echo '{"pane":{"sections":{"pending":"hidden","idle":"line","decisions":"hidden","x":"open","working":"wide"}}}' > "$a/.claude/coordination.local.json"
 w=$(pss "$a" --config pane.sections 2>&1 >/dev/null)
 [ "$(pss "$a" --config pane.sections 2>/dev/null)" = '{"pending":"hidden","idle":"line","decisions":"line"}' ] &&

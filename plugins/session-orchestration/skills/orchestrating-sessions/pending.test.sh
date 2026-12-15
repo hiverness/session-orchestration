@@ -33,6 +33,10 @@ hook
 [ "$(grep -c '^- ' "$root/notes/pending/ABC-1.history.md")" = 1 ] && [ ! -f "$root/notes/pending/not-an-entry.history.md" ] ||
   fail "first hook run didn't record the entries"
 grep -qF '(aaaabbbb) 2026-10-01 ABC-1 (waits on review): first wording' "$root/notes/pending/ABC-1.history.md" || fail "history line"
+# a cwd holding a JSON escape is read with jq, not the hook's bash regex
+r2=$(mkroot esc); printf -- '- 2026-10-01 ESC-1: one\n' > "$r2/notes/pending.md"
+printf '{"session_id":"aaaabbbb-1111","cwd":"%s"}' "${r2//\//\\/}" | bash "$here/pending" hook
+[ -f "$r2/notes/pending/ESC-1.history.md" ] || fail "an escaped cwd"
 # entries (stale.jq's feed): LABEL, SLUG, LINE, and the history's last change. A continuation or plain line ends nothing.
 run entries > "$tmp/entries"
 [ "$(grep -c . "$tmp/entries")" = 5 ] && [ "$(sed -n 1,2p "$tmp/entries" | cut -f1-3)" = "$(printf 'ABC-1\tABC-1\t2026-10-01 ABC-1 (waits on review): first wording\ndeploy window\tdeploy-window\t2026-10-02 deploy window: ask ops')" ] &&

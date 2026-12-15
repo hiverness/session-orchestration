@@ -24,15 +24,20 @@
 #   pending notices              a line per detail file over 4 KB.
 #   pending yesterday EPOCH KEYRE  index lines resolved since EPOCH: KEY (else "LABEL")<TAB>EPOCH<TAB>TEXT.
 # Self-test: bash pending.test.sh
-here=$(cd "$(dirname "$0")" && pwd)
+case $0 in /*) here=${0%/*} ;; *) here=$(cd "$(dirname "$0")" && pwd) ;; esac
 C=${XDG_CACHE_HOME:-$HOME/.cache}/session-status
 sum() { printf %s "$1" | cksum | cut -d' ' -f1; }
 stamp() { case $(uname) in Darwin|*BSD) stat -f '%Fm %z' "$1" ;; *) stat -c '%y %s' "$1" ;; esac 2>/dev/null; }
 
 if [ "${1:-}" = hook ]; then
-  { read -r sid; read -r cwd; } < <(jq -r '.session_id // "", .cwd // ""' 2>/dev/null)
+  # every tool call of every session: cat and builtins up to the find (jq only for a cwd holding an escape)
+  inp=$(cat)
+  sid=; [[ ! $inp =~ \"session_id\":\ *\"([A-Za-z0-9_-]+)\" ]] || sid=${BASH_REMATCH[1]}
+  if [[ $inp =~ \"cwd\":\ *\"([^\"\\]*)\" ]]; then cwd=${BASH_REMATCH[1]}; else cwd=$(jq -r '.cwd // ""' <<<"$inp" 2>/dev/null); fi
   [ -n "${cwd:-}" ] && cd "$cwd" 2>/dev/null || exit 0
-  mkdir -p "$C"; w=$C/pending-where-$(sum "$PWD")
+  # the cwd as one name (lib.sh enc_path, in bash); a long one as its checksum, under the file name limit
+  k=${PWD//[^A-Za-z0-9]/-}; [ "${#k}" -le 200 ] || k=$(sum "$PWD")
+  [ -d "$C" ] || mkdir -p "$C"; w=$C/pending-where-$k
   # Where this cwd's FILE is, looked up again after 10 minutes. ponytail: a config change shows within 10 minutes.
   if [ -z "$(find "$w" -mmin -10 2>/dev/null)" ]; then
     (. "$here/../../lib.sh" && pending_path) > "$w.$$" 2>/dev/null; mv "$w.$$" "$w"
