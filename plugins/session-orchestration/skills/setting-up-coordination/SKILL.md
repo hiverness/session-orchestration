@@ -227,9 +227,10 @@ session (`hooks/coordinator-guard.sh`), so run setup in a session you attend to 
 
 `handoff.*`, `policy.*`, `compact.window`, `pending.file` and `history.dirs` are person-only too: dropped from the repo file (the
 last two name personal state), and setup never writes `pending.file`.
-Set the host's compact window setting to `compact.window` (220000); your host doc names the setting and the env
-variable that overrides it (a background service's included), and the context-watch hook's
-mismatch line says so.
+Set the host's compact window setting to `compact.window` (220000), and a model with its own
+`handoff.models.<model>.window` its per-model one (`modelSettings.claude-fable-5-2.autoCompactWindow` 320000); your
+host doc names the setting and the env variable that overrides it (a background service's included), and the
+context-watch hook's mismatch line says so.
 
 Both are excluded from git, the repo file until shared mode commits it. `session-status --config KEY` prints a key's value in effect.
 
@@ -293,6 +294,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `handoff.at.<chunk\|task\|coordinator>` | integer tokens of context, `0` = off: the context-watch hook's soft line for that kind of session, where it asks for a handoff; capped 10000 under the hard line, so at window − 33000 − `handoff.stop_room` − 10000 (162000 on a 220000 window; status-reference.md, Context watch). `coordinator` `0` also turns off the watcher's `Cache:` wake (status-reference.md, `--watch`) | `chunk` 125000, `task` 145000, `coordinator` 145000; person-only |
 | `handoff.hard_after` | integer tokens: the hook's hard line, this far past the soft line | `25000`; person-only |
 | `handoff.stop_room` | integer tokens: room the hook keeps under the compaction ceiling (the hard line never passes it) | `15000`; person-only |
+| `handoff.models.<model>.<task\|chunk\|coordinator\|hard_after\|window>` | integer tokens, for that model only (its canonical id, e.g. `claude-fable-5-2`): overrides `handoff.at.<kind>`, `handoff.hard_after` or `compact.window`; the hook picks the session's model from its last reply. Measure with `retro.py marks` | `claude-fable-5-2`: task 220000, chunk 200000, hard_after 40000, window 320000; person-only |
 | `policy.models` | JSON list of model names `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | any model; person-only; setup doesn't write it |
 | `policy.max_effort` | an effort, `low` to `max`: the top one `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | `max`; person-only; setup doesn't write it |
 | `policy.modes` | JSON list of permission modes `--set` lets a lead choose (`../../features/agent-settings.md`, Who may change what) | `default`, `manual`; person-only; setup doesn't write it |

@@ -73,3 +73,5 @@ Put each instruction in the first layer that fits:
   there reads as an injection). The context watch adds it once per mark, the reply card once per session.
 - **Effort levels don't carry over to a new model** (all four pages): measure `plan.models` again per model with
   retro's `kinds` report rather than copying the settings.
+- **Context marks don't carry over to a new model**: measure them again with `retro.py marks` before copying
+  `handoff.at`; the growth per request, the successor's re-read and the cache prices move the optimum.

@@ -148,7 +148,7 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 
 - The coordinator hands over to a successor at 145K tokens of context (config `handoff.at.coordinator`), on a 1M
   window too. Ask it to raise that to hand over less often; each wake then re-reads a larger context. Past 162K,
-  `autoCompactWindow` (claude-cli.md) must grow too, whatever the model's own window: the mark is capped at that
+  `autoCompactWindow` (or the model's `modelSettings` entry, claude-cli.md) must grow too, whatever the model's own window: the mark is capped at that
   setting − 58000 by default (status-reference.md, Context watch).
   `/retro project` shows what the coordinator costs, by what woke it.
 - `session-status --successor` without `--account` opens nothing and prints (exit 2) a

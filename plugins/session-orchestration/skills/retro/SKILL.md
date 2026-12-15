@@ -95,6 +95,10 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   minutes to done and escalations (`--handover --escalate`); an S or L start (`--kind build:L`) is its own row, and
   so is a start with an advisor (config `plan.advisor.KIND`, as `build+fable`), with `advisor_calls_median` and
   `advisor_usd` (its subagents' calls too, which `usd` leaves out: it isn't a share of `usd`).
+- `marks [days=28]` measures the context marks per model id (as `handoff.models.<model>` keys it), over every session
+  but a coordinator's: peak context, the context watch's soft and hard hits, growth per request, and, from the
+  successors of a `--handover --self`, their first context and re-read before the first edit; its `mark` column is
+  the cheapest mark for that model. Run it before setting `handoff.models` for a new model.
   Every command's cost uses each request's model's list rates (an older run used Opus rates for all): to compare with
   one, rerun its window with `--until`.
 - `reads [days]` gives, per Markdown doc sessions read, its first-send and carried tokens (re-sent on every later

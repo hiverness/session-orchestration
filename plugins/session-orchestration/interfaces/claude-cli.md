@@ -78,7 +78,8 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   `claude`.
 - A session's compact window: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` in the project's
   `.claude/settings.local.json`, its `.claude/settings.json`, then the user's `settings.json`; the env variable
-  wins in the background daemon's environment too.
+  wins in the background daemon's environment too. In a file, a model's `modelSettings.<id>.autoCompactWindow` wins
+  over the top-level key; the first file that sets either decides.
 - The start lines `--kind`, `--launch` and `--plan --next` print or run are `claude --bg -n NAME --model M
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
   `ScheduleWakeup`, `Agent` except for `research`, `review`, `build` and `design`, and `EnterWorktree` where the project root has

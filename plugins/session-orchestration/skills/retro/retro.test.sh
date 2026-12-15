@@ -493,7 +493,7 @@ out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
 grep -q $'^scan\thaiku\tlow\t1\t1\t1.0\t' <<<"$out" && grep -q $'^review:L\topus\txhigh\t1\t1\t59.7\t' <<<"$out" ||
   fail "kinds: a reused name joins the later start only; older opus and 5-minute cache-write rates; a split with no total is the total, over a zero total nothing" "$out"
 # kind-adv started with a fable advisor (plan.advisor.build): its own request is 1M opus input ($5) plus one advisor
-# call of 1M fable input ($8, left out of the request's totals); a subagent's call, logged twice, is 1M sonnet ($3).
+# call of 1M fable input ($8, left out of the request's totals); a subagent's call, logged twice, is 1M sonnet 5.5 ($2).
 cat > "$a/dddddd05-1111.jsonl" <<'EOF'
 {"type":"custom-title","customTitle":"kind-adv"}
 {"type":"user","timestamp":"2026-10-12T17:00:10.000Z","message":{"content":"Work on kind-adv: go"}}
@@ -503,8 +503,8 @@ mkdir -p "$a/dddddd05-1111/subagents"
 for i in 1 2; do echo '{"type":"assistant","timestamp":"2026-10-12T17:01:00.000Z","message":{"id":"m7","model":"claude-haiku-5-5","usage":{"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":1000000}]}}}'; done > "$a/dddddd05-1111/subagents/agent-x.jsonl"
 echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"opus\",\"effort\":\"medium\",\"sess\":\"$(h kind-adv)\",\"advisor\":\"fable\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t11.0$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
-  fail "kinds: an advisor start is its own arm; fable rates; advisor calls and cost, subagents' once each" "$out"
+grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t10.0$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
+  fail "kinds: an advisor start is its own arm; fable and sonnet 5.5 rates; advisor calls and cost, subagents' once each" "$out"
 # A split retro's section session replies nothing: it is done when its group's status file says done. Removed again.
 mkdir -p "$tmp/sr/sections"; echo done > "$tmp/sr/sections/g1.status"
 printf '%s\n' '{"type":"custom-title","customTitle":"kind-sec"}' \
@@ -518,6 +518,44 @@ rc=0; out=$(XDG_STATE_HOME=$tmp/nostate retro kinds 7 2>&1) || rc=$?
 [ "$rc" = 2 ] && [ "$out" = "unmeasured: no usage log (telemetry off, or nothing logged yet)" ] || fail "kinds, no log: rc $rc" "$out"
 rc=0; out=$(TZ=UTC HOME=$home CLAUDE_CONFIG_DIR=$home/.claude-work XDG_STATE_HOME=$tmp/state python3 -I "$here/retro.py" --until 2026-09-01T00:00:00 kinds 7 2>&1) || rc=$?
 [ "$rc" = 2 ] && [[ $out == "unmeasured: the usage log starts 2026-"*", after the window's end" ]] || fail "kinds, log after the window: rc $rc" "$out"
+# marks, in their own project: e1e1e1e1 on fable grows 10K, 20K, 60K (median 20K, mean 30K), is told to hand off (a
+# tool result quoting the hard stop isn't the hook) and runs --handover --self; its successor e2e2e2e2 (dated and [1m]
+# ids: one model) starts at 40K (B), edits, is at 90K on the next request (R 50K) and is told to stop. g: median 22.5K,
+# mean 27.5K; r = 16/0.2 = 80, so the mark is 90000 + sqrt(50000^2 + 2*50000*(40000 + 27500*80)) = 565920. USD: 720K
+# input at $8. The coordinator e3e3e3e3 is left out.
+m=$home/.claude/projects/-x-marks; mkdir -p "$m"
+cat > "$m/e1e1e1e1-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T10:00:00.000Z","message":{"content":"Work on mk-1: go"}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:01.000Z","requestId":"e1","message":{"model":"claude-fable-5-2","usage":{"input_tokens":100000}}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:02.000Z","requestId":"e2","message":{"model":"claude-fable-5-2","usage":{"input_tokens":110000}}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:03.000Z","requestId":"e3","message":{"model":"claude-fable-5-2","usage":{"input_tokens":130000},"content":[{"type":"tool_use","id":"eq","name":"Bash","input":{"command":"cat log"}}]}}
+{"type":"user","timestamp":"2026-10-12T10:00:04.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"eq","content":"Context is at 300K, past the hard stop"}]}}
+{"type":"attachment","timestamp":"2026-10-12T10:00:04.500Z","attachment":{"type":"hook_additional_context","hookEvent":"PostToolUse","content":["Context is at 230K: hand off. Reach your stop point."]}}
+{"type":"assistant","timestamp":"2026-10-12T10:00:05.000Z","requestId":"e4","message":{"model":"claude-fable-5-2","usage":{"input_tokens":190000},"content":[{"type":"tool_use","id":"eh","name":"Bash","input":{"command":"session-status --handover --self"}}]}}
+EOF
+cat > "$m/e2e2e2e2-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T11:00:00.000Z","message":{"content":"Work on mk-1: continue. Supersedes: e1e1e1e1 (transcript x)"}}
+{"type":"assistant","timestamp":"2026-10-12T11:00:01.000Z","requestId":"f1","message":{"model":"claude-fable-5-2[1m]","usage":{"input_tokens":40000}}}
+{"type":"assistant","timestamp":"2026-10-12T11:00:02.000Z","requestId":"f2","message":{"model":"claude-fable-5-2-20261201","usage":{"input_tokens":60000},"content":[{"type":"tool_use","id":"fe","name":"Edit","input":{}}]}}
+{"type":"assistant","timestamp":"2026-10-12T11:00:03.000Z","requestId":"f3","message":{"model":"claude-fable-5-2","usage":{"input_tokens":90000}}}
+{"type":"attachment","timestamp":"2026-10-12T11:00:04.000Z","attachment":{"type":"hook_additional_context","hookEvent":"PostToolUse","content":["Context is at 300K, past the hard stop. Stop now."]}}
+EOF
+cat > "$m/e3e3e3e3-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T12:00:00.000Z","message":{"content":"Act as a coordinator. go"}}
+{"type":"assistant","timestamp":"2026-10-12T12:00:01.000Z","requestId":"g1","message":{"model":"claude-fable-5-2","usage":{"input_tokens":50000}}}
+EOF
+# An Opus successor that compacted before its first edit: no re-read (it would be 35000 - 150000 < 0), no mark.
+cat > "$m/e4e4e4e4-1111.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-10-12T13:00:00.000Z","message":{"content":"Work on mk-1: continue. Supersedes: e1e1e1e1 (transcript x)"}}
+{"type":"assistant","timestamp":"2026-10-12T13:00:01.000Z","requestId":"k1","message":{"model":"claude-opus-5-5","usage":{"input_tokens":150000}}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-10-12T13:00:02.000Z"}
+{"type":"assistant","timestamp":"2026-10-12T13:00:03.000Z","requestId":"k2","message":{"model":"claude-opus-5-5","usage":{"input_tokens":30000},"content":[{"type":"tool_use","id":"ke","name":"Edit","input":{}}]}}
+{"type":"assistant","timestamp":"2026-10-12T13:00:04.000Z","requestId":"k3","message":{"model":"claude-opus-5-5","usage":{"input_tokens":35000}}}
+EOF
+out=$(retro marks 7 --project x-marks); rm -rf "$m"
+[ "$(sed -n 2p <<<"$out")" = $'claude-fable-5-2\t2\t5.76\t140000\t190000\t2\t1\t22500\t27500\t1\t40000\t50000\t565920' ] ||
+  fail "marks: model ids joined, hook hits only, growth, a self-handover's successor's B and R, the mark at fable's rates" "$out"
+grep -q $'^claude-opus-5-5\t1\t.*\t1\t150000\t-\t-$' <<<"$out" || fail "marks: a successor compacted before its edit" "$out"
 
 # handoff: a coordinated root with one open entry (reworded once) and one resolved twice (recurring), whose history
 # one session read
