@@ -204,7 +204,7 @@
 #        session-status --report-file SESSION_ID [KEY] < REPORT   the reply tool's report: the top of
 #                       <replies>/<KEY>.md (no KEY: that session's name), its `## Handoff` kept; a chunk's goes to
 #                       <KEY>-cN-report.md, and one over a plan without a plan heading to <KEY>-report.md; a
-#                       `# ` section it drops (a deliverable) moves to <KEY>-archive.md
+#                       `# ` section or hand-written `## ` section it drops moves, with the old file, to <KEY>-archive.md
 #        session-status --report-publish FILE --kind KIND [--allow-markers]   may this session publish the report FILE
 #                       as a private claude.ai page: `publish: yes` or `publish: no (why)`, exit 1
 #                       (features/report-artifacts.md)
@@ -873,7 +873,7 @@ fi
 # the last report written here, what follows it). A chunk files under KEY-cN-report;
 # a report without a plan heading over a file whose top has one (`## Plan`, `## Build plan`) goes to NAME-report.md.
 # A file that still starts with the last report written here keeps what was added below it by hand (a `## Result`).
-# A file with a `# Title` line (a design written to KEY.md) keeps it and what follows (up to a new report's own `## Handoff`; none when the report has a `# ` line). A `# ` section the write drops is first appended, with the whole old file, to NAME-archive.md. Exit 3: no replies folder.
+# A file with a `# Title` line (a design written to KEY.md) keeps it and what follows (up to a new report's own `## Handoff`; none when the report has a `# ` line). A `# ` section the write drops, or a hand-written `## ` section other than `## Handoff`, is first appended, with the whole old file, to NAME-archive.md. Exit 3: no replies folder.
 # --report-file --if-none …: a done reply's text filed as its report: a file whose top already has a report is kept (exit 4, its path).
 if [ "${1:-}" = --report-file ]; then
   ifnone=; [ "${2:-}" != --if-none ] || { ifnone=1; set -- "$1" "${@:3}"; }
@@ -903,14 +903,17 @@ if [ "${1:-}" = --report-file ]; then
   # replaces: the old `## Handoff` section (to the next heading) when it has its own, a `# ` section when it has a title
   last=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/reports/$(sha256_of <(printf %s "$f") | cut -c1-32)
   ln=0; [ -f "$f" ] && [ -s "$last" ] && ln=$(($(wc -l < "$last"))) && [ "$(head -n "$ln" "$f")" = "$(cat "$last")" ] || ln=0
-  kept=; [ ! -f "$f" ] || kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" -v n="$ln" '
+  # its last line: how many lines it drops under a `## ` other than `## Handoff` that the last report written here didn't hold (hand-written sections)
+  kept=; dropped=0; [ ! -f "$f" ] || { kept=$(awk -v h="$(grep -c '^## Handoff' <<<"$body")" -v t="$(grep -c '^# ' <<<"$body")" -v n="$ln" '
     /^# / { sec = "t" } /^## Handoff/ { sec = "h" } /^## / && !/^## Handoff/ && sec == "h" { sec = "" }
     /^## Handoff/ && h { on = 0; done = 1 }
     !done && ((!t && /^# /) || (!h && /^## Handoff/)) { on = 1 }
     { keep = on } n && NR > n { keep = !((sec == "h" && h) || (sec == "t" && t)) }
-    keep && !any && /^[[:space:]]*$/ { next } keep { any = 1; print }' "$f")
-  # a `# ` section the write would drop (a deliverable, or an older report's own title) moves to NAME-archive.md first
-  if [ -f "$f" ] && [ "$(grep -c '^# ' "$f")" -gt "$(grep -c '^# ' <<<"$kept")" ]; then
+    /^# / { o = 0 } /^## / { o = !/^## Handoff/ } !keep && NF && NR > n && o { drop++ }
+    keep && !any && /^[[:space:]]*$/ { next } keep { any = 1; print } END { print drop + 0 }' "$f"); dropped=${kept##*$'\n'}; kept=$(sed '$d' <<<"$kept"); }
+  # a `# ` section the write would drop (a deliverable, or an older report's own title), or a hand-written `## ` section,
+  # moves to NAME-archive.md first
+  if [ -f "$f" ] && { [ "$dropped" -gt 0 ] || [ "$(grep -c '^# ' "$f")" -gt "$(grep -c '^# ' <<<"$kept")" ]; }; then
     { printf '\n<!-- replaced by a report, %s -->\n' "$(date -u +%Y-%m-%dT%H:%MZ)"; cat "$f"; } >> "$rd/$n-archive.md" || { echo "couldn't archive $f" >&2; exit 1; }
   fi
   { printf '%s\n' "$body"; [ -z "$kept" ] || printf '\n%s\n' "$kept"; } > "$f.$$" && mv "$f.$$" "$f" && echo "$f" || { rm -f "$f.$$"; echo "couldn't write $f" >&2; exit 1; }
