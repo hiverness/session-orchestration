@@ -16,7 +16,8 @@
 #   Only the user turns it on: the person config files are guarded in every session (below).
 # - Edit/Write/MultiEdit/NotebookEdit of a file inside the project root: allowed only in .claude/ (not its settings*.json
 #   or hooks/), the replies folder, the handoff file (pending.file), the project memory (lib.sh memory_path: the file and its memory/ folder)
-#   and the root's CLAUDE.local.md while git doesn't track it (a worktree session can't reach it); never in
+#   and the root's CLAUDE.md (once it exists) or CLAUDE.local.md while git doesn't track it (or the root is no git
+#   repo: a worktree session can't reach it; a git error denies); never in
 #   a task's worktree (.worktrees/, .claude/worktrees/). The path is resolved first (`..`, symlinks).
 #   Outside the root (scratch, ~/.claude) is not the rule's business.
 # - In a task, chunk or review session that answers to a coordinator (keyed, or messaged): start_session and
@@ -489,8 +490,13 @@ if ! under "$path" "$root/.claude/worktrees" && ! under "$path" "$root/.worktree
   p=$(config pending.file 2>/dev/null) && [ -n "$p" ] && [ "$path" = "$(abs "$p")" ] && exit 0
   # the project memory (lib.sh memory_path: CLAUDE.md's "Project memory: `PATH`", project-memory's setup line)
   memory && exit 0
-  # an untracked CLAUDE.local.md: no worktree has it, so no session can make the edit
-  [ "$path" = "$root/CLAUDE.local.md" ] && ! git ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1 && exit 0
+  # an untracked CLAUDE.md or CLAUDE.local.md at the root: no worktree has it, so no session can make the edit.
+  # A new CLAUDE.md in a repo is a session's (its PR adds it); any other git error keeps the deny.
+  f=${path#"$root"/}
+  case $f in CLAUDE.md|CLAUDE.local.md)
+    e=$(LC_ALL=C git ls-files --error-unmatch "$f" 2>&1 >/dev/null) ||
+      case $e in *'not a git repository'*) exit 0 ;; *'did not match'*) { [ "$f" = CLAUDE.local.md ] || [ -e "$path" ]; } && exit 0 ;; esac ;;
+  esac
 fi
 rp=$(abs "$(replies_path 2>/dev/null)"); rp=${rp/#"$HOME"/\~}
-deny "Coordinator rule: the only files you change are the memory files, the handoff file, your handover and the replies folder${rp:+ ($rp)}, where a draft, a report or notes go (SKILL.md, Rules). ${path#"$root"/} is a session's to change, however small: give it to the session that owns it, or start one. A CLAUDE.md or settings change goes to a new session (one already running refuses it from a message); a rule for how the sessions work can go in the project memory instead, which you change yourself." edit
+deny "Coordinator rule: the only files you change are the memory files, the handoff file, your handover and the replies folder${rp:+ ($rp)}, where a draft, a report or notes go (SKILL.md, Rules). ${path#"$root"/} is a session's to change, however small: give it to the session that owns it, or start one. A tracked CLAUDE.md, a settings or a hook change goes to a new session (one already running refuses it from a message); a rule for how the sessions work can go in the project memory instead, which you change yourself." edit
