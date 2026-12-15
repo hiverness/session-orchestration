@@ -82,7 +82,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   escalations, median advisor calls per start and their USD (subagents' too); a
                                   sized start (--kind build:L) groups as build:L, one with an advisor
                                   (plan.advisor.KIND) as build+fable. No usage log, or one starting after the
-                                  window's end: `unmeasured: WHY` on stderr, exit 2 (chunks says it too, and goes on)
+                                  window's end: `unmeasured: WHY` on stderr, exit 2 (chunks says it too, and goes on).
+                                  With --project, starts joined only to other projects' sessions are left out
   marks [days=28]                 per model id (as handoff.models keys it), non-coordinator sessions: sessions, USD,
                                   peak context (median, p90), soft and hard context-watch hits, growth per request
                                   (median, mean); successors of a `--handover --self`: count, first context B,
@@ -832,11 +833,11 @@ def stat(f):
     return s
 
 
-def stats():
+def stats(every=False):
     """Every session's stat in the window, by 8-char id, with `task` and `chunk` carried to successors (Supersedes:)
-    and `handoff` set on a predecessor: after (it was compacted first) or before."""
+    and `handoff` set on a predecessor: after (it was compacted first) or before. EVERY: past --project too."""
     ss = {}
-    for f in transcripts():
+    for f in transcripts(every):
         s = stat(f)
         if s:
             ss[s["sid"]] = s
@@ -881,7 +882,9 @@ def kinds(days=7):
     USD (sum, median per start), the share whose `reply … done` the gate let through, handovers, nudges (cross-session
     messages in), median minutes from start to done, escalations (session-status --handover --escalate). KIND carries the
     start's size (build:L) when it had one and its advisor (build+fable) when it logged one, and advisor calls per start
-    (median) and their USD sum, subagents' included. A start without sess (before the name was logged) is unjoined."""
+    (median) and their USD sum, subagents' included. A start without sess (before the name was logged) is unjoined.
+    With --project a start that joins only other projects' sessions is left out (a start line logs no root); one that
+    joins none (a failed launch, a start without sess) stays, unjoined."""
     import hashlib
     window(days)
     if gap := log_gap():   # empty rows would read as no starts: a measured zero
@@ -890,7 +893,7 @@ def kinds(days=7):
     ss = stats()
     epoch = lambda ts: P(ts).timestamp() if ts else 0
     by_hash = {}
-    for s in ss.values():
+    for s in (stats(every=True) if PROJECT else ss).values():   # every project's, to tell another's start apart
         for n in s["names"]:
             by_hash.setdefault(hashlib.sha256(n.encode()).hexdigest()[:12], []).append(s)
     succ = {}
@@ -903,6 +906,9 @@ def kinds(days=7):
         # A reused name: this start's sessions began from it (a minute of clock slack) to the name's next start.
         nxt = next((x["t"] for x in starts[i + 1:] if o.get("sess") and x.get("sess") == o["sess"]), float("inf"))
         g = [s for s in by_hash.get(o.get("sess"), []) if o["t"] - 60 <= epoch(s["ts0"]) < nxt - 60]
+        if g and not any(s["sid"] in ss for s in g):   # the log has no root: a start joined to another project's sessions
+            continue
+        g = [ss[s["sid"]] for s in g if s["sid"] in ss]
         seen = {s["sid"] for s in g}
         for s in g:   # its successors (handovers), whatever they're named; g grows as it's walked
             for n in succ.get(s["sid"], []):
