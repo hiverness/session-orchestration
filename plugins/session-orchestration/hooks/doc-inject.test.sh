@@ -57,9 +57,17 @@ fits "$out" 'pane answer'
 [ -z "$(fire a1 'Approval pane answer for PROJ-2: No. Asked: Merge?')" ] || fail 'pane answer: twice in one context'
 grep -qF '`Approval pane answer for ${' "$here/register.tsx" || fail "register.tsx's answerText no longer starts 'Approval pane answer for '"
 
+# An ancestor coordinator's forward of a nested ask's answer: relaying.md's Nested projects' asks, not the Answers rules.
+fwd=$'<cross-session-message from="up-coordinator">\nApproval pane answer for so-plan-z: B. Asked: Which plan?\nCoordinator pane: the answer above is to ask #6 of the nested project /w/so (coordinator so-coordinator), asked there under plan-z: send so-coordinator …\n</cross-session-message>'
+grep -qF 'Coordinator pane: the answer above is to ask #' "$here/register.tsx" || fail "register.tsx's nestedNote no longer starts 'Coordinator pane: the answer above is to ask #'"
+out=$(fire n1 "$fwd")
+[ "$out" = "From $o/relaying.md, the rules for an ancestor coordinator's forwarded answer (sent once per context):"$'\n\n'"$(sec "$o/relaying.md" "Nested projects' asks")" ] || fail "forwarded answer: $out"
+fits "$out" 'forwarded answer'
+[ -z "$(fire n1 "$fwd")" ] || fail 'forwarded answer: twice in one context'
+
 # Not a subagent's, nor a session id that isn't one; the hook entry exists; context-watch.sh clears each stamp.
 [ -z "$(fire s1 'Approval pane answer for PROJ-1: Yes.' '{"agent_id": "a1"}')" ] || fail 'a subagent'
 [ -z "$(fire '../s2' 'Approval pane answer for PROJ-1: Yes.')" ] || fail 'a session id with a /'
 jq -e '[.hooks.UserPromptSubmit[].hooks[].command | select(test("hooks/doc-inject\\.sh"))] | length == 1' "$here/hooks.json" >/dev/null || fail 'hooks.json: no doc-inject.sh entry'
-for e in relaydoc panedoc relayingdoc; do grep -qF "\"\$s.$e\"" "$here/context-watch.sh" || fail "context-watch.sh doesn't clear .$e at a compaction"; done
+for e in relaydoc panedoc relayingdoc nesteddoc; do grep -qF "\"\$s.$e\"" "$here/context-watch.sh" || fail "context-watch.sh doesn't clear .$e at a compaction"; done
 echo ok

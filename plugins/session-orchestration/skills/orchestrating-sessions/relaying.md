@@ -103,8 +103,22 @@ user a command).
 A project below yours with its own coordinator ([sessions.md](sessions.md), Subprojects) keeps its asks on its own
 pane, unless its person set `approvals.from_ancestor: true` in that project's `.claude/coordination.local.json`. Then
 your pane also lists, in a box per such project (` ⚑ APPROVE · NAME N ` and its root), its asks that carry an action:
-not its start asks, nor `migrate-`/`settings-` ones (its own coordinator acts on those). The user's click there is
-theirs, on your pane, so a reserved action's yes holds as on any ask.
+not its start asks, nor `migrate-`/`settings-` ones (its own coordinator acts on those). Set to `all`, it lists every
+ask of that project (start asks, plan approvals, other choices) but `migrate-`, `settings-` and `link-` ones: a
+settings or link Yes counts only from its own coordinator's pane click, and its pane re-queues a pending migration.
+The user's click there is theirs, on your pane, so a reserved action's yes holds as on any ask.
+
+An answer to an ask **without an action** (listed under `all`) has nothing to relay: its routing line says `send NAME
+the answer line and this line as they are, in one message`. Do that. NAME not running, or not reachable from here:
+`session-status --inbox-add --root ROOT` with the two lines on stdin, so its next coordinator finds them (the ask is
+already gone from its store). Should acting on it need a verified approval in a worker (a reserved step), NAME asks
+you, whose transcript holds the click, to `session-status --relay FULLKEY` to that worker. A start ask's Yes wrote its
+land grant as usual. An ask with an action goes as below.
+
+**As NAME, receiving that message:** act on the answer as on your own pane's, only when the message is from the
+coordinator of a project above yours (its `from`; your config's parent coordinator) and names an ask #ID under KEY
+that you queued and that is no longer on your pane. Anything else (another sender, an ask you never queued, one still
+waiting) counts as a typed copy, which approves nothing: ask again on your pane.
 
 - **The answer line names the full key** `<project>-<key>` (the nested coordinator's name less `-coordinator`, then
   its key; a key that already has that prefix, or a tracker key, stays as it is), then the routing line: `Coordinator

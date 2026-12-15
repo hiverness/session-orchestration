@@ -164,10 +164,10 @@ grep -q 'skill again; Read .*/skills/orchestrating-sessions/subcoordinator\.md w
   fail "sub-coordinator: its own Start, not --start: $out"
 EXTRA='{"source": "resume"}' expect so "$coord" 1000 '' SessionStart
 # A compaction clears the once-per-context doc stamps (doc-inject.sh, approved-action.sh); a resume keeps them.
-x=$XDG_CACHE_HOME/session-status/handoff-so; for e in postdoc relaydoc panedoc relayingdoc; do touch "$x.$e"; done
+x=$XDG_CACHE_HOME/session-status/handoff-so; for e in postdoc relaydoc panedoc relayingdoc nesteddoc; do touch "$x.$e"; done
 EXTRA='{"source": "resume"}' fire so "$coord" 1000 SessionStart >/dev/null; [ -e "$x.panedoc" ] || fail 'a resume cleared .panedoc'
 fire so "$coord" 1000 SessionStart >/dev/null
-for e in postdoc relaydoc panedoc relayingdoc; do [ ! -e "$x.$e" ] || fail "a compaction left .$e"; done
+for e in postdoc relaydoc panedoc relayingdoc nesteddoc; do [ ! -e "$x.$e" ] || fail "a compaction left .$e"; done
 # A resume clears the compacted-mid-chunk stamp: the next compaction says it again.
 EXTRA='{"source": "resume"}' expect sc "$chunk" 1000 '' SessionStart
 expect sc "$chunk" 1000 'compacted mid-chunk' SessionStart

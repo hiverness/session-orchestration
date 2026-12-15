@@ -1210,15 +1210,17 @@ export async function loadAsks($: EngineInterface, setUp?: boolean) {
 }
 
 // Nested projects' asks (relaying.md, Nested projects' asks): a project below this one whose person set
-// approvals.from_ancestor has its asks listed on this pane too, read from its own store. Only those with an action, and
-// no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action): the answer goes to
-// this coordinator, which relays it to the session that runs it.
-type Nested = { root: string; name: string; hex: string; file: string; asks: Ask[] }
-let nestedRoots: { root: string; name: string }[] | undefined // session-status --nested-roots, read each sweep
-// Its lines, ROOT<TAB>NAME; anything else (a failed run's text) is none.
-export const parseNestedRoots = (text: string) => text.split('\n').flatMap(l => {
-  const m = /^(\/[^\t]*)\t([a-z0-9][a-z0-9-]*-coordinator)$/.exec(l)
-  return m?.[1] && m[2] ? [{ root: m[1], name: m[2] }] : []
+// approvals.from_ancestor has its asks listed on this pane too, read from its own store. Set true: only those with an
+// action, and no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action): the
+// answer goes to this coordinator, which relays it to the session that runs it. Set "all" (`all`): every ask but
+// migrate-/settings-/link- ones; one without an action is forwarded to the nested coordinator, which acts on it (nestedNote).
+type NestedRoot = { root: string; name: string; all?: true }
+type Nested = NestedRoot & { hex: string; file: string; asks: Ask[] }
+let nestedRoots: NestedRoot[] | undefined // session-status --nested-roots, read each sweep
+// Its lines, ROOT<TAB>NAME[<TAB>all]; anything else (a failed run's text) is none.
+export const parseNestedRoots = (text: string) => text.split('\n').flatMap((l): NestedRoot[] => {
+  const m = /^(\/[^\t]*)\t([a-z0-9][a-z0-9-]*-coordinator)(\tall)?$/.exec(l)
+  return m?.[1] && m[2] ? [{ root: m[1], name: m[2], ...(m[3] ? { all: true as const } : {}) }] : []
 })
 // The key the answer names: verify-approval.sh strips only the sender's own `<project>-` prefix, so a nested ask's short
 // key gets its project's (the coordinator's name less -coordinator); a key that has it, or a tracker key, stays.
@@ -1227,9 +1229,14 @@ export const nestedKey = (name: string, key: string) => {
   return key.startsWith(`${p}-`) || /^[A-Z][A-Z0-9_]+-[0-9]+$/.test(key) ? key : `${p}-${key}`
 }
 // The line after a nested ask's answer, telling this coordinator where it goes. Never starts "Approval pane answer for ".
+// An ask without an action (listed under "all") has nothing to relay: its coordinator acts on the answer.
 export const nestedNote = (n: { root: string; name: string }, a: Ask, fullKey: string) =>
-  `Coordinator pane: the answer above is to ask #${a.id} of the nested project ${n.root} (coordinator ${n.name}), asked there under ${a.key}: relay it per relaying.md (Nested projects' asks): session-status --relay ${fullKey} to the session that runs it (${a.session ?? fullKey}), then tell ${n.name}, which approves nothing.`
-const nestedListed = (a: Ask) => a.sending === undefined && !!a.action && !/^(migrate|settings)-/.test(a.key)
+  `Coordinator pane: the answer above is to ask #${a.id} of the nested project ${n.root} (coordinator ${n.name}), asked there under ${a.key}: ` + (a.action
+    ? `relay it per relaying.md (Nested projects' asks): session-status --relay ${fullKey} to the session that runs it (${a.session ?? fullKey}), then tell ${n.name}, which approves nothing.`
+    : `send ${n.name} the answer line and this line as they are, in one message, per relaying.md (Nested projects' asks): it acts on the answer; you relay nothing unless it asks.`)
+// link- too: approved-action.sh takes a link's Yes only from the pane of the session that runs --link (it has no action,
+// so `true` never lists it).
+const nestedListed = (a: Ask, all?: boolean) => a.sending === undefined && (all || !!a.action) && !/^(migrate|settings|link)-/.test(a.key)
 // Reads each nested project's store; the atom changes only when what it lists does (no redraw each minute). A stuck
 // send (this pane's session died in the hold) lists again, as in this project's store; only a claim writes it.
 async function loadNested($: EngineInterface) {
@@ -1239,7 +1246,7 @@ async function loadNested($: EngineInterface) {
   const next: Nested[] = await Promise.all(nestedRoots.map(async n => {
     const hex = await hex16(n.root)
     const file = `${dir}/${hex}.json`
-    return { ...n, hex, file, asks: unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now).filter(nestedListed) }
+    return { ...n, hex, file, asks: unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now).filter(a => nestedListed(a, n.all)) }
   }))
   const text = JSON.stringify(next)
   await update($, nested, l => (JSON.stringify(l) === text ? l : next))
@@ -1254,7 +1261,7 @@ export function editStore($: EngineInterface, file: string, f: (l: Ask[]) => Ask
     const next = f(u)
     if (next === u) return l
     await $.fs.write(file, JSON.stringify(next))
-    await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(nestedListed) } : n)))
+    await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(a => nestedListed(a, n.all)) } : n)))
     return next
   })
   asksQueue = run.catch(() => undefined)
