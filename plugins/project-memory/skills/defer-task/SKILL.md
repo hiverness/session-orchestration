@@ -28,7 +28,7 @@ When you spot something worth fixing that is NOT part of the current task, do no
 
 ## Rules
 
-- Capture is cheap, derailing is not. Never expand the current task to "just fix it too" unless the user asks.
+- Capture is cheap, derailing is not. Don't expand the current task to "just fix it too" unless the user asks.
 - If the finding IS in scope, this skill does not apply — just fix it.
 - One finding = one file. Multiple unrelated findings = multiple files.
 - The [graduate](../graduate/SKILL.md) pass resolves these files later (ticket it, fix it or drop it, on the user's yes) and deletes them.

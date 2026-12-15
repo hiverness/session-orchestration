@@ -12,7 +12,7 @@ from your store), and it relays the answer itself ([relaying.md](relaying.md), N
 
 - **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved
   approval, and just as much any other choice (which option to take, whether to start or stop a task, a scope
-  question). Never a numbered plain-text round. Call `ask_approval` (tool search:
+  question). Not a numbered plain-text round: a relay names one decision, so a "yes except 2" can't be relayed. Call `ask_approval` (tool search:
   `mcp__session-orchestration__ask_approval`) with the task key (or a 3-5 word name joined by `-` when there is
   none), the question, and one option per answer, **your recommended option first** (label it `(recommended)`),
   each naming the key and the exact action ("Yes, patch the PROJ-4172 config and restart the frontend" / "No, leave

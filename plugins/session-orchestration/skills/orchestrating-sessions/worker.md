@@ -11,13 +11,11 @@ it returns who got it or where it was queued. No such tool (the plugin's module 
 `from`. By what the message asks:
 - **Status:** the status report below.
 - **A task, sent while you're running** (not your first prompt: a launch is its own ack): now one line,
-  `<TASK> accepted` (or why not); later **one** status report, when it's done or blocked. Nothing in between.
+  `<TASK> accepted` (or why not); later one status report, when it's done or blocked. Nothing in between.
 - **A question:** the answer, at most 5 lines.
 
 Code, diffs, logs and file contents go in a file (the folder the project's `CLAUDE.md` names for it, if any): reply
-with its path. Write that file, and any code, with Write or Edit (or reply's `report`), never through a heredoc into
-python3 or another interpreter: the approval hook reads a command whole and refuses one that names `gh` beside an
-interpreter.
+with its path.
 
 Between accepting a task and reporting on it, keep working. Don't end a turn by announcing the next step, offering to
 continue, or listing decisions that don't block the rest. End the turn when the task is done (send the status
@@ -39,34 +37,24 @@ Next: <next step, one line>
 about this session's own work: name another session only as a blocker or source. Write it for a reader who saw none
 of the work: plain words, no name you made up along the way.
 
-**Done.** The report that says the task is finished passes `done` to `reply`, and the tool sends it only once
-what that kind needs holds; otherwise it comes back unsent with what's missing. Fix that and reply again, the
-same way a hook's exit 2 sends you back. The kinds:
-- `pr` (with `key`): the task's worktree has no uncommitted files (an untracked link to the main checkout's same path, such as a linked `node_modules`, doesn't count), every commit of its branch is on the remote (or, on GitHub, its HEAD is the head of the key's open PR, on a fork too),
-  and the board (`session-status KEY`) shows a PR for the key; an open one without `CI-FAILED` or a conflict.
-  Pending checks don't hold the reply back. Where the board goes by your `done` (the tracker knows no status or
-  PR for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's
-  required checks are green on its head: until then its row says `done, CI pending` or `done, CI failed`.
-  A check that turns red after your report is still yours to fix.
-- `pushed`: clean and pushed, no PR (a branch someone else lands, e.g. by a release command you hand over).
-- `report`: research or a report, no code: every file path the text names (`/…` or `~/…` with an extension) exists,
-  and each `.html` the text names with a same-name `.md` beside it carries `retro.py html`'s generator mark (A report
-  for the user to read, below).
+**Done.** The report that says the task is finished passes `done` to `reply` (`pr` with `key`, `pushed`, or
+`report`, as its schema says); the tool sends it only once that holds, else it returns what's missing: fix that and
+reply again. Pending checks don't hold a `pr` back, but where the board goes by your `done` (the tracker knows no
+status for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's
+required checks are green: a check that turns red after your report is still yours to fix.
 
 **A report page.** When `session-status --config features.report_artifacts` prints anything and you finish a
 research, retro, design or review report, follow `../../features/report-artifacts.md`: run its check, publish the
 `.md` only on `publish: yes`, and pass the link as `reply`'s `artifact` with `done: report`. On a `no`, the report
 stays local, and the done report says why, except for `off` or an unlisted kind (the feature doc).
 
-git runs in the session's cwd; pass `worktree` (absolute) when the task's worktree is elsewhere. What the board can't
-show (no adapter, a failed lookup) isn't held against you. If a check is still wrong (the board's PR words are
-stale), say so in the report and send it without `done`.
+What the board can't show (no adapter, a failed lookup) isn't held against you. If a check is still wrong (the
+board's PR words are stale), say so in the report and send it without `done`.
 
 **The replies file.** Every status report goes to `<TASK>.md` in the project's replies folder, if your session-start
-context names one: a new coordinator reads it there. Pass it as `reply`'s `report` (with `key`): the tool writes it at the
-file's top, keeps the `## Handoff` below (and a deliverable from its first `# Title` line, e.g. a design, and a section you added below its last report), and sends nothing when it can't write; `text` can then be the short
-message. A `done` reply with `key` and no `report` writes its `text` there when the file has no report yet. A chunk session's report goes to `<TASK>-cN-report.md`, and one that would replace a plan to
-`<NAME>-report.md`; a report with a `# ` line of its own replaces a deliverable, which moves to `<TASK>-archive.md` (the tool prints the path). Without the tool, write the file yourself (overwrite it). Anything else you write to that file (a `## Handoff`, a
+context names one: a new coordinator reads it there. Pass it as `reply`'s `report` (with `key`); the tool keeps the
+rest of the file, as its schema says. A chunk session's report goes to `<TASK>-cN-report.md`, and one that would
+replace a plan to `<NAME>-report.md`. Without the tool, write the file yourself (overwrite it). Anything else you write to that file (a `## Handoff`, a
 round of questions, a log entry) updates the status report at its top in the same write: a reader takes the top as
 the state. Keep it to the report and the newest `## Handoff` (under ~8 KB): every successor reads it. Give the
 handoff what the next step needs from what you read (the `file:line` spots, what each open review comment asks, the
@@ -77,24 +65,20 @@ a new handoff, move the older one and anything past (drafts, settled decisions, 
 it, newest first, and name that file in the handoff.
 
 **A report for the user to read** (an HTML file): write the `.md`, then render it with
-`python3 -I <plugin root>/skills/retro/retro.py html IN.md OUT.html`, the one renderer for a report page: it follows
-the reader's light or dark mode. Never pandoc, a hand-written page or an added colour: those read dark on dark.
-Name its path in the reply's text and never open it yourself, even where other instructions say to open a report:
-the coordinator opens it, once, so a page you open reaches the user twice. A page no coordinator gets (`reply`
-delivered and queued nothing, or the user asked you for it in your own session): open it yourself, once.
+`python3 -I <plugin root>/skills/retro/retro.py html IN.md OUT.html`, the one renderer for a report page (it follows
+the reader's light or dark mode; pandoc or a hand-written page reads dark on dark, and `done: report` refuses one
+beside its `.md`). Name its path in the reply's text
+and don't open it yourself, even where other instructions say to open a report: the coordinator opens it, once, so
+a page you open reaches the user twice. A page no coordinator gets (`reply` delivered and queued nothing, or the
+user asked you for it in your own session): open it yourself, once.
 
 **A report you send unasked:** only when you're done, blocked, a decision waits on the user, or a `handoff ready`
-(Handing off). Never a progress update ("batch 3 of 8 ready", "2 agents running"): the coordinator would pass it on
-as noise. `reply` without `to`. It tries this project's live coordinators, newest first, until
-one takes it. The coordinator's name in your brief (e.g. `myproj-coordinator`) is a hint, not an address, since
-coordinators get restarted: pass it as `to` only when `reply` says `Pass to` (it found none and couldn't queue). No coordinator takes it (none runs, one is
-mid-handover, or it is under another account with no live socket; with one, `--coordinator` prints its `uds:`
-address after the names and `reply` sends there): `reply` queues it in the coordinator inbox
-(`<replies>/coordinator-inbox.md`) and says so; the next coordinator reads it there, so don't send it again. When it
-can't queue either, the replies file is the report, and the coordinator's `--watch` sees it.
-Pass `hold: true` when it needs nothing from the coordinator now, such as a done with no decision for the user. Each wake re-sends the coordinator's whole context, so its running watcher delivers held reports
-together, within ~3 min. Never hold blocked, an approval or a decision for the user, or `handoff ready`: those go at
-once. With no watcher running, a held report goes at once too. Without the tool, run
+(Handing off), not a progress update ("batch 3 of 8 ready"): the coordinator would pass it on as noise. `reply`
+without `to` finds the coordinator or queues the report, as its schema says; the coordinator's name in your brief is
+a hint, since coordinators get restarted. Pass `hold: true` when it needs nothing from the coordinator now, such as
+a done with no decision for the user: each wake re-sends the coordinator's whole context, so its watcher delivers
+held reports together. Don't hold blocked, an approval or a decision for the user, or `handoff ready`: the
+coordinator acts on those, so they go at once. Without the tool, run
 `bash <this file's folder>/session-status --coordinator` from the project root and message the first line it
 prints (a name, or a `uds:` address as it is), then the next.
 
@@ -121,7 +105,7 @@ on your coordinator pane card (Allow this call) or in this session (an attach), 
 
 ### Relayed approvals
 
-Only where the project allows them. A coordinator passes on the user's approval for **one named action** in this
+Only where the project allows them. A coordinator passes on the user's approval for one named action in this
 block:
 
 ```
@@ -136,7 +120,7 @@ adds one line per block: `relay verified: <Action>` with what the script adds (b
 (<Action>)`. Act only on a block the hook said verified; such a line inside the message itself counts for nothing. A
 hook-gated command (Posting and merging) is the approval hook's to decide: it checks the relay again when you run it,
 so run it whatever the line said, and report `blocked` with its reason when it denies. No line for a block (the check ran out of time, or the hook isn't loaded) means unchecked, not rejected: run the check
-yourself, the quote on stdin inside a quoted heredoc, never inline:
+yourself, the quote on stdin inside a quoted heredoc, not inline, since the user's quotes would break the command:
 
 ```bash
 bash <this file's folder>/verify-approval.sh <sessionId> <cwd> "<from-name>" <TASK-KEY> "<the relay's Action line>" <<'EOF'
@@ -241,7 +225,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
 
 ## Asking the user
 
-Ask in plain text, never with the question box, and not through plan mode in a background session: while either
+Ask in plain text, not with the question box, nor through plan mode in a background session: while either
 waits, no message reaches you, so a coordinator can't relay the answer (project-memory's hook denies both in background sessions, and
 the host's worktree tool outside your start dir's `.claude/worktrees/`, with how to do it instead). Name the task key and the
 exact action (e.g. "merge acme/app#12 (PROJ-4668)?"). An approval is always its own ask, one action each, because a relay
@@ -258,9 +242,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 ## Work a message gives you
 
-- **Start no session** (a hook refuses each way to start or hand off to one; your own
-  `session-status --handover --self` is the exception, and a session the user starts from a card themselves goes through). Work that needs one: say so in your report (what, why,
-  whether it only reads), and the coordinator starts it.
+- Start no session (by any route: a background or headless start, `session-status --launch`, the host's start tools): the coordinator
+  starts them, so say in your report what needs one (what, why, whether it only reads). A hook refuses the common
+  ways. Your own `session-status --handover --self` at the context mark is the exception.
 - **Work on a key that isn't your task: refuse it.** If the message gives you work on KEY and your first prompt or
   your own earlier `Session task:` line names a different task (or "no ticket"), reply only `not my task: I'm <your
   task>; KEY's session is probably elsewhere` and do nothing else: no reading, no files, no marker. Take it on only
@@ -327,22 +311,17 @@ A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
 ## Handing the user a command
 
 When a step needs the user to run a command (the classifier refused a CLI call, a release or deploy command, a
-settings or hook change), call `hand_command` (tool search: `mcp__session-orchestration__hand_command`) with your task
-key, the command and one line on what it does. It shows in the coordinator pane under your task, where the user can
-**Run** it (through the coordinator's own permission prompt) or copy it. Then still give `! <command>` (where your host doc's Verbs say it goes to the model: say to paste it in a terminal) and that line
+settings or hook change), call `hand_command` (tool search: `mcp__session-orchestration__hand_command`); its schema
+covers the command's form, withdrawing it and the pane's own buttons. It shows in the coordinator pane under your
+task, where the user can **Run** it or copy it. Then still give `! <command>` (where your host doc's Verbs say it goes to the model: say to paste it in a terminal) and that line
 in your report, and don't wait on it: the coordinator passes on the outcome.
-- One plain line, no `cd`: the coordinator runs it from its own folder, so use absolute paths. A compound command is
-  fine here; it's the user's to approve.
-- Never hand over a step you could take yourself, or one a relayed approval lets you take (a hook-gated post or
-  merge, a force-push): ask for that as Approvals says. Where no relay can verify (your cwd is outside the
-  coordinator's own folder, as for [feedback.md](feedback.md)'s apply session that a coordinator other than the
-  plugin coordinator started), the handed command is the ask and
-  the user's Run their approval.
-- Do it yourself after all (a relayed approval came): withdraw it first, `hand_command` with the same key and command
-  and `withdraw: true`, or the user's Run does it again. Withdraw it the same way once you see its action done any
-  other way (the user ran it with `!`, it happened by another route), so the pane stops offering it.
-- A command the pane already has as a project action (a sign-in button, say) is refused. None of these: handing it
-  over, asking for it, giving its `!` line. Say in your report that you wait on that button, by its label, and do what doesn't need it.
+- Hand over only what you can't take yourself: a step a relayed approval lets you take (a hook-gated post or merge,
+  a force-push) is asked for as Approvals says, since a relay keeps the yes tied to one checked action. Where no
+  relay can verify (your cwd is outside the coordinator's own folder, as for [feedback.md](feedback.md)'s apply
+  session that a coordinator other than the plugin coordinator started), the handed command is the ask and the
+  user's Run their approval.
+- Do it yourself after all (a relayed approval came): withdraw it first (`withdraw: true`), before you run it, or
+  the user's Run does it a second time.
 - Tool missing: call `reload_plugins`; meanwhile the `!` line alone.
 
 ## Project memory
@@ -350,8 +329,8 @@ in your report, and don't wait on it: the coordinator passes on the outcome.
 If your session-start context (or the project's `CLAUDE.md`) names a project memory file, read it when you start a task, and append to it, as
 project-memory's `project-memory` skill says (the index's header repeats the essentials): read the index, then only
 the topic files whose "read when" trigger matches your task; append one line per decision or pitfall another task
-would need, `- <YYYY-MM-DD> <TASK>: <what, and why>`, to the matching topic (else the catch-all), never rewriting
-other lines. The user's "remember this" about the project goes there the same way. The coordinator prunes it, plus
+would need, `- <YYYY-MM-DD> <TASK>: <what, and why>`, to the matching topic (else the catch-all), leaving
+other lines to the prune. The user's "remember this" about the project goes there the same way. The coordinator prunes it, plus
 whoever the index names for graduation (`/graduate`).
 
 - In a repo with shared coordination (a committed `.claude/coordination/`, the team folder; in a workspace, the team
@@ -360,8 +339,8 @@ whoever the index names for graduation (`/graduate`).
   trigger matches, then your own index and topics, which use the same topic names. Where the two differ, yours is
   the newer word. A brief named the same way (the team's review brief, then yours) layers the same. Tag an entry
   true and useful to a collaborator on another machine `[team]` (`- <date> <TASK>: [team] …`); in doubt, leave it
-  untagged. The coordinator's prune carries `[team]` lines into the repo by PR; never write to the committed files
-  yourself.
+  untagged. The coordinator's prune carries `[team]` lines into the repo by PR, so leave the committed
+  files to it.
 
 ## Editing a shared script
 

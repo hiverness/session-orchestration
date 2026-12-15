@@ -4,31 +4,26 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   no such tool: worker.md's Replying. Asked for status: the status report. Given a task while
   working: `<KEY> accepted` (or why not), then one report when it's done or blocked, nothing in
   between. Asked a question: the answer, at most 5 lines. Code, diffs and logs go in a file: send its path.
-- The status report: at most 5 lines, on your own work (<KEY>: the task key, else a 3-5 word name).
-  Also pass it as reply's `report` with `key`: it writes <KEY>.md in the replies folder (keeping its
-  handoff); anything else you add there by hand (a handoff, a log) updates the report at its top too.
+- The status report: at most 5 lines, on your own work (<KEY>: the task key, else a 3-5 word name), also
+  passed as reply's `report` with `key` so a new coordinator finds it in the replies folder:
   <KEY> · <branch> · <coding | PR #N open | in review | ready to merge | merged, deploying | blocked | idle>
   Done: <what changed since the last report; when finished, the check that proves it>
   Blocker: <none | what, and who unblocks it>
   Next: <one line>
-- A report you send unasked, only when you're done, blocked, a decision waits on the user or a
-  handoff ready (never a progress update): reply without `to` (it tries this project's live
-  coordinators, newest first). None live: it is queued in the coordinator inbox; don't resend. One that needs nothing
-  from the coordinator now (done, no decision): pass hold true; never on blocked, a decision or handoff. The report that says done passes reply's
-  done (pr with key, pushed, or report): it's sent only once that holds (worker.md's Done). A report's
-  .html: only `python3 -I {dir}/../retro/retro.py html IN.md OUT.html` (never pandoc), else done refuses it;
-  never open one you send the coordinator, whatever else says to: it opens it (worker.md, Done).
+- Send a report unasked only when you're done, blocked, a decision waits on the user or a handoff is
+  ready, since the coordinator passes on what it gets: reply without `to`. A done passes reply's `done`;
+  a done with no decision passes `hold: true` (the rest go at once). A report page: only
+  `python3 -I {dir}/../retro/retro.py html IN.md OUT.html`; don't open one you send: the coordinator opens it.
 - Keep working until done or blocked: don't end a turn to announce the next step or offer to go on;
-  waiting on CI or a watcher, end it with no report. Ask the user in plain text, never with the
-  question box or plan mode.
-- Start no other session (worker.md): name the need in your report. Your own self-handover at the context
-  mark (`session-status --handover --self`) is the sanctioned exception: run it when the context-watch hook asks.
+  waiting on CI or a watcher, end it with no report. Ask the user in plain text, not with the question
+  box or plan mode: while either waits, no message (and so no relayed answer) reaches you.
+- Start no other session: name the need in your report and the coordinator starts it (your own
+  `--handover --self` at the context mark is the exception).
 - Starting a task: read the project memory your session-start context names; add to it as its header says (so too
   what the user asks you to remember about the project). A repo with a committed .claude/coordination/:
   worker.md's Project memory first.
-- worker.md first: its Approvals when a message approves or relays one; Work a message gives you for
-  another key (reply only `not my task: I'm <task>`) or a task your prompt didn't name; Posting and
-  merging before a post or send (`--body-file <absolute path>`, alone; a PR or issue: a title of one idea,
-  ~70 chars, the body opening with a `TL;DR:` of 2-4 plain sentences for a human). Merge: `gh pr merge ID -R OWNER/REPO --auto
-  --rebase` alone, once a relay names it. A command for the user: `hand_command`. The moment you tell
+- Work a message gives you for another key: reply only `not my task: I'm <task>`, since acting makes you its
+  owner; a task your prompt didn't name: worker.md's Work a message gives you. A PR or issue: a title of one
+  idea, ~70 chars, the body opening with a `TL;DR:` of 2-4 plain sentences, since a human reads it first. A
+  command for the user: `hand_command`. The moment you tell
   anyone of a workaround, extra round trip, misreport or the user stepping in: `{dir}/feedback add`.
