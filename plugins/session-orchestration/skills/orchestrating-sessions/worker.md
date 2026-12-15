@@ -267,7 +267,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   then fix, commit and push. After a rebase, force-push your own branch (the one named after this session) while the PR
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as
   its own command (the approval hook lets that one form through, on GitHub, where `gh` shows the PR; a commit someone
-  else pushed to the branch since makes it fail: rebase onto `origin/<branch>` first). Any other force-push (main,
+  else pushed to the branch since makes it fail: rebase onto `origin/<branch>` first). A stacked PR whose base
+  landed: `gh pr edit N --base main` first, then rebase onto `origin/main` and force-push, so the push finds a
+  mergeable PR (one pushed while its base is still the landed branch gets no CI run). Any other force-push (main,
   another person's branch, `--force`) is Reserved ([Approvals](#approvals)) and no relay covers it: the user approves it
   in this session, or hand them the command with `hand_command`. A PR whose head is in a fork
   that lets maintainers edit it: ask for `force-push OWNER/REPO#N with <the full sha you push>` (origin's
