@@ -176,7 +176,7 @@ check "$(pb "cp .claude/coordination.local.json /tmp/backup.json")" allow 'a cop
 check "$(pb "git commit -m 'rm the stale key from .claude/coordination.local.json'")" allow 'a commit message naming it'
 check "$(g nokind Write "$(jq -nc --arg p "$root/.claude/coordination.json" '{file_path: $p, content: "{}"}')")" allow 'the repo config is not the person one'
 check "$(w "$root/src/a.ts")" deny 'a project file'
-check "$(w "$root/CLAUDE.md")" deny 'CLAUDE.md'
+check "$(w "$root/docs/CLAUDE.md")" deny 'a CLAUDE.md below the root'
 check "$(g c1 Edit "{\"file_path\":\"$root/src/a.ts\"}")" deny 'Edit'
 check "$(g c1 Write '{"file_path":"../src/b.ts"}')" deny 'a relative path'
 check "$(w "$root/.claude/orchestration/memory.md")" allow '.claude/'
@@ -203,11 +203,22 @@ printf -- '- Never edit memory by hand: `scripts/x.sh`.\n' > "$root/CLAUDE.local
 check "$(w "$root/scripts/x.sh")" deny 'a line that only mentions memory'
 check "$(g w1 Write "{\"file_path\":\"$root/src/a.ts\"}")" allow 'a task session writing'
 check "$(w "$root/CLAUDE.local.md")" allow 'CLAUDE.local.md outside a git repo'
+check "$(w "$root/CLAUDE.md")" allow 'CLAUDE.md outside a git repo'
 git -C "$root" init -q
 check "$(w "$root/CLAUDE.local.md")" allow 'an untracked CLAUDE.local.md'
 check "$(w "$root/src/CLAUDE.local.md")" deny 'an untracked CLAUDE.local.md below the root'
+check "$(w "$root/CLAUDE.md")" allow 'an untracked CLAUDE.md'
+mv "$root/CLAUDE.md" "$tmp/CLAUDE.md.keep"
+check "$(w "$root/CLAUDE.md")" deny 'a new CLAUDE.md in a git repo'
+mv "$tmp/CLAUDE.md.keep" "$root/CLAUDE.md"
+check "$(w "$root/src/CLAUDE.md")" deny 'an untracked CLAUDE.md below the root'
 git -C "$root" add CLAUDE.local.md
 check "$(w "$root/CLAUDE.local.md")" deny 'a tracked CLAUDE.local.md'
+git -C "$root" add CLAUDE.md
+check "$(w "$root/CLAUDE.md")" deny 'a tracked CLAUDE.md'
+cp "$root/.git/index" "$tmp/index.keep"; printf 'x' > "$root/.git/index"
+check "$(w "$root/CLAUDE.local.md")" deny 'CLAUDE.local.md when git fails (a corrupt index)'
+cp "$tmp/index.keep" "$root/.git/index"
 
 # A sub-coordinator of PROJ-1 (s1): KEY's sessions only, KEY's replies files and the memory only.
 echo 'subcoordinator PROJ-1 - 0 0 0' > "$tmp/.cache/session-status/handoff-s1.kind"

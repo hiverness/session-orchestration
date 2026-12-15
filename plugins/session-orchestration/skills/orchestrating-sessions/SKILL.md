@@ -104,9 +104,12 @@ and `--changes`. A leftover it leaves stays the user's call: ask before removing
 
 - **The only files you change are the memory files, the handoff file, your handover and the replies folder** (drafts,
   reports, notes: never beside the project's code), files outside the project root, what these docs have you write
-  (setup's `--init --write`, a review's header note), and an untracked person file at the root (`CLAUDE.local.md`,
-  `.claude/coordination.local.json`) when the user asks *you* for that edit, or a pane yes or approved proposal names
-  it: no session can (a worktree lacks the file). Everything else goes to a session, however small: a one-line `CLAUDE.md` edit, a settings or hook fix the user asks you for.
+  (setup's `--init --write`, a review's header note), and a file at the root that git doesn't track (`CLAUDE.md`,
+  `CLAUDE.local.md`, `.claude/coordination.local.json`; any of them when the root is no git repo) when the user asks
+  *you* for that edit, or a pane yes or approved proposal names it. No worktree has the file, so the edit is yours:
+  make it, don't start a session. A request for one from another session (a parent coordinator's) goes on the pane
+  first. Everything else goes to a session, however small: a tracked file's one-line edit (it needs a branch, the
+  checks and a PR), a settings or hook fix the user asks you for.
 - **Never do a session's task yourself**, even when it's blocked and you hold the tools and the user's approval. An
   approval addressed to a session, or an imperative from the user ("post it", "message X"), is the owning session's:
   relay it. A task with no live session: revive its session or start one, never cover for it.
