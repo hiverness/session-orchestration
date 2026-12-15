@@ -1216,7 +1216,7 @@ land_backed() { # $1 the grant, as JSON
 }
 ltried=
 if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase ' ] || [ "${mfl:-}" = '--rebase ' ]; }; then
-  head_ref= br=$(git -C "$cwd" branch --show-current 2>/dev/null)
+  head_ref= hwhy= br=$(git -C "$cwd" branch --show-current 2>/dev/null)
   for g in ~/.cache/session-status/grants/land-*.json; do
     [ -f "$g" ] || continue
     l=$(jq -c --arg me "$me" --arg sid "$sid" --argjson now "$now" --arg f "$g" --arg a "$action" '
@@ -1225,9 +1225,19 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
         and (.session as $s | ($s == $me and $me != "") or (($s | test("^[0-9a-f]{8}[0-9a-f-]*$")) and ($sid | startswith($s)))))
       | {grant: 1, land: 1, name: .session, quote, action: $a, key, by, tp: $f}' "$g" 2>/dev/null) || continue
     [ -n "$l" ] && land_backed "$l" || continue
-    [ -n "$head_ref" ] || head_ref=$(gh pr view "$target" -R "$repo" --json headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || head_ref=
+    # A failed lookup isn't a fork: tried twice, then named as what it is, not "another repository" (stdout only: a
+    # warning on stderr would break the JSON, and gh's words stay out of the reason the session reads).
+    if [ -z "$hwhy" ]; then
+      hj=$(gh pr view "$target" -R "$repo" --json headRefName,isCrossRepository,headRepositoryOwner 2>/dev/null) ||
+        hj=$(gh pr view "$target" -R "$repo" --json headRefName,isCrossRepository,headRepositoryOwner 2>/dev/null) || hj=
+      case $(jq -r '.isCrossRepository' <<<"$hj" 2>/dev/null) in
+        false) head_ref=$(jq -r '.headRefName // ""' <<<"$hj") hwhy=$head_ref ;;
+        true) hwhy="in another repository ($(jq -r '"\(.headRepositoryOwner.login // "?"):\(.headRefName // "?")"' <<<"$hj"))" ;;
+        *) hwhy="unknown: gh pr view $target -R $repo failed: run it to see why, then the merge again" ;;
+      esac
+    fi
     [ -n "$head_ref" ] && { [ "$head_ref" = "$br" ] || [ "$head_ref" = "$(jq -r .name <<<"$l")" ]; } ||
-      { ltried="the land grant covers only this session's own PR, from its branch ($(jq -r .name <<<"$l") or ${br:-none here}); the head of $what is ${head_ref:-in another repository, or unknown}"; continue; }
+      { ltried="the land grant covers only this session's own PR, from its branch ($(jq -r .name <<<"$l") or ${br:-none here}); the head of $what is $hwhy"; continue; }
     relays=${relays:+$relays
 }$l
   done
@@ -1365,13 +1375,17 @@ ${v%%$'\n'*}"; } ||
                pr= pd=; [ "$kind" != merge ] || [ "$host" != gh ] || pr=$(gh pr view "$target" -R "$repo" --json state,autoMergeRequest,headRefOid,commits 2>/dev/null) || pr=
                # pd: what the PR lands, its commits' messages and authors and its diff, but the diff's blob ids, which a
                # rebase onto a moved base (GitHub's "Base branch was modified") changes when the base changed a file the
-               # PR changes. A binary file's diff is its blob ids alone: then no pd, and only the head decides.
+               # PR changes, nor its hunks' line numbers, which shift when the base grew above the change (as `git
+               # patch-id` drops them; the lines and their context still count). A binary file's diff is its blob ids
+               # alone: then no pd, and only the head decides.
+               # shortcut: without line numbers, the same lines moved under identical context elsewhere in the file
+               # (a repeated config stanza) hash the same; pin each hunk's place against the base if one is seen moved.
                # shortcut: pd holds the total diff, not each commit's patch (commits A' adds a file, B' removes it, same
                # messages: same pd), nor the base branch (a retarget plus a same-diff rebase passes); compare per-commit
                # `git patch-id --stable` and add baseRefName if a session is ever seen reshaping commits or retargeting.
                [ -z "$pr" ] || { pd=$(gh pr diff "$target" -R "$repo" 2>/dev/null) && [ -n "$pd" ] &&
                  ! grep -qE '^(Binary files .* differ|GIT binary patch)$' <<<"$pd" &&
-                 pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d'; } | shasum -a 256 | cut -d' ' -f1) || pd=; }
+                 pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/'; } | shasum -a 256 | cut -d' ' -f1) || pd=; }
                uh= ud=; [ ! -e "$used" ] || read -r uh ud < "$used" || :
                [ ! -e "$used" ] || jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '$h != "" and .state == "OPEN" and .autoMergeRequest == null
                    and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 ||
