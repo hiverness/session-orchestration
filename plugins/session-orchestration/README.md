@@ -59,12 +59,15 @@ remotes (no tracker call) and asks, in one round, with what it detected preselec
 
 1. **Tracker**: `none` (a task is a short name), `github` (issues and PRs through `gh`) or `jira` (keys only, see
    above).
-2. **Approvals**: may a coordinator's message stand in for yours in task sessions? Default no.
-3. **Terminal**: asked only when it detected one the plugin can open tabs in; otherwise commands are
-   printed for you to copy.
+2. **Approvals**: may a coordinator's message stand in for yours in task sessions? Default yes.
+3. **Purpose**: one line on what this project's coordinator is for, so other coordinators can route to it. Default
+   none.
+4. **Transcripts**: keep them 400 days instead of the host's 30, for the retro and project memory? Default yes.
 
-On your yes it writes a small adapter for your tracker, a section in `CLAUDE.local.md` (or `CLAUDE.md` when that
-isn't tracked) and `.claude/coordination.local.json`, all kept out of git. The replies, project memory, handoff file
+The terminal isn't asked: setup detects one the plugin can open tabs in (otherwise commands are printed for you to
+copy). On your yes it writes a small adapter for your tracker, `.claude/coordination.local.json` and a short section
+(its heading and the Reserved list) in `CLAUDE.local.md` (or `CLAUDE.md` when that isn't tracked), all kept out of
+git; the rest of the coordination lines are added at session start (`hooks/section.sh`). The replies, project memory, handoff file
 and briefs go in the project's state folder, `~/.local/state/session-orchestration/projects/<project path, encoded>/`,
 outside the checkout; a project set up before that moves them there with `session-status --init --write --move`.
 Then the session is your coordinator:
@@ -128,6 +131,16 @@ Installing the plugin adds these to every session, in every project:
 - **Reply due** (`hooks/reply-due.sh`, Stop): holds each turn end of a background keyed task or chunk session that
   hasn't reported yet (no `reply` call), asking it to send its report (done, blocked, or the decision it waits on) or,
   when it waits on a background task, to end the turn again. Once it has reported, and in any other session, nothing.
+- **Coordination section** (`hooks/section.sh`): puts the project's coordination lines (what `session-status
+  --section` prints) in a coordinated session's context once per context: at its first prompt or first message, and
+  again after a clear, resume or compaction. A plain session gets none.
+- **Blocked prompts** (`hooks/blocked.sh`): records what a session's permission prompt or notice waits on, its
+  auto-mode denials and who interrupted a turn, so the coordinator sees them without attaching. In a CLI session's
+  main thread it holds a permission prompt for up to 30 minutes, waiting for your Allow on the pane, which answers it.
+- **Handoff history** (`skills/orchestrating-sessions/pending hook`, after each edit or command): when the coordinator
+  handoff file changed, appends each new entry's line to its history and archives each entry gone from it.
+
+Which host event runs each one: your host doc's Events table ([interfaces/](interfaces/README.md)).
 
 The background-session guards (no question box, plan mode or stray host worktree in a background session; a compound
 Bash command split instead of raising a prompt) come with [project-memory](../project-memory/README.md), which this
