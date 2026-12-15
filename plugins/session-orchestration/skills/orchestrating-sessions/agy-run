@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# agy-run: a Gemini worker on the Antigravity CLI (agy), the runtime a gemini-* model starts (features/gemini.md).
+#   agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF   (cwd: the project root) a worktree and branch NAME from the
+#            remote's default branch, then one detached headless agy run in it; prints `started "NAME" (agy PID) · …`
+#   agy-run send NAME TEXT    a new run that continues NAME's conversation, once its last run has ended
+#   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
+#   agy-run limits [--out]    the AI Pro Gemini limit line from the last reading (--out: only when one is used up)
+#   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
+# A run is sandboxed (--sandbox --mode auto: no network, the worktree's .git unseen) with deny rules for push, gh and
+# git's global options, and no credentials in its environment: it can't push, merge or post. When it ends, this
+# script commits the worktree's changes on NAME (the run's `Commit: MESSAGE` line is the message) and never pushes.
+# State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end}; limits: ../usage/agy{,.five}.
+set -uo pipefail
+S=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy U=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage
+AGY=${AGY:-$(command -v agy || echo "$HOME/.local/bin/agy")}
+mkdir -p "$S" "$U"
+# The rules agy checks before each command (prefix rules, Deny over Allow). Its regex rules caught no `git -c x=y push`
+# (agy 1.5.30), so git's global options are denied as prefixes; the sandbox and the missing credentials are what hold.
+DENY='{"permissions":{"deny":["command(git push)","command(git -c)","command(git -C)","command(git --git-dir)","command(git --work-tree)","command(git --exec-path)","command(git --config-env)","command(gh)","command(curl)","command(wget)","command(ssh)"]}}'
+die() { echo "$*" >&2; exit 1; }
+# alive NAME: its run's process is there (the pid, still running this script's _run NAME: a reused pid isn't it)
+alive() { local p; p=$(cat "$S/$1.pid" 2>/dev/null) && [ -n "$p" ] && [[ $(ps -p "$p" -o command= 2>/dev/null) == *"agy-run _run $1" ]]; }
+meta() { jq -r ".$2 // empty" "$S/$1.meta" 2>/dev/null; }
+
+# usage_read: the Gemini group's weekly and 5-hour use from `agy usage --json` into usage/agy and usage/agy.five
+# ("PERCENT<TAB>RESETS", epoch s). A failed reading leaves the last one.
+usage_read() {
+  local j; j=$("$AGY" usage --json 2>/dev/null) || return 0
+  jq -r '.command.data.groups[]? | select(.name | test("^Gemini")) | .buckets[]?
+    | [.window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null |
+    while IFS=$'\t' read -r w p r; do
+      [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || continue
+      case $w in weekly) printf '%s\t%s\n' "$p" "$r" > "$U/agy" ;; 5h) printf '%s\t%s\n' "$p" "$r" > "$U/agy.five" ;; esac
+    done
+}
+fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
+
+# spawn NAME: the detached run (the `_run` below); its pid in NAME.pid
+spawn() {
+  rm -f "$S/$1.end"
+  nohup bash "$0" _run "$1" </dev/null >/dev/null 2>&1 &
+  echo $! > "$S/$1.pid"
+}
+
+case ${1:-} in
+start)
+  [ $# = 7 ] || die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF"
+  n=$2 k=$3 m=$4 e=$5 rd=$6 brief=$7
+  [ -x "$AGY" ] || die "\"$n\" didn't start: no agy (the Antigravity CLI): install it with curl -fsSL https://antigravity.google/cli/install.sh | bash, then agy login"
+  "$AGY" login --status >/dev/null 2>&1 || die "\"$n\" didn't start: agy isn't signed in: run agy login"
+  alive "$n" && die "\"$n\" didn't start: its agy run is still going (pid $(cat "$S/$n.pid"))"
+  usage_read; l=$(bash "$0" limits --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
+  [ -n "$rd" ] && mkdir -p "$rd" || die "\"$n\" didn't start: no replies folder"
+  # its report: REPLIES/NAME.md, or NAME-report.md where NAME.md is there already (a chunk's brief); a restart keeps it
+  rp=$(meta "$n" report); [ -n "$rp" ] || { rp=$rd/$n.md; [ ! -e "$rp" ] || rp=$rd/$n-report.md; }
+  # the project root the sweep lists it under (session-status's ROOT, AGY_ROOT), and the repo its worktree comes from
+  root=${AGY_ROOT:-$(pwd -P)}; top=$(git rev-parse --show-toplevel 2>/dev/null) || die "\"$n\" didn't start: $(pwd -P) is no git repository (a project of several repos: start it from the repo's folder)"
+  if [ -d "$top/.worktrees" ]; then wt=$top/.worktrees/$n; else wt=$top/.claude/worktrees/$n; fi
+  if [ ! -d "$wt" ]; then
+    git -C "$top" fetch -q origin 2>/dev/null
+    base=; for b in "$(git -C "$top" symbolic-ref -q --short refs/remotes/origin/HEAD)" origin/main origin/master HEAD; do
+      [ -n "$b" ] && git -C "$top" rev-parse -q --verify "$b^{commit}" >/dev/null && { base=$b; break; }; done
+    if git -C "$top" rev-parse -q --verify "refs/heads/$n" >/dev/null; then out=$(git -C "$top" worktree add -q "$wt" "$n" 2>&1)
+    else out=$(git -C "$top" worktree add -q --no-track -b "$n" "$wt" "$base" 2>&1); fi || die "\"$n\" didn't start: git worktree add: $out"
+  fi
+  jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
+    --argjson at "$(date +%s)" '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at}' > "$S/$n.meta"
+  cat > "$S/$n.prompt" <<EOF
+You are a worker session of the session-orchestration plugin, running on Gemini. Your folder is $wt, a git worktree on branch $n.
+- Your terminal runs in a sandbox: no network, and git can't see this folder's .git. Don't run git, gh, or anything that needs the network. When you finish, the launcher commits every change in this folder to $n.
+- Never push, merge, open a pull request or post anywhere: a Claude session reviews your branch and lands it.
+- Outside this folder you can use $rd only (briefs, plans and reports live there).
+- Report: write $rp. First line: \`$n · branch $n · done\` (or \`blocked\`). Then \`Done:\` what you changed, \`Check:\` the tests you ran and their result, \`Not done:\` anything left and why.
+- End your final answer with one line \`Commit: MESSAGE\`: the commit message for your change, one line, in the project's commit style.
+
+Your task:
+$brief
+EOF
+  spawn "$n"
+  echo "started \"$n\" (agy $(cat "$S/$n.pid")) · ${k%%:*} $m/$e · worktree $wt" ;;
+
+send)
+  [ $# = 3 ] && [ -f "$S/$2.meta" ] || die "usage: agy-run send NAME TEXT (NAME: a Gemini run's name)"
+  # waits for the running one, as --send-when-idle waits for a busy session (every 30 s, SESSION_STATUS_WAIT_S at most)
+  t=$(( SECONDS + ${SESSION_STATUS_WAIT_S:-86400} )); while alive "$2" && [ $SECONDS -lt $t ]; do sleep 30; done
+  alive "$2" && die "\"$2\" is still running (agy pid $(cat "$S/$2.pid")): nothing sent"
+  c=$(jq -r '.conv // empty' "$S/$2.end" 2>/dev/null)
+  [ -n "$c" ] || die "\"$2\": its last run left no conversation id: start it again with session-status --launch"
+  printf '%s\n\n(Same rules as before: no git, no network; update %s; end with a `Commit: MESSAGE` line.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
+  jq --arg c "$c" '.conv = $c' "$S/$2.meta" > "$S/$2.meta.$$" && mv "$S/$2.meta.$$" "$S/$2.meta"
+  spawn "$2"; echo "sent to \"$2\" (agy $(cat "$S/$2.pid")): a new run continues its conversation" ;;
+
+_run)
+  n=$2 wt=$(meta "$2" wt) c=$(meta "$2" conv)
+  cd "$wt" || exit 1
+  # no credentials: gh signed out (an empty config dir, no token), git with no credential helper and no prompt, no ssh
+  # agent; and nothing that would make the worker look like a Claude Code session
+  # agent; and nothing that would make the worker look like a Claude Code session. An allowlist: every other variable
+  # (API keys, cloud and registry tokens) stays out.
+  mkdir -p "$S/nogh"; keep=()
+  for v in PATH HOME USER LOGNAME SHELL TERM LANG LC_ALL LC_CTYPE TMPDIR TZ XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; do
+    [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
+  env -i "${keep[@]}" GH_CONFIG_DIR="$S/nogh" GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+    "$AGY" --model "$(meta "$n" model)" --effort "$(meta "$n" effort)" --sandbox --mode auto --output-format json \
+    --settings "$DENY" --add-dir "$(meta "$n" replies)" --print-timeout "${AGY_TIMEOUT:-2h}" ${c:+--conversation "$c"} \
+    -p "$(cat "$S/$n.prompt")" > "$S/$n.out" 2> "$S/$n.err"
+  rc=$?
+  st=$(jq -r '.status // empty' "$S/$n.out" 2>/dev/null); st=${st:-ERROR}
+  conv=$(jq -r '.conversation_id // empty' "$S/$n.out" 2>/dev/null); conv=${conv:-$c}
+  msg=$(jq -r '.response // ""' "$S/$n.out" 2>/dev/null | sed -nE 's/^[[:space:]*`]*Commit:[[:space:]]*//p' | tail -1 | sed -E 's/[`*[:space:]]+$//')
+  msg=${msg:-$n: Gemini run}
+  # its mode fell back (agy: "--mode auto is not available"): the run was still sandboxed (--sandbox), but asked for
+  # every command and got none
+  note=$(grep -m1 -iE 'not available|soft-denied|authentication required' "$S/$n.err" 2>/dev/null | cut -c1-160)
+  # The commit runs outside the sandbox: only in its own worktree on branch NAME (a lost .git file would reach the main
+  # checkout), and with no hooks or signing (the worker may have edited a hook in the tree; a detached run can't sign).
+  sha=
+  if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ] || [ "$(git symbolic-ref -q --short HEAD)" != "$n" ]; then
+    note="not committed: $wt is no longer a worktree on branch $n"
+  elif [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    if out=$(git add -A 2>&1 && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --no-verify -m "$msg" 2>&1); then sha=$(git rev-parse --short HEAD)
+    else note="not committed, the changes are in $wt: $(tr '\n' ' ' <<<"$out" | cut -c1-160)"; fi
+  fi
+  usage_read
+  jq -n --arg st "$st" --argjson rc "$rc" --arg sha "$sha" --arg msg "$msg" --arg conv "$conv" --arg note "$note" --argjson at "$(date +%s)" \
+    '{status: $st, rc: $rc, sha: $sha, msg: $msg, conv: $conv, note: $note, at: $at}' > "$S/$n.end.$$" && mv "$S/$n.end.$$" "$S/$n.end" ;;
+
+list)
+  [ $# = 2 ] || die "usage: agy-run list ROOT"
+  old=$(( $(date +%s) - 3 * 86400 ))
+  for f in "$S"/*.meta; do [ -f "$f" ] || continue
+    n=$(basename "$f" .meta); [ "$(meta "$n" root)" = "$2" ] || continue
+    l="$n · $(meta "$n" model)/$(meta "$n" effort)"
+    if alive "$n"; then echo "$l · running (agy pid $(cat "$S/$n.pid"), since $(fmt "$(meta "$n" at)" '%m-%d %H:%M'))"; continue; fi
+    e=$S/$n.end
+    [ -f "$e" ] || { [ "$(meta "$n" at)" -lt "$old" ] || echo "$l · ended with no result (its run was killed?): agy-run's log $S/$n.err"; continue; }
+    [ "$(jq -r .at "$e")" -ge "$old" ] || continue
+    r=$(jq -r '"\(.status)\(if .rc != 0 then " (exit \(.rc))" else "" end)\(if .sha != "" then ", committed \(.sha) \"\(.msg)\"" else ", no changes" end)\(if .note != "" then " · " + .note else "" end)"' "$e")
+    rp=$(meta "$n" report); [ -f "$rp" ] && r+=" · report ${rp##*/}"
+    echo "$l · $r — session-status --send-when-idle $n 'TEXT' continues it"
+  done ;;
+
+running)   # the names of the runs going now (session-status --plan counts them live)
+  for f in "$S"/*.meta; do [ -f "$f" ] || continue; n=$(basename "$f" .meta); ! alive "$n" || echo "$n"; done ;;
+
+forget)    # NAME starts as a Claude session now: its ended run's record goes, so --send-when-idle NAME reaches that session
+  [ $# = 2 ] || die "usage: agy-run forget NAME"
+  alive "$2" || rm -f "$S/$2".{meta,end,pid,prompt} ;;
+
+limits)
+  now=$(date +%s) o= out=
+  for f in agy agy.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || continue
+    [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$now" ] || continue
+    [ "$p" -lt 100 ] || out=1
+    if [ "$f" = agy ]; then o+="${o:+, }weekly $p% (resets $(fmt "$r" '%m-%d %H:%M'))"; else o+="${o:+, }5-hour $p% (resets $(fmt "$r" '%H:%M'))"; fi
+  done
+  [ -n "$o" ] || exit 0; [ "${2:-}" != --out ] || [ -n "$out" ] || exit 0
+  echo "AI Pro Gemini limit: $o${out:+: used up, a gemini-* start waits for the reset}" ;;
+
+*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | list ROOT | limits [--out]" ;;
+esac

@@ -508,7 +508,8 @@ detect_host() {
 #                       sonnet/medium, opus/xhigh, sonnet/medium, haiku/low, opus/medium, opus/xhigh, opus/high
 #                       (coordinator: what coord_start, the feature doc's start and --successor fall back to when the
 #                       predecessor's transcript names none; fable/medium under an account fable.accounts lists;
-#                       design, review, retro: fable/xhigh there)
+#                       design, review, retro: fable/xhigh there). A gemini-* model (gemini-4-neon/high) starts the
+#                       Antigravity CLI instead of claude --bg (features/gemini.md); never for coordinator, release, retro
 #   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -556,11 +557,19 @@ fable_no() {
 # model_ok MODEL [EFFORT]: a model name the CLI takes (a 1M-context [1m] suffix too), fable only where fable_ok, and
 # an effort it takes. The one rule for config plan.models, --plan and --handover's flags.
 # FABLE_OK=1: fable passes anyway (a model the user chose for that session by hand, which a handover keeps).
+# A gemini-* model (features/gemini.md) only with GEMINI_OK=1: plan.models and a plan's rows, which start through agy;
+# every claude --bg start (a handover, a successor, --set) refuses one.
 model_ok() {
   local re='^[a-z][a-z0-9.-]*(\[1m\])?$'
   [[ $1 =~ $re ]] && { [ "${FABLE_OK:-}" = 1 ] || [[ $1 != *fable* ]] || fable_ok; } &&
+    { ! gemini_model "$1" || { [ "${GEMINI_OK:-}" = 1 ] && [ "${2:-}" != max ]; }; } &&
     { [ $# = 1 ] || [[ $2 =~ ^(low|medium|high|xhigh|max)$ ]]; }
 }
+# gemini_model MODEL: a Gemini model id, which runs on the Antigravity CLI (agy-run), never claude --bg.
+gemini_model() { [[ $1 == gemini-* ]]; }
+# gemini_kind KIND: a kind a Gemini model may run. Never coordinator, release or retro: they push, relay approvals or
+# read Claude transcripts, and an agy worker can do none of that.
+gemini_kind() { case ${1%%:*} in coordinator|release|retro) return 1 ;; esac; }
 # mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
 mode_ok() { [[ $1 =~ ^(default|manual|acceptEdits|auto|dontAsk|plan|bypassPermissions)$ ]]; }
 # mode_rank MODE: how loose a permission mode is, as a number (plan 0, dontAsk 1, default and manual 2, acceptEdits 3,
@@ -704,7 +713,7 @@ config() {
       done <<<"$l"; [ -z "$ok" ] || v=$l ;;
     policy.max_effort) [[ $v =~ ^(low|medium|high|xhigh|max)$ ]] && ok=1 ;;
     plan.max_parallel) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && ok=1 ;;
-    plan.models.*) [[ $v == */* ]] && model_ok "${v%%/*}" "${v#*/}" && ok=1 ;;
+    plan.models.*) [[ $v == */* ]] && GEMINI_OK=1 model_ok "${v%%/*}" "${v#*/}" && { ! gemini_model "$v" || gemini_kind "${key#plan.models.}"; } && ok=1 ;;
     plan.advisor.*) case $v in fable|opus|sonnet) ok=1 ;; esac ;;
     handoff.*|compact.window) [[ $v =~ ^(0|[1-9][0-9]{0,6})$ ]] && ok=1 ;;
     features.notify) [[ $v =~ ^(0|[1-9][0-9]{0,2})$ ]] && ok=1 ;;

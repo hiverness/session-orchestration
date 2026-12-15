@@ -458,6 +458,15 @@ if [ "${1:-}" = --kind ]; then
   fi
   m=${me%%/*} e=${me#*/}
   case $sz in S) e=$(effort_step "$e" -1) ;; L) e=$(effort_step "$e" 1) ;; esac
+  ! gemini_model "$m" || [ "$e" != max ] || e=xhigh   # agy's efforts end at xhigh
+  # a Gemini model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
+  if gemini_model "$m"; then
+    [ $# -lt 3 ] || usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
+    echo "--model $m --effort $e"
+    # (not under --launch, which starts it so: CLAIM_RERUN is its)
+    [ -n "${CLAIM_RERUN:-}" ] || echo "$m runs on the Antigravity CLI: start it with session-status --launch NAME --kind $2 …, not claude --bg (features/gemini.md)" >&2
+    exit
+  fi
   a=$(config "plan.advisor.$k" 2>/dev/null) adv=
   if [ -z "$a" ]; then :
   elif ! FABLE_OK=1 advisor_ok "$m" "$a"; then echo "plan.advisor.$k=$a doesn't pair with $m (an advisor ranks at or above the model, none on fable): no --advisor" >&2
@@ -569,11 +578,11 @@ if [ "${1:-}" = --plan ]; then
   models= deny=; for k in design build mechanical review release scan; do models+="$k=$(config "plan.models.$k") " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
   live= lfail=   # live names (a KEY-cN one is running), listed only where they're read
   if [ -f "${2:-}" ] && { [ -z "${3:-}" ] || { [ "$3" = --next ] && [ "$(config plan.enabled)" != false ]; }; }; then
-    TMP=$(mktemp -d); live=$(list_sessions | cut -f2); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
+    TMP=$(mktemp -d); live=$(list_sessions | cut -f2; bash "$(dirname "$0")/agy-run" running); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
   fi
   shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
     PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) \
-    PLAN_BG=$(bg_cmd claude) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
+    PLAN_BG=$(bg_cmd claude) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi
 if [ "${1:-}" = --open ]; then
   case ${2:-} in view) fn=open_view ;; split) fn=open_split ;; *) echo "usage: session-status --open view|split …" >&2; exit 1 ;; esac
@@ -2437,6 +2446,10 @@ launch_start() {
   key=$(grep -oE -m1 "^$(key_re "$(adapter_path "$ROOT")")" <<<"$1" | head -1)
   mem=$(memory_path)
   [ -n "$brief" ] || brief="Work on ${key:-$1}: ${4%.}. Why: ${5%.}. Done when: ${6%.}.${mem:+ Read $mem first.} Keep working until done or blocked. When finished: reply with done and the check that proves it."
+  # a Gemini model: an agy worker in its own worktree (agy-run), wherever this runs
+  read -r _ m _ e _ <<<"$flags"
+  if gemini_model "$m"; then AGY_ROOT=$ROOT bash "$(dirname "$SELF")/agy-run" start "$1" "$2" "$m" "$e" "$(replies_path)" "$brief" 2>&1; return; fi
+  bash "$(dirname "$SELF")/agy-run" forget "$1"   # a name that ran on Gemini before: messages go to this session now
   # Desktop with sidebar tasks: the app starts it (start_session), so it shows in the sidebar; nothing starts here
   # (never a sub-coordinator: it always runs as claude --bg)
   if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "${2%%:*}" != coordinator ] && [ "$(config start.sidebar 2>/dev/null)" = true ]; then
@@ -3528,6 +3541,12 @@ if [ -n "$SEND" ]; then
   }
   here=; [ "${1:-}" != --here ] || { here=1; shift; }
   want=${1:-}; text=${2:-}
+  # a Gemini run's name (features/gemini.md): a new agy run continues its conversation once the last one ended
+  am=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/$want.meta
+  if [ -f "$am" ] && [ -n "$text" ] && [ "$(jq -r '.root // empty' "$am" 2>/dev/null)" = "$ROOT" ]; then
+    [[ $text != *'APPROVAL relayed from the user'* ]] || { echo "a relay can't go to a Gemini run: it has no approval hook; nothing sent"; exit 6; }
+    exec bash "$(dirname "$SELF")/agy-run" send "$want" "$text"
+  fi
   [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: session-status --send-when-idle [--here] ID TEXT (ID: 8+ characters)"; exit 2; }
   # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (relaying.md):
   # each path that resumes with TEXT refuses one (exit 6). A live session's `send:` leaves TEXT to SendMessage, which it reads.
@@ -4518,6 +4537,12 @@ jq -nr --arg asks "$(cat "$af" 2>/dev/null)" --rawfile entries "$TMP/st.entries"
   [ -n "$h" ] || { h=1; printf '\nSent (session-status --inbox --sent):\n'; }
   printf "  * queued in %s's inbox #%s (%s)%s%s\n" "$(coord_name "$d")" "$n" "$(tilde "$d")" "${w:+, $w}" "${t:+: ${t:0:80}}"
 done; }
+# Gemini workers (features/gemini.md, agy-run list): each run of this project's, running or ended in the last 3 days, so
+# --changes wakes the coordinator when one ends; then the AI Pro Gemini limit (under --changes only once it is used up:
+# its percent moves on every run).
+[ $# != 0 ] || { ag=$(bash "$(dirname "$SELF")/agy-run" list "$ROOT" 2>/dev/null)
+  if [ -n "${SESSION_STATUS_STRICT:-}" ]; then al=$(bash "$(dirname "$SELF")/agy-run" limits --out 2>/dev/null); else al=$(bash "$(dirname "$SELF")/agy-run" limits 2>/dev/null); fi
+  [ -z "$ag" ] || { printf '\nGemini runs:\n'; sed 's/^/  * /' <<<"$ag"; [ -z "$al" ] || echo "  * $al"; }; }
 # Scheduled starts (--launch --at | --after-reset) until the watcher starts them. Not under --changes: scheduling one is
 # no news. The title stays short: the pane logs its presses under it (register.tsx USAGE_SECTIONS, 40 characters).
 [ $# != 0 ] || [ -n "${SESSION_STATUS_STRICT:-}" ] || [ ! -s "$(fwd_file launches)" ] ||
