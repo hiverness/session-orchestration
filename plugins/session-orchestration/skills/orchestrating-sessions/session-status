@@ -3649,11 +3649,14 @@ if [ -n "$HANDOVER" ]; then
   # session's folder, else the root, else the replies folder. Each excerpt names the file it came from.
   # shortcut: a multi-repo handoff's root-relative spot (repo/src/x.ts) reads the main checkout, not the worktree;
   # map it into the worktree if successors there misread.
+  rps=$(adapter repos 2>/dev/null) || rps=.
+  wts=(); while IFS= read -r w; do wts+=("$w"); done < <(while read -r r; do [ -z "$r" ] || { [[ $r == /* ]] || r=$ROOT/$r; git -C "$r" worktree list --porcelain 2>/dev/null; }; done <<<"$rps" |
+    awk -v k="$base" -v n="$key" '/^worktree /{p=substr($0,10)} /^branch refs\/heads\//{b=substr($0,19); sub(/^worktree-/, "", b); if (b==k) print 1, p; else if (b==n) print 2, p}' | sort -s -k1,1 | cut -d' ' -f2-)
+  # A --self predecessor still runs as the successor starts, and EnterWorktree refuses a worktree a running session
+  # holds (its branch: worktree-NAME); every match is named, one per repo of a multi-repo task
+  [ ${#wts[@]} = 0 ] || text+=$'\n'"Its worktree: $(printf '%s\n' "${wts[@]}" | paste -sd' ' -). Work in it by absolute path (Edit, Write, git -C), not through EnterWorktree, which refuses a worktree a running session holds; make no second one."
   if [ -n "$n" ]; then hs=$(handoff_section "$rd/$key-build.md" "## c$n: handoff"); else hs=$(handoff_section "$rd/$rf.md" '## Handoff'); fi
   if [ -n "$hs" ] && (( ${#hs} <= BRIEF_MAX )); then
-    rps=$(adapter repos 2>/dev/null) || rps=.
-    wts=(); while IFS= read -r w; do wts+=("$w"); done < <(while read -r r; do [ -z "$r" ] || { [[ $r == /* ]] || r=$ROOT/$r; git -C "$r" worktree list --porcelain 2>/dev/null; }; done <<<"$rps" |
-      awk -v k="$base" -v n="$key" '/^worktree /{p=substr($0,10)} /^branch refs\/heads\//{b=substr($0,19); if (b==k) print 1, p; else if (b==n) print 2, p}' | sort -s -k1,1 | cut -d' ' -f2-)
     ex=$(handoff_excerpts $(( BRIEF_MAX - ${#hs} )) ${wts[@]+"${wts[@]}"} "$cwd" "$ROOT" "plain:$rd" <<<"$hs")
     text+=$'\n\n'"Its handoff, pasted here so you needn't read it (the file has the rest):"$'\n'"$(defuse <<<"$hs")"
     [ -z "$ex" ] || text+=$'\n\n'"The lines it names, as they read at the handover (each from the file named beside it):"$'\n'"$(defuse <<<"$ex")"
