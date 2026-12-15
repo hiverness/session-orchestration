@@ -346,11 +346,12 @@ GH_STUB='{"state":"OPEN","autoMergeRequest":{"mergeMethod":"REBASE"},"headRefOid
 GH_DIFF=${d/+b/+B}
 GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"b2"}'; check "gh pr merge 12 --repo acme/app" deny "gh merge again, new commits since"
 GH_DIFF=${d/+b/+b }; check "gh pr merge 12 --repo acme/app" deny "gh merge again, a whitespace-only change since"
-GH_DIFF=$(sed 's/^@@ -1,2 +1,3 @@/@@ -7,2 +7,3 @@/' <<<"$d"); check "gh pr merge 12 --repo acme/app" deny "gh merge again, the same hunk elsewhere in the file"
-GH_DIFF=$(sed 's/^index .*/index 3333333..4444444 100644/' <<<"$d")
+GH_DIFF=$(sed 's/^ c$/ z/' <<<"$d"); check "gh pr merge 12 --repo acme/app" deny "gh merge again, the same line added in other context"
+# the base grew above the change: other blobs, the hunk's line numbers shifted (git patch-id drops both too)
+GH_DIFF=$(sed -e 's/^index .*/index 3333333..4444444 100644/' -e 's/^@@ -1,2 +1,3 @@/@@ -7,2 +7,3 @@/' <<<"$d")
 GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"b2","commits":[{"messageHeadline":"x"}]}'; check "gh pr merge 12 --repo acme/app" deny "gh merge again, a commit message changed"
 GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"b2"}'
-check "gh pr merge 12 --repo acme/app" allow "gh merge again, rebased onto a moved base: same diff and commits, other blobs"
+check "gh pr merge 12 --repo acme/app" allow "gh merge again, rebased onto a moved base: same diff and commits, other blobs and line numbers"
 check "gh pr merge 12 --repo acme/app" allow "gh merge again at the rebased head"
 GH_DIFF="$d
 diff --git a/p.png b/p.png
@@ -1781,8 +1782,9 @@ grant act-n-1.json app-fix "merge acme/app#73 (app-fix)"
 jq -c '.action = "merge acme/app#74 (app-fix)"' "$gd/act-n-1.json" > "$tmp/g.json" && mv "$tmp/g.json" "$gd/act-n-1.json"
 check "gh pr merge 74 -R acme/app" deny "a grant pairing a real Yes with another action"
 # A land grant (register.tsx writeGrant, a start ask's Yes): this session's own PR lands with gh pr merge N --auto
-# --rebase (or --rebase), once, with no relay. Own PR: gh's headRefName ($GH_STUB, as -q prints it) is the session's
+# --rebase (or --rebase), once, with no relay. Own PR: gh pr view's ($GH_STUB, hr) same-repo head is the session's
 # name (app-fix) or the cwd's branch (wt-branch).
+hr() { jq -nc --arg b "$1" --argjson x "${2:-false}" '{headRefName: $b, isCrossRepository: $x, headRepositoryOwner: {login: "fork"}}'; }
 git init -q "$root" && git -C "$root" checkout -q -b wt-branch
 land() { # $1 file, [$2 by, $3 nopane, $4 the by transcript, $5 the quote's end]
   local q="Approval pane answer for land-key: Yes, start it. Asked: Start app-fix (${1%%-1.json})?${5- Starts: app-fix}"   # its own quote
@@ -1791,14 +1793,19 @@ land() { # $1 file, [$2 by, $3 nopane, $4 the by transcript, $5 the quote's end]
   [ "${3-}" = nopane ] || pane_row "$q" "${4-}"
 }
 land land-e-1.json "$cby" '' '' " Action: merge acme/app#79 (land-key)"
-GH_STUB=app-fix check "gh pr merge 79 -R acme/app --auto --rebase" deny "a land grant quoting a Yes that started no session (no Starts: app-fix)"
+GH_STUB=$(hr app-fix) check "gh pr merge 79 -R acme/app --auto --rebase" deny "a land grant quoting a Yes that started no session (no Starts: app-fix)"
 land land-f-1.json
-GH_STUB=wt-branch check "gh pr merge 78 -R acme/app --rebase" allow "a land grant, the cwd's branch, plain --rebase (a clean PR)"
+GH_STUB=$(hr wt-branch) check "gh pr merge 78 -R acme/app --rebase" allow "a land grant, the cwd's branch, plain --rebase (a clean PR)"
 land land-a-1.json
-export GH_STUB=app-fix
+export GH_STUB=$(hr app-fix)
 check "gh pr merge 80 -R acme/app --merge" deny "a land grant takes no other merge method"
 check "gh pr merge 80 -R acme/app --auto --rebase --delete-branch" deny "a land grant takes no other flag"
-GH_STUB=other-branch check "gh pr merge 81 -R acme/app --auto --rebase" deny "a land grant, another branch's PR"
+GH_STUB=$(hr other-branch) check "gh pr merge 81 -R acme/app --auto --rebase" deny "a land grant, another branch's PR"
+GH_STUB=$(hr app-fix true) check "gh pr merge 81 -R acme/app --auto --rebase" deny "a land grant, a fork's PR from a branch of the same name"
+r=$(GH_STUB=$(hr app-fix true) run_reason "gh pr merge 81 -R acme/app --auto --rebase")
+[[ $r == *"the head of acme/app#81 is in another repository (fork:app-fix)"* ]] || { echo "FAIL: a fork's head named as such: $r"; exit 1; }
+r=$(GH_STUB= run_reason "gh pr merge 81 -R acme/app --auto --rebase")
+[[ $r == *"the head of acme/app#81 is unknown: gh pr view 81 -R acme/app failed"* && $r != *"another repository"* ]] || { echo "FAIL: a failed lookup named as one, not as a fork: $r"; exit 1; }
 pane_row "Approval pane answer for land-key: No. Asked: Merge now?"
 check "gh pr merge 80 -R acme/app --auto --rebase" allow "a land grant, the session's own PR, a later No for its key"
 check "gh pr merge 80 -R acme/app --auto --rebase" deny "a land grant used twice"
