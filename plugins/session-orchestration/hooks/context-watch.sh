@@ -14,10 +14,15 @@
 #   one without messages tests this call's own stdin instead, so it never reads the transcript.
 # - Chunk and task texts end with the self-handover (session-status --handover --self), coordinator or not; they message
 #   the coordinator only when it fails or makes no progress.
-# - Window: lib.sh compact_window (env, the project's settings, the user's, else config compact.window).
+# - Window: lib.sh compact_window (env, the project's settings, the user's, else the expected one:
+#   handoff.models.MODEL.window, else compact.window), each settings file's modelSettings.MODEL.autoCompactWindow
+#   before its top-level one.
 #   ceiling = window - 33000; hard = min(at + handoff.hard_after, ceiling - handoff.stop_room);
-#   at = min(handoff.at.KIND, hard - 10000). handoff.at.KIND = 0: off. A window <= 0 is unknown (no clamp); one with
+#   at = min(handoff.at.KIND, hard - 10000). handoff.at.KIND = 0: off. A window <= 0 ("auto" too) is unknown (no clamp); one with
 #   ceiling - stop_room < 20000 gets at = 60% and hard = 80% of the ceiling (of the window when ceiling <= 0).
+# - Per model: handoff.models.MODEL.{KIND,hard_after,window} (lib.sh config) override handoff.at.KIND,
+#   handoff.hard_after and compact.window, MODEL the last main-thread reply's model (none yet: the defaults); a firing
+#   whose tail names another model (the first reply, a /model switch, a resume on another model) re-marks.
 # - Past at: one additionalContext (reach the stop point, write the handoff, hand over by itself (a coordinator: start its successor));
 #   past hard: one more (stop now). A window other than compact.window, or one no setting gives (config), adds one
 #   line to the first one; so does a handoff.at.KIND lowered by the hard - 10000 cap (both values, the window that lifts it).
@@ -33,9 +38,9 @@
 #   too). It rides on the firing's other text, if any.
 # - A peer message holding relayed approvals: says, before anything else, whether each verifies (below).
 # Subagents' tool calls (agent_id set) are skipped: they carry the parent's transcript.
-# Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<level>; .kind caches the kind and thresholds, .ctx a
-# coordinator's last ctx (reply-due.sh's handover note check; a compaction clears it).
-# ponytail: thresholds cached per session when it's classified; a config change reaches the next session.
+# Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<level>; .kind caches the kind, thresholds and the
+# model they are for, .ctx a coordinator's last ctx (reply-due.sh's handover note check; a compaction clears it).
+# ponytail: thresholds cached per session and model; a config change reaches the next session or model switch.
 # Self-test: bash context-watch.test.sh
 here=$(cd "$(dirname "$0")" && pwd); input=$(cat)
 { read -r sid; read -r tp; read -r ev; read -r cwd; read -r src; read -r agent; } < <(jq -r '.session_id // "", .transcript_path // "",
@@ -124,9 +129,10 @@ elif [ ! -f "$s.kind" ]; then
       card=$(cat "$here/reply-card.txt") && emit "${card//'{dir}'/"${here%/hooks}/skills/orchestrating-sessions"}"
     fi; exit 0; }
 fi
-# .kind: "KIND KEY N AT HARD NOTE"; a task's has coord_re on a second line, so no call sources lib.sh (13 ms).
-cached=1 re=
-if [ -f "$s.kind" ] && { read -r kind key n at hard note && case $kind in task|review) read -r re ;; esac; } < "$s.kind"; then :
+# .kind: "KIND KEY N AT HARD MODEL NOTE" (MODEL - when no reply named one yet); a task's has coord_re on a second line,
+# so no call sources lib.sh (13 ms). The other readers take only its first words.
+cached=1 re= model= chg=
+if [ -f "$s.kind" ] && { read -r kind key n at hard model note && case $kind in task|review) read -r re ;; esac; } < "$s.kind"; then :
 else
   cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"
   first=$(first_prompt "$tp" 50)
@@ -143,13 +149,18 @@ else
   case "$kind $key" in 'task -') [ -z "$a" ] || names=$("$a" status-names 2>/dev/null); re=$(coord_re "${names:-}") ;;
     task*|review*) re=$(coord_pane_re) ;; esac
 fi
-thresholds() {   # at, hard and note for $kind, cached
+thresholds() {   # at, hard and note for $kind and $model, cached
   declare -F config >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }
   [ -n "$coord_memo" ] || coord_memo=$(coord_json 2>/dev/null)   # one merge for every config read, not one each
-  local k=${kind#sub}; [ "$k" != section ] || k=task   # a section marks where a task does
-  at=$(config "handoff.at.$k" 2>/dev/null); after=$(config handoff.hard_after 2>/dev/null)
-  room=$(config handoff.stop_room 2>/dev/null); expect=$(config compact.window 2>/dev/null)
-  read -r w from < <(compact_window "${CLAUDE_PROJECT_DIR:-$cwd}")   # project settings live at its root, not a subfolder
+  local k=${kind#sub} mk=${model:--} ak ek; [ "$k" != section ] || k=task   # a section marks where a task does
+  # the canonical id handoff.models and modelSettings key by: no [1m], no date suffix
+  mk=${mk%\[1m\]}; [[ ! $mk =~ ^(.+)-[0-9]{8}$ ]] || mk=${BASH_REMATCH[1]}
+  ak=handoff.models.$mk.$k; at=$(config "$ak" 2>/dev/null); [ -n "$at" ] || { ak=handoff.at.$k; at=$(config "$ak" 2>/dev/null); }
+  after=$(config "handoff.models.$mk.hard_after" 2>/dev/null); [ -n "$after" ] || after=$(config handoff.hard_after 2>/dev/null)
+  ek=handoff.models.$mk.window; expect=$(config "$ek" 2>/dev/null); [ -n "$expect" ] || { ek=compact.window; expect=$(config $ek 2>/dev/null); }
+  room=$(config handoff.stop_room 2>/dev/null)
+  read -r w from < <(compact_window "${CLAUDE_PROJECT_DIR:-$cwd}" "$mk")   # project settings live at its root, not a subfolder
+  [ "$from" != config ] || w=$expect   # nothing set it: the model's expected window, not compact.window's
   hard=$(( at + after )); small= byw=
   # a window <= 0 is unknown: config's at and hard; one too small for the stop room: 60% and 80% of the ceiling (of
   # the window when there's no ceiling: it compacts at once anyway)
@@ -158,18 +169,21 @@ thresholds() {   # at, hard and note for $kind, cached
   elif (( w > 0 && w - 33000 - room < hard )); then hard=$(( w - 33000 - room )) byw=1
   fi
   local want=$at capped=
-  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 )) && [ -n "$byw" ] && (( after >= 10000 )) && capped="handoff.at.$k $want is lowered to $at here: the hard stop is capped at window - 33000 - handoff.stop_room ($hard), the mark 10000 under it; a window (autoCompactWindow) of $(( want + 10000 + room + 33000 )) or more lifts the cap."
+  local lift="a window (autoCompactWindow) of $(( want + 10000 + room + 33000 )) or more lifts the cap."
+  [ "$mk" = - ] || lift="a window of $(( want + 10000 + room + 33000 )) or more (autoCompactWindow, or modelSettings.$mk.autoCompactWindow for this model only) lifts the cap."
+  (( at > 0 && hard - 10000 < at && !small )) && at=$(( hard - 10000 )) && [ -n "$byw" ] && (( after >= 10000 )) && capped="$ak $want is lowered to $at here: the hard stop is capped at window - 33000 - handoff.stop_room ($hard), the mark 10000 under it; $lift"
   note=; [ "$w" = "$expect" ] || note="This session's window is $w from $from; expected $expect."
+  (( w > 0 )) || [ "$from" = config ] || note="This session's window is unknown (0 or \"auto\" from $from: its model's own): these marks aren't clamped to it."
   # config = nothing set it: the real window is the model's own (1M on a 1M model), so the marks are a guess
-  [ "$from" != config ] || note="No autoCompactWindow found in env, project or user settings: these marks assume compact.window $w, but this session compacts at its model's own window (a 1M model's is 1M). Set autoCompactWindow in Claude Code settings (setting-up-coordination)."
+  [ "$from" != config ] || note="No autoCompactWindow found in env, project or user settings: these marks assume $ek $w, but this session compacts at its model's own window (a 1M model's is 1M). Set autoCompactWindow in Claude Code settings (setting-up-coordination)."
   [ -z "$small" ] || note="${note:+$note }It is too small for handoff.stop_room: hand off at 60% of the $small before compaction, stop at 80%."
   [ -z "$capped" ] || note="${note:+$note }$capped"
-  mkdir -p "$d" && printf '%s %s %s %s %s %s\n%s' "$kind" "$key" "${n:--}" "$at" "$hard" "$note" "${re:+$re
+  mkdir -p "$d" && printf '%s %s %s %s %s %s %s\n%s' "$kind" "$key" "${n:--}" "$at" "$hard" "${model:--}" "$note" "${re:+$re
 }" > "$s.kind.$$" && mv -f "$s.kind.$$" "$s.kind"   # whole or not at all: a writer may be killed
 }
 if [ -z "$cached" ]; then
   if [ "$kind" = review ] || { [ "$kind" = task ] && [ "$key" = - ]; }; then
-    at=0 hard=0 note=; mkdir -p "$d" && printf '%s - - 0 0\n%s\n' "$kind" "$re" > "$s.kind.$$" && mv -f "$s.kind.$$" "$s.kind"
+    at=0 hard=0 note=; mkdir -p "$d" && printf '%s - - 0 0 -\n%s\n' "$kind" "$re" > "$s.kind.$$" && mv -f "$s.kind.$$" "$s.kind"
   else thresholds; fi
 fi
 [ -z "${CW_DETACHED:-}" ] || exit 0   # the detached copy only writes .kind
@@ -258,14 +272,21 @@ fi
 # a coordinator from then on, `Session task:` line or not, with its own at and text. Each extra process costs ~10 ms.
 # A compact_boundary resets it: a manual /compact writes no assistant line before the next prompt, so the usage
 # before it is stale (none after it: no ctx yet).
+# Its output: "COORD MODEL CTX", MODEL the last main-thread reply's (- when none): one that differs from .kind's re-marks.
 scan() { LC_ALL=C grep -E "\"usage\":|compact_boundary${re:+|$re}" | jq -Rrn --arg re "$re" '[inputs] | (if $re != "" and any(.[]; test($re))
-  then "coordinator" else "-" end) + " " + ([.[] | fromjson? | if .type == "system" and .subtype == "compact_boundary" then -1
+  then "coordinator" else "-" end) + " " + ([.[] | fromjson? | select(.type == "assistant" and (.isSidechain | not)) | .message.model
+  | strings | select(. != "<synthetic>" and test("^[A-Za-z0-9._\\[\\]-]+$"))] | last // "-")
+  + " " + ([.[] | fromjson? | if .type == "system" and .subtype == "compact_boundary" then -1
   else select(.type == "assistant" and (.isSidechain | not))
   | .message.usage // empty | ((.iterations | if type == "array" then map(select(.type? == "message")) | last else null end) // .) | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)
   | select(. > 0) end] | reduce .[] as $x (""; if $x < 0 then "" else $x end) | tostring)' 2>/dev/null; }
-out=$(tail -c 262144 "$tp" | scan); ctx=${out#* }
-[ -n "$ctx" ] || { ctx=$(tail -n 300 "$tp" | scan); ctx=${ctx#* }; }
-if [ "${out%% *}" = coordinator ]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"; thresholds; fi
+read -r o1 sm ctx <<<"$(tail -c 262144 "$tp" | scan)"
+[ -n "$ctx" ] || read -r _ sm ctx <<<"$(tail -n 300 "$tp" | scan)"
+[ -z "$sm" ] || [ "$sm" = - ] || [ "$sm" = "${model:-}" ] || { model=$sm; chg=1; }
+if [ "$o1" = coordinator ]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"; thresholds
+elif [ -n "$chg" ] && (( at > 0 )); then thresholds; fi   # at 0 (a review, keyless, off) is never re-marked
+# shortcut: a mark of 0 exits above (line `(( at <= 0 ))`) before this scan, so a per-model 0 stays off after a /model
+# switch and handoff.at.KIND 0 ignores a handoff.models value; scan before that exit once a per-model 0 is used.
 [ "$kind" != coordinator ] || [[ ! $ctx =~ ^[0-9]+$ ]] || echo "$ctx" > "$s.ctx"   # reply-due.sh's note check reads no transcript
 (( at > 0 )) || exit 0
 [[ $ctx =~ ^[0-9]+$ ]] || exit 0

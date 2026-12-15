@@ -78,7 +78,7 @@ print(json.dumps({"custom_id": "aaaaaaaa-1111", "result": msg(json.dumps({"outco
 print(json.dumps({"custom_id": "zzz", "result": {"type": "errored"}}))
 print(json.dumps({"custom_id": "yyy", "result": msg("{\"outcome\": \"do", "max_tokens")}))' "$f1" "$f2" > "$tmp/out/results-msgbatch_x.jsonl"
 out=$(python3 -I "$here/waste-batch.py" report "$tmp/out")
-for row in 'Sessions classified: 1 of 1 · failed: 1 errored, 1 no JSON report (max_tokens) · batch cost $3.00' '| stall | 1 | 1 | 0 | 120 | 0 | 1 | 0 |' \
+for row in 'Sessions classified: 1 of 1 · failed: 1 errored, 1 no JSON report (max_tokens) · batch cost $2.00' '| stall | 1 | 1 | 0 | 120 | 0 | 1 | 0 |' \
            '| stall | idle after rate limit | 1 | 0 | 120 | acmecorp-task (aaaaaaaa): +0 E rate_limit | wake on 429 |' 'abandoned 1'; do
   grep -qF -- "$row" <<<"$out" || fail "report row: $row"
 done

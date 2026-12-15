@@ -261,7 +261,11 @@ A chunk session's own steps: [worker.md](worker.md#chunk-sessions).
 
 `hooks/context-watch.sh` (on each prompt and tool call, and at a compacted or resumed session's start) asks a session
 to hand off before it compacts. A session's context is read from its transcript's tail; the thresholds come from the
-`handoff.*` and `compact.window` keys ([Config](../setting-up-coordination/SKILL.md#config)). Its kind comes from the first
+`handoff.*` and `compact.window` keys ([Config](../setting-up-coordination/SKILL.md#config)), per model:
+`handoff.models.<model>` overrides them for the model of the session's last reply (`claude-fable-5-2` by default:
+220000 a task, 200000 a chunk, `hard_after` 40000, window 320000). Before its first reply a session has the defaults;
+a firing whose last reply names another model (the first reply, a `/model` switch, a resume on another model) marks it
+again. Its kind comes from the first
 prompt: `Chunk: KEY/N` is a chunk, `Act as a coordinator` or a successor's `You succeed "NAME" (ID8)` a coordinator (so is a session whose tail ran the status
 watcher or opened the pane), `Session task: KEY review` a review (no messages), a `Session task:` line or a
 `Work on KEY` or `Task KEY (KIND)` start a task.
@@ -276,19 +280,24 @@ watcher or opened the pane), `Session task: KEY review` a review (no messages), 
   user, and the coordinator inbox holds what workers send meanwhile. The mark stays 10000 under the hard line (below), so
   the compaction caps it at window − 33000 − `handoff.stop_room` − 10000 (162000 on a 220000 window): a higher
   `handoff.at.<kind>` is lowered to that, and the first message says so, with both values and the window that lifts
-  the cap (the mark + 10000 + `handoff.stop_room` + 33000). A `handoff.hard_after` under 10000 lowers it too, on any
+  the cap (the mark + 10000 + `handoff.stop_room` + 33000; `autoCompactWindow`, or the model's
+  `modelSettings.<model>.autoCompactWindow` for it alone). A `handoff.hard_after` under 10000 lowers it too, on any
   window, without a message.
 - **Hard** (past `handoff.hard_after` further, never closer than `handoff.stop_room` to the compaction): once, "stop now",
   from what's on disk, and a task or chunk's decided edits as the soft line asks.
-- **Window mismatch**: the thresholds assume `compact.window`. The session's actual window is the host's compact-window setting, read from
-  the environment, then the project's settings, then the user's (SOURCE `env`, `project`, `settings`; your host doc names
-  them); when it differs, one line (`This session's window is W from SOURCE; expected X.`)
+- **Window mismatch**: the thresholds assume `handoff.models.<model>.window`, else `compact.window`. The session's
+  actual window is the host's compact-window setting, read from the environment, then the project's settings, then the
+  user's (SOURCE `env`, `project`, `settings`; your host doc names them); in each settings file the model's
+  `modelSettings.<model>.autoCompactWindow` comes before the top-level one, and the first file that sets either
+  decides. When it differs, one line (`This session's window is W from SOURCE; expected X.`)
   is added to the first message. When none of them sets it (SOURCE `config`), that line says no window is
-  set: the marks are a guess, and a 1M-context model compacts near 1M.
+  set: the marks are a guess, and a 1M-context model compacts near 1M. `"auto"` (the model's own window) is unknown
+  here: the line says the marks aren't clamped to it.
 - **After a compaction**, chunks only: "you were compacted mid-chunk": write the handoff from what's on disk and stop, once
   per session. A compaction or resume clears the soft and hard stamps, and a resume the cached thresholds too.
 - **Skipped**: a session with no `Session task:` line that isn't a coordinator, a subagent's calls, and a kind with its
-  `handoff.at.<kind>` at 0. Thresholds are cached per session at its first firing, so a config change reaches the next one.
+  `handoff.at.<kind>` at 0. Thresholds are cached per session and model at its first firing, so a config change reaches the next session or
+  model switch.
 - **Edge cases**: a bare `KEY:` start is a task only in a coordinated project (an adapter or `key_pattern`); a window too
   small for `handoff.stop_room` hands off at 60% of what's left before compaction (window − 33000) and stops at 80%
   (the window line says so), and a window of 0 is

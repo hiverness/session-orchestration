@@ -83,7 +83,12 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   sized start (--kind build:L) groups as build:L, one with an advisor
                                   (plan.advisor.KIND) as build+fable. No usage log, or one starting after the
                                   window's end: `unmeasured: WHY` on stderr, exit 2 (chunks says it too, and goes on)
-  trial [days=28]                 the planner trial's arms side by side (tasks with a chunk session vs the rest):
+  marks [days=28]                 per model id (as handoff.models keys it), non-coordinator sessions: sessions, USD,
+                                  peak context (median, p90), soft and hard context-watch hits, growth per request
+                                  (median, mean); successors of a `--handover --self`: count, first context B,
+                                  re-read R to the first edit, and the cheapest mark B + R + sqrt(R^2 + 2R(B + g*r))
+                                  (g the mean growth, r cache write/read price), to set handoff.models.MODEL by
+  trial [days=28]                the planner trial's arms side by side (tasks with a chunk session vs the rest):
                                   units, median USD and tokens per unit, peak, compactions, handoffs, /code-review
                                   findings and runs per unit, step-ins per unit
   handoff [days=28]               one row per coordinator handoff entry (config pending.file, else the state folder's
@@ -126,7 +131,8 @@ each distinct projects/ tree once (accounts that share one through a symlink are
 The window is the `days` before --until (UTC, default now): rerun an old window with --until.
 Cost prices each request at its model's list rates (USD/Mtok in, out, cache read, 1-hour cache write: opus 5,25,0.5,10,
 opus 5.5 4,20,0.2,8,
-sonnet 3,15,0.3,6, haiku 1,5,0.1,2, fable 8,40,0.8,16, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model as
+sonnet 3,15,0.3,6, sonnet 5.5 2,10,0.1,4, haiku 1,5,0.1,2, haiku 5.5 0.1,0.5,0.01,0.2 (its >100K tier left out),
+fable 8,40,0.2,16, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model as
 opus; 5-minute cache writes at 1.25x input); env RATES="in,out,cr,cw" prices every model alike. A request's advisor calls
 (usage.iterations of type advisor_message, left out of its totals) are added at the advisor model's rates.
 """
@@ -135,10 +141,12 @@ from datetime import datetime, timezone
 
 # Model id pattern -> list rates, first match wins: older generations before their family.
 # shortcut: unknown models are priced as opus; add a row when their list rate is known.
-# Opus 5.5 reads at 0.05x input, not 0.1x (platform.claude.com prompt-caching page, read 2026-12-12).
+# Opus 5.5 reads at 0.05x input, Fable 5.2 at 0.025x (platform.claude.com pricing, read 2026-12-13).
+# shortcut: Haiku 5.5's prompts over 100K pay 5x on everything; priced at the base tier until haiku sessions run that long often
 RATES = [(r"opus-4-(?:1-)?2025|3-opus", (15, 75, 1.5, 30)), (r"3-5-haiku", (0.8, 4, 0.08, 1.6)),
-         (r"3-haiku", (0.25, 1.25, 0.03, 0.5)), (r"opus-5-5", (4, 20, 0.2, 8)), (r"opus", (5, 25, 0.5, 10)), (r"sonnet", (3, 15, 0.3, 6)),
-         (r"haiku", (1, 5, 0.1, 2)), (r"fable", (8, 40, 0.8, 16))]
+         (r"3-haiku", (0.25, 1.25, 0.03, 0.5)), (r"opus-5-5", (4, 20, 0.2, 8)), (r"opus", (5, 25, 0.5, 10)),
+         (r"sonnet-5-5", (2, 10, 0.1, 4)), (r"sonnet", (3, 15, 0.3, 6)), (r"haiku-5-5", (0.1, 0.5, 0.01, 0.2)),
+         (r"haiku", (1, 5, 0.1, 2)), (r"fable", (8, 40, 0.2, 16))]
 RATES_ALL = tuple(map(float, os.environ["RATES"].split(","))) if os.environ.get("RATES") else None
 HOME = os.path.expanduser("~")
 P = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -694,10 +702,14 @@ SUP = re.compile(r'(?:Supersedes: |[Yy]ou replace (?:session )?|^(?:Act as a coo
 def stat(f):
     """One session's numbers inside the window, for chunks and trial. growth: the sum of context increases between
     requests (each message id once), not counting a session's first request or the one after a compaction. adv, adv_usd:
-    its advisor calls and their cost, its subagents' included (usd has only its own thread's, as for every request)."""
+    its advisor calls and their cost, its subagents' included (usd has only its own thread's, as for every request).
+    For marks: ctxs (each request's context above 0), mids (requests per model id, as handoff.models keys it), soft
+    and hard (the context watch said so), edit (the index in ctxs of the request after the first edit), cut (the index
+    in ctxs of the first request after the first compaction), self_handover."""
     s = dict(sid=os.path.basename(f)[:8], first="", ts0="", ts1="", growth=0, peak=0, inp=0, out=0, cr=0, cw=0,
              turns=0, comp=0, models={}, findings=0, reviews=0, steps=0, done_t=set(), usd=0.0, names=set(), nudges=0,
-             done_at="", adv=0, adv_usd=0.0)
+             done_at="", adv=0, adv_usd=0.0, ctxs=[], mids={}, soft=False, hard=False, edit=None, cut=None,
+             self_handover=False)
     seen, prev, done_ids, reply_ids = set(), None, set(), set()
     for _, o in lines(f):
         ts, t = o.get("timestamp") or "", o.get("type")
@@ -715,6 +727,11 @@ def stat(f):
         if t == "system" and o.get("subtype") == "compact_boundary":
             s["comp"] += 1
             prev = None
+            s["cut"] = len(s["ctxs"]) if s["cut"] is None else s["cut"]
+        if t == "attachment" and (o.get("attachment") or {}).get("type") == "hook_additional_context":
+            hook = str(o["attachment"].get("content"))   # the context watch's own words, not a tool result quoting them
+            s["soft"] = s["soft"] or bool(re.search(r"Context is at \d+K: ", hook))
+            s["hard"] = s["hard"] or bool(re.search(r"Context is at \d+K, past the hard stop", hook))
         if t == "assistant":
             rid = m.get("id") or o.get("requestId")
             if rid and rid not in seen:
@@ -733,8 +750,17 @@ def stat(f):
                 mod = re.search(r"opus|sonnet|haiku|fable", str(m.get("model")))
                 if mod:
                     s["models"][mod.group(0)] = s["models"].get(mod.group(0), 0) + 1
+                if ctx > 0:
+                    s["ctxs"].append(ctx)
+                mid = re.sub(r"(-\d{8})?(\[1m\])?$", "", str(m.get("model") or ""))   # context-watch.sh thresholds()' key
+                if mid and mid != "<synthetic>":
+                    s["mids"][mid] = s["mids"].get(mid, 0) + 1
             for b in blocks:
                 cmd = str((b.get("input") or {}).get("command", "")) if b.get("type") == "tool_use" and b.get("name") == "Bash" else ""
+                if b.get("type") == "tool_use" and b.get("name") in EDITS and s["edit"] is None:
+                    s["edit"] = len(s["ctxs"])
+                h = HANDOVER.search(cmd)
+                s["self_handover"] = s["self_handover"] or bool(h and h.group(1) == "handover" and re.search(r"--self\b", cmd))
                 if "--plan" in cmd and "--done" in cmd:
                     done_ids.add(b.get("id"))
                 if b.get("type") == "tool_use" and b.get("name") == "ReportFindings":
@@ -903,6 +929,38 @@ def kinds(days=7):
                                   round(statistics.median(mins)) if mins else "-", sum(e for _, _, e in rows),
                                   statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
                                   round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2)])))
+
+
+def marks(days=28):
+    """Per model id (as handoff.models keys it; a session's is the one most of its requests ran on), of the main-thread
+    sessions that aren't a coordinator's: sessions, USD, peak context (median, p90), sessions the context watch told
+    to hand off (soft_hits: the mark or the hard stop) and to stop (hard_hits), growth per request (the median over
+    sessions of each one's median and mean increase). Then the successors of a `--handover --self` predecessor: how
+    many, their first context B (median), their re-read R (context of the request after their first edit, minus B,
+    median; one that compacted before that edit left out), and the mark that makes a useful token cheapest, B + R + sqrt(R^2 + 2R(B + g*r)), g the mean growth, r the
+    model's cache write over cache read price (`-` with no successor that edited)."""
+    window(days)
+    med = lambda xs: round(statistics.median(xs)) if xs else "-"
+    ss = stats()
+    by = {}
+    for s in ss.values():
+        if s["mids"] and s["ctxs"] and not re.search(r'^(?:Act as a coordinator|You succeed "|Coordinate )', s["first"], re.M):
+            by.setdefault(max(s["mids"], key=s["mids"].get), []).append(s)
+    print("model\tsessions\tusd\tpeak_med\tpeak_p90\tsoft_hits\thard_hits\tg_med\tg_mean\tsuccessors\tbase_med\treread_med\tmark")
+    for m, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        ds = [d for d in ([b - a for a, b in zip(s["ctxs"], s["ctxs"][1:]) if b > a] for s in rs) if d]
+        peaks = sorted(s["peak"] for s in rs)
+        succ = [s for s in rs if ss.get(s["sup"], {}).get("self_handover")]
+        # a successor that compacted before its first edit has no re-read to measure
+        R = med([s["ctxs"][min(s["edit"], len(s["ctxs"]) - 1)] - s["ctxs"][0] for s in succ
+                 if s["edit"] is not None and (s["cut"] is None or s["edit"] < s["cut"])])
+        B, g = med([s["ctxs"][0] for s in succ]), med([statistics.mean(d) for d in ds])
+        r = usd(0, 0, 0, 1, m) / usd(0, 0, 1, 0, m)   # cache write over cache read, at the model's rates
+        mark = round(B + R + (R * R + 2 * R * (B + g * r)) ** 0.5) if "-" not in (R, g) and R >= 0 else "-"
+        print("\t".join(map(str, [m, len(rs), round(sum(s["usd"] for s in rs), 2), med(peaks),
+                                  peaks[min(len(peaks) - 1, int(len(peaks) * .9))], sum(s["soft"] or s["hard"] for s in rs),
+                                  sum(s["hard"] for s in rs), med([statistics.median(d) for d in ds]), g, len(succ), B, R,
+                                  mark])))
 
 
 def chunks(days=7, *opts):
@@ -3629,7 +3687,7 @@ def writer(d="", *args):
 
 
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
-        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
+        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "marks": marks, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
         "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections}
 
 if __name__ == "__main__":

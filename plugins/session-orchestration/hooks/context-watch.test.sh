@@ -11,13 +11,15 @@ fail() { echo "FAIL $*"; exit 1; }
 
 # fire SID PROMPT CTX [EVENT]: the hook's additionalContext for a transcript whose first prompt is PROMPT and whose
 # last request had CTX tokens of context (split over input, cache read and cache write). The reply card is cut from
-# it unless CARD is set.
+# it unless CARD is set. MODEL: the replies' model (none by default).
 fire() {
   local f=$t/$1.jsonl
   { jq -nc --arg p "$2" '{type: "user", message: {role: "user", content: $p}}'
-    jq -nc '{type: "assistant", message: {usage: {input_tokens: 5, cache_read_input_tokens: 1000, cache_creation_input_tokens: 10}}}'
+    jq -nc --arg m "${MODEL:-}" '{type: "assistant", message: ({usage: {input_tokens: 5, cache_read_input_tokens: 1000, cache_creation_input_tokens: 10}}
+      + if $m == "" then {} else {model: $m} end)}'
     [ -z "${LINE:-}" ] || echo "$LINE"
-    jq -nc --argjson c "$3" '{type: "assistant", message: {usage: {input_tokens: 5, cache_read_input_tokens: ($c - 1005), cache_creation_input_tokens: 1000}}}'
+    jq -nc --arg m "${MODEL:-}" --argjson c "$3" '{type: "assistant", message: ({usage: {input_tokens: 5, cache_read_input_tokens: ($c - 1005), cache_creation_input_tokens: 1000}}
+      + if $m == "" then {} else {model: $m} end)}'
   } > "$f"
   jq -nc --arg s "$1" --arg f "$f" --arg e "${4:-PostToolUse}" --arg c "$t/proj" --argjson x "${EXTRA:-null}" \
     '{session_id: $s, transcript_path: $f, hook_event_name: $e, cwd: $c, source: "compact"} + ($x // {})' |
@@ -382,6 +384,35 @@ echo '{"handoff": {"hard_after": 5000}}' > "$XDG_CONFIG_HOME/session-orchestrati
 out=$(fire caph "$coord" 141000); grep -q 'at 141K: hand off' <<<"$out" && ! grep -q 'lowered' <<<"$out" || fail "hard_after cap noted: $out"
 echo {} > "$XDG_CONFIG_HOME/session-orchestration/config.json"
 out=$(fire capn "$coord" 146000); ! grep -q 'lowered' <<<"$out" || fail "uncapped mark noted: $out"
+# Per model (handoff.models, the last reply's model): Fable's built-in 220K mark and 40K hard stop under its own
+# modelSettings window, no window line; .kind names the model.
+fab=$XDG_CACHE_HOME/session-status/handoff-fab.kind
+echo '{"autoCompactWindow": 220000, "modelSettings": {"claude-fable-5-2": {"autoCompactWindow": 320000}}}' > "$CLAUDE_CONFIG_DIR/settings.json"
+MODEL=claude-fable-5-2 expect fab "$task" 219000 ''
+out=$(MODEL=claude-fable-5-2 fire fab "$task" 221000); grep -q 'at 221K: hand off' <<<"$out" && ! grep -q window <<<"$out" || fail "fable soft: $out"
+MODEL=claude-fable-5-2 expect fab "$task" 259000 ''
+MODEL=claude-fable-5-2 expect fab "$task" 261000 'Stop now'
+grep -q '^task PROJ-123 - 220000 260000 claude-fable-5-2' "$fab" || fail "fable .kind: $(cat "$fab")"
+# Another model gets the defaults (modelSettings is Fable's only); a switch re-marks, the same model twice doesn't.
+sw=$XDG_CACHE_HOME/session-status/handoff-sw.kind
+MODEL=claude-opus-5-5 expect sw "$task" 100000 ''
+sed -i.bak '1s/$/ KEPT/' "$sw"; MODEL=claude-opus-5-5 expect sw "$task" 110000 ''
+grep -q '^task PROJ-123 - 145000 170000 claude-opus-5-5 *KEPT' "$sw" || fail "same model re-marked: $(cat "$sw")"
+MODEL=claude-fable-5-2 expect sw "$task" 146000 ''
+MODEL=claude-opus-5-5 expect sw "$task" 147000 'at 147K: hand off'
+# The "auto" window is unknown: Fable's marks, unclamped, and a note.
+echo '{"autoCompactWindow": 220000, "modelSettings": {"claude-fable-5-2": {"autoCompactWindow": "auto"}}}' > "$CLAUDE_CONFIG_DIR/settings.json"
+MODEL=claude-fable-5-2 expect fauto "$task" 221000 'at 221K: hand off.*window is unknown \(0 or "auto" from settings'
+# Without its modelSettings window, Fable's mark is capped by the 220000 one, and the note names its key and the setting.
+echo '{"autoCompactWindow": 220000}' > "$CLAUDE_CONFIG_DIR/settings.json"
+MODEL=claude-fable-5-2 expect fcap "$task" 163000 'at 163K: hand off.*window is 220000 from settings; expected 320000.*handoff.models.claude-fable-5-2.task 220000 is lowered to 162000 here.*a window of 278000 or more \(autoCompactWindow, or modelSettings.claude-fable-5-2.autoCompactWindow for this model only\) lifts the cap'
+# No window set anywhere: Fable's marks assume its own expected window (320000), not compact.window's 220000.
+mv "$CLAUDE_CONFIG_DIR/settings.json" "$t/settings.bak"
+out=$(MODEL=claude-fable-5-2 fire fnw "$task" 221000)
+grep -q 'at 221K: hand off.*these marks assume handoff.models.claude-fable-5-2.window 320000' <<<"$out" && ! grep -q lowered <<<"$out" ||
+  fail "fable, no window: $out"
+MODEL=claude-fable-5-2 expect fnw "$task" 261000 'Stop now'
+mv "$t/settings.bak" "$CLAUDE_CONFIG_DIR/settings.json"
 # No prompt in a transcript past 50 lines: cached keyless after one call.
 for i in $(seq 60); do echo '{"type":"user","isMeta":true,"message":{"content":"x"}}'; done > "$t/meta.jsonl"
 jq -nc --arg f "$t/meta.jsonl" --arg c "$t/proj" '{session_id: "meta", transcript_path: $f, hook_event_name: "PostToolUse", cwd: $c}' |
@@ -431,4 +462,24 @@ echo '{"handoff": {"at": {"chunk": 1}, "hard_after": 1}, "compact": {"window": 1
   fail 'repo file set a person key'
 [ "$(config plan.max_parallel)" = 5 ] || fail 'repo file plan.max_parallel'
 { config handoff.at.nobody 2>&1 || :; } | grep -q 'unknown config key' || fail 'unknown handoff kind'
+# handoff.models: Fable's built-in marks, none for another model, a person's own, never a repo file's.
+[ "$(config handoff.models.claude-fable-5-2.task):$(config handoff.models.claude-fable-5-2.chunk):$(config handoff.models.claude-fable-5-2.hard_after):$(config handoff.models.claude-fable-5-2.window):$(config handoff.models.claude-fable-5-2.coordinator)" = 220000:200000:40000:320000: ] ||
+  fail "fable defaults: $(config handoff.models.claude-fable-5-2.task)"
+[ -z "$(config handoff.models.claude-opus-5-5.task)" ] || fail 'opus has a built-in mark'
+echo '{"handoff": {"models": {"claude-fable-5-2": {"task": 1}}}}' > "$t/proj/.claude/coordination/coordination.json"
+[ "$(config handoff.models.claude-fable-5-2.task)" = 220000 ] || fail 'repo file set handoff.models'
+echo '{"handoff": {"models": {"claude-opus-5-5": {"task": 150000}}}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"
+[ "$(config handoff.models.claude-opus-5-5.task)" = 150000 ] || fail 'person handoff.models'
+rm "$XDG_CONFIG_HOME/session-orchestration/config.json"
+{ config handoff.models.claude-fable-5-2.nobody 2>&1 || :; } | grep -q 'unknown config key' || fail 'unknown handoff.models field'
+# compact_window MODEL: the model's modelSettings window beats the top-level one in the same file, loses to a file
+# Claude Code reads first; "auto" is unknown (0); no model reads the top-level key.
+echo '{"autoCompactWindow": 220000, "modelSettings": {"claude-fable-5-2": {"autoCompactWindow": 320000}}}' > "$CLAUDE_CONFIG_DIR/settings.json"
+[ "$(compact_window "$t/proj" claude-fable-5-2)" = '320000 settings' ] && [ "$(compact_window "$t/proj" claude-opus-5-5)" = '220000 settings' ] &&
+  [ "$(compact_window "$t/proj")" = '220000 settings' ] || fail "modelSettings window: $(compact_window "$t/proj" claude-fable-5-2)"
+echo '{"autoCompactWindow": 250000}' > "$t/proj/.claude/settings.json"
+[ "$(compact_window "$t/proj" claude-fable-5-2)" = '250000 project' ] || fail "a higher file's window: $(compact_window "$t/proj" claude-fable-5-2)"
+echo '{"modelSettings": {"claude-fable-5-2": {"autoCompactWindow": "auto"}}}' > "$t/proj/.claude/settings.json"
+[ "$(compact_window "$t/proj" claude-fable-5-2)" = '0 project' ] && [ "$(compact_window "$t/proj" claude-opus-5-5)" = '220000 settings' ] ||
+  fail "auto window: $(compact_window "$t/proj" claude-fable-5-2)"
 echo ok

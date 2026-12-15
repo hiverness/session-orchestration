@@ -519,6 +519,11 @@ detect_host() {
 #   handoff.stop_room   integer tokens: room left under the compaction ceiling (person only)   default 15000
 #   compact.window      integer tokens: the autoCompactWindow sessions are expected to have (person only)
 #                                                                       default 220000
+#   handoff.models.MODEL.FIELD integer tokens, for the model MODEL only (its canonical Claude Code id, as
+#                       modelSettings keys it, e.g. claude-fable-5-2): FIELD task | chunk | coordinator
+#                       overrides handoff.at.FIELD, hard_after handoff.hard_after, window compact.window (person
+#                       only)   default claude-fable-5-2: task 220000, chunk 200000, hard_after 40000, window
+#                       320000 (retro.py marks: Fable grows ~3x faster per request and re-reads ~2x after a handover)
 #   policy.models       JSON list of model names a lead may set with --set; default: any model (person only; features/agent-settings.md)
 #   policy.max_effort   low|medium|high|xhigh|max: the highest effort a lead may set; default max (person only; features/agent-settings.md)
 #   policy.modes        JSON list of the modes a lead may set, never bypassPermissions or plan; default default, manual
@@ -647,13 +652,14 @@ config() {
     plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
     plan.advisor.design|plan.advisor.build|plan.advisor.mechanical|plan.advisor.review|plan.advisor.release|plan.advisor.scan|plan.advisor.coordinator|plan.advisor.retro|plan.advisor.research) ;;
     handoff.at.chunk|handoff.at.task|handoff.at.coordinator|handoff.hard_after|handoff.stop_room|compact.window) ;;
+    handoff.models.*.task|handoff.models.*.chunk|handoff.models.*.coordinator|handoff.models.*.hard_after|handoff.models.*.window) ;;
     policy.models|policy.max_effort|policy.modes) ;;
     events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
     pane.sections) pane_sections; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -734,6 +740,8 @@ config() {
       case ${key#plan.models.} in design|review|coordinator|retro) ! fable_ok || v=fable/${v#*/} ;; esac
       echo "$v" ;;
     handoff.at.chunk) echo 125000 ;; handoff.at.task) echo 145000 ;; handoff.at.coordinator) echo 145000 ;;
+    handoff.models.claude-fable-5-2.task) echo 220000 ;; handoff.models.claude-fable-5-2.chunk) echo 200000 ;;
+    handoff.models.claude-fable-5-2.hard_after) echo 40000 ;; handoff.models.claude-fable-5-2.window) echo 320000 ;; handoff.models.*) ;;
     handoff.hard_after) echo 25000 ;; handoff.stop_room) echo 15000 ;; compact.window) echo 220000 ;;
     events.batch_s) echo 900 ;; events.*) echo wake ;;
   esac
@@ -980,14 +988,18 @@ classify() {
   fi
   key=${key//[^A-Za-z0-9_.-]/}; while [[ $key == *. ]]; do key=${key%.}; done; key=${key:--}   # retro.py strips .,;:!) too
 }
-# compact_window [DIR]: "W SOURCE", the session's autoCompactWindow, in Claude Code's order: the env variable (env),
+# compact_window [DIR] [MODEL]: "W SOURCE", the session's autoCompactWindow, in Claude Code's order: the env variable (env),
 # DIR's (default $CLAUDE_PROJECT_DIR) .claude/settings.local.json then settings.json (project), the user's
-# settings.json (settings), else config compact.window (config).
+# settings.json (settings), else config compact.window (config). With MODEL (a canonical id), a file's
+# modelSettings.MODEL.autoCompactWindow wins over its top-level one and the first file that sets either decides (Claude
+# Code resolves modelSettings per model across files); "auto" (the model's own window, unknown here) prints 0.
 compact_window() {
-  local w=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-} p=${1:-${CLAUDE_PROJECT_DIR:-}} f
+  local w=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-} p=${1:-${CLAUDE_PROJECT_DIR:-}} m=${2:-} f
   [[ $w =~ ^[0-9]+$ ]] && { echo "$w env"; return 0; }
   for f in ${p:+"project:$p/.claude/settings.local.json" "project:$p/.claude/settings.json"} "settings:${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
-    w=$(jq -r '.autoCompactWindow // empty' "${f#*:}" 2>/dev/null); [[ $w =~ ^[0-9]+$ ]] && { echo "$w ${f%%:*}"; return 0; }
+    w=$(jq -r --arg m "$m" '(.modelSettings[$m]?.autoCompactWindow? // .autoCompactWindow) // empty' "${f#*:}" 2>/dev/null)
+    [ "$w" != auto ] || w=0
+    [[ $w =~ ^[0-9]+$ ]] && { echo "$w ${f%%:*}"; return 0; }
   done
   echo "$(config compact.window 2>/dev/null) config"
 }
