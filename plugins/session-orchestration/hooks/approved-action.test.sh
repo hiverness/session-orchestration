@@ -545,6 +545,18 @@ check "$fbc --body-file $tmp/fb-hit.txt" deny "feedback.send auto, scrub hit in 
 check "gh pr create -R $fbrepo --title 'Fix $home/x' --body-file $tmp/fb-clean.txt" deny "feedback.send auto, scrub hit in the title"
 r=$(run_reason "$fbc --body-file $tmp/fb-hit.txt")
 [[ $r == *"feedback scrub found"*"fb-hit.txt:1: "*"needs the user's approval"* ]] || { echo "FAIL (feedback.send auto, a hit names its lines and asks): $r"; exit 1; }
+# A loaded machine (a slow `claude agents` in the scrub's list build): the hook denies as timed out within
+# SO_SCRUB_SECS, not at hooks.json's timeout, and the scrub it left running caches its list, so the retry passes.
+rm -rf "$home/.cache/session-status/scrub"; cp "$tmp/bin/claude" "$tmp/claude.fast"
+# (a build takes 20 s: under a limit of 15 the retry passes only from the cache, however slow this machine is)
+printf '#!/bin/sh\nsleep 20\n' | cat - "$tmp/claude.fast" > "$tmp/bin/claude"
+t0=$SECONDS r=$(SO_SCRUB_SECS=2 run_reason "$fbc --body-file $tmp/fb-clean.txt")
+[[ $r == "Timed out, not refused: feedback scrub"*"run the same command again"* ]] && [ $((SECONDS - t0)) -lt 15 ] ||
+  { echo "FAIL (a slow scrub denies as timed out within SO_SCRUB_SECS, $((SECONDS - t0)) s): $r"; exit 1; }
+for _ in $(seq 60); do ls "$home"/.cache/session-status/scrub/*/url >/dev/null 2>&1 && break; sleep 1; done
+r=$(SO_SCRUB_SECS=15 run "$fbc --body-file $tmp/fb-clean.txt")
+[ "$r" = pass ] || { echo "FAIL (a retry reads the list the timed-out scrub cached): $r"; exit 1; }
+mv "$tmp/claude.fast" "$tmp/bin/claude"
 # A hit goes the relay way: the user's relayed yes passes a false positive.
 hsha=$(shasum -a 256 "$tmp/fb-hit.txt" | cut -d' ' -f1)
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"

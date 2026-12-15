@@ -127,6 +127,17 @@ out=$("$FB" scrub "$dirty"); rc=$?
 for why in 'an absolute path' 'an email address' 'names a local name' 'a task key' "a URL other than the plugin's" 'a long hex string' 'code not from the plugin'; do
   grep -qF ": $why:" <<<"$out" || fail "scrub missed: $why"
 done
+# --cached: a list whose session listing failed isn't cached (it may miss roots); one that worked is, and a stale lock
+# (over 10 minutes old, though its pid lives) isn't waited on.
+C=$T/cache/session-status/scrub
+AGENTS_JSON=oops XDG_CACHE_HOME=$T/cache "$FB" scrub --cached "$clean" >/dev/null
+[ -z "$(ls "$C" 2>/dev/null)" ] || fail "scrub --cached cached a list whose listing failed: $(ls "$C")"
+mkdir -p "$C/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g').lock" && echo $$ > "$C/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g').lock/pid" &&
+  touch -t 202001010000 "$C/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g').lock"
+XDG_CACHE_HOME=$T/cache "$FB" scrub --cached "$clean" >/dev/null
+[ -f "$C/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/lit" ] && [ ! -e "$C/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g').lock" ] ||
+  fail "scrub --cached didn't cache its list past a stale lock: $(ls -a "$C")"
+out=$(XDG_CACHE_HOME=$T/cache "$FB" scrub --cached "$dirty"); grep -qF ': a task key:' <<<"$out" || fail "scrub --cached from the cache missed a key: $out"
 # The default task key, with no key_pattern anywhere.
 rm .claude/coordination.local.json; printf '# x\n- broke on ABC-4654 rows\n' > "$dirty"
 grep -qF ': a task key:' <<<"$("$FB" scrub "$dirty")" || fail "scrub missed the default task key"

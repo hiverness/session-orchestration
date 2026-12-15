@@ -29,9 +29,10 @@
 #                                named); exit 1 when it doesn't, 2 with no feedback.repo_dir, 3 when an account's
 #                                listing failed. --start: one that doesn't run is opened in a terminal tab (config
 #                                terminal; plain prints the command to run)
-#        feedback scrub FILE…    lines that could name the person or their projects (FILE:LINE: why: text); exit 1
-#                                on any hit. The deny list covers every project root your sessions ran in; a
-#                                folder named a dictionary word hits only as a path, host or session-name part
+#        feedback scrub [--cached] FILE…   lines that could name the person or their projects (FILE:LINE: why: text);
+#                                exit 1 on any hit. The deny list covers every project root your sessions ran in; a
+#                                folder named a dictionary word hits only as a path, host or session-name part.
+#                                --cached: reuse this folder's deny list from the last 10 minutes (the approval hook)
 #        feedback mark FILE sent URL | fixed WHAT | dropped
 #                                (seen and mark: a relative FILE not here is read from the stores, bugfixes/<file>.md)
 #        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
@@ -218,11 +219,27 @@ issues)
   done < "$c" 2>/dev/null
   exit 0 ;;
 scrub)
-  shift; [ $# -gt 0 ] || die "usage: feedback scrub FILE…"
+  shift; cache=; [ "${1:-}" != --cached ] || { cache=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/scrub/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g'); shift; }
+  [ $# -gt 0 ] || die "usage: feedback scrub [--cached] FILE…"
   # The deny list, from this machine: literal strings (whole words, any case) and patterns.
-  lit=$(mktemp) soft=$(mktemp) keys=$(mktemp) v=$(mktemp); trap 'rm -f "$lit" "$soft" "$keys" "$v"' EXIT
+  lit=$(mktemp) soft=$(mktemp) keys=$(mktemp) v=$(mktemp) lf=$(mktemp -d)
+  # (the lock only when it is this scrub's: a build that dies mid-way leaves none to wait on)
+  trap 'rm -rf "$lit" "$soft" "$keys" "$v" "$lf"; [ -z "$cache" ] || [ "$(cat "$cache.lock/pid" 2>/dev/null)" != $$ ] || rm -rf "$cache.lock"' EXIT
+  # --cached (the approval hook's): building the list is most of the scrub's time (minutes on a loaded machine), so it
+  # reuses this folder's list built in the last 10 minutes, and waits for a build another scrub of it is running (one
+  # whose lock is under 10 minutes old: a pid can be reused). A list whose session listing failed isn't cached.
+  # shortcut: a root or config string new in those 10 minutes isn't on the list; key the cache on its inputs if that bites.
+  fresh() { [ -n "$(find "$1" -maxdepth 0 -mmin -10 2>/dev/null)" ]; }
+  if [ -n "$cache" ]; then
+    mkdir -p "${cache%/*}"
+    while ! fresh "$cache" && fresh "$cache.lock" && kill -0 "$(cat "$cache.lock/pid" 2>/dev/null)" 2>/dev/null; do sleep 2; done
+  fi
+  if [ -n "$cache" ] && fresh "$cache" && cp "$cache/lit" "$lit" && cp "$cache/soft" "$soft" && cp "$cache/keys" "$keys" &&
+      repo_url=$(cat "$cache/url"); then :
+  else
+  [ -z "$cache" ] || { rm -rf "$cache.lock"; mkdir -p "$cache.lock" && echo $$ > "$cache.lock/pid"; }
   # Cases come from every project, so every project root a case was added in or this person's sessions ran in adds to it.
-  roots=$({ pwd -P; cat "$DIR/.roots" 2>/dev/null; list_sessions --all 2>/dev/null | cut -f6; } | sort -u | while read -r d; do
+  roots=$({ pwd -P; cat "$DIR/.roots" 2>/dev/null; TMP=$lf list_sessions --all 2>/dev/null | cut -f6; } | sort -u | while read -r d; do
     [ -d "$d" ] && (cd "$d" && { in_plugin "$(pwd -P)" || find_root; }); done | sort -u)
   # A root at a linked worktree's top (.claude/worktrees/<feature>) is named for its work, not the project: its main
   # checkout joins the roots, and the worktree keeps its config on the list but not its folder name (a key still hits).
@@ -271,6 +288,11 @@ scrub)
   { id -un; git config user.name | tr -s ' ' '\n'; } | grep . >> "$lit"
   k=$(grep -E . "$keys" | sort -u); printf '%s\n' "$k" > "$keys"   # no empty line: it would match every line
   r=$(repo) && repo_url=https://github.com/$r || repo_url="no repository"
+  if [ -n "$cache" ] && [ ! -e "$lf/ask.failed" ] && n=$(mktemp -d "$cache.XXXXXX"); then
+    cp "$lit" "$n/lit" && cp "$soft" "$n/soft" && cp "$keys" "$n/keys" && echo "$repo_url" > "$n/url" &&
+      rm -rf "$cache" && mv "$n" "$cache" || rm -rf "$n"
+  fi
+  fi
   bad=0 q=\'
   for f in "$@"; do
     [ -f "$f" ] || { echo "$f: not a file"; bad=1; continue; }
