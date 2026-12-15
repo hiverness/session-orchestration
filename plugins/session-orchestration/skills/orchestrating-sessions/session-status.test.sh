@@ -65,6 +65,10 @@ hu() { printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","messag
 sess() { printf '{"sessionId":"%s","name":"%s","cwd":"%s","kind":"%s","status":"%s","state":"blocked","pid":%s}' "$1" "$2" "$root" "${5:-background}" "$3" "$4"; }
 setacct() { echo "[$2]" > "$tmp/agents-$1.json"; }
 calls() { cat "$tmp/calls" 2>/dev/null; : > "$tmp/calls"; }
+# lproc [VAR=x…]: the pid of a detached process with that environment, living 5 minutes (python3: macOS's ps -E shows
+# no environment for Apple's own /bin/sleep); its pid goes in $tmp/lprocs, the only ones the fake claude agents
+# drops once they end (a fixture's made-up pid, 1 or 7, stays listed whatever ps says of it)
+lproc() { env "$@" sh -c 'python3 -c "import time; time.sleep(300)" >/dev/null 2>&1 & echo $!' | tee -a "$tmp/lprocs"; }
 # Settings grants (--set, --handover): CID, a coordinator that runs them; ptext ACTION, the Yes to ACTION's settings
 # ask as the pane submits it (register.tsx answerText; PNAME the session's name, default rev); paneyes CID TEXT
 # [ORIGIN [UUID]], that answer as a pane row (ORIGIN: another origin, empty for the pane's; UUID: the row's) in CID's
@@ -106,6 +110,9 @@ acct=\$(basename "\${CLAUDE_CONFIG_DIR:-none}")
 echo "\$acct \$*" >> "$tmp/calls"
 case "\$1" in
   agents) f="$tmp/agents-\$acct.json"; [ -f "\$f" ] || { echo '[]'; exit 0; }
+    # an interactive session whose process ended isn't listed, as in Claude Code (an lproc one only)
+    for p in \$(jq -r '.[]? | select(.kind == "interactive") | .pid // empty' "\$f"); do ! grep -qx "\$p" "$tmp/lprocs" 2>/dev/null || ps -p "\$p" >/dev/null 2>&1 ||
+      { jq --argjson p "\$p" '[.[] | select(.pid != \$p)]' "\$f" > "\$f.t" && mv "\$f.t" "\$f"; }; done
     # LIST_ENDED: like Claude Code, list a background session whose process ended as blocked (lib.sh drops it)
     if echo "\$*" | grep -q -- --all; then cat "\$f"; else jq --arg e "\${LIST_ENDED:-}" '[.[]? | select(.pid != null or (\$e != "" and .state == "blocked"))]' "\$f"; fi ;;
   stop) f="$tmp/agents-\$acct.json"   # its process ends: no pid from now on
@@ -304,8 +311,20 @@ run --parent org-coordinator && [ "$(run --config coordinator.parent)" = org-coo
   [[ $(run --coordinators | head -1) == *" · not running, this project, no inbox ("*"), reports to org-coordinator · this machine's setup" ]] &&
   run --parent --clear && [ -z "$(run --config coordinator.parent)" ] && [ "$(run --config coordinator.purpose)" = "this machine's setup" ] ||
   { echo "--parent: $(run --config coordinator.parent) $(run --coordinators | head -1)"; exit 1; }
-co() { (cd "$root" && AGENTS_JSON="[{\"sessionId\":\"s7\",\"name\":\"$1\",\"cwd\":\"$pb\",\"status\":\"idle\"}]" HOME=$pt XDG_STATE_HOME=$tmp/state \
-  CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status" --coordinators | tail -1); }
+# co NAME [JSON FIELDS [FLAG]]: the last --coordinators row with NAME live in b's root
+co() { (cd "$root" && AGENTS_JSON="[{\"sessionId\":\"s7\",\"name\":\"$1\",\"cwd\":\"$pb\",\"status\":\"idle\"${2:-}}]" HOME=$pt XDG_STATE_HOME=$tmp/state \
+  CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin2:$PATH "$here/session-status" --coordinators ${3:+"$3"} | tail -1); }
+# The host: a live interactive one whose process has SO_HOST=app in its environment runs in the app, another in a
+# terminal; --tsv gives the same row in fields, the role's name first and the live session's last (a successor's
+# NAME-next: the app starts and resumes the role under the first).
+apid=$(lproc SO_HOST=app)
+[[ $(co b-coordinator ",\"kind\":\"interactive\",\"pid\":$apid") == "b-coordinator · "*" · running in the app · requests to the IT team" ]] &&
+  [[ $(co b-coordinator ',"kind":"interactive","pid":1') == "b-coordinator · "*" · running in a terminal · "* ]] &&
+  [ "$(co b-coordinator ",\"kind\":\"interactive\",\"pid\":$apid" --tsv)" = "$(printf 'b-coordinator\t%s\t%s\trunning\tapp\t\t\t1\t\trequests to the IT team\tb-coordinator' "$pb" "$tmp/cfg")" ] &&
+  [ "$(co b-coordinator-next ",\"kind\":\"interactive\",\"pid\":$apid" --tsv)" = "$(printf 'b-coordinator\t%s\t%s\trunning\tapp\t\t\t1\t\trequests to the IT team\tb-coordinator-next' "$pb" "$tmp/cfg")" ] &&
+  [ "$(co x '' --tsv)" = "$(printf 'b-coordinator\t%s\t%s\tnot-running\t\t\t\t1\t\trequests to the IT team\t' "$pb" "$tmp/cfg")" ] ||
+  { echo "--coordinators, host: $(co b-coordinator ",\"kind\":\"interactive\",\"pid\":$apid"; co b-coordinator ",\"kind\":\"interactive\",\"pid\":$apid" --tsv | cat -t)"; exit 1; }
+kill "$apid" 2>/dev/null || :
 # A successor shows by the name it runs under: NAME-next, or a Desktop app title recorded by id in NAME.next.
 [[ $(co b-coordinator-next) == "b-coordinator-next · "*" · running · requests to the IT team" ]] || { echo "--coordinators, -next: $(co b-coordinator-next)"; exit 1; }
 mkdir -p "$pt/.cache/session-status/handover"; echo s7 > "$pt/.cache/session-status/handover/b-coordinator.next"
@@ -1239,13 +1258,13 @@ setacct cfg "$(sess "$rid" rev idle 1)"; mkdir -p "$tmp/.cache/session-status/co
 [ "$(run --compact "$rid"; echo $?)" = "$(printf '"rev" is already being compacted\n3')" ] && ! calls | grep -q 'stop\|--bg' ||
   { echo "compact lock failed"; exit 1; }
 rmdir "$tmp/.cache/session-status/compact-$rid"
-# --activity: no [1m] model but over 200k tokens means a 1M window; an unreadable transcript keeps all 13 fields.
+# --activity: no [1m] model but over 200k tokens means a 1M window; an unreadable transcript keeps all 14 fields.
 xid2=77777777-2222-3333-4444-555555555555
 echo "$u" > "$proj/$xid2.jsonl"; echo 'not json' > "$proj/$sid.jsonl.bad"
 setacct cfg "$(sess "$xid2" big idle 1),$(sess "$rid" rev idle 1)"
 [ "$(run --activity | awk -F'\t' -v id="$xid2" '$1 == id {print $8 "|" $9}')" = "620002|1000000" ] || { echo "window guess failed"; exit 1; }
 cp "$proj/$rid.jsonl" "$tmp/rid.keep"; echo 'not json' > "$proj/$rid.jsonl"
-[ "$(run --activity | awk -F'\t' -v id="$rid" '$1 == id {print NF "|" $6 "|" $8 "|" $9}')" = "13|0|0|200000" ] || { echo "placeholder fields failed"; run --activity; exit 1; }
+[ "$(run --activity | awk -F'\t' -v id="$rid" '$1 == id {print NF "|" $6 "|" $8 "|" $9}')" = "14|0|0|200000" ] || { echo "placeholder fields failed"; run --activity; exit 1; }
 mv "$tmp/rid.keep" "$proj/$rid.jsonl"; rm -f "$proj/$xid2.jsonl" "$proj/$sid.jsonl.bad"
 for st in busy waiting; do setacct cfg "$(sess "$rid" rev $st 1)"
   rc=0; out=$(run --compact "$rid") || rc=$?; [ $rc = 3 ] && ! calls | grep -q 'stop\|--bg' || { echo "compact $st not refused: $out"; exit 1; }; done
@@ -1276,6 +1295,23 @@ mv "$tmp/rid.keep" "$proj/$rid.jsonl"
 setacct cfg "$(sess "$rid" rev idle 1)"; mkdir -p "$tmp/.cache/session-status/compact-$rid"
 [ "$(run --stop "$rid" >/dev/null; echo $?)" = 3 ] && ! calls | grep -q ' stop ' || { echo "--stop compacting not refused"; exit 1; }
 rmdir "$tmp/.cache/session-status/compact-$rid"
+# Interactive sessions (a terminal's, the app's): --activity and --agents name the host (app: SO_HOST=app in its
+# process's environment). claude stop knows only background jobs, so --stop --interactive ends one with a SIGTERM at
+# its pid and waits until the listing drops it.
+apid=$(lproc SO_HOST=app); tpid=$(lproc)
+echo "$u" > "$proj/$xid2.jsonl"
+setacct cfg "$(sess "$rid" rev idle "$apid" interactive),$(sess "$xid2" term idle "$tpid" interactive),$(sess 33333333-2222-3333-4444-555555555555 bg idle 1)"
+echo "$u" > "$proj/33333333-2222-3333-4444-555555555555.jsonl"
+out=$(run --activity | awk -F'\t' '{print $2 "|" NF "|" $14}' | sort | tr '\n' ' ')
+[ "$out" = "bg|14|background rev|14|app term|14|terminal " ] || { echo "--activity host: $out"; exit 1; }
+run >/dev/null; out=$(run --agents | awk -F'\t' '{print $2 "|" $11}' | sort | tr '\n' ' ')
+[ "$out" = "bg|background rev|app term|terminal " ] || { echo "--agents host: $out"; exit 1; }
+calls >/dev/null
+# without --interactive (the pane's Archive, the watcher) it is refused: the user's own session is never killed by a click
+[ "$(run --stop "${rid:0:8}" >/dev/null; echo $?)" = 2 ] && ps -p "$apid" >/dev/null || { echo "--stop interactive without the flag not refused"; exit 1; }
+[ "$(run --stop "${rid:0:8}" --interactive)" = 'stopped "rev" (22222222)' ] && ! calls | grep -q ' stop ' && ! ps -p "$apid" >/dev/null &&
+  ps -p "$tpid" >/dev/null && [ "$(run --activity | cut -f2)" = "$(printf 'term\nbg')" ] || { echo "--stop interactive: $(ps -p "$apid")"; exit 1; }
+kill "$tpid"; rm -f "$proj/$xid2.jsonl" "$proj/33333333-2222-3333-4444-555555555555.jsonl"
 # Send when idle: busy → waits; then live here → SendMessage (nothing run); live in the other account → stop and
 # resume with the text; retired → woken by a resume; unlisted → resumed from its transcript.
 setacct cfg "$(sess "$rid" rev busy 1)"; calls >/dev/null
@@ -3018,7 +3054,7 @@ gid=bbbbbbbb-2222-3333-4444-555555555555; echo '{"type":"user","message":{"conte
 sess "$gid" elsewhere idle 1 | sed "s#$root#$tmp/elsewhere#" > "$tmp/e.json"
 setacct cfg "$(sess "$pid" here idle 1),$(cat "$tmp/e.json")"
 [ "$(run --activity | cut -f2)" = here ] && [ "$(run --activity --all-projects | cut -f2 | sort | tr '\n' ' ')" = 'elsewhere here ' ] &&
-  [ "$(run --activity | awk -F'\t' '{print NF "|" $12}')" = "13|$root" ] || { echo "all projects failed"; run --activity --all-projects; exit 1; }
+  [ "$(run --activity | awk -F'\t' '{print NF "|" $12}')" = "14|$root" ] || { echo "all projects failed"; run --activity --all-projects; exit 1; }
 fi
 
 if section yesterday; then

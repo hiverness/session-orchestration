@@ -1051,7 +1051,7 @@ no_cli() {
 }
 
 # list_sessions [--all]: one session per line of every account list_accounts names: id, name, state, command prefix
-# to reach it, started (epoch s), cwd, kind (background/interactive), status, pid, waitingFor (tabs). `--all` adds
+# to reach it, started (epoch s), cwd, kind (background/interactive), status, pid, waitingFor, host (with_host) (tabs). `--all` adds
 # retired ones (stopped, done, failed, and blocked background ones whose process ended: no pid). A listing that
 # failed touches $TMP/ask.failed (when TMP is set): callers mustn't read "not listed" into it.
 # state vs status: a background session at rest reads blocked both when it has finished its turn (status idle) and
@@ -1076,7 +1076,22 @@ list_sessions() {
   done < <(list_accounts) |
     # one row per id across accounts: the owning account's (a live process, else not done) beats a stale copy; ties keep the first (this account)
     awk -F'\t' '{ r = $9 != "" ? 2 : $3 !~ /^(done|stopped|failed)$/ } !($1 in b) { o[++n] = $1; b[$1] = $0; k[$1] = r; next }
-      r > k[$1] { b[$1] = $0; k[$1] = r } END { for (i = 1; i <= n; i++) print b[o[i]] }'
+      r > k[$1] { b[$1] = $0; k[$1] = r } END { for (i = 1; i <= n; i++) print b[o[i]] }' | with_host
+}
+# with_host: appends a host column to list_sessions rows: app (a live interactive session whose process has
+# SO_HOST=app in its environment, as the coordinator app sets), terminal (another live interactive one), background,
+# or empty (not running). `claude agents` lists an app session as interactive, the same as a terminal one.
+with_host() {
+  local rows apps
+  rows=$(cat); [ -n "$rows" ] || return 0
+  apps=$(awk -F'\t' '$7 == "interactive" && $9 ~ /^[0-9]+$/ { print $9 }' <<<"$rows" | while read -r p; do
+      if [ -r "/proc/$p/environ" ]; then e=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) || e=
+      # macOS: env after the arguments (none shown for Apple's own binaries; claude isn't one)
+      else e=$(ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\n') || e=; fi
+      ! grep -qx SO_HOST=app <<<"$e" || echo "$p"
+    done)
+  APPS=$apps awk -F'\t' 'BEGIN { OFS = "\t"; n = split(ENVIRON["APPS"], a, "\n"); for (i = 1; i <= n; i++) app[a[i]] = 1 }
+    { print $0, ($9 == "" ? "" : $7 == "background" ? "background" : ($9 in app) ? "app" : "terminal") }' <<<"$rows"
 }
 
 # desk_id ID: the CLI session id behind a Claude Code Desktop sidebar id (local_<uuid>), from the app's record of it.
