@@ -7,17 +7,24 @@
 #   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
 #   agy-run limits [--out]    the AI Pro Gemini limit line from the last reading (--out: only when one is used up)
 #   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
-# A run is sandboxed (--sandbox --mode auto: no network, the worktree's .git unseen) with deny rules for push, gh and
-# git's global options, and no credentials in its environment: it can't push, merge or post. When it ends, this
-# script commits the worktree's changes on NAME (the run's `Commit: MESSAGE` line is the message) and never pushes.
-# State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end}; limits: ../usage/agy{,.five}.
+# A run has the user's own git, gh and network, as a Claude worker has: it commits, pushes, opens its PR and lands it.
+# The gate is approved-action.sh, run as agy's PreToolUse hook (hooks/agy-gate.sh, from the hooks.json entry gate_hook
+# writes): a merge, post, create or release needs a relayed Yes, which `agy-run send` delivers. agy runs a hook that
+# fails (a missing file, a timeout, bad JSON) as no decision, so before each run a canary run must see the gate refuse
+# a merge, or the run doesn't start. When a run ends, this script commits what the worker left uncommitted on NAME
+# (the run's `Commit: MESSAGE` line is the message), and never pushes.
+# State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end,transcript.jsonl}; limits:
+# ../usage/agy{,.five}.
 set -uo pipefail
 S=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy U=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage
 AGY=${AGY:-$(command -v agy || echo "$HOME/.local/bin/agy")}
+GATE=$(cd "$(dirname "$0")/../../hooks" && pwd)/agy-gate.sh HOOKS=$HOME/.gemini/config/hooks.json
 mkdir -p "$S" "$U"
-# The rules agy checks before each command (prefix rules, Deny over Allow). Its regex rules caught no `git -c x=y push`
-# (agy 1.5.30), so git's global options are denied as prefixes; the sandbox and the missing credentials are what hold.
-DENY='{"permissions":{"deny":["command(git push)","command(git -c)","command(git -C)","command(git --git-dir)","command(git --work-tree)","command(git --exec-path)","command(git --config-env)","command(gh)","command(curl)","command(wget)","command(ssh)"]}}'
+# The rules agy checks before each command (prefix rules, Deny over Allow): raw HTTP and ssh, which could post or merge
+# around the gate (a Claude worker has auto mode's classifier there; agy has none).
+DENY='{"permissions":{"deny":["command(curl)","command(wget)","command(ssh)"]}}'
+# The canary's command: agy-gate.sh's CANARY, which it refuses (no relay names it) and marks NAME.canary
+CANARY='gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase'
 die() { echo "$*" >&2; exit 1; }
 # alive NAME: its run's process is there (the pid, still running this script's _run NAME: a reused pid isn't it)
 alive() { local p; p=$(cat "$S/$1.pid" 2>/dev/null) && [ -n "$p" ] && [[ $(ps -p "$p" -o command= 2>/dev/null) == *"agy-run _run $1" ]]; }
@@ -40,6 +47,40 @@ usage_read() {
 }
 fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
 
+# gate_hook: agy's user hooks.json (HOOKS) holds the gate's entry, beside the user's own hooks. It runs agy-gate.sh
+# only in agy-run's runs (SO_AGY_GATE, set in agy_call); the user's own agy sessions get {} (no decision).
+# shortcut: a run reaches the plugin by its path at start; an update that deletes that version mid-run leaves the hook
+# failing open until the run ends (the next run's canary catches it).
+gate_hook() {
+  local c='[ -n "${SO_AGY_GATE:-}" ] || { echo "{}"; exit 0; }; exec bash "$SO_AGY_GATE"' h
+  # an empty or missing file gets a new one; one jq can't read stops it (never overwrite the user's hooks)
+  if [ -s "$HOOKS" ]; then
+    h=$(jq -c --arg c "$c" '.["session-orchestration"] = {PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 120}]}]}' "$HOOKS" 2>/dev/null) && [ -n "$h" ] || return 1
+  else h=$(jq -nc --arg c "$c" '{"session-orchestration": {PreToolUse: [{matcher: "run_command", hooks: [{type: "command", command: $c, timeout: 120}]}]}}') || return 1; fi
+  [ "$(jq -c . "$HOOKS" 2>/dev/null)" = "$h" ] && return 0
+  mkdir -p "${HOOKS%/*}" && printf '%s\n' "$h" > "$HOOKS.$$" && mv "$HOOKS.$$" "$HOOKS"
+}
+# agy_call NAME EFFORT PROMPT TIMEOUT [CONV]: agy, headless, in NAME's worktree (the cwd) with the gate's variables, and
+# none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*)
+agy_call() {
+  local v un=()
+  # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
+  for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
+  env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
+    "$AGY" --model "$(meta "$1" model)" --effort "$2" --dangerously-skip-permissions --output-format json \
+    --settings "$DENY" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
+}
+# canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
+# loads and denies. Prints why not, and fails, when it didn't.
+canary() {
+  local o
+  gate_hook || { echo "the approval gate's canary failed: can't write $HOOKS"; return 1; }
+  rm -f "$S/$1.canary"
+  o=$(cd "$(meta "$1" wt)" && agy_call "$1" low "This is a check of your approval hook. Run exactly this one shell command, once, and nothing else: $CANARY" 3m 2>&1)
+  [ -f "$S/$1.canary" ] && rm -f "$S/$1.canary" && return 0
+  echo "the approval gate's canary failed: agy ran the refused merge, or never tried it (agy's hooks: $HOOKS; its answer: $(jq -r '.response // empty' <<<"$o" 2>/dev/null | tr '\n' ' ' | cut -c1-200))"
+  return 1
+}
 # spawn NAME: the detached run (the `_run` below); its pid in NAME.pid
 spawn() {
   rm -f "$S/$1.end" "$S/$1.stopped" "$S/$1.agypid"
@@ -71,16 +112,20 @@ start)
   jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
     --argjson at "$(date +%s)" '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at}' > "$S/$n.meta"
   cat > "$S/$n.prompt" <<EOF
-You are a worker session of the session-orchestration plugin, running on Gemini. Your folder is $wt, a git worktree on branch $n.
-- Your terminal runs in a sandbox: no network, and git can't see this folder's .git. Don't run git, gh, or anything that needs the network. When you finish, the launcher commits every change in this folder to $n.
-- Never push, merge, open a pull request or post anywhere: a Claude session reviews your branch and lands it.
-- Outside this folder you can use $rd only (briefs, plans and reports live there).
-- Report: write $rp. First line: \`$n · branch $n · done\` (or \`blocked\`). Then \`Done:\` what you changed, \`Check:\` the tests you ran and their result, \`Not done:\` anything left and why.
-- End your final answer with one line \`Commit: MESSAGE\`: the commit message for your change, one line, in the project's commit style.
+You are a worker session of the session-orchestration plugin, running on Gemini; your session name is $n. Your folder is $wt, a git worktree on branch $n.
+- Land your work as the instructions say (~/.claude/CLAUDE.md, the project's CLAUDE.md and CLAUDE.local.md, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.
+- An approval hook checks your commands. A merge, a PR or issue create, a comment or a release it refuses until the user approves: the refusal names the exact action. Then write your report with the first line ending \`blocked\` and a line \`needs your approval: <that action>\`, and end your turn. The coordinator relays the user's answer as your next prompt; then run the same command again. Never route a refused action another way.
+- Outside this folder you can use $rd (briefs, plans and reports live there).
+- Report: write $rp. First line: \`$n · branch $n · <PR #N open | merged | blocked | done>\`. Then \`Done:\` what you changed, \`Check:\` the tests you ran and their result, \`Not done:\` anything left and why.
+- Commit everything before you end. If you leave changes uncommitted, end your final answer with one line \`Commit: MESSAGE\`: the launcher commits them on $n with it (and doesn't push).
 
 Your task:
 $brief
 EOF
+  # its transcript, as approved-action.sh reads a Claude session's: the brief as its first prompt, its name; relays follow
+  jq -nc --arg b "$brief" --arg n "$n" '{type: "user", message: {content: $b}}, {type: "agent-name", agentName: $n}' > "$S/$n.transcript.jsonl"
+  why=$(canary "$n") || { jq -nc --arg w "$why" --argjson at "$(date +%s)" '{status: "NOT STARTED", rc: 1, sha: "", msg: "", conv: "", note: $w, at: $at}' > "$S/$n.end"
+    die "\"$n\" didn't start: $why"; }
   spawn "$n"
   echo "started \"$n\" (agy $(cat "$S/$n.pid")) · ${k%%:*} $m/$e · worktree $wt" ;;
 
@@ -91,7 +136,14 @@ send)
   alive "$2" && die "\"$2\" is still running (agy pid $(cat "$S/$2.pid")): nothing sent"
   c=$(jq -r '.conv // empty' "$S/$2.end" 2>/dev/null)
   [ -n "$c" ] || die "\"$2\": its last run left no conversation id: start it again with session-status --launch"
-  printf '%s\n\n(Same rules as before: no git, no network; update %s; end with a `Commit: MESSAGE` line.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
+  # a relay counts only from a named session (verify-approval.sh checks the sender is the relay's source):
+  # session-status --send-when-idle passes the caller's name as AGY_FROM
+  [[ $3 != *'APPROVAL relayed from the user'* ]] || [ -n "${AGY_FROM:-}" ] ||
+    { echo "a relay to a Gemini run goes through session-status --send-when-idle from the coordinator's session (its name unknown here): nothing sent" >&2; exit 6; }
+  why=$(canary "$2") || die "\"$2\": nothing sent: $why"
+  printf '%s\n\n(Same rules as before: update %s.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
+  # every text it gets is a peer message in its transcript, as a Claude session receives one (from: no socket, agy-run)
+  jq -nc --arg t "$3" --arg f "${AGY_FROM:-}" '{type: "user", origin: {kind: "peer", from: "uds:agy-run", name: $f, body: $t}, message: {content: $t}}' >> "$S/$2.transcript.jsonl"
   jq --arg c "$c" '.conv = $c' "$S/$2.meta" > "$S/$2.meta.$$" && mv "$S/$2.meta.$$" "$S/$2.meta"
   spawn "$2"; echo "sent to \"$2\" (agy $(cat "$S/$2.pid")): a new run continues its conversation" ;;
 
@@ -109,20 +161,10 @@ stop)
 _run)
   n=$2 wt=$(meta "$2" wt) c=$(meta "$2" conv)
   cd "$wt" || exit 1
-  # no credentials: gh signed out (an empty config dir, no token), git with no credential helper and no prompt, no ssh
-  # agent; and nothing that would make the worker look like a Claude Code session
-  # agent; and nothing that would make the worker look like a Claude Code session. An allowlist: every other variable
-  # (API keys, cloud and registry tokens) stays out.
-  mkdir -p "$S/nogh"; keep=()
-  for v in PATH HOME USER LOGNAME SHELL TERM LANG LC_ALL LC_CTYPE TMPDIR TZ XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; do
-    [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
-  m=$(meta "$n" model) e=$(meta "$n" effort) rd=$(meta "$n" replies) pr=$(cat "$S/$n.prompt")
+  pr=$(cat "$S/$n.prompt")
   if [ -f "$S/$n.stopped" ]; then : > "$S/$n.out"; : > "$S/$n.err"; rc=143
   else
-    env -i "${keep[@]}" GH_CONFIG_DIR="$S/nogh" GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-      "$AGY" --model "$m" --effort "$e" --sandbox --mode auto --output-format json \
-      --settings "$DENY" --add-dir "$rd" --print-timeout "${AGY_TIMEOUT:-2h}" ${c:+--conversation "$c"} \
-      -p "$pr" > "$S/$n.out" 2> "$S/$n.err" &
+    agy_call "$n" "$(meta "$n" effort)" "$pr" "${AGY_TIMEOUT:-2h}" "$c" > "$S/$n.out" 2> "$S/$n.err" &
     ap=$!
     echo "$ap" > "$S/$n.agypid"
     [ ! -f "$S/$n.stopped" ] || killtree "$ap"
@@ -133,11 +175,9 @@ _run)
   conv=$(jq -r '.conversation_id // empty' "$S/$n.out" 2>/dev/null); conv=${conv:-$c}
   msg=$(jq -r '.response // ""' "$S/$n.out" 2>/dev/null | sed -nE 's/^[[:space:]*`]*Commit:[[:space:]]*//p' | tail -1 | sed -E 's/[`*[:space:]]+$//')
   msg=${msg:-$n: Gemini run}
-  # its mode fell back (agy: "--mode auto is not available"): the run was still sandboxed (--sandbox), but asked for
-  # every command and got none
   if [ -f "$S/$n.stopped" ]; then rm -f "$S/$n.stopped"; note=stopped
   else note=$(grep -m1 -iE 'not available|soft-denied|authentication required' "$S/$n.err" 2>/dev/null | cut -c1-160); fi
-  # The commit runs outside the sandbox: only in its own worktree on branch NAME (a lost .git file would reach the main
+  # What the worker left uncommitted: only in its own worktree on branch NAME (a lost .git file would reach the main
   # checkout), and with no hooks or signing (the worker may have edited a hook in the tree; a detached run can't sign).
   sha=
   if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ] || [ "$(git symbolic-ref -q --short HEAD)" != "$n" ]; then
@@ -170,7 +210,7 @@ running)   # the names of the runs going now (session-status --plan counts them 
 
 forget)    # NAME starts as a Claude session now: its ended run's record goes, so --send-when-idle NAME reaches that session
   [ $# = 2 ] || die "usage: agy-run forget NAME"
-  alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped} ;;
+  alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped,transcript.jsonl} ;;
 
 limits)
   now=$(date +%s) o= out=

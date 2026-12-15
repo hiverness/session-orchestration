@@ -3459,8 +3459,10 @@ if [ -n "$SEND" ]; then
   # a Gemini run's name (features/gemini.md): a new agy run continues its conversation once the last one ended
   am=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/$want.meta
   if [ -f "$am" ] && [ -n "$text" ] && [ "$(jq -r '.root // empty' "$am" 2>/dev/null)" = "$ROOT" ]; then
-    [[ $text != *'APPROVAL relayed from the user'* ]] || { echo "a relay can't go to a Gemini run: it has no approval hook; nothing sent"; exit 6; }
-    exec bash "$(dirname "$SELF")/agy-run" send "$want" "$text"
+    # a relay names its sender, this session (verify-approval.sh checks it is the relay's source)
+    from=; [[ $text != *'APPROVAL relayed from the user'* ]] ||
+      from=$(list_sessions | awk -F'\t' -v s="${CLAUDE_CODE_SESSION_ID:-}" 's != "" && $1 == s && !k++ { print $2 }')
+    AGY_FROM=$from exec bash "$(dirname "$SELF")/agy-run" send "$want" "$text"
   fi
   [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: session-status --send-when-idle [--here] ID TEXT (ID: 8+ characters)"; exit 2; }
   # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (relaying.md):

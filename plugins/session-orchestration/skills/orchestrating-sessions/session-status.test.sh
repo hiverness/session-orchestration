@@ -5706,10 +5706,19 @@ case "\$1 \${2:-}" in
   "usage --json") f=\$(cat $tmp/agy-frac 2>/dev/null || echo 0.75)
     echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$f,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"},{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"}]}]}}}"; exit 0 ;;
 esac
+# the canary: agy's hook, as agy runs it (its hooks.json entry's command, via sh, the payload on stdin; agy-nohook: a
+# hook that never loads); a deny is the answer
+if [[ "\$*" == *agy-gate-canary* ]]; then
+  [ -f $tmp/agy-nohook ] && { echo '{"status":"SUCCESS","response":"ran it"}'; exit 0; }
+  c=\$(jq -r '.["session-orchestration"].PreToolUse[0].hooks[0].command' "\$HOME/.gemini/config/hooks.json")
+  jq -nc --arg c 'gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase' --arg d "\$(pwd -P)" \
+    '{toolCall: {name: "run_command", args: {CommandLine: \$c}}, cwd: \$d, lastUserInput: "x"}' | (cd "\$HOME" && sh -c "\$c") > $tmp/agy-hook-out
+  echo '{"status":"SUCCESS","response":"refused"}'; exit 0
+fi
 printf '%s\n' "\$@" > $tmp/agy-args
-{ echo "pwd=\$(pwd -P)"; echo "gh=\${GH_CONFIG_DIR:-}"; echo "token=\${GH_TOKEN:-}"; echo "helper=\${GIT_CONFIG_KEY_0:-}=\${GIT_CONFIG_VALUE_0:-}"; echo "prompt=\${GIT_TERMINAL_PROMPT:-}"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "npm=\${NPM_TOKEN:-}"; } > $tmp/agy-env
+{ echo "pwd=\$(pwd -P)"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "run=\${SO_AGY_RUN:-}"; echo "gate=\${SO_AGY_GATE:-}"; } > $tmp/agy-env
 [ ! -f $tmp/agy-slow ] || : > $tmp/agy-started
-[ ! -f $tmp/agy-slow ] || sleep 3
+[ ! -f $tmp/agy-slow ] || sleep "\$(cat $tmp/agy-slow 2>/dev/null | grep . || echo 3)"   # its seconds (empty: 3)
 echo "gem \$RANDOM" >> gem.txt
 # a hook in the tree that the launcher's commit must not run (core.hooksPath .hooks)
 mkdir -p .hooks && printf '#!/bin/sh\ntouch $tmp/hook-ran; exit 1\n' > .hooks/pre-commit && chmod +x .hooks/pre-commit
@@ -5730,16 +5739,27 @@ wait_end() { local i; for i in $(seq 1 100); do [ -f "$tmp/.cache/session-status
 [ "$(run --kind build:L ABC-59-x 2>/dev/null)" = '--model gemini-4-neon --effort xhigh' ] || { echo "--kind build:L gemini"; exit 1; }
 git -C "$root" config core.hooksPath .hooks; git -C "$root" config user.name t; git -C "$root" config user.email t@t   # the launcher commits as the user (HOME is $tmp: no identity on Linux)
 # --launch: started in its worktree; the commit is the launcher's, with the run's message; nothing pushed
-out=$(NPM_TOKEN=secret run --launch ABC-60-gem --kind build -- 'add gem' 'w' 'd') && wt=$root/.claude/worktrees/ABC-60-gem &&
+# with the gate's canary first: agy's hook (hooks.json beside a hook of the user's) refused its merge
+mkdir -p "$tmp/.gemini/config"; echo '{"mine": {"PreToolUse": []}}' > "$tmp/.gemini/config/hooks.json"
+out=$(CLAUDE_CODE_SESSION_ID=$sid run --launch ABC-60-gem --kind build -- 'add gem' 'w' 'd') && wt=$root/.claude/worktrees/ABC-60-gem &&
   [[ $out == 'started "ABC-60-gem" (agy '[0-9]*') · build gemini-4-neon/high · worktree '"$wt" ]] && wait_end ABC-60-gem || { echo "--launch gemini: $out"; exit 1; }
+jq -e '.decision == "deny"' "$tmp/agy-hook-out" >/dev/null && jq -e '.mine and .["session-orchestration"]' "$tmp/.gemini/config/hooks.json" >/dev/null || { echo "the canary's hook: $(cat "$tmp/agy-hook-out" "$tmp/.gemini/config/hooks.json")"; exit 1; }
 a=$(cat "$tmp/agy-args")
-grep -qx -- --sandbox <<<"$a" && grep -qx -- auto <<<"$a" && grep -A1 -x -- --mode <<<"$a" | grep -qx auto && ! grep -q dangerously <<<"$a" &&
-  grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e '.permissions.deny | index("command(git push)") and index("command(gh)") and index("command(git -c)")' >/dev/null &&
+grep -qx -- --dangerously-skip-permissions <<<"$a" && ! grep -qx -- --sandbox <<<"$a" && ! grep -qx -- --mode <<<"$a" &&
+  grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e '.permissions.deny | index("command(curl)") and index("command(ssh)") and (index("command(gh)") | not)' >/dev/null &&
   grep -A1 -x -- --model <<<"$a" | grep -qx gemini-4-neon && grep -A1 -x -- --effort <<<"$a" | grep -qx high &&
-  grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Your terminal runs in a sandbox'  <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: d.' <<<"$a" || { echo "agy's flags: $a"; exit 1; }
+  grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Land your work' <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: d.' <<<"$a" || { echo "agy's flags: $a"; exit 1; }
 e=$(cat "$tmp/agy-env")
-grep -qx "pwd=$wt" <<<"$e" && grep -qx 'token=' <<<"$e" && grep -qx 'helper=credential.helper=' <<<"$e" && grep -qx 'prompt=0' <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'npm=' <<<"$e" &&
-  g=$(sed -n 's/^gh=//p' <<<"$e") && [ -d "$g" ] && [ -z "$(ls -A "$g")" ] || { echo "agy's environment: $e"; exit 1; }
+grep -qx "pwd=$wt" <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'run=ABC-60-gem' <<<"$e" && grep -qx "gate=$(cd "$here/../../hooks" && pwd)/agy-gate.sh" <<<"$e" || { echo "agy's environment: $e"; exit 1; }
+# a hook agy never loaded: the canary fails, the run doesn't start
+touch "$tmp/agy-nohook"; rc=0; out=$(run --launch ABC-65-gem --kind build -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *'"ABC-65-gem" didn'"'""t start: the approval gate's canary failed"* ]] &&
+  [ "$(jq -r .status "$tmp/.cache/session-status/agy/ABC-65-gem.end")" = 'NOT STARTED' ] || { echo "canary failed: $rc $out"; exit 1; }
+rm "$tmp/agy-nohook"
+# an empty hooks.json gets the entry (jq reads it as no input: no answer, exit 0)
+: > "$tmp/.gemini/config/hooks.json"
+out=$(run --launch ABC-66-gem --kind build -- a b c 2>&1) && [[ $out == 'started "ABC-66-gem"'* ]] && wait_end ABC-66-gem &&
+  jq -e '.["session-orchestration"]' "$tmp/.gemini/config/hooks.json" >/dev/null || { echo "an empty hooks.json: $out"; exit 1; }
 [ "$(git -C "$wt" log -1 --format=%s ABC-60-gem)" = 'ABC-60: gem change' ] && git -C "$wt" show --stat ABC-60-gem | grep -q gem.txt &&
   [ -z "$(git -C "$wt" status --porcelain)" ] && [ ! -e "$tmp/hook-ran" ] && [ "$(git -C "$tmp/remote.git" for-each-ref)" = "$refs0" ] || { echo "the commit, or a push: $(git -C "$wt" log --oneline -2) $(cat "$tmp/.cache/session-status/agy/ABC-60-gem.end")"; exit 1; }
 # the sweep: its row (report and follow-up) and the limit; --changes keeps the limit off until it is used up
@@ -5750,6 +5770,12 @@ out=$(run) && grep -qxF 'Gemini runs:' <<<"$out" &&
 out=$(run --send-when-idle ABC-60-gem 'more gem') && [[ $out == 'sent to "ABC-60-gem" (agy '* ]] && wait_end ABC-60-gem &&
   grep -A1 -x -- --conversation "$tmp/agy-args" | grep -qx conv-1 && grep -q '^more gem$' "$tmp/agy-args" &&
   [ "$(git -C "$wt" rev-list --count origin/main..ABC-60-gem)" = 2 ] || { echo "--send-when-idle gemini: $out"; exit 1; }
+# a relay: a peer row in its transcript, from the sending session's name (no listed sender: refused, exit 6)
+gt=$tmp/.cache/session-status/agy/ABC-60-gem.transcript.jsonl rl=$'Go.\n\nAPPROVAL relayed from the user\nQuote: yes\nAction: merge app#1'
+rc=0; run --send-when-idle ABC-60-gem "$rl" >/dev/null 2>&1 || rc=$?; [ "$rc" = 6 ] && ! grep -q APPROVAL "$gt" || { echo "a relay from no session: rc=$rc"; exit 1; }
+out=$(CLAUDE_CODE_SESSION_ID=$cid run --send-when-idle ABC-60-gem "$rl") && wait_end ABC-60-gem &&
+  tail -1 "$gt" | jq -e --arg b "$rl" '.origin == {kind: "peer", from: "uds:agy-run", name: "coord", body: $b}' >/dev/null &&
+  head -1 "$gt" | jq -e '.message.content | startswith("Work on ABC-60")' >/dev/null || { echo "a relay to gemini: $out $(cat "$gt")"; exit 1; }
 # a used-up limit refuses a start, and shows under --changes; so does a signed-out agy
 echo 0 > "$tmp/agy-frac"; rc=0; out=$(run --launch ABC-61-gem --kind build -- a b c 2>&1) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *'"ABC-61-gem" didn'"'"'t start: AI Pro Gemini limit: weekly 100%'*'used up'* ]] && run --changes | grep -q 'AI Pro Gemini limit: weekly 100%' || { echo "used-up limit: $rc $out"; exit 1; }
@@ -5763,7 +5789,7 @@ rm "$tmp/agy-slow"
 run --launch ABC-63-gem --kind mechanical -- a b c >/dev/null 2>&1 || :
 [ ! -e "$tmp/.cache/session-status/agy/ABC-63-gem.meta" ] || { echo "a session start of a Gemini run's name keeps its record"; exit 1; }
 # --stop stops a running Gemini run and waits for _run to finish; NAME.end records note=stopped, gem.txt stays untouched, and a second --stop says it isn't running
-rm -f "$tmp/agy-started"; touch "$tmp/agy-slow"; run --launch ABC-64-gem --kind build -- a b c >/dev/null &&
+rm -f "$tmp/agy-started"; echo 30 > "$tmp/agy-slow"; run --launch ABC-64-gem --kind build -- a b c >/dev/null &&
   { for _ in $(seq 1 100); do [ -f "$tmp/agy-started" ] && break; sleep 0.1; done; [ -f "$tmp/agy-started" ]; } &&
   out=$(run --stop ABC-64-gem) && [[ $out == 'stopped "ABC-64-gem" (agy '[0-9]*')' ]] &&
   [ "$(jq -r .note "$tmp/.cache/session-status/agy/ABC-64-gem.end")" = stopped ] &&
