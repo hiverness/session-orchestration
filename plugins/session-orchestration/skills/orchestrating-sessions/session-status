@@ -3908,14 +3908,14 @@ if [ -n "$COORD" ]; then
     while IFS=$'\t' read -r acct nm pid; do if [ "$acct" = claude ]; then echo "$nm"; else sock_addr "$pid" || :; fi; done
   tr '\n' '\0' < "$TMP/files" | xargs -0 grep -l -E "$CRE" > "$TMP/watchers"
   # A keyed task, chunk or review counts only by open_pane, as in context-watch.sh: one runs --start only to test it.
-  # Keyed by its -n name too: a `Work on NAME` or `Task NAME (KIND)` start (a tracker-less project's task).
+  # Keyed by its -n name too: a `Work on NAME`, `Task NAME (KIND)` or `Task NAME:` start (a tracker-less project's task).
   { IFS=$'\n' read -d '' -ra w < "$TMP/watchers"; [ ${#w[@]} = 0 ] || mtime_named "${w[@]}"; } | sort -rn | sed -E 's#.*/##; s#\.jsonl$##' |
     while read -r id; do
       [ "$id" != "$me" ] && l=$(awk -F'\t' -v id="$id" '$1==id && $2 !~ /-prev-[0-9]+$/ {print $4 "\t" $2 "\t" $9 "\t" $1}' "$TMP/agents") &&
         [ -n "$l" ] && wf=$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50) && ! sub_key "$wf" >/dev/null &&
         wn=$(cut -f2 <<<"$l") && wl=$(grep -m1 . <<<"$wf" || :) && wl=${wl#"${wl%%[![:space:]]*}"} &&
         { { [ -z "$(first_key "$wf")" ] && ! chunk_of "$wf" >/dev/null && ! grep -q '^Session task: ' <<<"$wf" &&
-            [[ $wl != [Ww]"ork on $wn" && $wl != [Ww]"ork on $wn"[!A-Za-z0-9_-]* && $wl != "Task $wn ("* ]]; } ||
+            [[ $wl != [Ww]"ork on $wn" && $wl != [Ww]"ork on $wn"[!A-Za-z0-9_-]* && $wl != "Task $wn ("* && $wl != "Task $wn:"* ]]; } ||
           grep -qE "$(coord_pane_re)" "$TRANSCRIPTS/$id.jsonl"; } && echo "$l"
     done > "$TMP/coords"
   # A ready successor goes before an old one still holding NAME: that one is retiring, and a message to it costs a

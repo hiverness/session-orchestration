@@ -142,7 +142,7 @@ first_prompt() {
 }
 # own_key: this session's task key as context-watch.sh's relay check takes it: a task's or chunk's in its cached .kind,
 # else (a keyless task, or no .kind yet) the one its first prompt starts with (`Work on X`, `Session task: X`,
-# `Task X (KIND)`); none for another kind (a sub-coordinator's KEY is its big task's).
+# `Task X (KIND)`; a `Task X:` one only as the session's name, which the caller tries anyway); none for another kind (a sub-coordinator's KEY is its big task's).
 own_key() {
   local ck=task tk= l
   [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 0
