@@ -24,7 +24,7 @@ that coordinator's, not yours. Before you start or message a session for work in
   queue it in its inbox (`--inbox-add --root DIR`, [accounts](../../features/accounts.md)), or with the feature off
   ask the user to tell it there. One exception to never messaging its sessions: when its person set
   `approvals.from_ancestor`, its asks with an action show on your pane too, and you relay their answers to its
-  sessions ([relaying.md](relaying.md), Nested projects' asks).
+  sessions (set to `all`, its other asks show too, and you send their answers to its coordinator) ([relaying.md](relaying.md), Nested projects' asks).
 - **Exit 1** (not running): `--start` opens it, after the user's yes (exit 5: nothing opened; hand the user the
   command it prints). Message it the request once `--coordinator-of` names it.
 - **Exit 4** (no coordinator of its own: yours covers it): propose giving it one. On the user's yes, `--start` opens

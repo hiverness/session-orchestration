@@ -110,6 +110,58 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
   await ui.unmount()
 })
 
+test('a project set to all: its line parses with all, and its asks without an action list and route to its coordinator', async ($, on) => {
+  expect(parseNestedRoots('/w/so\tso-coordinator\tall\n/w/x\tx-coordinator\tsome')).toEqual([{ root: '/w/so', name: 'so-coordinator', all: true }])
+  const clock = mock.clock(on)
+  mock.env(on, { HOME: '/h' })
+  const nestedFile = `/h/.cache/session-status/asks/${await hex16('/w/so')}.json`
+  const asks = [
+    { id: '4', key: 'start-y', question: 'Start y?', options: ['Yes', 'No'], at: 0, session: 'so-y' }, // a start ask: listed
+    { id: '6', key: 'plan-z', question: 'Which plan?', options: ['A', 'B'], at: 0 }, // a choice: listed
+    { id: '5', key: 'migrate-m10', question: 'Apply m10?', options: ['Yes', 'No'], at: 0, action: 'apply m10' }, // still its own
+    { id: '7', key: 'link-bob', question: 'Send link message to bob?', options: ['Yes', 'No'], at: 0 }, // its own pane's Yes only
+  ]
+  const files = new Map<string, string>([[nestedFile, JSON.stringify(asks)]])
+  on('fs.read', async (_, e) => {
+    const t = files.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  on('fs.write', async (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('process.run', async (_, e) => ({ value: {
+    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/so\tso-coordinator\tall' : '', stderr: '',
+    isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  await clock.advance(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  expect((await ui.find({ type: 'Text', text: /APPROVE · so-coordinator/ }))?.text).toBe(' ⚑ APPROVE · so-coordinator 2  /w/so')
+  const pre = `ask-n-${await hex16('/w/so')}-`
+  expect(await ui.find({ type: 'Button', key: `${pre}5-0` })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: `${pre}7-0` })).toBeUndefined()
+  await ui.press({ key: `${pre}6-1` })
+  await ui.press({ key: `${pre}4-0` })
+  await clock.advance(0)
+  // The last ask answered: both go at once, each with the line that sends it to its coordinator, which acts on it.
+  expect(submitted).toEqual([
+    'Approval pane answer for so-plan-z: B. Asked: Which plan?\n' +
+    'Coordinator pane: the answer above is to ask #6 of the nested project /w/so (coordinator so-coordinator), asked there under plan-z: send so-coordinator the answer line and this line as they are, in one message, per relaying.md (Nested projects\' asks): it acts on the answer; you relay nothing unless it asks.\n' +
+    'Approval pane answer for so-start-y: Yes. Asked: Start y? Starts: so-y\n' +
+    'Coordinator pane: the answer above is to ask #4 of the nested project /w/so (coordinator so-coordinator), asked there under start-y: send so-coordinator the answer line and this line as they are, in one message, per relaying.md (Nested projects\' asks): it acts on the answer; you relay nothing unless it asks.',
+  ])
+  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string }[]).map(a => a.id)).toEqual(['5', '7'])
+  await ui.unmount()
+})
+
 // A hand-made `$` with a grants folder: rm -f through runBash deletes from `files`, and `--root` answers `root`.
 function hand(files: Map<string, string>, root = '', own: unknown[] = [{ id: '9', key: 'OWN-1', question: 'Own?', options: ['Yes', 'No'], at: 0 }]) {
   const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: own, version: 1 }]])

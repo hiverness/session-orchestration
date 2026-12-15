@@ -419,8 +419,9 @@ detect_host() {
 #                       project's CLAUDE.md reserves (person only)    default true
 #   approvals.pr_create true | false: a session opens its own task's PR (gh|forgejo-cli|bitbucketdc-cli pr create) without an ask (person only)
 #                       default true in the plugin coordinator's project (plugin_root), else false
-#   approvals.from_ancestor  true | false: the coordinator of a project above this one lists this project's asks on its pane
-#                       and relays their answers (relaying.md, Nested projects' asks; person only)   default false
+#   approvals.from_ancestor  true | all | false: the coordinator of a project above this one lists this project's asks
+#                       with an action (all: every ask) on its pane and relays their answers (relaying.md, Nested
+#                       projects' asks; person only)   default false
 #   feedback.send       ask | auto: auto lets an apply session open its plugin-feedback PR or issue on the plugin's own repo
 #                       (gh pr|issue create) without a relay once feedback scrub passes the title and body (person only)
 #                       default ask
@@ -678,7 +679,8 @@ config() {
     # one line, no backtick: section_text puts them in backticks
     tasks.example|tasks.branch|worktrees.command) [[ $v != *[\`$'\n']* ]] && ok=1 ;;
     default_branch) [[ $v =~ ^[A-Za-z0-9._/-]+$ ]] && ok=1 ;;
-    approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.answers|features.docs_watch|features.review_watch|features.pr_triage|features.phone_inbox|plan.enabled|start.sidebar|handover.archive_idle) case $v in true|false) ok=1 ;; esac ;;
+    approvals.from_ancestor) case $v in true|all|false) ok=1 ;; esac ;;
+    approvals.delegate|approvals.pr_create|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.answers|features.docs_watch|features.review_watch|features.pr_triage|features.phone_inbox|plan.enabled|start.sidebar|handover.archive_idle) case $v in true|false) ok=1 ;; esac ;;
     retro.scope) case $v in project) ok=1 ;; plugin|both) local pr; ok=1
       # plugin scope has one home: feedback.repo_dir's root when that is set, so all-project numbers are measured once
       pr=$(plugin_root) && [ "$pr" != "$(find_root)" ] &&

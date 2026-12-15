@@ -6000,6 +6000,11 @@ reg=$tmp/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}"
 printf '%s\tcfg\t1\n' "$root" "$root/sub/hive" "$root/other" "$tmp/sib" "$root/gone" > "$reg"
 out=$(run --nested-roots) && [ "$out" = "$root/sub/hive"$'\thive-coordinator' ] || { echo "--nested-roots: $out"; exit 1; }
 rm "$reg"; out=$(run --nested-roots) && [ -z "$out" ] || { echo "--nested-roots, no registry: $out"; exit 1; }
+# Set to all: its line ends in <TAB>all, so the pane lists every ask of it.
+mk "$root/sub/all" '{"approvals":{"from_ancestor":"all"}}'
+printf '%s\tcfg\t1\n' "$root/sub/hive" "$root/sub/all" > "$reg"
+out=$(run --nested-roots) && [ "$out" = "$root/sub/hive"$'\thive-coordinator\n'"$root/sub/all"$'\tall-coordinator\tall' ] || { echo "--nested-roots, all: $out"; exit 1; }
+rm "$reg"
 fi
 
 if section land; then
