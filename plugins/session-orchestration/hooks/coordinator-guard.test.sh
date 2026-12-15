@@ -167,6 +167,11 @@ check "$(pb "cd .claude && echo {} > coordination.local.json")" deny 'a redirect
 check "$(pb "cp /tmp/x.json .claude/coordination.local.json")" deny 'cp onto it'
 check "$(pb "session-status --init --write --delegate")" deny "setup's --delegate"
 check "$(pb "session-status --init --write --no-delegate")" deny "setup's --no-delegate"
+check "$(pb "echo x; session-status --init --write --delegate")" deny "setup's --delegate after a ;"
+check "$(pb "session-status --init --write 2>&1 --delegate")" deny "setup's --delegate after 2>&1"
+check "$(pb "session-status --init --migrate &>/dev/null --apply=m13")" deny "--apply=m13 after &>"
+check "$(pb "session-status --init --write 'purpose=a;b' \"x=a|b\" --trust=a@b")" deny "setup's --trust after quoted ; and |"
+check "$(pb "session-status --config approvals.delegate; echo '---delegate:'; session-status --config approvals.trusted && echo '--trust'")" allow 'config reads, a later echo label naming the flag'
 check "$(pb "session-status --init --migrate --apply=m1")" deny "--apply=m1 (writes approvals.delegate)"
 check "$(pb "session-status --init --migrate --apply=m13")" deny "--apply=m13"
 check "$(pb "session-status --init --migrate --decline=m13")" deny "--decline=m13 (settles delegation)"
