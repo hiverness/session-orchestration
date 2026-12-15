@@ -15,6 +15,9 @@ CLI commands, its own checks; a setup from before the state folder: `.claude/ret
 disagree, the project's brief wins. The brief applies to project scope only. Started by `retro-run` (launchd) or by
 hand as `/retro`: same steps either way. It's opt-in: nothing runs until someone invokes it or schedules it.
 
+`session-status` below is the script `../orchestrating-sessions/session-status` (not on PATH in a task session): run
+it by its full path, with no `cd`.
+
 ## Scope
 
 A run measures **one scope**, and the scope sets whose sessions are read and which sections exist:
