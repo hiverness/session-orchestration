@@ -567,13 +567,12 @@ cur_mode() {
 own_mode() { cur_mode "$1" "$2" "${3:-}" own; }
 if [ "${1:-}" = --plan ]; then
   models= deny=; for k in design build mechanical review release scan; do models+="$k=$(config "plan.models.$k") " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
-  read -r PLAN_W PLAN_WFROM < <(compact_window "$(find_root)")
   live= lfail=   # live names (a KEY-cN one is running), listed only where they're read
   if [ -f "${2:-}" ] && { [ -z "${3:-}" ] || { [ "$3" = --next ] && [ "$(config plan.enabled)" != false ]; }; }; then
     TMP=$(mktemp -d); live=$(list_sessions | cut -f2); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
   fi
-  shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_AT=$(config handoff.at.chunk) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
-    PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) PLAN_W=$PLAN_W PLAN_WFROM=$PLAN_WFROM PLAN_WANT=$(config compact.window) \
+  shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
+    PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) \
     PLAN_BG=$(bg_cmd claude) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi
 if [ "${1:-}" = --open ]; then
@@ -3997,7 +3996,7 @@ sub_seg() {
   [ -n "$id" ] && awk -v k="$1" -v id="$id" '$1==k && $2==2 && $4==id {f=1} END {exit !f}' "$TMP/owners.all" || return 0
   st=; [ -z "$RD" ] || st=$(head -1 "$RD/$1-coordinator.md" 2>/dev/null | awk -F' · ' 'NF > 2 { s = $3; for (i = 4; i <= NF; i++) s = s " · " $i; print s }' | tr '|;' '/,')
   # plan.py's plain mode reads only these of session-status --plan's environment; live names: a running KEY-cN
-  p=; [ -z "$RD" ] || [ ! -f "$RD/$1.md" ] || p=$(PLAN_MODELS= PLAN_MAXP=1 PLAN_AT=0 PLAN_LFAIL= PLAN_LIB= PLAN_LIVE="$(cut -f2 "$TMP/agents.all")" \
+  p=; [ -z "$RD" ] || [ ! -f "$RD/$1.md" ] || p=$(PLAN_MODELS= PLAN_MAXP=1 PLAN_LFAIL= PLAN_LIB= PLAN_LIVE="$(cut -f2 "$TMP/agents.all")" \
     python3 -I "$(dirname "$SELF")/plan.py" "$RD/$1.md" 2>/dev/null | awk '$1 ~ /^c/ { n++; d += $2 == "done"; if ($2 == "running") r = r (r ? " " : "") $1 }
       END { if (n) printf "plan %d/%d landed%s", d, n, r ? ", " r " running" : "" }')
   if grep -qxF "$id" "$TMP/live.ids"; then printf 'sub: %s%s' "${st:-no report}" "${p:+; $p}"

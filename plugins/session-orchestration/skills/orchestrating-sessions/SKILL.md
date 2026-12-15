@@ -150,7 +150,7 @@ The files next to this one, each read whole when its event comes up, never at St
 | [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`--send-when-idle`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one a stop can't confirm; a start refused for an untrusted folder; a send with no reply |
 | [handover.md](handover.md) | The context-watch hook's hand-off mark; a `Weekly limit:` line; before a restart |
 | [successor.md](successor.md) | Your first prompt says `You succeed "NAME"` |
-| [plans.md](plans.md) | A task too big for one session; a `handoff ready: KEY cN` or `handoff ready: KEY` message |
+| [plans.md](plans.md) | A long task, or parallel work that needs a plan; a `handoff ready: KEY cN` or `handoff ready: KEY` message |
 | [subcoordinator.md](subcoordinator.md) | Your first line is `Coordinate KEY: …` (sessions.md's Sub-coordinators covers starting one) |
 | [pane.md](pane.md) | A `Coordinator pane action for …`, `Coordinator pane reply for the session …` or `Coordinator pane: the user …` prompt (a hook sends it with the first in a context); the pane's Actions buttons; editing `.claude/coordinator-actions.json` |
 | [memory-rules.md](memory-rules.md) | Appending to or pruning project memory; a lesson the user gives you; writing, resolving or passing on a handoff entry; an entry's history; splitting or pruning memory; `[team]` lines; graduation; a retro's approved proposals |

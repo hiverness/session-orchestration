@@ -4659,8 +4659,8 @@ grep -qxF '[m16 auto] done' <<<"$out" && ! grep -qF 'PROJ-7' "$f" && grep -qxF -
 fi
 
 if section plan; then
-# --plan: three waves, an overlap and an oversize est in wave 1, a build est over it only ×1.35 (c4), a self-cycle with an unknown dep, unknown kind and
-# no done-when or effort in c6. c1 and c4 are done (c2's handoff isn't), so c2, c3 and c5 can run: c3 overlaps c2, so c2 and c5.
+# --plan: three waves, an overlap in wave 1, ests past L (c3, and c4 ×1.35 as build) that pass since the est is no cap, a self-cycle with an unknown
+# dep, unknown kind and no done-when or effort in c6. c1 and c4 are done (c2's handoff isn't), so c2, c3 and c5 can run: c3 overlaps c2, so c2 and c5.
 pd=$(mkdir -p "$tmp/plan" && cd "$tmp/plan" && pwd -P); plan=$pd/PROJ-123.md
 cat > "$plan" <<'EOF'
 # PROJ-123
@@ -4679,8 +4679,6 @@ EOF
 printf '## c1: done\nok\n## c2: handoff\nwip\n## c4: done\n' > "$pd/PROJ-123-build.md"
 rc=0; out=$(run --plan "$plan" --check) || rc=$?
 [ $rc = 1 ] && diff <(echo "$out") - <<'EOF' || { echo "--plan --check (rc $rc)"; exit 1; }
-c3: est 70K over the 65K budget
-c4: est 50K (×1.35 as build: 67K) over the 65K budget
 c6: unknown dep 9
 c6: unknown kind planning
 c6: no done-when
@@ -4813,9 +4811,9 @@ n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
   usage build start opus medium a XL; usage task escalate opus high; usage task escalate opus high a L' "$here/../../lib.sh")
 [ "$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")" = "$n0" ] || { echo "usage took a malformed start line"; exit 1; }
 rm "$tmp/.config/session-orchestration/config.json"
-# Plan cells: a lone `|` row is skipped; Deps `—`/`none`/`None` and Touches `—` name nothing. --check: a window other
-# than compact.window is one info line on stderr, exit 0. --next: of four ready rows, three under hooks/, the cap keeps
-# c1 and skills/'s c4, past max_parallel 3; an account defaulting to plan gets --permission-mode default before --model.
+# Plan cells: a lone `|` row is skipped; Deps `—`/`none`/`None` and Touches `—` name nothing. --next: of four ready
+# rows, three under hooks/, the cap keeps c1 and skills/'s c4, past max_parallel 3; an account defaulting to plan gets
+# --permission-mode default before --model.
 cat > "$pd/PROJ-9.md" <<'EOF'
 ## Plan
 
@@ -4828,11 +4826,7 @@ cat > "$pd/PROJ-9.md" <<'EOF'
 | 4 | d | build | — | `skills/d.sh` | 9K | default | x |
 | 5 | e | build | 1 | — | 9K | default | x |
 EOF
-out=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=220000 run --plan "$pd/PROJ-9.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, clean plan: $out"; exit 1; }
-out=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW= run --plan "$pd/PROJ-9.md" --check 2>&1) &&
-  [ "$out" = 'window: no autoCompactWindow set; the marks assume 220000' ] || { echo "--plan --check, no window set: $out"; exit 1; }
-out=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=180000 run --plan "$pd/PROJ-9.md" --check 2>&1) &&
-  [ "$out" = 'window 180000 from env; expected 220000' ] || { echo "--plan --check, window: $out"; exit 1; }
+out=$(run --plan "$pd/PROJ-9.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, clean plan: $out"; exit 1; }
 echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"
 out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//')
 [ "$out" = 'claude --bg --permission-mode default --model opus --effort medium -n PROJ-9-c1

@@ -12,9 +12,8 @@ path = os.path.abspath(a[0]); mode = a[1] if len(a) > 1 else ""
 d, key = os.path.dirname(path), os.path.basename(path).removesuffix(".md")
 KINDS = dict(m.split("=", 1) for m in os.environ["PLAN_MODELS"].split())
 DENY = dict(m.split("=", 1) for m in os.environ.get("PLAN_DENY", "").split())   # lib.sh denied_tools per kind
-MAXP, AT = max(1, int(os.environ["PLAN_MAXP"])), int(os.environ["PLAN_AT"])
+MAXP = max(1, int(os.environ["PLAN_MAXP"]))
 okme = lambda me: "/" in me and subprocess.run(["bash", "-c", '. "$0" && model_ok "${1%%/*}" "${1#*/}"', os.environ["PLAN_LIB"], me]).returncode == 0   # lib.sh's one rule
-START = 60000   # ponytail: a constant session start; a later chunk calibrates it from retro.py's measured base
 
 lines, i = open(path).read().splitlines(), 0
 while i < len(lines) and not re.match(r"## (Build )?[Pp]lan(\s|$)", lines[i]): i += 1
@@ -40,7 +39,7 @@ for n, title, kind, deps, touch, est, model, done in rows:
     ts = [] if nil(touch) or touch[:1] in "-–—" else re.findall(r"`([^`]+)`", touch) or re.split(r"\s*,\s*", touch)
     m = re.fullmatch(r"(\d+)\s*[Kk]", est)
     R[n] = dict(title=title, kind=kind, deps=ds, touch=ts, est=int(m[1]) * 1000 if m else None, raw_est=est, model=model, done=done)
-    # sized: what --check, --brief and --done use; a build chunk grows 1.35× its first guess (plans.md, Split)
+    # sized: what --brief and --done use; a build chunk grows 1.35× its first guess (plans.md, Split)
     R[n]["sized"] = R[n]["est"] and int(R[n]["est"] * (1.35 if kind == "build" else 1))
     R[n]["est_txt"] = f"{est} (×1.35 as build: {R[n]['sized'] // 1000}K)" if R[n]["est"] and R[n]["sized"] != R[n]["est"] else est
 state = {}
@@ -79,10 +78,6 @@ def overlap(x, y):
     return x == y or x.startswith(y.rstrip("/") + "/") or y.startswith(x.rstrip("/") + "/")
 
 if mode == "--check":
-    if os.environ["PLAN_WFROM"] == "config":   # info, not a problem (stderr: stdout is one line per problem)
-        print(f"window: no autoCompactWindow set; the marks assume {os.environ['PLAN_W']}", file=sys.stderr)
-    elif os.environ["PLAN_W"] != os.environ["PLAN_WANT"]:
-        print(f"window {os.environ['PLAN_W']} from {os.environ['PLAN_WFROM']}; expected {os.environ['PLAN_WANT']}", file=sys.stderr)
     out, seen =[f"row {c[0]}: {len(c)} cells, not 8" for c in bad] + [f"c{n}: two rows" for n in dup], set()
     for n, r in R.items():
         out += [f"c{n}: unknown dep {x}" for x in r["deps"] if x not in R]
@@ -90,7 +85,6 @@ if mode == "--check":
         if not r["done"]: out.append(f"c{n}: no done-when")
         if r["model"] != "default" and not okme(r["model"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists)")
         if r["est"] is None: out.append(f"c{n}: est {r['raw_est'] or '(none)'} is not like 60K")
-        elif AT > 0 and r["sized"] > AT - START: out.append(f"c{n}: est {r['est_txt']} over the {(AT - START) // 1000}K budget")
     for cy in cycles:
         k = frozenset(cy)
         if k not in seen: seen.add(k); out.append("cycle: " + " → ".join(f"c{x}" for x in cy))

@@ -225,7 +225,7 @@ adapter's `brief`.
 `--plan FILE` reads the first Markdown table under a heading matching `^## (Build )?[Pp]lan` (the table must sit in that
 heading's own section). Columns, in order: `# | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when`.
 `#` is a number, a letter allowed (`3b`); Deps is `–` or a comma list (`1, 2` or `c1`); Touches a comma list of backticked
-paths or globs; Est like `60K`, the growth in context the chunk is expected to add; Model/effort like `opus/medium`, or
+paths or globs; Est like `60K`, the growth in context the chunk is expected to add (a signal, not a cap); Model/effort like `opus/medium`, or
 `default` for `plan.models.<kind>`. Kind is `design`, `build`, `mechanical`, `review`, `release` or `scan`.
 
 - **Alone**: the waves (a chunk's wave is 1 + the latest wave of its deps) and each chunk's state: `done` when
@@ -235,9 +235,8 @@ paths or globs; Est like `60K`, the growth in context the chunk is expected to a
 - **`--check`**: one line per problem, exit 1; errors go to stderr (exit 2). It reports: a row with the wrong number of
   cells, a duplicate `#`, an unknown dep, an unknown kind, an empty done-when, a model/effort that isn't a model and one of
   `low medium high xhigh max` (`fable` only under an account config `fable.accounts` lists: `config` and `--handover`'s flags use the same rule, lib.sh `model_ok`), an est
-  that isn't like `60K`, an est over `handoff.at.chunk` minus 60K (the room a chunk starts with), a dependency cycle, and
-  two chunks that may run at once (neither depends on the other, directly or not) whose touches overlap. A context window
-  other than `compact.window` adds one info line on stderr, `window W from SOURCE; expected X`, and alone doesn't fail.
+  that isn't like `60K`, a dependency cycle, and two chunks that may run at once (neither depends on the other,
+  directly or not) whose touches overlap.
 - **`--next`**: the waves, then a start line per runnable chunk (deps done, own state not done), up to
   `plan.max_parallel` (default 3). It takes 2 at most when chunks share a top-level directory in their touches (the first, then the first in other directories, looking past `plan.max_parallel`), a bare
   file name counting as the directory `.`; it skips a chunk whose touches overlap one already picked. A `running` chunk
