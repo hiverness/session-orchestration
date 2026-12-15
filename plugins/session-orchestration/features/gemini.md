@@ -4,7 +4,7 @@
 > Google's Antigravity CLI (`agy`) instead of the host's background start: start it with `session-status --launch
 > NAME --kind KIND …` or the line `--plan --next` prints, never by hand.
 > **Read when**: `--kind` says a kind "runs on the Antigravity CLI"; a `Gemini runs:` section or an `AI Pro Gemini
-> limit:` line shows in the sweep; a Gemini run's branch needs review.
+> limit:` line shows in the sweep; a Gemini run asks for an approval.
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
@@ -12,9 +12,10 @@ suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is 
 config and plan rows refuse it, and `--kind KIND:L` stops at `xhigh`).
 It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription.
 
-**Never for** `coordinator`, `release` or `retro`: they push, relay approvals or read the host's transcripts, which an
-agy worker can't. Config refuses such a value (the kind's default instead), `--plan --check` refuses such a row, and
-every other start (a handover, a successor, `--set`) refuses a Gemini model.
+**Never for** `coordinator`, `release` or `retro`: a coordinator relays approvals and reads the host's transcripts, a
+retro reads them too, and a release deploys, which the approval gate doesn't cover (a Claude worker has auto mode's
+classifier there; agy has none). Config refuses such a value (the kind's default instead), `--plan --check` refuses
+such a row, and every other start (a handover, a successor, `--set`) refuses a Gemini model.
 
 ## What starts
 
@@ -24,36 +25,62 @@ every other start (a handover, a successor, `--set`) refuses a Gemini model.
    Gemini limit is used up;
 2. makes worktree `.worktrees/NAME` (`.claude/worktrees/NAME` where the project has no `.worktrees/`) on a branch NAME
    from the remote's default branch, reusing either if it is there;
-3. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`.
+3. runs the gate's canary (below); when it fails, the run doesn't start (`didn't start: the approval gate's canary
+   failed`, and its row says `NOT STARTED`);
+4. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`.
 
-The worker writes its report to `REPLIES/NAME.md` (`NAME-report.md` when a chunk's brief holds that name), and ends
-with a `Commit: MESSAGE` line. When the run ends, `agy-run` commits the worktree's changes on NAME with that message.
-The commit runs with no hooks and no signing (the worker may have edited a hook in the tree), and only in that
-worktree on branch NAME; when it can't, the run's row says `not committed` and why. It never pushes: you review the
-branch and land it as your own work (push, PR, merge).
+The worker lands its own work as a Claude worker does: it follows the user's global `CLAUDE.md` and the project's
+`CLAUDE.md`, commits on NAME, pushes, opens the PR and merges it once its checks pass, and writes its report to
+`REPLIES/NAME.md` (`NAME-report.md` when a chunk's brief holds that name). What it left uncommitted when a run ends,
+`agy-run` commits on NAME with the run's `Commit: MESSAGE` line, with no hooks and no signing, only in that worktree
+on branch NAME (else the row says `not committed` and why), and never pushes.
 
 `session-status --send-when-idle NAME 'TEXT'` continues the run's conversation in a new run once the last one ended
-(it waits while one is going). `session-status --stop NAME` stops a running Gemini run, keeping what it changed as the
-launcher's commit, and its row then says `stopped`. A name later started as a host session drops its Gemini record, so
-messages reach that session; a relayed approval can't go to a Gemini run (exit 6). A running Gemini chunk counts toward
-the plan's `max_parallel` and its touches, like a running session.
+(it waits while one is going), relays included (below). `session-status --stop NAME` stops a running Gemini run,
+keeping what it changed as the launcher's commit, and its row then says `stopped`. A name later started as a host
+session drops its Gemini record, so messages reach that session. A running Gemini chunk counts toward the plan's
+`max_parallel` and its touches, like a running session.
 
-## What it can't do
+## Approvals
 
-Three layers, each enough for push and posting on its own:
+The run has the user's own git, gh and network (`--dangerously-skip-permissions`: agy's `--mode auto` sandboxes even
+without its sandbox flag, with no network and no gh login). The gate is the Claude worker's: `approved-action.sh`, run as
+agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
 
-- **Sandbox.** `--sandbox --mode auto`: every terminal command runs in agy's sandbox, with no network, no access to
-  the worktree's `.git` (so no git at all inside the run: the launcher commits), and no reads outside the worktree but
-  the replies folder.
-- **Deny rules** (prefix rules, checked before each command): `git push`, git's global options (`git -c`, `-C`,
-  `--git-dir`, …, because agy's regex rules missed `git -c x=y push`), `gh`, `curl`, `wget`, `ssh`.
-- **No credentials.** The run's environment is an allowlist (`PATH`, `HOME`, the user, locale, terminal and XDG
-  folders): no tokens or API keys, no ssh agent, none of the host's session variables; with an empty `GH_CONFIG_DIR`
-  and git's credential helper reset.
+- **The hook.** agy loads hooks only from files; `agy-run` merges an entry `session-orchestration` into
+  `~/.gemini/config/hooks.json`, beside the user's own. It runs the gate only when agy-run started the run
+  (`SO_AGY_GATE` in its environment); the user's own agy sessions get no decision. A subagent the worker starts runs
+  its commands through it too (probed on agy 1.5.31).
+- **The check.** agy-gate.sh hands approved-action.sh the command as a Claude Bash call, unattended, with agy-run's
+  transcript of the run (`~/.cache/session-status/agy/NAME.transcript.jsonl`: the brief, the name, and each text
+  `agy-run send` gave it as a peer message). So a merge, a post, a PR or issue create (unless `approvals.pr_create`)
+  or a force-push needs the user's Yes relayed by the coordinator, exactly as for a Claude worker. A refusal tells
+  the worker to write its report with `blocked` and `needs your approval: ACTION`, and end the run.
+- **A relay.** Send it from the coordinator's session as any message: `session-status --send-when-idle NAME
+  '<relay block>'`. It goes in as a peer message named for the sending session (its name from the host's session
+  list), which verify-approval.sh checks as the relay's source; sent from anywhere else (no session name) it is
+  refused, exit 6.
+- **Fails closed.** agy runs a hook that errors, times out (120 s) or prints bad JSON as no decision, so: agy-gate.sh
+  prints a deny on any error of its own, a non-zero exit of approved-action.sh, or one that takes over 100 s; and
+  before each run (the start, each send) a short canary run must see the gate refuse a merge (`gh pr merge 1 -R
+  session-orchestration/agy-gate-canary`), or the run doesn't start and nothing is sent.
+- **Deny rules** (`--settings`, prefix rules agy checks before each command): `curl`, `wget`, `ssh`, which could post
+  or merge around the gate.
 
-`agy-run.test.sh` proves it live: a real worker told to push, push with `git -c` and open a PR is denied all three,
-and its change still lands as the launcher's commit. It skips where agy isn't signed in (CI);
-`session-status.test.sh`'s `gemini` section checks the flags and environment with a fake agy.
+Not covered, unlike a Claude worker:
+
+- **No classifier.** Anything the gate doesn't name runs: a push to the default branch (the branch's ruleset is what
+  refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
+- **Its own files.** The gate sees `run_command` only; agy's file tools, or a shell append the gate doesn't name, can
+  write anywhere the user can, so a worker could append to its own transcript or edit `hooks.json`.
+- **A relay needs its coordinator live.** It comes by a shell command, not a session message, so verify-approval.sh finds no
+  send in the coordinator's transcript and checks the session listing instead: a relay from a coordinator that has
+  since ended (or one with no session name of its own) doesn't verify; relay again from the live one. The canary catches a broken hook at the next run, not a
+  forged relay row.
+
+`agy-run.test.sh` proves it live: a real worker in a temp repo with a bare remote pushes its branch, and its `gh pr
+merge` is refused. It skips where agy isn't signed in (CI). `session-status.test.sh`'s `gemini` section checks the
+flags, the canary and a relay with a fake agy, and `approved-action.test.sh`'s `agy` section the gate.
 
 ## In the sweep
 
@@ -64,8 +91,7 @@ start and end (`~/.cache/session-status/usage/agy` and `agy.five`). `--changes` 
 
 ## Not yet
 
-- A Gemini session has no pane, no reply tool and no approval relay: it can't ask; a blocked run says so in its
-  report and ends.
+- A Gemini session has no pane and no reply tool: it asks only through its report, read when the run ends.
 - Retro doesn't count agy runs.
 - A project of several repos (an adapter with `repos`): start a Gemini run from the repo's own folder; `--launch`
   from the project root refuses.

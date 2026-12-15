@@ -568,8 +568,8 @@ model_ok() {
 }
 # gemini_model MODEL: a Gemini model id, which runs on the Antigravity CLI (agy-run), never claude --bg.
 gemini_model() { [[ $1 == gemini-* ]]; }
-# gemini_kind KIND: a kind a Gemini model may run. Never coordinator, release or retro: they push, relay approvals or
-# read Claude transcripts, and an agy worker can do none of that.
+# gemini_kind KIND: a kind a Gemini model may run. Never coordinator, release or retro: they relay approvals, read
+# Claude transcripts or deploy, which an agy worker (and the gate it runs under) cannot cover (features/gemini.md).
 gemini_kind() { case ${1%%:*} in coordinator|release|retro) return 1 ;; esac; }
 # mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
 mode_ok() { [[ $1 =~ ^(default|manual|acceptEdits|auto|dontAsk|plan|bypassPermissions)$ ]]; }

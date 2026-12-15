@@ -407,7 +407,11 @@ if [ "$tool" = Bash ]; then
   re=$'(^|[;&|{\n]|(^|[;&|{\n[:space:]])(then|do|else))[[:space:]]*(cd|pushd)([[:space:]]|$)'
   [ -n "$sa" ] || [[ ! $cmd =~ $re ]] ||
     deny "Coordinator rule: never cd in your shell, not later in a chain either; use absolute paths or git -C. The Bash tool keeps a cd across calls, and claude --bg then starts the new session in that folder, outside the project's settings. Run it again without the cd." cd
-  grep -q 'APPROVAL relayed from the user' <<<"$cmd" && grep -qE -e '--send-when-idle|claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" &&
+  # except --send-when-idle to a Gemini run (agy-run's record of NAME): that is how its relay goes (features/gemini.md)
+  gre='--send-when-idle[[:blank:]]+([A-Za-z0-9._-]+)'; gem=
+  [[ $cmd =~ $gre ]] && [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/${BASH_REMATCH[1]}.meta" ] &&
+    ! grep -qE -e 'claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" && gem=1
+  [ -z "$gem" ] && grep -q 'APPROVAL relayed from the user' <<<"$cmd" && grep -qE -e '--send-when-idle|claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" &&
     deny "Coordinator rule: a relay goes as a SendMessage once the session is reachable, never inside a resume prompt or a --send-when-idle text (relaying.md, Relaying): the worker's hook can't verify it there. Resume or wake the session without the relay block, then send the block with SendMessage." relay-resume
   if [ -z "$skey" ]; then
     # A plain relay (relaying.md): this plugin's session-status by its full path, --relay KEY [ACTION], one line, no

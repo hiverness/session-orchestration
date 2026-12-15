@@ -1855,4 +1855,48 @@ out=$(sr pd4 "gh pr view 5 -R acme/app | sh"); [[ $out == 'deny '* && $out != *"
 out=$(sr '../pd5' "$pr"); [[ $out == 'deny '* && $out != *"$mk"* ]] || { echo "FAIL: a session id with a / gets none: $out"; exit 1; }
 out=$(AG=a1 sr pd6 "$pr"); [[ $out == 'deny '* && $out != *"$mk"* && ! -e $s-pd6.postdoc ]] || { echo "FAIL: a subagent gets none and leaves its parent's once: $out"; exit 1; }
 fi
+
+if section agy; then
+# agy-gate.sh: this hook as agy's PreToolUse hook for a Gemini run (agy-run, features/gemini.md). Its transcript is
+# agy-run's (the brief, the name, each text agy-run send gave it as a peer row); a decision is agy's JSON.
+repo
+xc=$tmp/xc ga=$tmp/xc/session-status/agy; mkdir -p "$ga"
+{ jq -nc '{type: "user", message: {content: "Work on ACME-7: fix it."}}, {type: "agent-name", agentName: "ACME-7-gem"}'; } > "$ga/ACME-7-gem.transcript.jsonl"
+jq -nc --arg wt "$root" '{wt: $wt}' > "$ga/ACME-7-gem.meta"
+canary='gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase'
+# agy CMD [TOOL]: the gate's answer to a run_command (or TOOL) call in run ACME-7-gem. agy's cwd is the --add-dir
+# folder (the replies), outside the project: the gate takes the worktree from the run's meta.
+agy() {
+  jq -nc --arg c "$1" --arg t "${2:-run_command}" --arg d "$home" '{toolCall: {name: $t, args: {CommandLine: $c}}, cwd: $d, lastUserInput: "gh pr merge 99 -R acme/app"}' |
+    (cd "$tmp" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH SO_AGY_RUN=${RUN-ACME-7-gem} bash "$here/agy-gate.sh")
+}
+[ "$(agy 'gh pr merge 12 -R acme/app' | jq -r .decision)" = deny ] || { echo "FAIL agy: a merge with no relay"; exit 1; }
+r=$(agy 'gh pr merge 12 -R acme/app' | jq -r .reason)
+[[ $r == *'Write in your report, first line blocked, the line: needs your approval: '* && $r != *'Send the coordinator'* ]] || { echo "FAIL agy: the deny's reason: $r"; exit 1; }
+[ "$(agy 'git status')" = '{}' ] && [ "$(agy 'gh pr merge 12 -R acme/app' view_file)" = '{}' ] && [ "$(RUN= agy 'gh pr merge 12 -R acme/app')" = '{}' ] ||
+  { echo "FAIL agy: an ordinary command, another tool, or agy outside a run got a decision"; exit 1; }
+[ "$(RUN='../x' agy 'git status' | jq -r .decision)" = deny ] || { echo "FAIL agy: a run name with a slash"; exit 1; }
+[ "$(RUN=nope agy 'git status' | jq -r .decision)" = deny ] || { echo "FAIL agy: a run with no transcript"; exit 1; }
+# the relay agy-run send appends (sender the coordinator's session name) allows it, once
+relay "yes, merge ACME-7 (app#12)" "merge acme/app#12 (ACME-7)" coord uds:agy-run >> "$ga/ACME-7-gem.transcript.jsonl"
+[ "$(agy 'gh pr merge 12 -R acme/app')" = '{}' ] && [ "$(agy 'gh pr merge 12 -R acme/app' | jq -r .decision)" = deny ] || { echo "FAIL agy: the relayed merge"; exit 1; }
+# the canary: denied, and marked; under its own session id, so the run's posting rules stay unspent
+rm -f "$xc/session-status/handoff-agy-ACME-7-gem.postdoc"
+[ "$(agy "$canary" | jq -r .decision)" = deny ] && [ -f "$ga/ACME-7-gem.canary" ] && [ ! -e "$xc/session-status/handoff-agy-ACME-7-gem.postdoc" ] || { echo "FAIL agy: the canary"; exit 1; }
+# a Cwd the call names is where the gate checks it: one that is no folder, a deny
+out=$(cd "$tmp" && jq -nc '{toolCall: {name: "run_command", args: {CommandLine: "git status", Cwd: "/nonexistent"}}}' |
+  HOME=$home XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH SO_AGY_RUN=ACME-7-gem bash "$here/agy-gate.sh")
+[ "$(jq -r .decision <<<"$out")" = deny ] || { echo "FAIL agy: a Cwd that is no folder: $out"; exit 1; }
+rm -f "$ga/ACME-7-gem.canary"
+[ "$(agy "cd /tmp && $canary" | jq -r .decision)" = deny ] && [ -f "$ga/ACME-7-gem.canary" ] || { echo "FAIL agy: the wrapped canary"; exit 1; }
+# approved-action.sh failing, or past AGY_GATE_S: a deny, never no decision
+# (a copy of the gate beside a stub approved-action.sh; the slow one's sleep outlives the kill, holding no pipe)
+out=$(cd "$tmp" && jq -nc '{toolCall: {name: "run_command", args: {CommandLine: "gh pr merge 12 -R acme/app"}}, cwd: "'"$root"'"}' |
+  HOME=$home XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH SO_AGY_RUN=ACME-7-gem bash -c 'h=$(mktemp -d); cp "$1/agy-gate.sh" "$h/"; printf "#!/bin/sh\nexit 3\n" > "$h/approved-action.sh"; bash "$h/agy-gate.sh"' _ "$here")
+[[ $(jq -r .decision <<<"$out") = deny && $(jq -r .reason <<<"$out") == *'exit 3'* ]] || { echo "FAIL agy: approved-action.sh failing: $out"; exit 1; }
+s0=$SECONDS
+out=$(cd "$tmp" && jq -nc '{toolCall: {name: "run_command", args: {CommandLine: "gh pr merge 12 -R acme/app"}}, cwd: "'"$root"'"}' |
+  HOME=$home XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH SO_AGY_RUN=ACME-7-gem AGY_GATE_S=2 bash -c 'h=$(mktemp -d); cp "$1/agy-gate.sh" "$h/"; printf "#!/bin/sh\nsleep 30\n" > "$h/approved-action.sh"; bash "$h/agy-gate.sh"' _ "$here")
+[[ $(jq -r .decision <<<"$out") = deny && $(jq -r .reason <<<"$out") == *'took over 2 s'* ]] && [ $(( SECONDS - s0 )) -lt 15 ] || { echo "FAIL agy: the watchdog: $out ($(( SECONDS - s0 )) s)"; exit 1; }
+fi
 echo ok
