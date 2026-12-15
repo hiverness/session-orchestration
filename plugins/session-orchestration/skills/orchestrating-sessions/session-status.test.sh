@@ -2760,6 +2760,12 @@ rf=$root/replies/p-fix-thing.md
   printf '# Done 2\n\n## Handoff\nh2' | as "$z" --report-file "$z" >/dev/null && [ "$(head -1 "$rf")" = '# Done 2' ] &&
   [ "$(grep -c '^# ' "$ra")" = 2 ] && printf 'plain' | as "$z" --report-file "$z" >/dev/null && [ "$(grep -c '^# ' "$ra")" = 2 ] &&
   rm "$ra" &&
+  printf 's1\ns2\n\n## Findings\nf1' > "$root/replies/PROJ-6.md" && printf 'r' | as "$z" --report-file "$z" PROJ-6 >/dev/null &&
+  [ "$(cat "$root/replies/PROJ-6.md")" = r ] && [ "$(tail -2 "$root/replies/PROJ-6-archive.md")" = "$(printf '## Findings\nf1')" ] &&
+  printf 'r2' | as "$z" --report-file "$z" PROJ-6 >/dev/null && [ "$(grep -c 'replaced by a report' "$root/replies/PROJ-6-archive.md")" = 1 ] &&
+  printf 'top by hand\n\n## Handoff\nh' > "$root/replies/PROJ-6.md" && printf 'r3' | as "$z" --report-file "$z" PROJ-6 >/dev/null &&
+  [ "$(grep -c 'replaced by a report' "$root/replies/PROJ-6-archive.md")" = 1 ] &&
+  rm "$root/replies/PROJ-6.md" "$root/replies/PROJ-6-archive.md" &&
   [ "$(printf 'keyed' | as "$z" --report-file "$z" PROJ-9)" = "$root/replies/PROJ-9.md" ] &&
   { printf 'done text' | as "$z" --report-file --if-none "$z" PROJ-9 >/dev/null; [ $? = 4 ]; } && [ "$(cat "$root/replies/PROJ-9.md")" = keyed ] &&
   printf '\n## Handoff\nh' > "$root/replies/PROJ-9.md" && printf 'done text' | as "$z" --report-file --if-none "$z" PROJ-9 >/dev/null &&
