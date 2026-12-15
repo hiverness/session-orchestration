@@ -3,7 +3,8 @@
 A `--bg` session has nobody watching its dialogs. A question box, a plan approval or a permission prompt waits until
 someone attaches, and while it waits no cross-session message (an answer, a relayed approval) reaches the session.
 The hooks beside this file deny those dialogs in background sessions (`CLAUDE_CODE_SESSION_ATTENDED=0`) and say
-what to do instead. Interactive sessions are never affected.
+what to do instead. Interactive sessions are never affected, and a hivemind app session keeps the question box: the
+app shows it as a question card (session-orchestration's `interfaces/app.md`).
 
 ## Asking the user
 

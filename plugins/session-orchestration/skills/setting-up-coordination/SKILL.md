@@ -73,9 +73,9 @@ by a parent. Configured adds:
 
 Each line that names an older layout starts with `[mN CLASS] ` (m1 delegation, m2 terminal, second account or review
 inbox, m3 Stop hook, m4 brief name, m5 crontab, m6 start mode, m7 files outside P, m8 repo-file keys, m9 adapter
-paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default, m15 adapter comment words, m16 generated section lines). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
+paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default, m14 project moved, m15 adapter comment words, m16 generated section lines). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
 the repo file is tracked, m7 and m16 while other sessions of the project run, m16 also for a tracked `CLAUDE.md`; m7 is `hand` when the tracked `CLAUDE.md` holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
-`--migrate [--dry-run]` runs the check, then fixes each auto one in the order m1–m6, m8, m7, m9, backing up the
+`--migrate [--dry-run]` runs the check, then fixes each auto one in [migrations.md](migrations.md)'s order, backing up the
 files it rewrites to `P/migrate-backup/<date>/` and logging each step to `P/migrate.log` (a run after one that
 stopped midway resumes from it), lists the ask ones as open, and stamps `P/setup.json` with the layout once none is
 left (`current: layout N` on the next run). `--dry-run` prints what it would do and writes nothing. Each open ask or
@@ -165,7 +165,7 @@ checkout's copy of the repo file stays excluded too) and commits the team files 
 excluded) with the person's git identity, so the main checkout stays clean:
 - **A newcomer's clone** (the repo file is committed): `--check` says `shared coordination found: run setup`, and the
   proposal asks no repo key (tracker and host come from the committed file), names the team files found and asks only
-  trust, delegation and terminal; `--write` writes personal files only, and excludes `/.worktrees/` when the worktree
+  the trust of each committed code file, delegation, purpose and transcripts (the terminal is detected, not asked); `--write` writes personal files only, and excludes `/.worktrees/` when the worktree
   command uses it, so `git status` stays clean. `--shared --plugin` also puts `.claude/settings.json` (the plugin
   enabled, its marketplace added) in the team PR: off by default, since it offers the plugin to every collaborator.
 - **Shared** (read by every collaborator once merged): `.claude/coordination/coordination.json` (repo keys only:

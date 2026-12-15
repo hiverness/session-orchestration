@@ -22,7 +22,9 @@ What one Claude Code session learns, the next one knows. Works in any project, w
   the project's `.claude/skills/`. A draft no session has seen in 30 days is archived, never deleted.
 - **Background-session guards** (hooks): in every `--bg` session, in every project, the question box, plan mode, an
   `EnterWorktree` outside the session's own `.claude/worktrees/`, and a compound Bash command about to raise a
-  permission prompt are denied with what to do instead ([hooks/background-sessions.md](hooks/background-sessions.md)).
+  permission prompt are denied with what to do instead ([hooks/background-sessions.md](hooks/background-sessions.md)),
+  except the question box in a hivemind app session, which shows it as a question card (session-orchestration's
+  `interfaces/app.md`).
   Each would otherwise wait on a dialog nobody sees. Interactive sessions are never affected
   (`CLAUDE_CODE_SESSION_ATTENDED` is 1 there).
 
