@@ -2535,11 +2535,16 @@ export const register: Register = on => {
     // A page rendered from a .md beside it is a report: only retro.py html's carry its mark, and another renderer's
     // (pandoc) lost dark mode. One with no .md (a source file the text cites, a hand-made page) isn't checked.
     const unmarked: string[] = []
+    const unread: string[] = []
     for (const p of pages) {
       const f = await pageFile(p)
       if (!(await $.fs.read(f.replace(/\.html$/, '.md')).then(() => true, () => false))) continue
-      if (!(await $.fs.read(f).catch(() => '')).includes('<meta name=generator content=retro.py>')) unmarked.push(p)
+      // Only the head: the mark is in its first bytes, and $.fs.read rejects a page over 4 MiB (screenshots inline).
+      const r = await runBash($, ['-c', 'head -c 4096 -- "$1"', '_', f], { timeoutMs: 30_000 }).catch(() => undefined)
+      if (r?.exitCode !== 0) unread.push(`${p} (${oneLine(r?.stderr ?? '') || (r ? `exit ${r.exitCode}` : 'no run')})`)
+      else if (!r.stdout.includes('<meta name=generator content=retro.py>')) unmarked.push(p)
     }
+    if (unread.length) return { deny: `reply: not sent, couldn't read ${unread.join(', ')} to check its generator mark (worker.md, Done).` }
     if (unmarked.length) return { deny: `reply: not sent, ${unmarked.join(', ')} wasn't made by retro.py html (no generator mark, or made before it had one): re-render each from the .md beside it with \`python3 -I ${$.plugin.root}/skills/retro/retro.py html IN.md OUT.html\` and reply again (worker.md, Done).` }
     const toName = typeof to === 'string' ? to.trim() : ''
     const id = await $.session.id()

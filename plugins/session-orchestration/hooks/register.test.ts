@@ -2174,12 +2174,19 @@ test('reply done report refuses a report page retro.py didn\'t render, and opens
   on('fs.read', async (_, e) => {
     const v = files.get(e.path)
     if (v === undefined) throw new Error('ENOENT')
+    // As the engine: a read over 4 MiB rejects.
+    if (v.length > 4 * 1024 * 1024) throw new Error('over 4 MiB')
     return { value: v }
   })
   on('fs.write', async (_, e) => { files.set(e.path, e.text); return { value: undefined } })
   const opened: string[] = []
   on('process.run', async (_, e) => {
     if (e.argv[1] === '-c' && /\bopen\b/.test(String(e.argv[2]))) opened.push(String(e.argv[4]))
+    if (e.argv[1] === '-c' && /^head -c/.test(String(e.argv[2]))) {
+      const v = files.get(String(e.argv[4]))
+      const h = v === undefined ? { exitCode: 1, stdout: '', stderr: 'No such file or directory' } : { exitCode: 0, stdout: v.slice(0, 4096), stderr: '' }
+      return { value: { ...h, isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const r = { exitCode: 0, stdout: e.argv[2] === '--coordinator' ? 'proj-coordinator\n' : '', stderr: '' }
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -2194,7 +2201,12 @@ test('reply done report refuses a report page retro.py didn\'t render, and opens
   files.set('/h/x/s.html', '')
   expect((await reply('audit done: /home/u/r.html and ~/x/s.html, see /home/u/repo/index.html')).deny).toContain('/home/u/r.html, ~/x/s.html wasn\'t made by retro.py html (no generator mark')
   expect([opened.length, sent.length]).toEqual([0, 0])
-  for (const p of ['/home/u/r.html', '/h/x/s.html']) files.set(p, mark)
+  // A page it can't read is said so, not called unmarked.
+  files.set('/home/u/r.html', mark)
+  files.delete('/h/x/s.html')
+  expect((await reply('audit done: /home/u/r.html and ~/x/s.html')).deny).toContain('couldn\'t read ~/x/s.html (No such file or directory)')
+  // A marked page over 4 MiB (screenshots inline) passes: only its head is read.
+  files.set('/h/x/s.html', mark + 'x'.repeat(5 * 1024 * 1024))
   // Marked, it is sent as written and opens nothing: the coordinator opens each page, once.
   await reply('audit done: /home/u/r.html and ~/x/s.html, notes /home/u/n.md')
   expect(sent.at(-1)).toBe('audit done: /home/u/r.html and ~/x/s.html, notes /home/u/n.md')
