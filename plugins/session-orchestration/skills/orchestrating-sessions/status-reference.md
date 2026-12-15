@@ -277,7 +277,7 @@ a firing whose last reply names another model (the first reply, a `/model` switc
 again. Its kind comes from the first
 prompt: `Chunk: KEY/N` is a chunk, `Act as a coordinator` or a successor's `You succeed "NAME" (ID8)` a coordinator (so is a session whose tail ran the status
 watcher or opened the pane), `Session task: KEY review` a review (no messages), a `Session task:` line or a
-`Work on KEY` or `Task KEY (KIND)` start a task.
+`Work on KEY`, `Task KEY (KIND)` or `Task KEY:` start a task.
 
 - **Soft** (past `handoff.at.<kind>`): once, "hand off": reach your stop point, write the handoff (a chunk: `## cN: handoff ID8`
   appended to `KEY-build.md`; a task: `## Handoff` in its replies file; either, when its task changes files
@@ -365,7 +365,7 @@ Without an adapter, rows are the keys in running sessions' names and worktree br
 status; Leftovers only from the sessions' own done reports, below). Transcripts that ran `session-status` (or a `status-names` command) with
 `--start`, `--changes`, `--watch`, `--owner` or `--successor`, or that called `open_pane`, are a coordinator's and never own a task; a plain run (a worker checking its
 own task) or reading the docs doesn't count. **Owner:** the key a session's first prompt starts with
-(`Work on KEY`, `Task KEY (KIND)`, `Session task: KEY`, `KEY:` on its first line; a key further on, history or an
+(`Work on KEY`, `Task KEY (KIND)`, `Task KEY:`, `Session task: KEY`, `KEY:` on its first line; a key further on, history or an
 example, doesn't count), else a `Session task: KEY` marker. A first-prompt owner beats a marker owner
 however recent the marker; among equals the newest transcript wins. With neither, the row reads
 `sess:—`, and `sess:— (maybe ID: N mentions)` when one worker names the key at least 10 times in its

@@ -120,6 +120,9 @@ grep -q 'handoff ready: PROJ-123"' <<<"$(fire work "Work on PROJ-123: fix the bu
 # No key match: `Work on NAME` naming its own -n name (agent-name) is keyed by it; another name stays keyless.
 grep -q 'handoff ready: proj-fix-bug"' <<<"$(LINE='{"type":"agent-name","agentName":"proj-fix-bug"}' fire named "Work on proj-fix-bug: fix the bug." 146000)" || fail 'Work on NAME: task'
 grep -q 'handoff ready: proj-design"' <<<"$(LINE='{"type":"agent-name","agentName":"proj-design"}' fire tasknamed "Task proj-design (design). Read x." 146000)" || fail 'Task NAME (design): task'
+# `Task NAME: …` too (upstream #590: read as keyless, it never got the reply card)
+out=$(CARD=1 LINE='{"type":"agent-name","agentName":"proj-review"}' fire taskcolon "Task proj-review: an end-to-end review." 146000)
+grep -q 'handoff ready: proj-review"' <<<"$out" && grep -q 'Coordinated session' <<<"$out" || fail 'Task NAME: task with the card'
 LINE='{"type":"agent-name","agentName":"proj-fix"}' expect unnamed "Work on proj-fix-bug: fix the bug." 190000 ''
 expect review 'Session task: PROJ-123 review' 160000 ''
 expect nochunk $'Chunk: foo\nRead the brief.' 160000 ''
@@ -440,7 +443,7 @@ chunk_of 'Chunk: foo' && fail 'Chunk: foo is a chunk'
 [ "$(chunk_of $'Session task: PROJ-123\nChunk: PROJ-123/3b')" = 'PROJ-123 3b' ] || fail 'chunk_of PROJ-123/3b'
 # first_key takes `Coordinate KEY`; sub_key only that, on the first line, and fails on anything else.
 KEYRE=$(key_re)
-[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] && [ "$(first_key 'Task PROJ-4 (design). Read x.')" = PROJ-4 ] && [ -z "$(first_key 'Task PROJ-4 is failing')" ] || fail first_key
+[ "$(first_key 'Coordinate PROJ-12: x')" = PROJ-12 ] && [ "$(first_key 'Work on PROJ-3.')" = PROJ-3 ] && [ "$(first_key 'Task PROJ-4 (design). Read x.')" = PROJ-4 ] && [ "$(first_key 'Task PROJ-5: review x.')" = PROJ-5 ] && [ -z "$(first_key 'Task PROJ-4 is failing')" ] || fail first_key
 [ "$(sub_key $'Coordinate PROJ-12: continue\nSupersedes: x')" = PROJ-12 ] || fail 'sub_key Coordinate PROJ-12'
 ! sub_key 'Work on PROJ-12' && ! sub_key $'Fix it.\nCoordinate PROJ-12' && ! sub_key 'Coordinate the release' &&
   ! sub_key 'Act as a coordinator' || fail 'sub_key on a non-sub'

@@ -6,8 +6,8 @@
 #   coordinator, `Coordinate KEY` a sub-coordinator (lib.sh sub_key: KEY's own coordinator; handoff.at.coordinator,
 #   the self-handover with its handoff in KEY-coordinator.md; never turned coordinator), `Session task: KEY review` a review (no messages), `Session task: retro run, scope S, section group G` a section (key retro-S-G, handoff.at.task, its own
 #   mark text: cut the section short, no handover), else a task (its `Session task: KEY` line names
-#   it, else a `Work on KEY` or `Task KEY (KIND)` start (lib.sh first_key), or a bare `KEY:` one in a coordinated project (an adapter or
-#   key_pattern), else a `Work on NAME` or `Task NAME (KIND)` start naming its own -n name (a tracker-less project: keyed by NAME); a session with none isn't coordinated: no messages, until its name_session call finds a later
+#   it, else a `Work on KEY`, `Task KEY (KIND)` or `Task KEY:` start (lib.sh first_key), or a bare `KEY:` one in a coordinated project (an adapter or
+#   key_pattern), else a `Work on NAME`, `Task NAME (KIND)` or `Task NAME:` start naming its own -n name (a tracker-less project: keyed by NAME); a session with none isn't coordinated: no messages, until its name_session call finds a later
 #   `Session task: KEY` line in its tail). A task
 #   or review whose tail matches lib.sh's coord_re (session-status's coordinator test; a keyed task or a review:
 #   coord_pane_re, its open_pane branch alone) is a coordinator from then on;
@@ -62,8 +62,8 @@ emit() { jq -nc --arg e "$ev" --arg m "$1" '{hookSpecificOutput: {hookEventName:
 if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && [[ $input == *'<cross-session-message from='*'APPROVAL relayed from the user'* ]]; then
   me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) out=
   # The task key: a task's or chunk's in .kind; else (keyless there, or no .kind yet) the name a task's first line
-  # starts with `Work on X`, `Session task: X` or `Task X (KIND)`, in a tracker-less project too. Not another kind's
-  # (a sub-coordinator's KEY is its big task's, not its own).
+  # starts with `Work on X`, `Session task: X` or `Task X (KIND)`, in a tracker-less project too (a `Task X:` one only
+  # as its name, which $me tries). Not another kind's (a sub-coordinator's KEY is its big task's, not its own).
   tk=; ck=task; [ ! -f "$s.kind" ] || read -r ck tk _ < "$s.kind"
   case $ck in task|chunk) ;; *) tk=- ;; esac
   if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tk" = - ]; }; then

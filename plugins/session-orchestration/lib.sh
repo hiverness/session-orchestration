@@ -917,10 +917,10 @@ key_re() {
   [ -n "$r" ] || [ -z "${1:-}" ] || r=$("$1" key-pattern 2>/dev/null) || r=
   echo "(${r:-[A-Z][A-Z0-9]+-[0-9]+})"
 }
-# first_key FIRST: the key a first prompt names: only at its start (`Work on KEY`, `Task KEY (KIND)`, `Session task: KEY`, `Coordinate
-# KEY`, `KEY:`), not one it mentions further on (history, an example key in docs work). Needs KEYRE (key_re).
+# first_key FIRST: the key a first prompt names: only at its start (`Work on KEY`, `Task KEY (KIND)`, `Task KEY:`, `Session task: KEY`,
+# `Coordinate KEY`, `KEY:`), not one it mentions further on (history, an example key in docs work). Needs KEYRE (key_re).
 first_key() {
-  local l re="^[[:space:]]*(([Ww]ork on|Session task:|Coordinate) +$KEYRE([^0-9]|$)|Task +$KEYRE +\(|$KEYRE:)"
+  local l re="^[[:space:]]*(([Ww]ork on|Session task:|Coordinate) +$KEYRE([^0-9]|$)|Task +$KEYRE( +\(|:)|$KEYRE:)"
   # bash's regex (the system regcomp) has no \w, \< or \b, which grep -E takes: a pattern with a \ goes through grep
   [[ $KEYRE != *\\* ]] || { grep -m 1 . <<<"$1" | grep -oE "$re" | grep -oE "$KEYRE" | head -1; return; }
   while IFS= read -r l; do [ -z "$l" ] || break; done <<<"$1"   # its first non-empty line, in bash: no process per call
@@ -991,10 +991,10 @@ classify() {
     [[ ! $c =~ ^Session\ task:\ retro\ run,\ scope\ ([a-z]+) ]] || key=retro-${BASH_REMATCH[1]}
   else KEYRE=$(key_re "$3"); key=$(first_key "$1")
     # a bare `KEY:` start names a task only where the project is coordinated; `Work on KEY` and `Task KEY` everywhere
-    [ -n "$3" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$1" | grep -qE '^[[:space:]]*([Ww]ork on |Task [^ ]+ \()' || key=
-    # no key: a `Work on NAME` or `Task NAME (KIND)` start naming its own -n name (a tracker-less project's task) is keyed by that name
+    [ -n "$3" ] || [ -n "$(config key_pattern 2>/dev/null)" ] || grep -m1 . <<<"$1" | grep -qE '^[[:space:]]*([Ww]ork on |Task [^ ]+( \(|:))' || key=
+    # no key: a `Work on NAME`, `Task NAME (KIND)` or `Task NAME:` start naming its own -n name (a tracker-less project's task) is keyed by that name
     if [ -z "$key" ] && nm=$(head -n 50 "$2" 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""') &&
-      [ -n "$nm" ] && l=$(grep -m1 . <<<"$1") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* ]] || l="Work on $nm"; } &&
+      [ -n "$nm" ] && l=$(grep -m1 . <<<"$1") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* && $l != "Task $nm:"* ]] || l="Work on $nm"; } &&
       [[ $l == [Ww]"ork on $nm" || $l == [Ww]"ork on $nm"[!A-Za-z0-9_-]* ]]; then key=$nm; fi
   fi
   key=${key//[^A-Za-z0-9_.-]/}; while [[ $key == *. ]]; do key=${key%.}; done; key=${key:--}   # retro.py strips .,;:!) too
