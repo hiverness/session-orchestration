@@ -307,12 +307,15 @@ fi
 task=
 case $kind in coordinator) [ -z "$sa" ] || exit 0; skey= ;;
   subcoordinator) [ -n "$skey" ] && [ "$skey" != - ] || exit 0 ;;
-  task|chunk|review) task=1 skey=; [[ $input =~ \"tool_name\":\ *\"(mcp__ccd_session__(start_session|hand_off_to_session)|Bash)\" ]] || exit 0 ;;
+  task|chunk|review) task=1 skey=; [[ $input =~ \"tool_name\":\ *\"(mcp__ccd_session__(start_session|hand_off_to_session)|Bash)\" ]] || exit 0
+    # its Bash rules below (--set, claude --bg, the self-handover) each need a command cmdre matches: skip the jq read
+    [[ $input =~ \"tool_name\":\ *\"Bash\" && ! $input =~ $cmdre ]] && exit 0 ;;
   *) exit 0 ;;
 esac
 
-{ read -r tool; read -r cwd; read -r path; } < <(jq -r '.tool_name // "", .cwd // "", (.tool_input.file_path // .tool_input.notebook_path // "")' <<<"$input")
-cmd=; [ "$tool" != Bash ] || cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
+# one jq, NUL-separated (a command spans lines); the command last, so a NUL inside it cuts only itself
+{ IFS= read -r -d '' tool; IFS= read -r -d '' cwd; IFS= read -r -d '' path; IFS= read -r -d '' cmd; } < <(jq -j '.tool_name // "",
+  "\u0000", .cwd // "", "\u0000", (.tool_input.file_path // .tool_input.notebook_path // ""), "\u0000", .tool_input.command // "", "\u0000"' <<<"$input")
 # The self-handover at the context mark (context-watch.sh prints it to a task, chunk or sub-coordinator): this plugin's
 # session-status by its full path, --handover --self -- 'NEXT STEP', one line, no chain or substitution. Past the
 # classifier, which reads it as a session start and refuses it in auto mode.

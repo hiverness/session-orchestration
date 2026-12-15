@@ -2099,7 +2099,10 @@ def inventory():
     inv |= {("doc", os.path.basename(f)) for f in glob.glob(f"{PLUGIN}/**/*.md", recursive=True)
             if os.path.basename(f) not in ("SKILL.md", "README.md")}
     ss = open(f"{PLUGIN}/skills/orchestrating-sessions/session-status", errors="replace").read()
-    inv |= {("flag", fl) for fl in re.findall(r"^#\s+session-status (--[a-z-]+)", ss, re.M)}
+    # its top-level flags, as session-status.test.sh's config check finds them: a column-0 test, or an arm of the mode case
+    mode = re.search(r'^case "\$\{1:-\}" in --activity\)[\s\S]*?\besac\b', ss, re.M)
+    inv |= {("flag", fl) for fl in re.findall(r'^(?:if )?\[ "\$\{1:-\}" = (--[a-z-]+) \]', ss, re.M)
+            + re.findall(r"(--[a-z-]+)[|)]", mode.group(0) if mode else "")}
     lib = open(f"{PLUGIN}/lib.sh", errors="replace").read()
     cfg = lib.partition("\nconfig() {")[2].partition("\n  esac")[0]   # config()'s first case: its key lines
     inv |= {("config", k) for ks in re.findall(r"^\s+([a-z_.|]+)\) ;;", cfg, re.M) for k in ks.split("|")}

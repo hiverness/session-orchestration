@@ -20,13 +20,20 @@
 # Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.section (context-watch.sh's folder).
 # Self-test: bash section.test.sh
 input=$(cat)
+# A tool call (every one, every session) stops at a stat or two before jq: nothing to do unless a message came since
+# a plain (or unclassified) start. A tool's own text holds these keys only escaped, so it can't match here.
+if [[ $input =~ \"hook_event_name\":\ *\"PostToolUse\" ]]; then
+  [[ $input =~ \"session_id\":\ *\"([A-Za-z0-9_-]+)\" ]] || exit 0
+  s=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-${BASH_REMATCH[1]}
+  [ -e "$s.msg" ] && { [ ! -f "$s.section" ] || [ "$(<"$s.section")" != sent ]; } || exit 0
+fi
 { read -r ev; read -r sid; read -r src; read -r tp; read -r cwd; read -r agent; } < <(jq -r '.hook_event_name // "",
   .session_id // "", .source // "", .transcript_path // "", .cwd // "", .agent_id // ""' <<<"$input" 2>/dev/null)
 [ -z "${agent:-}" ] && [[ ${sid:-} =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
 d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; s=$d/handoff-$sid
 st=; [ ! -f "$s.section" ] || st=$(<"$s.section")
 msg=; { [ -e "$s.msg" ] || [[ $ev == UserPromptSubmit && $input == *'<cross-session-message from='* ]]; } && msg=1
-# Tool calls pay a stat or two: nothing to do unless a message came since a plain (or unclassified) start.
+# the same gate, for an input the regex above didn't read
 if [ "$ev" = PostToolUse ]; then [ "$st" != sent ] && [ -n "$msg" ] || exit 0; fi
 [ "$ev" = SessionStart ] || [ "$st" != sent ] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-${cwd:-.}}" 2>/dev/null || exit 0
