@@ -4682,7 +4682,7 @@ rc=0; out=$(run --plan "$plan" --check) || rc=$?
 c6: unknown dep 9
 c6: unknown kind planning
 c6: no done-when
-c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists)
+c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-* never for release, nor at max)
 cycle: c6 → c6
 c2 and c3 both touch docs/*.md ~ docs/guide.md
 EOF
@@ -5580,6 +5580,87 @@ printf '#!/bin/sh\n[ "$1" = owner ] && printf "%%s\\tother\\n" "$2" || exit 2\n'
 : > "$tmp/calls"; entry 1000 ABC-7-fix > "$lf"; out=$(run --launch --due)
 [[ $out == *'"ABC-7-fix" not started: queue the ask (ask_approval: "ABC-7: assigned to someone else'*'on start anyway, run: session-status --launch --now ABC-7-fix --anyway (session-status '* ]] && [ -z "$(calls)" ] &&
   [ "$(run --launch --now ABC-7-fix --anyway 2>/dev/null)" = "started \"ABC-7-fix\" $started" ] && [ ! -s "$lf" ] || { echo "another's ticket, scheduled: $out"; exit 1; }
+fi
+
+if section gemini; then
+# A gemini-* model (features/gemini.md): plan.models takes it (never for coordinator, release, retro), --kind prints it
+# with a note, every claude --bg start refuses it, and --launch starts an agy worker (agy-run) in its own worktree:
+# sandboxed, with the deny rules and no credentials; the launcher commits its change and never pushes; its report, its
+# row and the AI Pro limit show in the sweep; --send-when-idle continues its conversation. A fake agy logs its args and
+# environment, edits a file, writes the report and answers with a Commit: line.
+gh_offline
+git init -q --bare "$tmp/remote.git" && git -C "$root" remote add origin "$tmp/remote.git" && git -C "$root" push -q origin HEAD:refs/heads/main
+refs0=$(git -C "$tmp/remote.git" for-each-ref)
+mkdir -p "$tmp/replies"; printf -- '- Replies folder: `%s`\n' "$tmp/replies" > "$root/CLAUDE.md"
+gcf=$tmp/.config/session-orchestration/config.json; mkdir -p "${gcf%/*}"
+echo '{"plan": {"models": {"build": "gemini-4-neon/high", "coordinator": "gemini-4-neon/high", "release": "gemini-4-neon/low", "retro": "gemini-4-neon/high"}}}' > "$gcf"
+reset=$(( $(date +%s) + 86400 ))
+cat > "$tmp/bin/agy" <<EOF
+#!/bin/bash
+case "\$1 \${2:-}" in
+  "login --status") [ ! -f $tmp/agy-out ] && exit 0 || exit 1 ;;
+  "usage --json") f=\$(cat $tmp/agy-frac 2>/dev/null || echo 0.75)
+    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$f,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"},{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"}]}]}}}"; exit 0 ;;
+esac
+printf '%s\n' "\$@" > $tmp/agy-args
+{ echo "pwd=\$(pwd -P)"; echo "gh=\${GH_CONFIG_DIR:-}"; echo "token=\${GH_TOKEN:-}"; echo "helper=\${GIT_CONFIG_KEY_0:-}=\${GIT_CONFIG_VALUE_0:-}"; echo "prompt=\${GIT_TERMINAL_PROMPT:-}"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "npm=\${NPM_TOKEN:-}"; } > $tmp/agy-env
+[ ! -f $tmp/agy-slow ] || sleep 3
+echo "gem \$RANDOM" >> gem.txt
+# a hook in the tree that the launcher's commit must not run (core.hooksPath .hooks)
+mkdir -p .hooks && printf '#!/bin/sh\ntouch $tmp/hook-ran; exit 1\n' > .hooks/pre-commit && chmod +x .hooks/pre-commit
+while [ \$# -gt 0 ]; do [ "\$1" = --add-dir ] && echo 'ABC-60-gem · branch ABC-60-gem · done' > "\$2/ABC-60-gem.md"; shift; done
+echo '{"conversation_id":"conv-1","status":"SUCCESS","response":"did it\n\nCommit: ABC-60: gem change"}'
+EOF
+chmod +x "$tmp/bin/agy"
+# wait_end NAME: its run's end file (the run is detached)
+wait_end() { local i; for i in $(seq 1 100); do [ -f "$tmp/.cache/session-status/agy/$1.end" ] && return 0; sleep 0.1; done; return 1; }
+# the config: gemini for build, never for coordinator, release, retro (their defaults instead)
+[ "$(run --kind build 2>"$tmp/err")" = '--model gemini-4-neon --effort high' ] && grep -q 'start it with session-status --launch NAME --kind build' "$tmp/err" &&
+  [[ $(kind coordinator 2>/dev/null) != *gemini* ]] && [[ $(kind release 2>/dev/null) != *gemini* ]] && [[ $(kind retro 2>/dev/null) != *gemini* ]] ||
+  { echo "--kind with a gemini model: $(run --kind build 2>&1) / $(kind coordinator 2>&1)"; exit 1; }
+# every claude --bg start refuses one (lib.sh model_ok), plan.models takes it
+( . "$here/../../lib.sh"; ! model_ok gemini-4-neon high && GEMINI_OK=1 model_ok gemini-4-neon high && ! GEMINI_OK=1 model_ok gemini-4-neon max &&
+  gemini_kind build && ! gemini_kind coordinator:L ) || { echo "model_ok, gemini_kind"; exit 1; }
+# agy's efforts end at xhigh: build:L on high is xhigh, and on xhigh stays there
+[ "$(run --kind build:L ABC-59-x 2>/dev/null)" = '--model gemini-4-neon --effort xhigh' ] || { echo "--kind build:L gemini"; exit 1; }
+git -C "$root" config core.hooksPath .hooks; git -C "$root" config user.name t; git -C "$root" config user.email t@t   # the launcher commits as the user (HOME is $tmp: no identity on Linux)
+# --launch: started in its worktree; the commit is the launcher's, with the run's message; nothing pushed
+out=$(NPM_TOKEN=secret run --launch ABC-60-gem --kind build -- 'add gem' 'w' 'd') && wt=$root/.claude/worktrees/ABC-60-gem &&
+  [[ $out == 'started "ABC-60-gem" (agy '[0-9]*') · build gemini-4-neon/high · worktree '"$wt" ]] && wait_end ABC-60-gem || { echo "--launch gemini: $out"; exit 1; }
+a=$(cat "$tmp/agy-args")
+grep -qx -- --sandbox <<<"$a" && grep -qx -- auto <<<"$a" && grep -A1 -x -- --mode <<<"$a" | grep -qx auto && ! grep -q dangerously <<<"$a" &&
+  grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e '.permissions.deny | index("command(git push)") and index("command(gh)") and index("command(git -c)")' >/dev/null &&
+  grep -A1 -x -- --model <<<"$a" | grep -qx gemini-4-neon && grep -A1 -x -- --effort <<<"$a" | grep -qx high &&
+  grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Your terminal runs in a sandbox'  <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: d.' <<<"$a" || { echo "agy's flags: $a"; exit 1; }
+e=$(cat "$tmp/agy-env")
+grep -qx "pwd=$wt" <<<"$e" && grep -qx 'token=' <<<"$e" && grep -qx 'helper=credential.helper=' <<<"$e" && grep -qx 'prompt=0' <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'npm=' <<<"$e" &&
+  g=$(sed -n 's/^gh=//p' <<<"$e") && [ -d "$g" ] && [ -z "$(ls -A "$g")" ] || { echo "agy's environment: $e"; exit 1; }
+[ "$(git -C "$wt" log -1 --format=%s ABC-60-gem)" = 'ABC-60: gem change' ] && git -C "$wt" show --stat ABC-60-gem | grep -q gem.txt &&
+  [ -z "$(git -C "$wt" status --porcelain)" ] && [ ! -e "$tmp/hook-ran" ] && [ "$(git -C "$tmp/remote.git" for-each-ref)" = "$refs0" ] || { echo "the commit, or a push: $(git -C "$wt" log --oneline -2) $(cat "$tmp/.cache/session-status/agy/ABC-60-gem.end")"; exit 1; }
+# the sweep: its row (report and follow-up) and the limit; --changes keeps the limit off until it is used up
+out=$(run) && grep -qxF 'Gemini runs:' <<<"$out" &&
+  grep -qx '  \* ABC-60-gem · gemini-4-neon/high · SUCCESS, committed [0-9a-f]* "ABC-60: gem change" · report ABC-60-gem.md — session-status --send-when-idle ABC-60-gem '"'TEXT'"' continues it' <<<"$out" &&
+  grep -qx '  \* AI Pro Gemini limit: weekly 25% (resets .*), 5-hour 50% (resets .*)' <<<"$out" && ! run --changes | grep -q 'AI Pro' || { echo "the sweep's Gemini runs: $out"; exit 1; }
+# a follow-up continues its conversation and commits again
+out=$(run --send-when-idle ABC-60-gem 'more gem') && [[ $out == 'sent to "ABC-60-gem" (agy '* ]] && wait_end ABC-60-gem &&
+  grep -A1 -x -- --conversation "$tmp/agy-args" | grep -qx conv-1 && grep -q '^more gem$' "$tmp/agy-args" &&
+  [ "$(git -C "$wt" rev-list --count origin/main..ABC-60-gem)" = 2 ] || { echo "--send-when-idle gemini: $out"; exit 1; }
+# a used-up limit refuses a start, and shows under --changes; so does a signed-out agy
+echo 0 > "$tmp/agy-frac"; rc=0; out=$(run --launch ABC-61-gem --kind build -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *'"ABC-61-gem" didn'"'"'t start: AI Pro Gemini limit: weekly 100%'*'used up'* ]] && run --changes | grep -q 'AI Pro Gemini limit: weekly 100%' || { echo "used-up limit: $rc $out"; exit 1; }
+rm "$tmp/agy-frac"; touch "$tmp/agy-out"; rc=0; out=$(run --launch ABC-62-gem --kind build -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *"agy isn't signed in"* ]] || { echo "signed out: $rc $out"; exit 1; }
+rm "$tmp/agy-out"
+# a running one is live to --plan (agy-run running); once it ended, a start of its name as a session drops its record
+touch "$tmp/agy-slow"; run --launch ABC-63-gem --kind build -- a b c >/dev/null &&
+  [ "$(HOME=$tmp bash "$here/agy-run" running)" = ABC-63-gem ] && wait_end ABC-63-gem && [ -z "$(HOME=$tmp bash "$here/agy-run" running)" ] || { echo "agy-run running"; exit 1; }
+rm "$tmp/agy-slow"
+run --launch ABC-63-gem --kind mechanical -- a b c >/dev/null 2>&1 || :
+[ ! -e "$tmp/.cache/session-status/agy/ABC-63-gem.meta" ] || { echo "a session start of a Gemini run's name keeps its record"; exit 1; }
+# a plan row on gemini: an agy-run start line, not claude --bg; never for release
+pd=$tmp/replies; printf '# PROJ-9\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | build | – | `a.sh` | 30K | gemini-4-neon/medium | ok |\n| 2 | b | release | 1 | `b.sh` | 10K | gemini-4-neon/low | ok |\n' > "$pd/PROJ-9.md"
+[[ $(run --plan "$pd/PROJ-9.md" --next) == *"cd $root && AGY_ROOT=$root bash $here/agy-run start PROJ-9-c1 build gemini-4-neon medium $pd 'Session task: PROJ-9"* ]] &&
+  { run --plan "$pd/PROJ-9.md" --check || :; } | grep -q "^c2: model/effort gemini-4-neon/low is not like" || { echo "--plan with gemini rows: $(run --plan "$pd/PROJ-9.md" --next; run --plan "$pd/PROJ-9.md" --check)"; exit 1; }
 fi
 
 if section overlap; then
