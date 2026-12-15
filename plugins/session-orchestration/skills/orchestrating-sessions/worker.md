@@ -294,7 +294,8 @@ of each `path:N` or `path:N-M` spot it names, within 8000 characters ([status-re
 `--handover`), so name the spots it needs that way, only those, and keep the handoff short. `--handover --self` starts your successor under
 your name (on your plan row's model and effort, else yours; its change flags are your coordinator's:
 [agent-settings.md](../../features/agent-settings.md#who-may-change-what)); its last line names your
-`-prev-K` rename; then end your turn. You are stopped once idle. Send no message: the coordinator sees the successor
+`-prev-K` rename; then end your turn. You are stopped once idle. Your successor's prompt names your worktree (its
+branch named as you or your task key), to work in by path: the host's worktree tool refuses it while you still run. Send no message: the coordinator sees the successor
 in its status, and approvals relayed to you still verify for it. Don't hand over when this handoff makes no progress on
 the one you continued (your first prompt's `Supersedes:`) or (a chunk) when you are past 2× your brief's est: message
 the coordinator `handoff ready: KEY[ cN]` with why instead, as when the command fails; it decides whether to escalate

@@ -2196,7 +2196,11 @@ setacct cfg "$(sess "$bid" brief-x idle 1)"; calls >/dev/null
 out=$(run --handover "$bid" 'Go on.') && p=$(calls) &&
   grep -qF 'pasted here so you' <<<"$p" && grep -qF 'notes.txt:4 (' <<<"$p" && grep -qx '2: line 2' <<<"$p" && grep -qx '6: line 6' <<<"$p" &&
   ! grep -qx '7: line 7' <<<"$p" && grep -qx '9: line 9' <<<"$p" && ! grep -q 'gone.md:2 (\|10:30 (\|s3cret\|^Chunk:\|Supersedes: 1234\|^## Log' <<<"$p" &&
-  grep -qx ' Chunk: X/2' <<<"$p" && grep -qF 'notes.txt:010 (' <<<"$p" && grep -qx '1: status' <<<"$p" || { echo "handover brief: $out"; echo "$p"; exit 1; }
+  grep -qx ' Chunk: X/2' <<<"$p" && grep -qF 'notes.txt:010 (' <<<"$p" && grep -qx '1: status' <<<"$p" && ! grep -q 'Its worktree' <<<"$p" || { echo "handover brief: $out"; echo "$p"; exit 1; }
+# A worktree on the session's branch (EnterWorktree's worktree-NAME): the brief names it, since a --self predecessor still holds it from EnterWorktree
+git -C "$root" worktree add -q -b worktree-brief-x "$tmp/wt-brief-x" 2>/dev/null; setacct cfg "$(sess "$bid" brief-x idle 1)"
+p=$(run --handover "$bid" 'Go on.' >/dev/null; calls); git -C "$root" worktree remove --force "$tmp/wt-brief-x"; git -C "$root" branch -q -D worktree-brief-x
+grep -q "^Its worktree: /.*/wt-brief-x\. Work in it by absolute path" <<<"$p" || { echo "handover brief, worktree: $p"; exit 1; }
 # A bound that holds the handoff and the first spot exactly (the tmp path's length varies): the rest is named.
 hs=$(sed -n '/^## Handoff/,/^Supersedes/p' "$root/replies/brief-x.md"); e=$(grep -A5 -F 'notes.txt:4 (' <<<"$p"); mx=$(( ${#hs} + ${#e} + 1 ))
 setacct cfg "$(sess "$bid" brief-x idle 1)"
