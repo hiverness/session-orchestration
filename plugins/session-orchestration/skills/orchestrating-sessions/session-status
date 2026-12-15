@@ -87,7 +87,7 @@
 # beats any marker. The `maybe` guess skips a session whose first prompt names another key. A session in a
 # session-dir never owns a task.
 # A call the adapter doesn't answer exits non-zero and the default applies. With no adapter (or `tasks` exiting 2),
-# rows are the keys named by running sessions and worktree branches; "Leftovers" has only the reported_done ones.
+# rows are the keys named by running sessions and worktree branches (and a linked worktree's earlier ones, still on origin and unmerged); "Leftovers" has only the reported_done ones.
 #
 # Usage: `session-status --help [--FLAG]` prints status-reference.md's Commands table (the rows of --FLAG), the one list
 # of its modes; session-status.test.sh (config) checks that every top-level flag has a row there.
@@ -3855,6 +3855,24 @@ awk -F'\t' '$3 !~ /^(done|stopped)$/ {print $1}' "$TMP/agents" > "$TMP/live.ids"
 awk -v ssf="$TMP/superseded.ids" -v lf="$TMP/live.ids" 'BEGIN { while ((getline l < ssf) > 0) s[l]; while ((getline l < lf) > 0) live[l] }
   ($4 in s) { next } !($1 in r) { r[$1] = $2; o[++n] = $1; id[$1] = $4; lv[$1] = ($4 in live); next }
   $2 == r[$1] && !lv[$1] && ($4 in live) { id[$1] = $4; lv[$1] = 1 } END { for (i = 1; i <= n; i++) print o[i], id[o[i]] }' "$TMP/owners.all" > "$TMP/owners.exact"
+# Earlier branches (`KEY CURKEY`): a branch a linked worktree created and then left (its HEAD reflog), still on origin
+# with a tip origin's default branch lacks (by patch: a rebase merge lands it; a stacked branch's base commits don't
+# count): a task's earlier PR, stacked or sequential, keeps its row (pointed_keys) and its owner, the owner of the
+# worktree's current key. Not one checked out from origin (a PR under review).
+# shortcut: a squash-merged branch stays until a fetch --prune drops its origin ref; ask the PR's state if that bites.
+while read -r r; do git -C "$r" worktree list --porcelain | awk 'NR > 1 && /^worktree /{w = substr($0, 10)} NR > 1 && /^branch refs\/heads\//{print w "\t" substr($0, 19)}'; done < "$TMP/repos" |
+  while IFS=$'\t' read -r wt cur; do
+    ck=$(grep -oE -m1 "$KEYRE" <<<"$cur" | head -1) || continue
+    git -C "$wt" reflog show --format=%gs -n 200 HEAD 2>/dev/null | sed -n 's/^checkout: moving from \([^ ]*\) to .*/\1/p' | sort -u |
+      while read -r b; do
+        [ "$b" != "$cur" ] && git -C "$wt" show-ref -q --verify "refs/remotes/origin/$b" || continue
+        case $(git -C "$wt" reflog show --format=%gs "refs/heads/$b" -- 2>/dev/null | tail -1) in 'branch: Created from origin/'*|'branch: Created from refs/remotes/'*|'') continue ;; esac
+        git -C "$wt" cherry refs/remotes/origin/HEAD "refs/remotes/origin/$b" "refs/remotes/origin/$b~1" 2>/dev/null | grep -q '^+' || continue
+        k=$(grep -oE -m1 "$KEYRE" <<<"$b" | head -1) && [ "$k" != "$ck" ] && echo "$k $ck"
+      done
+  done | sort -u > "$TMP/earlier"
+awk 'NR == FNR { o[$1] = $2; print; next } !($1 in o) && ($2 in o) { o[$1] = o[$2]; print $1, o[$2] }' \
+  "$TMP/owners.exact" "$TMP/earlier" > "$TMP/owners.x" && mv "$TMP/owners.x" "$TMP/owners.exact"
 
 # Mentions (`men`): count, key, id.
 awk -v fkf="$TMP/firstkey" -v rvf="$TMP/reviewers" -v ssf="$TMP/superseded.ids" 'BEGIN { while ((getline l < fkf) > 0) { split(l, x, " "); fk[x[1]] = x[2] }
@@ -4048,6 +4066,7 @@ pointed_keys() {
   awk -F'\t' '{print $2}' "$TMP/agents" | { grep -vxE -- "$CNRE" || :; } | grep -oE "$KEYRE"
   awk 'NR==FNR {live[$1]; next} ($2 in live) {print $1}' <(cut -f1 "$TMP/agents") "$TMP/owners.exact"
   while read -r r; do git -C "$r" worktree list --porcelain | awk '/^branch /' | grep -oE "$KEYRE"; done < "$TMP/repos"
+  cut -d' ' -f1 "$TMP/earlier"
 }
 
 # reported_done KEY: `reported done` or `landed` when a session on KEY (its name, or its owner) sent the reply with

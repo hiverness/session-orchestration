@@ -361,7 +361,7 @@ The phrases `approved by NAME` and `changes requested by NAME` read without a le
 
 ## Without an adapter, and task ownership
 
-Without an adapter, rows are the keys in running sessions' names and worktree branches (no tracker
+Without an adapter, rows are the keys in running sessions' names and worktree branches, and the earlier branches a linked worktree created and left, while on origin with their tip unmerged, owned by the worktree's current owner (no tracker
 status; Leftovers only from the sessions' own done reports, below). Transcripts that ran `session-status` (or a `status-names` command) with
 `--start`, `--changes`, `--watch`, `--owner` or `--successor`, or that called `open_pane`, are a coordinator's and never own a task; a plain run (a worker checking its
 own task) or reading the docs doesn't count. **Owner:** the key a session's first prompt starts with

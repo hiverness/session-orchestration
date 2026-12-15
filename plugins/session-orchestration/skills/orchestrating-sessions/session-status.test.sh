@@ -6040,6 +6040,25 @@ out=$(run --nested-roots) && [ "$out" = "$root/sub/hive"$'\thive-coordinator\n'"
 rm "$reg"
 fi
 
+if section earlier-branches; then
+# A worktree that moved on to its next branch keeps a row for each earlier branch it created that is still on origin
+# and unmerged (its open PR), owned by the worktree's current owner; not one never pushed, one merged, one checked out
+# from origin (a PR under review), nor one the main checkout left.
+git init -q --bare "$tmp/origin.git" && git -C "$root" remote add origin "$tmp/origin.git"
+m=$(git -C "$root" symbolic-ref --short HEAD) && git -C "$root" push -q origin "$m" && git -C "$root" remote set-head origin "$m"
+wc_() { echo "$1" > "$root/wtb/$1" && git -C "$root/wtb" add "$1" && gc "$root/wtb" -m "$1"; }
+git -C "$root" worktree add -q -b feature/ABC-72-local "$root/wtb" && wc_ a
+git -C "$root/wtb" checkout -q -b feature/ABC-70-first && wc_ b && git -C "$root/wtb" push -q origin feature/ABC-70-first
+git -C "$root/wtb" checkout -q -b feature/ABC-74-merged && wc_ c && git -C "$root/wtb" push -q origin feature/ABC-74-merged
+git -C "$root" checkout -q -b feature/ABC-75-review && echo r > "$root/r" && git -C "$root" add r && gc "$root" -m r &&
+  git -C "$root" push -q origin feature/ABC-75-review && git -C "$root" checkout -q "$m" && git -C "$root" branch -q -D feature/ABC-75-review
+git -C "$root" -c user.name=t -c user.email=t@t cherry-pick feature/ABC-74-merged >/dev/null && git -C "$root" push -q origin "$m" && git -C "$root" fetch -q origin
+git -C "$root/wtb" checkout -q feature/ABC-75-review && git -C "$root/wtb" checkout -q -b feature/ABC-12-next
+git -C "$root" checkout -q -b ABC-73-main && git -C "$root" push -q origin ABC-73-main && git -C "$root" checkout -q -
+out=$(run) && grep -q '^ABC-70 .*sess:"fix it"' <<<"$out" && ! grep -qE '^ABC-7[2-5] ' <<<"$out" ||
+  { echo "earlier branches: $out"; exit 1; }
+fi
+
 if section land; then
 # --land: from a linked worktree, fast-forwards the branch the main checkout has out, files included; refuses a
 # dirty checkout and a non-fast-forward.
