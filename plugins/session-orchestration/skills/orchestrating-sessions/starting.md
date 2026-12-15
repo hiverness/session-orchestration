@@ -4,8 +4,8 @@ The coordinator's rules for starting a task session: a new task, a later start, 
 start mode. Owners, sub-coordinators and the rest: [sessions.md](sessions.md).
 
 From the project root, after confirming the owner ([sessions.md](sessions.md), Owners). A live session gets a message. Anything else (stopped,
-closed, retired, too big, stuck on a prompt, a message for later, stopping one): [resuming.md](resuming.md). A task
-too big for one session: [plans.md](plans.md).
+closed, retired, too big, stuck on a prompt, a message for later, stopping one): [resuming.md](resuming.md). A long
+task, or one split into parallel chunks: [plans.md](plans.md).
 
 A new task (its kind and size: [choosing-model-effort](../choosing-model-effort/SKILL.md)): `session-status --launch <KEY>-<short-desc> --kind <kind> --
 '<what>' '<who needs it, what it unblocks>' '<the end state of the whole job and the check that proves it>'`, as its

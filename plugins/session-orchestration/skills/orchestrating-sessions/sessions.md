@@ -90,7 +90,7 @@ Other sessions); `--activity` tells idle from waiting. Read the session's last t
 
 ## Sub-coordinators
 
-A task that would take 3 or more chunks runs under its own coordinator, `KEY-coordinator`, on the user's yes
+A plan of 3 or more chunks runs under its own coordinator, `KEY-coordinator`, on the user's yes
 ([plans.md](plans.md)). Unlike a subproject's coordinator
 (interactive, in another root, driven by its user), a sub runs in the background in this root, you start it, and its
 approvals come only from you; it has no pane, and its asks show on yours keyed KEY. Subprojects stays the answer for

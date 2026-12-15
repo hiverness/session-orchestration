@@ -317,7 +317,9 @@ the coordinator `handoff ready: KEY[ cN]` with why instead, as when the command 
 ## Chunk sessions
 
 A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
-- Stay within your brief's est and touches.
+- Your brief's est is a signal, not a limit (past 2× it at your mark: above). Its touches are what the plan runs
+  beside you (`--next` keeps chunks with overlapping touches apart): before a change outside them, ask the coordinator,
+  since a chunk running at once may change the same file.
 - Keep a clean stop point in reach: everything committed, no background task, no question waiting.
 - At the context mark, hand off as above.
 - After landing, append `## cN: done` to `KEY-build.md` and run `session-status --plan FILE --done N`.
