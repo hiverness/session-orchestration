@@ -5604,6 +5604,7 @@ case "\$1 \${2:-}" in
 esac
 printf '%s\n' "\$@" > $tmp/agy-args
 { echo "pwd=\$(pwd -P)"; echo "gh=\${GH_CONFIG_DIR:-}"; echo "token=\${GH_TOKEN:-}"; echo "helper=\${GIT_CONFIG_KEY_0:-}=\${GIT_CONFIG_VALUE_0:-}"; echo "prompt=\${GIT_TERMINAL_PROMPT:-}"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "npm=\${NPM_TOKEN:-}"; } > $tmp/agy-env
+[ ! -f $tmp/agy-slow ] || : > $tmp/agy-started
 [ ! -f $tmp/agy-slow ] || sleep 3
 echo "gem \$RANDOM" >> gem.txt
 # a hook in the tree that the launcher's commit must not run (core.hooksPath .hooks)
@@ -5657,6 +5658,15 @@ touch "$tmp/agy-slow"; run --launch ABC-63-gem --kind build -- a b c >/dev/null 
 rm "$tmp/agy-slow"
 run --launch ABC-63-gem --kind mechanical -- a b c >/dev/null 2>&1 || :
 [ ! -e "$tmp/.cache/session-status/agy/ABC-63-gem.meta" ] || { echo "a session start of a Gemini run's name keeps its record"; exit 1; }
+# --stop stops a running Gemini run and waits for _run to finish; NAME.end records note=stopped, gem.txt stays untouched, and a second --stop says it isn't running
+rm -f "$tmp/agy-started"; touch "$tmp/agy-slow"; run --launch ABC-64-gem --kind build -- a b c >/dev/null &&
+  { for _ in $(seq 1 100); do [ -f "$tmp/agy-started" ] && break; sleep 0.1; done; [ -f "$tmp/agy-started" ]; } &&
+  out=$(run --stop ABC-64-gem) && [[ $out == 'stopped "ABC-64-gem" (agy '[0-9]*')' ]] &&
+  [ "$(jq -r .note "$tmp/.cache/session-status/agy/ABC-64-gem.end")" = stopped ] &&
+  [ ! -e "$root/.claude/worktrees/ABC-64-gem/gem.txt" ] &&
+  [ "$(run --stop ABC-64-gem)" = '"ABC-64-gem" isn'"'"'t running' ] || { echo "--stop gemini: $out; $(cat "$tmp/.cache/session-status/agy/ABC-64-gem.end" 2>&1); $(ls "$root/.claude/worktrees/ABC-64-gem" 2>&1)"; exit 1; }
+rm -f "$tmp/agy-slow" "$tmp/agy-started"
+rc=0; HOME=$tmp bash "$here/agy-run" stop no-such-run >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "agy-run stop, no meta: rc=$rc"; exit 1; }
 # a plan row on gemini: an agy-run start line, not claude --bg; never for release
 pd=$tmp/replies; printf '# PROJ-9\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | build | – | `a.sh` | 30K | gemini-4-neon/medium | ok |\n| 2 | b | release | 1 | `b.sh` | 10K | gemini-4-neon/low | ok |\n' > "$pd/PROJ-9.md"
 [[ $(run --plan "$pd/PROJ-9.md" --next) == *"cd $root && AGY_ROOT=$root bash $here/agy-run start PROJ-9-c1 build gemini-4-neon medium $pd 'Session task: PROJ-9"* ]] &&

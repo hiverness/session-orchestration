@@ -3487,6 +3487,11 @@ if [ -n "$SET" ]; then . "$(dirname "$SELF")/set.sh"; exit $?; fi
 # Only when it's idle: never mid-turn (busy) or while it waits on a prompt (waiting), whose pending call a stop
 # would drop. A retired one is just resumed.
 if [ -n "$COMPACT" ]; then
+  # a Gemini run's name (features/gemini.md): stop its agy process; the launcher still commits and writes NAME.end
+  am=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/${1:-}.meta
+  if [ "$COMPACT" = --stop ] && [ -n "${1:-}" ] && [ -f "$am" ] && [ "$(jq -r '.root // empty' "$am" 2>/dev/null)" = "$ROOT" ]; then
+    exec bash "$(dirname "$SELF")/agy-run" stop "$1"
+  fi
   row=$(find_session "${1:-}") || { echo "couldn't list the sessions; try again"; exit 1; }
   [ -n "$row" ] || { echo "no session ${1:-} in any account"; exit 2; }
   read_row id name st pre started cwd kind status pid
