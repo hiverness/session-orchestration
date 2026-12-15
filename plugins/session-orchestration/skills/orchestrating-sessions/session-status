@@ -119,10 +119,12 @@
 #        session-status --urls          the adapter's `urls` text only
 #        session-status --root          the project root: where the adapter and .claude/coordinator-actions.json are
 #        session-status --agents        the sessions the last sweep saw: id, name, state, command prefix, started
-#                       (epoch s), cwd, kind, status, pid (tabs)
+#                       (epoch s), cwd, kind, status, pid, waitingFor, host (app, terminal, background; empty: not
+#                       running) (tabs)
 #        session-status --activity      what each live session is doing, fresh, no tracker calls: id, name, state,
 #                       transcript written (epoch s), doing, since (epoch s, 0 unknown), last text line, context
-#                       tokens, context window, status (idle/busy/waiting), kind, cwd, command prefix (tabs); see
+#                       tokens, context window, status (idle/busy/waiting), kind, cwd, command prefix, host (app: the coordinator
+#                       app's, terminal, background) (tabs); see
 #                       session-activity.jq. --activity --all-projects: every project's sessions, not only this one's
 #        session-status --peek ID [N]   a session's last N (12) prompts, texts and tool calls as Markdown, then
 #                       what it's doing now (session-peek.jq); any project, any account; ID may be Desktop's local_ id
@@ -136,6 +138,7 @@
 #        session-status --compact ID   an idle background session runs /compact (stopped, resumed with it)
 #        session-status --stop ID      stops a live session in any listed account and waits until its process ends
 #                       (the pane's Stop); exit 3 mid-turn or being compacted, 2 not listed, 1 the listing or stop failed
+#                       --stop ID --interactive   also ends an interactive one (SIGTERM at its pid); without it, exit 2
 #        session-status --send-when-idle [--here] ID TEXT   wait until it isn't busy, then deliver TEXT without forking
 #                       it; --here: a session under another account is moved to yours (same id and name), so you can
 #                       SendMessage it next
@@ -153,9 +156,12 @@
 #                       failed, 4 none of its own (--start opens a new one there), 5 nothing opened
 #        session-status --nested-roots   the registered coordinated projects below this one that set
 #                       approvals.from_ancestor, ROOT<TAB>coordinator name each: the pane lists their asks too
-#        session-status --coordinators  every coordinated project of this person (registered at its coordinator's
-#                       --start): NAME · ROOT · ACCOUNT · running or not · PURPOSE, under any account
-#                       ; then Remote: the person's coordinators on their other computers (--remote add) and links
+#        session-status --coordinators [--tsv]   every coordinated project of this person (registered at its
+#                       coordinator's --start): NAME · ROOT · ACCOUNT · running (in the app, in a terminal, as a
+#                       background job) or not · PURPOSE, under any account; then Remote: the person's coordinators on
+#                       their other computers (--remote add) and links. --tsv: the registered ones only, one per line:
+#                       name, root, account, state (running, other-account, not-running, unknown), host, address
+#                       (another account's uds:), this project (1 or empty), inbox (1 or empty), parent, purpose (tabs)
 #        session-status --remote add NAME --purpose 'LINE' | --remote remove NAME   one of the person's coordinators on
 #                       another computer, same claude.ai account (features/remote.md), listed under --coordinators
 #        session-status --link create|join|send|list|fetch|renew|remove …   a link to a coordinator under another
@@ -751,7 +757,8 @@ sent_marks() {
 # Under any account sharing this transcript store, whatever this project's features.accounts says (as coord_live).
 # Then a Remote block, whatever the registry holds: remote.tsv's rows (--remote add).
 if [ "${1:-}" = --coordinators ]; then
-  [ $# = 1 ] || { echo "usage: session-status --coordinators" >&2; exit 2; }
+  tsv=; [ "${2:-}" != --tsv ] || { tsv=1; set -- "$1"; }
+  [ $# = 1 ] || { echo "usage: session-status --coordinators [--tsv]" >&2; exit 2; }
   # Remote Control rows are SendMessage names; link rows (features/remote.md, Links) go through --link send.
   remote_block() {
     local l; l=$(awk -F'\t' '$2 == "rc" { print "  " $1 " · another computer (Remote Control): SendMessage by name while this session is connected to Remote Control · " $3 }
@@ -759,33 +766,40 @@ if [ "${1:-}" = --coordinators ]; then
     [ -z "$l" ] || printf '\nRemote (coordinators on other computers and accounts):\n%s\n' "$l"
   }
   reg=$(coord_registry)
+  [ -s "$reg" ] || [ -z "$tsv" ] || exit 0
   [ -s "$reg" ] || { echo "(none registered yet: a coordinator registers at its next --start; $(tilde "$reg"))"; remote_block; exit 0; }
   TMP=$(mktemp -d) || exit 1; trap 'r=$?; rm -rf "$TMP"; exit_fault $r' EXIT
   load_module features accounts list_accounts 2>/dev/null
-  live=$(list_sessions | awk -F'\t' '$3 !~ /^(done|failed|stopped)$/ { print $2 "\t" $6 "\t" $4 "\t" $1 "\t" $9 }')
+  live=$(list_sessions | awk -F'\t' '$3 !~ /^(done|failed|stopped)$/ { print $2 "\t" $6 "\t" $4 "\t" $1 "\t" $9 "\t" $11 }')
   acc=$(config features.accounts 2>/dev/null)
   sort -t$'\t' -k3,3nr "$reg" | while IFS=$'\t' read -r r acct _; do
     [ -n "$r" ] && is_root "$r" || continue   # set up no more, or gone
-    n=$(coord_name "$r")
+    n=$(coord_name "$r"); role=$n   # role: the name the app starts it under (--tsv's first field), whoever runs now
     # Its handoff successor counts too: NAME-next, or a Desktop one by the id it recorded in NAME.next (--successor
     # --started, as ho_name). NAME becomes the live session's listed name, the one SendMessage reaches; column 3
     # `claude` is this account's own listing, preferred.
     id=$(cat "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handover/$n.next" 2>/dev/null)
     if st=$(awk -F'\t' -v n="$n" -v r="$r" -v id="$id" '($1 == n || $1 == n "-next" || (id != "" && $4 == id)) && ($2 == r || index($2, r "/") == 1) {
-          if (!f || (!own && $3 == "claude")) { m = $1; own = $3 == "claude"; pid = $5 } f = 1 }
-        END { if (!f) exit 1; print m "\t" (own ? "running" : "running under another account") "\t" pid }' <<<"$live"); then
-      IFS=$'\t' read -r n st pid <<<"$st"   # pid last: tabs are IFS whitespace, so an empty one between would collapse
+          if (!f || (!own && $3 == "claude")) { m = $1; own = $3 == "claude"; pid = $5; h = $6 } f = 1 }
+        END { if (!f) exit 1; print m "\037" (own ? "running" : "running under another account") "\037" h "\037" pid }' <<<"$live"); then
+      IFS=$'\037' read -r n st h pid <<<"$st"   # \037: tabs are IFS whitespace, so an empty field between would collapse
+      t=other-account; [ "$st" != running ] || t=running
+      case $h in app) st="$st in the app" ;; terminal) st="$st in a terminal" ;; background) st="$st as a background job" ;; esac
       # Another account's live coordinator takes a SendMessage at its socket, with features.accounts on (as coord_live).
-      [ "$st" = running ] || [ "$acc" != true ] || ! a=$(sock_addr "$pid") || st="$st: SendMessage to \"$a\""
-    elif [ -e "$TMP/ask.failed" ]; then st="unknown (an account's session listing failed)"
-    else st='not running'; fi
+      a=; [ "$t" = running ] || [ "$acc" != true ] || ! a=$(sock_addr "$pid") || st="$st: SendMessage to \"$a\""
+    elif [ -e "$TMP/ask.failed" ]; then st="unknown (an account's session listing failed)" t=unknown h= a=
+    else st='not running' t=not-running h= a=; fi
     [ "$r" != "$ROOT" ] || st="$st, this project"
-    [ -n "$(replies_path "$r")" ] || st="$st, no inbox (not set up for coordination: no replies folder)"
+    ib=1; [ -n "$(replies_path "$r")" ] || { ib=; st="$st, no inbox (not set up for coordination: no replies folder)"; }
     pa=$(coord_parent "$r"); [ -z "$pa" ] || st="$st, reports to $pa"
     p=$(coord_purpose "$r")
+    if [ -n "$tsv" ]; then
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$role" "$r" "$acct" "$t" "$h" "$a" "$([ "$r" != "$ROOT" ] || echo 1)" "$ib" "$pa" "${p//$'\t'/ }" "$([ "$t" = not-running ] || [ "$t" = unknown ] || echo "$n")"   # coord_purpose: one line
+      continue
+    fi
     printf '%s · %s · %s · %s · %s\n' "$n" "$(tilde "$r")" "$(tilde "$acct")" "$st" "${p:-(no purpose set: its coordinator sets one with --purpose)}"
-  done | grep . || echo "(none set up any more: each registered root has gone or dropped its setup; $(tilde "$reg"))"
-  remote_block; exit 0
+  done | if [ -n "$tsv" ]; then cat; else grep . || echo "(none set up any more: each registered root has gone or dropped its setup; $(tilde "$reg"))"; fi
+  [ -n "$tsv" ] || remote_block; exit 0
 fi
 # coord_me WHAT: sets me to this session's listed name when it is this project's coordinator (or its -next), else
 # exits 2 saying only the coordinator WHAT (3: a listing failed, so it's unknown).
@@ -3144,11 +3158,16 @@ find_session() {
   printf '%s' "$r"
 }
 # Stops a live session and waits (up to 30s) until its process is gone: a resume while it still runs starts a copy.
+# `claude stop` knows only background jobs: an interactive one (a terminal's, the app's) gets a SIGTERM at its listed
+# pid, which ends it as a closed tab would (its transcript stays resumable; a terminal tab stays at its shell prompt).
 stop_session() {  # PREFIX ID
-  bash -c "$1 stop ${2:0:8}" >/dev/null 2>&1 || return 1
-  local end=$(( SECONDS + 30 )) r
+  local end=$(( SECONDS + 30 )) r pid
+  r=$(find_session "$2") || return 1
+  pid=$(cut -f9 <<<"$r")
+  if [ "$(cut -f7 <<<"$r")" = interactive ] && [[ $pid =~ ^[0-9]+$ ]]; then kill -TERM "$pid" 2>/dev/null || return 1
+  else bash -c "$1 stop ${2:0:8}" >/dev/null 2>&1 || return 1; fi
   while [ "$SECONDS" -lt "$end" ]; do
-    r=$(find_session "$2") && [ -n "$r" ] && [ -z "$(cut -f9 <<<"$r")" ] && return 0
+    r=$(find_session "$2") && [ -z "$(cut -f9 <<<"$r")" ] && return 0   # no pid, or no longer listed (an ended interactive one)
     sleep 1
   done
   return 1
@@ -3495,6 +3514,9 @@ if [ -n "$COMPACT" ]; then
     # a --compact between its stop and its resume would undo this stop
     [ ! -d ~/.cache/session-status/compact-"$id" ] || { echo "\"$name\" (${id:0:8}) is being compacted: try again in a minute"; exit 3; }
     [ -n "$pid" ] || { echo "\"$name\" (${id:0:8}) isn't running"; exit 0; }
+    # the pane's Archive and the watcher pass no flag: a user's own terminal or app session is never killed by a click
+    [ "$kind" != interactive ] || [ "${2:-}" = --interactive ] ||
+      { echo "\"$name\" (${id:0:8}) is interactive (a terminal's or the app's): --stop ID --interactive ends it"; exit 2; }
     ! mid_turn || { echo "\"$name\" (${id:0:8}) is mid-turn: not stopping it"; exit 3; }
     stop_session "$pre" "$id" || { echo "couldn't stop \"$name\" (${id:0:8})"; exit 1; }
     echo "stopped \"$name\" (${id:0:8})"; exit 0
@@ -3838,9 +3860,9 @@ list_sessions | tee "$TMP/agents.every" | DIRS=$dirs awk -F'\t' 'BEGIN { n = spl
 awk -F'\t' -v r="$ROOT" 'index($6, r) == 1' "$TMP/agents.all" > "$TMP/agents"
 
 if [ -n "$ACT" ]; then
-  tr '\t' '\037' < "$TMP/agents.all" | while IFS=$'\037' read -r id name st pre _ cwd kind status _; do
+  tr '\t' '\037' < "$TMP/agents.all" | while IFS=$'\037' read -r id name st pre _ cwd kind status _ _ host _; do
     f=$(transcript_of "$id"); [ -n "$f" ] || continue
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$st" "$(mtime "$f")" "$(activity_fields "$f")" "$status" "$kind" "$cwd" "$pre"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$st" "$(mtime "$f")" "$(activity_fields "$f")" "$status" "$kind" "$cwd" "$pre" "$host"
   done
   exit 0
 fi

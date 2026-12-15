@@ -33,7 +33,7 @@ Each of [README.md](README.md#capabilities)'s:
 | Start a worker | `claude --bg -n NAME --model M --effort E 'PROMPT'` (`--launch` runs it, with `--kind`'s flags) |
 | Message a session | `SendMessage` to its name, or to `uds:…` (`session-status --address`) for one under another account |
 | Wake a session | `SendMessage`; a closed one: `claude --bg --resume ID 'TEXT'` (`--send-when-idle` runs it) |
-| Stop a session | `claude stop ID` under its account (`--stop` runs it) |
+| Stop a session | `claude stop ID` under its account for a background job, a SIGTERM at its pid for an interactive one (`--stop` runs either; an interactive one only with `--interactive`) |
 | List sessions | `claude agents --json`, `--all` for retired ones too, once per account |
 | Watch a session | `claude attach ID` (answers its prompts too), `claude logs ID` |
 | Rename yourself | `name_session`, which runs `/rename` when the turn ends |
@@ -99,7 +99,8 @@ The calls behind [resuming.md](../skills/orchestrating-sessions/resuming.md)'s t
   first**: resuming a session that still runs starts a duplicate under a new id. `--send-when-idle` checks for you.
 - Only when the old context is really needed: `claude --bg --resume <id> --autocompact 200000 '<note>'`.
 - If the user's default mode is plan, add `--permission-mode default` on `--resume` too.
-- A leftover the watcher didn't stop: `claude stop <id>` on the user's go (`session-status --stop` runs it).
+- A leftover the watcher didn't stop: `session-status --stop <id>` on the user's go (`claude stop <id>` for a background
+  job; an interactive session, which `claude stop` doesn't know: `--stop <id> --interactive`, a SIGTERM at its pid).
 
 ## Background service
 
