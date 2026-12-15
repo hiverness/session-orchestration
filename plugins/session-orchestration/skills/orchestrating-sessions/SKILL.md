@@ -49,8 +49,8 @@ Waking a session re-sends its whole context, often hundreds of thousands of toke
    goes to the user; its step runs only on their yes. Cancel, reword or archive a **Stale** item only on the
    user's word.
 2. Message a session only to give it work, or for something only it knows. `session-status --peek ID` shows its
-   last turns, `--activity` what each live one is doing, without waking anyone. Never resume an old session
-   (headless or not) just to ask for status.
+   last turns, `--activity` what each live one is doing, without waking anyone. Don't resume an old session
+   (headless or not) just to ask for status: the resume re-sends its whole context.
 3. **Routing reads go to a scan session.** A lookup to route something (a message thread, a tracker or PR comment)
    is read by a scan-kind session (`session-status --kind scan`), which reports one line: belongs to task X /
    needs a reply / nothing. Read it yourself only when the answer is one short field.
@@ -110,12 +110,12 @@ and `--changes`. A leftover it leaves stays the user's call: ask before removing
   make it, don't start a session. A request for one from another session (a parent coordinator's) goes on the pane
   first. Everything else goes to a session, however small: a tracked file's one-line edit (it needs a branch, the
   checks and a PR), a settings or hook fix the user asks you for.
-- **Never do a session's task yourself**, even when it's blocked and you hold the tools and the user's approval. An
+- **Don't do a session's task yourself**, even when it's blocked and you hold the tools and the user's approval. An
   approval addressed to a session, or an imperative from the user ("post it", "message X"), is the owning session's:
   relay it. A task with no live session: revive its session or start one, never cover for it.
 - **A command refused in your own session goes on the pane at once**: `hand_command` (key: the task's, or
   `coordinator`) with one line on what it does, plus the `! <command>` line in chat ([pane.md](pane.md); where your host doc's Verbs say that line goes to the model, say to paste it in a terminal).
-- **A task starts in the background (`--launch`), never as an app session**: only your successor is one
+- **A task starts in the background (`--launch`), not as an app session**: only your successor is one
   ([handover.md](handover.md)); config `start.sidebar` is the user's exception ([starting.md](starting.md)).
 - **Read for coordination, never to do or pre-empt the task**: a task's content only as far as answering a worker,
   checking before a relay or approval, or a dependency between sessions needs. "TASK-1 has a new comment" means

@@ -26,14 +26,14 @@ file, one line per entry:
 - An entry is a prior session's claim, not the repo's state: check it against the code before acting. When it
   conflicts with the repo or the user, they win, and you append a line naming the stale entry so the prune drops it.
 - No topic fits: the catch-all topic the index names (`misc.md`), never the index itself.
-- Append only, with `>>` or an edit at the end; never rewrite or delete other lines. Other sessions write it too.
-  Deleting, merging and moving entries is the prune's and the [graduate](../graduate/SKILL.md) pass's.
+- Append only, with `>>` or an edit at the end, leaving other lines as they are: other sessions write it too, and
+  deleting, merging and moving entries is the prune's and the [graduate](../graduate/SKILL.md) pass's.
 - The user says "remember this" about the project: append it the same way.
 - In a repo with a committed `.claude/coordination/memory.md` (session-orchestration's shared mode), read that team
   memory first, the same way (its index, then its `memory/<topic>.md` files whose trigger matches), then yours, which
   uses the same topic names and wins where they differ. Tag an entry true and useful to a collaborator on another
-  machine `[team]` (`- <date> <TASK>: [team] …`); in doubt, leave it untagged. Never write to the committed files
-  yourself.
+  machine `[team]` (`- <date> <TASK>: [team] …`); in doubt, leave it untagged. The coordinator's prune carries
+  `[team]` lines into the committed files by PR, so leave those files to it.
 
 ## Setting it up
 

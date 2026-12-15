@@ -31,7 +31,7 @@ dup	plugins/session-orchestration/skills/orchestrating-sessions/starting.md | pl
 dup	plugins/session-orchestration/skills/orchestrating-sessions/SKILL.md | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: took an extra round trip misreported because of a script's output or a file
 
 # The reply card is worker.md's always-loaded summary; worker.md is read only on the card's triggers.
-dup	plugins/session-orchestration/hooks/reply-card.txt | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: a report you send unasked only when you're done blocked a decision waits on
+dup	plugins/session-orchestration/hooks/reply-card.txt | plugins/session-orchestration/skills/orchestrating-sessions/worker.md: unasked only when you're done blocked a decision waits on the user or a
 
 # Two sides of one protocol: the coordinator reads relaying.md, the worker worker.md, never both; the relay block's
 # text must match word for word on both sides.

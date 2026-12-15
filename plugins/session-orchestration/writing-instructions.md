@@ -3,7 +3,7 @@
 The plugin's skills, feature docs and the reply card are prompts: Claude follows them. Write them by Anthropic's
 prompting guides, Agent Skills pages and the pages listed below.
 
-Last reviewed 2026-11-20 against: prompt-engineering/overview,
+Last reviewed 2026-12-15 against: blog/unhobbling-agent-harnesses, prompt-engineering/overview,
 prompt-engineering/claude-prompting-best-practices, agent-skills/overview, agent-skills/quickstart,
 agent-skills/best-practices, agent-skills/enterprise, agent-skills/claude-api-skill,
 strengthen-guardrails/mitigate-jailbreaks, strengthen-guardrails/reduce-hallucinations,
@@ -75,3 +75,12 @@ Put each instruction in the first layer that fits:
   retro's `kinds` report rather than copying the settings.
 - **Context marks don't carry over to a new model**: measure them again with `retro.py marks` before copying
   `handoff.at`; the growth per request, the successor's re-read and the cache prices move the optimum.
+
+## From Unhobbling agent harnesses
+
+- **Cut what a hook, script or tool schema already enforces**: its denial or schema carries the rule when it
+  matters, so an always-on line repeating it costs every request (the reply card dropped its renderer, routing and
+  start-no-session lines for this).
+- **Cut rules for gaps the model no longer has, and give each kept rule its reason in a clause**, so the model can
+  weigh it against an exception.
+- **No booster bold or "be extra careful" lines**: effort is the control; bold is for a run-in label.

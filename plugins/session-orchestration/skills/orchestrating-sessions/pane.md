@@ -58,8 +58,8 @@ action on it is refused ([status-reference.md](status-reference.md), Project act
 ## Stale flags
 
 The status output's **Stale** section ([status-reference.md](status-reference.md)) puts a STALE chip and its reason on
-a queued ask or a Pending entry whose facts moved on. Never cancel an ask or archive an entry because of a flag
-yourself: the pane offers the user **Cancel** on the ask (not for age alone, `recheck:`) and **Archive** on the entry,
+a queued ask or a Pending entry whose facts moved on. Cancel an ask or archive an entry only on the user's word,
+not because of a flag: the pane offers the user **Cancel** on the ask (not for age alone, `recheck:`) and **Archive** on the entry,
 one press each. Archive runs `--pending-done` itself: `-- stale: <why>` for a flag, but `-- archived from the pane`
 for age alone or a `reword:` (it's on every Pending entry now, flagged or not: Card actions). A Cancel arrives as
 `Coordinator pane: the user cancelled the stale ask <ID> for <KEY> (<why>). Asked: <question>. …`: the ask is
@@ -85,8 +85,8 @@ under the project root; **all projects** shows every one. A command this project
 project's after its session ends, so a coordinator handover keeps it. A command runs in your folder, not its session's, so
 `hand_command` refuses one starting with `cd` or `pushd`: the session gives absolute paths instead. **Run**
 makes the Bash call in your session with the press as the user's consent, so your hooks, rules, classifier and
-permission prompt still decide; **Copy** and **Dismiss** do what they say. Never run one yourself unasked: it is the
-user's button, like an action. A command its session withdrew (it did the action itself, on a relayed approval:
+permission prompt still decide; **Copy** and **Dismiss** do what they say. Run one yourself only when the user asks: it is
+their button, like an action. A command its session withdrew (it did the action itself, on a relayed approval:
 [relaying.md](relaying.md#relaying), or saw it done another way) isn't run: Run drops it and says so. After a Run
 you get a prompt with the outcome:
 - Send it to the session that handed it over, one line. A failure or refusal stays in the box with what happened,

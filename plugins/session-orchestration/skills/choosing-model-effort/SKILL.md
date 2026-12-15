@@ -17,8 +17,8 @@ set to `fable/<effort>`, and an escalation goes on from opus/max to fable/max. U
 falls back to the kind's default, so fable never starts there. Nor does it while the account's weekly Fable limit
 is reached (lib.sh `fable_out`: the "You've hit your Fable limit" row a session got, until its reset): every start
 takes what it would without fable, then fable again once the limit resets. No Fable percent is readable, so this
-only shows once a session on that account hit the limit. Never pick `fable` yourself beyond that unless the user
-names it.
+only shows once a session on that account hit the limit. Beyond that, pick `fable` yourself only when the user names
+it: it spends a weekly limit of its own.
 
 **An advisor** is a trial, off by default: config `plan.advisor.<kind>`
 (`fable`, `opus` or `sonnet`; unset means off) gives that kind's task starts an advisor model the session consults.
