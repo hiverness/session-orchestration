@@ -3,6 +3,7 @@
 #   agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF   (cwd: the project root) a worktree and branch NAME from the
 #            remote's default branch, then one detached headless agy run in it; prints `started "NAME" (agy PID) · …`
 #   agy-run send NAME TEXT    a new run that continues NAME's conversation, once its last run has ended
+#   agy-run stop NAME         stop a running run (its launcher still commits its changes and writes NAME.end)
 #   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
 #   agy-run limits [--out]    the AI Pro Gemini limit line from the last reading (--out: only when one is used up)
 #   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
@@ -20,6 +21,10 @@ DENY='{"permissions":{"deny":["command(git push)","command(git -c)","command(git
 die() { echo "$*" >&2; exit 1; }
 # alive NAME: its run's process is there (the pid, still running this script's _run NAME: a reused pid isn't it)
 alive() { local p; p=$(cat "$S/$1.pid" 2>/dev/null) && [ -n "$p" ] && [[ $(ps -p "$p" -o command= 2>/dev/null) == *"agy-run _run $1" ]]; }
+# killtree PID: end PID and all its descendants, so none keeps writing after _run commits: freeze the tree first, so
+# none reacts to another's death (agy writing on when its tool dies), then TERM, then CONT to deliver it
+tree() { local c; echo "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; }
+killtree() { local t s; t=$(tree "$1"); for s in STOP TERM CONT; do kill -"$s" $t 2>/dev/null || :; done; }
 meta() { jq -r ".$2 // empty" "$S/$1.meta" 2>/dev/null; }
 
 # usage_read: the Gemini group's weekly and 5-hour use from `agy usage --json` into usage/agy and usage/agy.five
@@ -37,7 +42,7 @@ fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
 
 # spawn NAME: the detached run (the `_run` below); its pid in NAME.pid
 spawn() {
-  rm -f "$S/$1.end"
+  rm -f "$S/$1.end" "$S/$1.stopped" "$S/$1.agypid"
   nohup bash "$0" _run "$1" </dev/null >/dev/null 2>&1 &
   echo $! > "$S/$1.pid"
 }
@@ -90,6 +95,17 @@ send)
   jq --arg c "$c" '.conv = $c' "$S/$2.meta" > "$S/$2.meta.$$" && mv "$S/$2.meta.$$" "$S/$2.meta"
   spawn "$2"; echo "sent to \"$2\" (agy $(cat "$S/$2.pid")): a new run continues its conversation" ;;
 
+stop)
+  [ $# = 2 ] && [ -f "$S/$2.meta" ] || { echo "usage: agy-run stop NAME (NAME: a Gemini run's name)" >&2; exit 2; }
+  alive "$2" || { echo "\"$2\" isn't running"; exit 0; }
+  p=$(cat "$S/$2.pid")
+  # kill only the agy child's tree, so _run still commits what the worker changed and writes NAME.end
+  : > "$S/$2.stopped"
+  ap=$(cat "$S/$2.agypid" 2>/dev/null); ! [[ $ap =~ ^[0-9]+$ ]] || killtree "$ap"
+  t=$(( SECONDS + 30 )); while alive "$2" && [ $SECONDS -lt $t ]; do sleep 1; done
+  alive "$2" && { echo "\"$2\" is still ending (agy $p): its launcher is committing"; exit 3; }
+  echo "stopped \"$2\" (agy $p)" ;;
+
 _run)
   n=$2 wt=$(meta "$2" wt) c=$(meta "$2" conv)
   cd "$wt" || exit 1
@@ -100,18 +116,27 @@ _run)
   mkdir -p "$S/nogh"; keep=()
   for v in PATH HOME USER LOGNAME SHELL TERM LANG LC_ALL LC_CTYPE TMPDIR TZ XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; do
     [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
-  env -i "${keep[@]}" GH_CONFIG_DIR="$S/nogh" GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-    "$AGY" --model "$(meta "$n" model)" --effort "$(meta "$n" effort)" --sandbox --mode auto --output-format json \
-    --settings "$DENY" --add-dir "$(meta "$n" replies)" --print-timeout "${AGY_TIMEOUT:-2h}" ${c:+--conversation "$c"} \
-    -p "$(cat "$S/$n.prompt")" > "$S/$n.out" 2> "$S/$n.err"
-  rc=$?
+  m=$(meta "$n" model) e=$(meta "$n" effort) rd=$(meta "$n" replies) pr=$(cat "$S/$n.prompt")
+  if [ -f "$S/$n.stopped" ]; then : > "$S/$n.out"; : > "$S/$n.err"; rc=143
+  else
+    env -i "${keep[@]}" GH_CONFIG_DIR="$S/nogh" GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+      "$AGY" --model "$m" --effort "$e" --sandbox --mode auto --output-format json \
+      --settings "$DENY" --add-dir "$rd" --print-timeout "${AGY_TIMEOUT:-2h}" ${c:+--conversation "$c"} \
+      -p "$pr" > "$S/$n.out" 2> "$S/$n.err" &
+    ap=$!
+    echo "$ap" > "$S/$n.agypid"
+    [ ! -f "$S/$n.stopped" ] || killtree "$ap"
+    wait "$ap"; rc=$?
+    rm -f "$S/$n.agypid"
+  fi
   st=$(jq -r '.status // empty' "$S/$n.out" 2>/dev/null); st=${st:-ERROR}
   conv=$(jq -r '.conversation_id // empty' "$S/$n.out" 2>/dev/null); conv=${conv:-$c}
   msg=$(jq -r '.response // ""' "$S/$n.out" 2>/dev/null | sed -nE 's/^[[:space:]*`]*Commit:[[:space:]]*//p' | tail -1 | sed -E 's/[`*[:space:]]+$//')
   msg=${msg:-$n: Gemini run}
   # its mode fell back (agy: "--mode auto is not available"): the run was still sandboxed (--sandbox), but asked for
   # every command and got none
-  note=$(grep -m1 -iE 'not available|soft-denied|authentication required' "$S/$n.err" 2>/dev/null | cut -c1-160)
+  if [ -f "$S/$n.stopped" ]; then rm -f "$S/$n.stopped"; note=stopped
+  else note=$(grep -m1 -iE 'not available|soft-denied|authentication required' "$S/$n.err" 2>/dev/null | cut -c1-160); fi
   # The commit runs outside the sandbox: only in its own worktree on branch NAME (a lost .git file would reach the main
   # checkout), and with no hooks or signing (the worker may have edited a hook in the tree; a detached run can't sign).
   sha=
@@ -145,7 +170,7 @@ running)   # the names of the runs going now (session-status --plan counts them 
 
 forget)    # NAME starts as a Claude session now: its ended run's record goes, so --send-when-idle NAME reaches that session
   [ $# = 2 ] || die "usage: agy-run forget NAME"
-  alive "$2" || rm -f "$S/$2".{meta,end,pid,prompt} ;;
+  alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped} ;;
 
 limits)
   now=$(date +%s) o= out=
@@ -157,5 +182,5 @@ limits)
   [ -n "$o" ] || exit 0; [ "${2:-}" != --out ] || [ -n "$out" ] || exit 0
   echo "AI Pro Gemini limit: $o${out:+: used up, a gemini-* start waits for the reset}" ;;
 
-*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | list ROOT | limits [--out]" ;;
+*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out]" ;;
 esac

@@ -33,9 +33,10 @@ worktree on branch NAME; when it can't, the run's row says `not committed` and w
 branch and land it as your own work (push, PR, merge).
 
 `session-status --send-when-idle NAME 'TEXT'` continues the run's conversation in a new run once the last one ended
-(it waits while one is going). A name later started as a host session drops its Gemini record, so messages reach
-that session; a relayed approval can't go to a Gemini run (exit 6). A running Gemini chunk counts toward the plan's
-`max_parallel` and its touches, like a running session.
+(it waits while one is going). `session-status --stop NAME` stops a running Gemini run, keeping what it changed as the
+launcher's commit, and its row then says `stopped`. A name later started as a host session drops its Gemini record, so
+messages reach that session; a relayed approval can't go to a Gemini run (exit 6). A running Gemini chunk counts toward
+the plan's `max_parallel` and its touches, like a running session.
 
 ## What it can't do
 
