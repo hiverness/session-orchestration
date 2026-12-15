@@ -473,6 +473,21 @@ printf '%s\n' "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
 [ "$(grep -v '^kind' <<<"$out")" = $'build\topus\tmedium\t2\t1\t10.0\t10.0\t1.00\t1\t1\t30\t1\t0\t0.0\nscan\thaiku\tlow\t1\t1\t1.0\t1.0\t0.00\t0\t0\t-\t0\t0\t0.0' ] ||
   fail "kinds: join by hashed name and Supersedes:, haiku rates, done, handovers, nudges, minutes, escalations after the start" "$out"
+# --project: a start joined only to another project's sessions is left out (kind-far, in -y-proj); one joined to none
+# (the sess-less build start) stays, unjoined.
+mkdir -p "$home/.claude/projects/-y-proj"
+printf '%s\n' '{"type":"custom-title","customTitle":"kind-far"}' \
+  '{"type":"user","timestamp":"2026-10-12T17:00:10.000Z","message":{"content":"Work on kind-far: go"}}' \
+  '{"type":"assistant","timestamp":"2026-10-12T17:00:11.000Z","requestId":"df","message":{"model":"claude-opus-5","usage":{"input_tokens":1000}}}' \
+  > "$home/.claude/projects/-y-proj/dddddd09-1111.jsonl"
+echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"far\",\"model\":\"opus\",\"effort\":\"low\",\"sess\":\"$(h kind-far)\"}" >> "$st/usage.jsonl"
+out=$(XDG_STATE_HOME=$tmp/state retro kinds 7 --project x-proj)
+grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" && grep -q $'^scan\thaiku\tlow\t1\t1\t' <<<"$out" && ! grep -q '^far' <<<"$out" ||
+  fail "kinds --project: another project's starts left out, an unjoined one kept" "$out"
+out=$(XDG_STATE_HOME=$tmp/state retro kinds 7 --project y-proj)
+[ "$(grep -v '^kind' <<<"$out" | cut -f1-5)" = $'build\topus\tmedium\t1\t0\nfar\topus\tlow\t1\t1' ] ||
+  fail "kinds --project: the other project's own start, and the unjoined one" "$out"
+rm -rf "$home/.claude/projects/-y-proj"
 out=$(RATES=1,1,1,1 XDG_STATE_HOME=$tmp/state retro kinds 7)
 grep -q $'^build\topus\tmedium\t2\t1\t2.0\t' <<<"$out" || fail "kinds: RATES prices every model alike" "$out"
 # kind-scan started again at 18:00 (review) in dddddd04, on claude-opus-4-1 ($15 for 1M input) with 1M 5-minute cache
