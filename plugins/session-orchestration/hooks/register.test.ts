@@ -2077,12 +2077,12 @@ test('reply answers the from it is given, else tries the live coordinators the p
   on('session.cwd', async () => ({ value: '/work/proj/.claude/worktrees/PROJ-1/sub' }))
   on('session.id', async () => ({ value: 'sess-3' }))
   let coords = 'proj-coordinator\nold-coordinator\n'
-  let inbox = { exitCode: 3, stdout: '' } // no replies folder: the inbox takes nothing
+  let inbox = { exitCode: 3, stdout: '', stderr: '' } // no replies folder: the inbox takes nothing
   const ran: unknown[] = [], queued: unknown[] = []
   on('process.run', async (_, e) => {
     if (e.argv[2] === '--inbox-add') {
-      queued.push([e.argv.slice(2), e.init?.cwd, e.init?.stdin])
-      return { value: { ...inbox, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      queued.push([e.argv.slice(2), e.init?.cwd, e.init?.stdin, e.init?.env?.CLAUDE_CODE_SESSION_ID])
+      return { value: { ...inbox, isStdoutTruncated: false, isStderrTruncated: false } }
     }
     ran.push([e.argv.slice(2), e.init?.cwd, e.init?.env?.CLAUDE_CODE_SESSION_ID])
     return { value: { exitCode: 0, stdout: coords, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -2104,15 +2104,20 @@ test('reply answers the from it is given, else tries the live coordinators the p
   coords = ''
   expect((await reply({ text: 'PROJ-1 · b · idle' })).deny).toBe('reply: no coordinator of this project is running and the coordinator inbox took nothing (no replies folder?). Pass to, or the replies file is your report.')
   // with a replies folder, no live coordinator (none, mid-handover, another account): the coordinator inbox
-  inbox = { exitCode: 0, stdout: '/work/docs/replies/coordinator-inbox.md #2\n' }
+  inbox = { exitCode: 0, stdout: '/work/docs/replies/coordinator-inbox.md #2\n', stderr: '' }
   expect((await reply({ text: 'PROJ-1 · b · idle' })).result).toBe('Queued, no coordinator live: it is in /work/docs/replies/coordinator-inbox.md #2, which the coordinator reads. Don\'t send it again.')
   expect((await reply({ text: 'PROJ-1 · b · done', to: 'proj-coordinator' })).result).toBe('Queued, no coordinator live (proj-coordinator: no session by that name): it is in /work/docs/replies/coordinator-inbox.md #2, which the coordinator reads. Don\'t send it again.')
   // an answer to a worker never goes to the coordinator inbox
   expect((await reply({ text: 'PROJ-2 go', to: 'PROJ-2-x' })).deny).toBe('reply: not delivered (PROJ-2-x: no session by that name). The replies file is your report.')
-  expect(queued).toEqual([[['--inbox-add', 'sess-3'], '/work/proj', 'PROJ-1 · b · blocked'], [['--inbox-add', 'sess-3'], '/work/proj', 'PROJ-1 · b · idle'],
-    [['--inbox-add', 'sess-3'], '/work/proj', 'PROJ-1 · b · idle'], [['--inbox-add', 'sess-3'], '/work/proj', 'PROJ-1 · b · done']])
+  // another project's coordinator, asleep: session-status --to queues it in that project's inbox, or says why not
+  inbox = { exitCode: 2, stdout: '', stderr: 'only this project\'s coordinator writes to another project\'s inbox\n' }
+  expect((await reply({ text: 'ask', to: 'other-coordinator' })).deny).toBe('reply: not delivered (other-coordinator: no session by that name; not queued: only this project\'s coordinator writes to another project\'s inbox). The replies file is your report.')
+  const add = (to?: string) => ['--inbox-add', ...(to ? ['--to', to] : []), 'sess-3']
+  expect(queued).toEqual([[add(), '/work/proj', 'PROJ-1 · b · blocked', 'sess-3'], [add(), '/work/proj', 'PROJ-1 · b · idle', 'sess-3'],
+    [add(), '/work/proj', 'PROJ-1 · b · idle', 'sess-3'], [add('proj-coordinator'), '/work/proj', 'PROJ-1 · b · done', 'sess-3'],
+    [add('other-coordinator'), '/work/proj', 'ask', 'sess-3']])
   expect(sent).toEqual(['uds:/tmp/w.sock: PROJ-1 accepted', 'proj-coordinator: PROJ-1 · b · coding', 'old-coordinator: PROJ-1 · b · coding',
-    'proj-coordinator: PROJ-1 · b · blocked', 'old-coordinator: PROJ-1 · b · blocked', 'proj-coordinator: PROJ-1 · b · done', 'PROJ-2-x: PROJ-2 go'])
+    'proj-coordinator: PROJ-1 · b · blocked', 'old-coordinator: PROJ-1 · b · blocked', 'proj-coordinator: PROJ-1 · b · done', 'PROJ-2-x: PROJ-2 go', 'other-coordinator: ask'])
 })
 
 test('reply with hold waits in the inbox for the coordinator\'s watcher, and goes now when none runs', async ($, on) => {
