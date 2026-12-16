@@ -27,7 +27,7 @@ Status report, at most 5 lines:
 
 ```
 <TASK> · <branch> · <state>
-Done: <what changed since the last report, one line; when finished, the check that proves it>
+Done: <what changed since the last report, one line; when finished, each Done-when check by number: D1 holds: <proof>; D2 …>
 Blocker: <none | what, and who/what unblocks it>
 Next: <next step, one line>
 ```
@@ -42,6 +42,21 @@ of the work: plain words, no name you made up along the way.
 reply again. Pending checks don't hold a `pr` back, but where the board goes by your `done` (the tracker knows no
 status for the key), it counts the task finished, and the watcher stops you, only once the work landed and its PR's
 required checks are green: a check that turns red after your report is still yours to fix.
+
+**Answer each check by number.** A brief's "Done when" lists numbered checks (D1, D2, …; a brief with free text has
+one, D1). The done report's `Done:` line answers each: `D1 holds: <the command or file that shows it>`, `D2 partial:
+<what is missing>`, `D3 missing: <why>`. Report a check as partial or missing rather than quietly narrow it; one that
+the user dropped or changed says so, with who and when.
+
+**Blind acceptance check**, before the done report of a task that changed code (a report or research with no code
+change skips it). Start a fresh subagent (the Agent tool, `general-purpose`, never a fork: a fork sees your chat).
+Its prompt holds only your first prompt's request sentences and its Done-when checks, verbatim, plus where the work
+is (the worktree path, branch and PR number): not your plan, reasoning or chat. Ask it to check each one against the
+deliverable, changing nothing, and to return a line per check: `Dn · holds | partial | missing · <the command it
+ran> · <what it saw>`. Fix what it finds partial or missing and run it again, or report it so. Its lines go under the
+done report's five lines, headed `Acceptance check:`, so the coordinator sees both your answer and the blind one. A
+session started without the Agent tool (kinds `mechanical`, `release` and `scan`, or a Gemini worker) skips it: its
+brief doesn't ask for it, and its done report says `Acceptance check: skipped, no subagent (<kind>)`.
 
 **A report page.** When `session-status --config features.report_artifacts` prints anything and you finish a
 research, retro, design or review report, follow `../../features/report-artifacts.md`: run its check, publish the

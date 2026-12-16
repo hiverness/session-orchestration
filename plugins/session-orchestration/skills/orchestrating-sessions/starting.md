@@ -9,7 +9,8 @@ task, or one split into parallel chunks: [plans.md](plans.md).
 
 A new task (its kind and size: [choosing-model-effort](../choosing-model-effort/SKILL.md)): `session-status --launch <KEY>-<short-desc> --kind <kind> --
 '<what>' '<who needs it, what it unblocks>' '<the end state of the whole job and the check that proves it>'`, as its
-own call. It runs `--kind` (below), builds the brief, adds "Read <memory file> first." when the project has one,
+own call. Write the done-when as one check per line, each in the user's own words where they gave them (the brief
+numbers them D1, D2, …, and the done report answers each by number); a single line is D1. It runs `--kind` (below), builds the brief, adds "Read <memory file> first." when the project has one,
 starts the session and prints `started "NAME" (ID8) · KIND M/E`, then an `also changed by #N (session X): PATHS` line
 per open PR or running session's worktree that already changes a path the brief names (a backticked word, or one with a
 `/` or a file extension; shared files such as README.md left out): a warning, never a refusal. Pass it on to the user
@@ -35,8 +36,8 @@ watcher's account, whichever account's reset it waited for.
 
 **A first prompt of your own** (a review of another task, a sub-coordinator, plugin feedback, a review-inbox job, a
 retro's followups): write it to a file and run `session-status --launch NAME --kind KIND --brief-file FILE` in place
-of the three texts; the file's text is the first prompt verbatim, so keep its closing "When finished: reply with done
-and the check that proves it." (a Sonnet or Haiku session skips a done report the brief doesn't ask for), and the why
+of the three texts; the file's text is the first prompt verbatim, so keep its numbered Done-when checks (D1, D2, …) and closing "When
+finished: reply with done, answering each check by number." (a Sonnet or Haiku session skips a done report the brief doesn't ask for), and the why
 and done-when a new session needs to make your judgement calls. `feedback apply NAME WHY CASE…` does it for plugin
 feedback. By hand (your host's start call, named NAME, with the flags `--kind` printed and the prompt) only for a handover or fresh restart of
 a started task: it takes the same flags without running `--kind` again, so the task logs one start.

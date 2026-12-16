@@ -5709,18 +5709,19 @@ cp "$tmp/bin/claude" "$tmp/claude.keep"
 ss=$tmp/.cache/session-status lf=$ss/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root").launches started='(abcdef12) · build opus/medium'
 entry() { jq -cn --argjson due "$1" --arg name "$2" '{due: $due, name: $name, kind: "build", anyway: "", what: "do x", why: "w", done: "d", label: ""}'; }
 out=$(run --launch ABC-77-fix --kind build -- 'do x.' 'it breaks y' 'the test passes') && [ "$out" = "started \"ABC-77-fix\" $started" ] &&
-  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: the test passes. Keep working until done or blocked. When finished: reply with done and the check that proves it.' ] ||
+  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: D1. the test passes. Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof). Before that, a code change runs worker.md'\''s blind acceptance check.' ] ||
   { echo "plain start failed: $out"; exit 1; }
 # Desktop with start.sidebar: no `claude --bg`, the start_session call printed
 gc=$tmp/.config/session-orchestration/config.json; cp "$gc" "$tmp/gc.keep" 2>/dev/null || :
 mkdir -p "${gc%/*}"; echo '{"start": {"sidebar": true}}' > "$gc"
 out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --launch ABC-77-fix --kind build -- 'do x.' 'it breaks y' 'the test passes' 2>/dev/null) &&
-  [ "$out" = 'Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch it) with title "ABC-77-fix", model "opus", effort "medium", prompt: Work on ABC-77: do x. Why: it breaks y. Done when: the test passes. Keep working until done or blocked. When finished: reply with done and the check that proves it.' ] &&
+  [ "$out" = 'Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch it) with title "ABC-77-fix", model "opus", effort "medium", prompt: Work on ABC-77: do x. Why: it breaks y. Done when: D1. the test passes. Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof). Before that, a code change runs worker.md'\''s blind acceptance check.' ] &&
   [ -z "$(calls)" ] || { echo "--launch in Desktop with start.sidebar: $out"; exit 1; }
 if [ -f "$tmp/gc.keep" ]; then mv "$tmp/gc.keep" "$gc"; else rm "$gc"; fi
 # no task key in the name: the name; CLAUDE.md names the project memory: read first
 printf 'Notes.\n- Project memory: `/home/u/mem.md`. Read it.\n' > "$root/CLAUDE.md"
-run --launch cleanup --kind mechanical:S 'tidy' 'w' 'd' >/dev/null && [[ $(calls) == *' -n cleanup Work on cleanup: tidy. Why: w. Done when: d. Read /home/u/mem.md first. Keep working '* ]] ||
+# a done-when of several lines: numbered checks, each line's own number or bullet dropped
+run --launch cleanup --kind mechanical:S 'tidy' 'w' $'1. d\n\n- the 2.5 s case.\nD3: f' >/dev/null && [[ $(calls) == *' -n cleanup Work on cleanup: tidy. Why: w. Done when: D1. d. D2. the 2.5 s case. D3. f. Read /home/u/mem.md first. Keep working '* ]] && [[ $(calls) != *blind* ]] ||
   { echo "start without a key, with a memory file, failed"; exit 1; }
 rm "$root/CLAUDE.md"
 # a review with no task key in its name owns its own task (a docs audit): started and logged like any task
@@ -5770,7 +5771,7 @@ run --launch --cancel ABC-96-ins >/dev/null; : > "$tmp/calls"
 rc=0; run --launch --cancel ABC-78-later 2>/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--cancel of none exited $rc"; exit 1; }
 # --due starts the ones whose time has come, once, and leaves the others
 entry 1000 ABC-80-due > "$lf"; entry $(( $(date +%s) + 9999 )) ABC-81-later >> "$lf"
-out=$(run --launch --due) && [[ $out == 'Scheduled start (due '*"): started \"ABC-80-due\" $started" ]] && [[ $(calls) == *' -n ABC-80-due Work on ABC-80: do x. Why: w. Done when: d. Keep '* ]] &&
+out=$(run --launch --due) && [[ $out == 'Scheduled start (due '*"): started \"ABC-80-due\" $started" ]] && [[ $(calls) == *' -n ABC-80-due Work on ABC-80: do x. Why: w. Done when: D1. d. Keep '* ]] &&
   [ "$(jq -r .name "$lf")" = ABC-81-later ] && [ -z "$(run --launch --due)" ] && [ -z "$(calls)" ] || { echo "--due failed: $out"; exit 1; }
 # two due at one tick both start, though the first start's `claude --bg` reads its stdin to the end ($tmp/eat)
 touch "$tmp/eat"; entry 1000 ABC-80-a >> "$lf"; entry 1000 ABC-80-b >> "$lf"
@@ -5867,7 +5868,7 @@ a=$(cat "$tmp/agy-args")
 grep -qx -- --dangerously-skip-permissions <<<"$a" && ! grep -qx -- --sandbox <<<"$a" && ! grep -qx -- --mode <<<"$a" &&
   grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e '.permissions.deny | index("command(curl)") and index("command(ssh)") and (index("command(gh)") | not)' >/dev/null &&
   grep -A1 -x -- --model <<<"$a" | grep -qx gemini-4-neon && grep -A1 -x -- --effort <<<"$a" | grep -qx high &&
-  grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Land your work' <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: d.' <<<"$a" || { echo "agy's flags: $a"; exit 1; }
+  grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Land your work' <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: D1. d.' <<<"$a" && ! grep -q blind <<<"$a" || { echo "agy's flags: $a"; exit 1; }
 e=$(cat "$tmp/agy-env")
 grep -qx "pwd=$wt" <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'run=ABC-60-gem' <<<"$e" && grep -qx "gate=$(cd "$here/../../hooks" && pwd)/agy-gate.sh" <<<"$e" || { echo "agy's environment: $e"; exit 1; }
 # a hook agy never loaded: the canary fails, the run doesn't start

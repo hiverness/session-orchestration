@@ -98,7 +98,7 @@ A plan of 3 or more chunks runs under its own coordinator, `KEY-coordinator`, on
 approvals come only from you; it has no pane, and its asks show on yours keyed KEY. Subprojects stays the answer for
 a subfolder with its own setup. What the sub does: [subcoordinator.md](subcoordinator.md).
 
-- **Start**: write its first prompt to a file (`Coordinate KEY: <what>. Why: <why>. Done when: <check>. From the
+- **Start**: write its first prompt to a file (`Coordinate KEY: <what>. Why: <why>. Done when: D1. <check>. D2. <check>. From the
   coordinator "<your name>": run this task under its own plan. Report back to me only its outcome, or a block I must
   resolve.`) and run `session-status --launch KEY-coordinator --kind coordinator --brief-file FILE` (it claims KEY, as
   for any task). It starts in the background even under `start.sidebar`. Write the handoff entry `delegated to
