@@ -2600,11 +2600,13 @@ export const register: Register = on => {
     }
     // No live coordinator took it (none runs, it is mid-handover, or under another account with no live socket, which
     // --coordinator leaves out; one with a socket it prints as a `uds:` address, tried above): the coordinator inbox,
-    // which the next coordinator reads at Start and a live one's watcher reports.
+    // which the next coordinator reads at Start and a live one's watcher reports. A named one of another registered
+    // project (--to): that project's inbox, or a refusal saying why (only a coordinator writes there).
     if (!toName || /-coordinator(-next)?$/.test(toName)) {
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--inbox-add', id],
-        { cwd, stdin: msg, timeoutMs: 60_000 }).catch(() => undefined)
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--inbox-add', ...(toName ? ['--to', toName] : []), id],
+        { cwd, stdin: msg, timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: id } }).catch(() => undefined)
       if (r?.exitCode === 0) return { result: `Queued, no coordinator live${why.length ? ` (${why.join('; ')})` : ''}: it is in ${r.stdout.trim()}, which the coordinator reads. Don't send it again.${filed}` }
+      if (toName && r && r.exitCode !== 0) why.push(`not queued: ${oneLine(r.stderr) || `exit ${r.exitCode}`}`)
     }
     if (!names.length) return { deny: 'reply: no coordinator of this project is running and the coordinator inbox took nothing (no replies folder?). Pass to, or the replies file is your report.' + filed }
     return { deny: `reply: not delivered (${why.join('; ')}). The replies file is your report.${filed}` }

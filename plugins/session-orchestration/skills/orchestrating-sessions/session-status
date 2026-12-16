@@ -478,6 +478,7 @@ if [ "${1:-}" = --address ]; then
   sock_addr "$pid" || { echo "$2 is listed, but has no live socket (pid ${pid:-none}): no address" >&2; exit 1; }
   exit 0
 fi
+CALLER_PWD=$PWD   # --activity --roots resolves a relative DIR from here
 ROOT=$(find_root); cd "$ROOT" || exit 1
 # The sweep and the watcher's poll write no config: one merge for all their config reads (--start's comes after its
 # migration).
@@ -651,10 +652,18 @@ coord_me() {
 }
 if [ "${1:-}" = --inbox-add ]; then
   shift; from= to=
-  usage="usage: session-status --inbox-add [--from WHO] [--hold] [SENDER_ID] < TEXT | --inbox-add --root DIR < TEXT"
+  usage="usage: session-status --inbox-add [--from WHO | --to NAME] [--hold] [SENDER_ID] < TEXT | --inbox-add --root DIR < TEXT"
   case ${1:-} in
     --from) from=${2:-}; shift 2 ;;
     --root) to=${2:-}; [ -n "$to" ] && [ $# = 2 ] || { echo "$usage" >&2; exit 2; }; shift 2 ;;
+    # --to NAME: the reply tool's `to` that took nothing live. Another registered project's coordinator (or its
+    # -next): that root's inbox, as --root; any other name (this project's coordinator, a sub's): this one's.
+    --to) [ -n "${2:-}" ] || { echo "$usage" >&2; exit 2; }
+      # own name never leaves the project; a stale root is skipped; the newest registration wins
+      [ "${2%-next}" = "$(coord_name "$ROOT")" ] ||
+        to=$(sort -t$'\t' -k3,3nr "$(coord_registry)" 2>/dev/null | while IFS=$'\t' read -r r _; do
+          [ -n "$r" ] && [ "$r" != "$ROOT" ] && [ "$(coord_name "$r")" = "${2%-next}" ] && is_root "$r" && { echo "$r"; break; }; done)
+      shift 2 ;;
   esac
   hold=; [ "${1:-}" != --hold ] || { hold=1; shift; }
   body=$(cat); [ -n "${body//[[:space:]]/}" ] && [ "${1:-}" != --root ] || { echo "$usage" >&2; exit 2; }
@@ -2872,6 +2881,21 @@ ACT=; SEND=; COMPACT=; HANDOVER=; PEEK=; WHERE=; ALLP=; YDAY=; SET=
 case "${1:-}" in --activity) ACT=1; shift ;; --send-when-idle) SEND=1; shift ;; --compact|--stop) COMPACT=$1; shift ;; --handover) HANDOVER=1; shift ;;
   --peek) PEEK=1; shift ;; --dir|--diff) WHERE=$1; shift ;; --yesterday) YDAY=1; shift ;; --set) SET=1; shift ;; esac
 [ -n "$ACT" ] && [ "${1:-}" = --all-projects ] && { ALLP=1; shift; }
+# --activity --roots DIR…: one listing and one read per transcript for several projects. $TMP/roots: DIR<TAB>ROOT per
+# root and each of its adapter's session-dirs (the adapters asked at once).
+ROOTS=
+if [ -n "$ACT" ] && [ "${1:-}" = --roots ]; then
+  shift; [ $# -gt 0 ] || { echo "usage: session-status --activity --roots DIR [DIR…]" >&2; exit 2; }
+  ROOTS=1 i=0
+  for r in "$@"; do
+    d=$(cd "$CALLER_PWD" && cd "${r/#\~/$HOME}" 2>/dev/null && pwd -P) || { echo "session-status --activity --roots: no folder $r" >&2; exit 2; }
+    i=$((i + 1)); a=$(adapter_path "$d") || a=
+    { echo "$d"; [ -z "$a" ] || (cd "$d" && capped "${SESSION_STATUS_ADAPTER_S:-120}" "$a" session-dirs 2>/dev/null) | sed "s#^~#$HOME#"; } |
+      grep . | sed 's#//*$##' | awk -v d="$d" '{ print $0 "\t" d }' > "$TMP/roots.$i" &
+  done
+  wait; for ((j = 1; j <= i; j++)); do cat "$TMP/roots.$j"; done > "$TMP/roots"
+  set --
+fi
 # the sweep's flags are all taken by now (--claim [--anyway], --coordinator, --owner below): a --WORD left is a typo,
 # not a key or an adapter clause
 [ -n "$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY$SET" ] || [ "${1:-}" = --claim ] || for a in "$@"; do case $a in --coordinator|--owner) [ "$a" = "$1" ] ;; --*) false ;; esac ||
@@ -3749,9 +3773,16 @@ if [ -n "$HANDOVER" ]; then
   exit 0
 fi
 
+if [ -n "$ROOTS" ]; then
+  # each session once, its ROOT appended: the root whose folder (or session-dir) is the longest one holding its cwd
+  list_sessions | tee "$TMP/agents.every" | awk -F'\t' 'NR == FNR { D[NR] = $1; R[NR] = $2; n = NR; next }
+    { b = 0; for (i = 1; i <= n; i++) if (($6 == D[i] || index($6, D[i] "/") == 1) && length(D[i]) > b) { b = length(D[i]); r = R[i] }
+      if (b) print $0 "\t" r }' "$TMP/roots" - > "$TMP/agents.all"
+else
 dirs=$( { echo "$ROOT"; adapter session-dirs 2>/dev/null | sed "s#^~#$HOME#"; } | grep .)
 [ -z "$ALLP" ] || dirs=/
 list_sessions | tee "$TMP/agents.every" | DIRS=$dirs awk -F'\t' 'BEGIN { n = split(ENVIRON["DIRS"], D, "\n") } { for (i = 1; i <= n; i++) if (index($6, D[i]) == 1) { print; next } }' > "$TMP/agents.all"
+fi
 # kept apart: a later find_session clears ask.failed; the watcher's removal needs this listing whole
 [ ! -e "$TMP/ask.failed" ] || : > "$TMP/agents.failed"
 # the board still shows (issue 617), its rows without that account's sessions, as without tracker columns above;
@@ -3764,9 +3795,9 @@ fi
 awk -F'\t' -v r="$ROOT" 'index($6, r) == 1' "$TMP/agents.all" > "$TMP/agents"
 
 if [ -n "$ACT" ]; then
-  tr '\t' '\037' < "$TMP/agents.all" | while IFS=$'\037' read -r id name st pre _ cwd kind status _ _ host _; do
+  tr '\t' '\037' < "$TMP/agents.all" | while IFS=$'\037' read -r id name st pre _ cwd kind status _ _ host rt; do
     f=$(transcript_of "$id"); [ -n "$f" ] || continue
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$st" "$(mtime "$f")" "$(activity_fields "$f")" "$status" "$kind" "$cwd" "$pre" "$host"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "$id" "$name" "$st" "$(mtime "$f")" "$(activity_fields "$f")" "$status" "$kind" "$cwd" "$pre" "$host" "${ROOTS:+	$rt}"
   done
   exit 0
 fi

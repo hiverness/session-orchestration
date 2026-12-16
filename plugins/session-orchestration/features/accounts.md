@@ -85,7 +85,7 @@ at (orchestrating-sessions sessions.md, Another project's matter). Which account
 project's coordinator often runs under the other account. Live, it takes a message by its name (or at the `uds:`
 address `session-status --coordinator-of DIR` prints). Not live,
 or with no socket, queue the message in that project's coordinator inbox: `session-status --inbox-add --root <its
-root>`, the text on stdin. Its `--watch`
+root>`, the text on stdin (the reply tool's `to: <its name>` does that when no live session takes it). Its `--watch`
 reports it under `Inbox` while it runs; its next `--start` prints it when it's closed. The heading names you, your
 project's root and your account (`from "<name>" (<id8>) · <root> · <account>`): answer the same way, `--root` the
 root its heading names (that needs `features.accounts` on there too). It refuses (exit 2; exit 3 when an account's

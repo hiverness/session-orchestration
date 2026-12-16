@@ -282,6 +282,22 @@ xs --changes >/dev/null; printf 'third' | ia a-coordinator --root "$pb" >/dev/nu
 # recreated: b's new #1 (another time) isn't a's
 mv "$tmp/xb-replies/coordinator-inbox.md" "$tmp/xb-replies/x"; printf '\n## 1 · unread · 01-01 00:00 · from w\nnot a\n' > "$tmp/xb-replies/coordinator-inbox.md"
 [[ $(xs --inbox --sent) == "gone · ~/xb/b (b-coordinator) #1 · "*$'\n'"gone · ~/xb/b (b-coordinator) #2 · "*$'\n'"gone · ~/xb/b (b-coordinator) #3 · "* ]] && [[ $(xs) != *Sent* ]] || { echo "--inbox --sent, gone: $(xs --inbox --sent)"; exit 1; }
+# --inbox-add --to NAME (the reply tool's to that took nothing live): another registered project's coordinator (or its
+# -next) gets it in its own inbox, under --root's rules (a task session is refused); any other name, this project's.
+# $pt/xz/a, registered newest, shares a's name: a's own name still stays in a's inbox.
+reg=$tmp/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}" "$pt/xz/a/.claude"; echo '{}' > "$pt/xz/a/.claude/coordination.local.json"
+printf '%s\tcfg\t1\n%s\tcfg\t2\n%s\tcfg\t3\n' "$pa" "$pb" "$pt/xz/a" > "$reg"
+echo "Replies folder: \`$tmp/xa-replies\`" > "$pa/CLAUDE.md"
+ti() { printf '%s' "$2" | ia "$1" --to "$3" "$xid"; }
+[ "$(ti a-coordinator to-b b-coordinator)" = "$tmp/xb-replies/coordinator-inbox.md #2" ] &&
+  [ "$(ti a-coordinator to-b-next b-coordinator-next)" = "$tmp/xb-replies/coordinator-inbox.md #3" ] &&
+  grep -q '^## 2 · unread · .* · from "a-coordinator" (aaaaaaaa) · ~/xa/a · .*/cfg$' "$tmp/xb-replies/coordinator-inbox.md" &&
+  [ "$(ti a-coordinator own a-coordinator)" = "$tmp/xa-replies/coordinator-inbox.md #1" ] &&
+  [ "$(ti a-coordinator sub ABC-1-coordinator)" = "$tmp/xa-replies/coordinator-inbox.md #2" ] ||
+  { echo "--inbox-add --to: $(ti a-coordinator x b-coordinator)"; exit 1; }
+rc=0; out=$(ti 'fix it' hi b-coordinator) || rc=$?; [ "$rc" = 2 ] && [[ $out == *"only this project's coordinator"* ]] &&
+  [ "$(grep -c '^## ' "$tmp/xb-replies/coordinator-inbox.md")" = 3 ] || { echo "--inbox-add --to, a task session: rc=$rc $out"; exit 1; }
+rm -rf "$reg" "$pa/CLAUDE.md" "$tmp/xa-replies" "$pt/xz"
 # --coordinators: none until a coordinator's --start registers its root; --start asks for a purpose while it's unset,
 # --purpose writes it; a registered root no longer set up is skipped; the live one (or its -next successor) shows running, under any account; one with no replies folder, no inbox.
 [[ $(run --coordinators) == "(none registered yet"* ]] || { echo "--coordinators, empty: $(run --coordinators)"; exit 1; }
@@ -3102,6 +3118,18 @@ sess "$gid" elsewhere idle 1 | sed "s#$root#$tmp/elsewhere#" > "$tmp/e.json"
 setacct cfg "$(sess "$pid" here idle 1),$(cat "$tmp/e.json")"
 [ "$(run --activity | cut -f2)" = here ] && [ "$(run --activity --all-projects | cut -f2 | sort | tr '\n' ' ')" = 'elsewhere here ' ] &&
   [ "$(run --activity | awk -F'\t' '{print NF "|" $12}')" = "14|$root" ] || { echo "all projects failed"; run --activity --all-projects; exit 1; }
+# --activity --roots DIR…: one run for several projects, each row's root appended: the longest root (or one of its
+# adapter's session-dirs) holding its cwd; a session under none is left out, a missing folder refused.
+sub=$root/sub2; mkdir -p "$sub/.claude" "$tmp/tools2"; tools2=$(cd "$tmp/tools2" && pwd -P)
+printf '#!/bin/sh\n[ "$1" = session-dirs ] && echo %s || exit 2\n' "$tools2" > "$sub/.claude/session-status-adapter"; chmod +x "$sub/.claude/session-status-adapter"
+nid=bbbbbbbb-3333-3333-4444-555555555555 tid=bbbbbbbb-4444-3333-4444-555555555555
+cp "$proj/$gid.jsonl" "$proj/$nid.jsonl"; cp "$proj/$gid.jsonl" "$proj/$tid.jsonl"
+setacct cfg "$(sess "$pid" here idle 1),$(cat "$tmp/e.json"),$(sess "$nid" nested idle 1 | sed "s#$root#$sub/wt#"),$(sess "$tid" tool idle 1 | sed "s#$root#$tools2#")"
+out=$(run --activity --roots "$root" "$sub" | awk -F'\t' '{print $2 "|" NF "|" $15}' | sort | tr '\n' ' ')
+rc=0; err=$(run --activity --roots "$tmp/nope" 2>&1) || rc=$?
+[ "$out" = "here|15|$root nested|15|$sub tool|15|$sub " ] && [ "$rc" = 2 ] && [ "$err" = "session-status --activity --roots: no folder $tmp/nope" ] &&
+  [ "$(run --activity --roots 2>&1; echo $?)" = "$(printf 'usage: session-status --activity --roots DIR [DIR…]\n2')" ] || { echo "--activity --roots: $out / $rc $err"; exit 1; }
+rm -rf "$sub" "$proj/$nid.jsonl" "$proj/$tid.jsonl"; setacct cfg ""
 fi
 
 if section yesterday; then
