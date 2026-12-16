@@ -137,7 +137,7 @@ fable 8,40,0.2,16, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model a
 opus; 5-minute cache writes at 1.25x input); env RATES="in,out,cr,cw" prices every model alike. A request's advisor calls
 (usage.iterations of type advisor_message, left out of its totals) are added at the advisor model's rates.
 """
-import bisect, calendar, collections, csv, glob, hashlib, html, json, os, re, statistics, sys, time
+import base64, bisect, calendar, collections, csv, glob, hashlib, html, json, mimetypes, os, re, statistics, sys, time
 from datetime import datetime, timezone
 
 # Model id pattern -> list rates, first match wins: older generations before their family.
@@ -1979,12 +1979,31 @@ def reads(days=7):
           f"{round(total['carried'] / max(tot['cache_read'], 1), 3)} whole {tot['whole']} partial {tot['partial']}", file=sys.stderr)
 
 
-def inline(t):
-    t = html.escape(t, quote=False)
-    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+def img_src(url, base):
+    """An image under the .md's folder becomes a data: URI, so the page stays one self-contained file. Only there,
+    and only an image: a report may quote untrusted text, and ![x](~/.ssh/id_rsa) mustn't embed the key."""
+    path = os.path.realpath(os.path.join(base, url))
+    mime = mimetypes.guess_type(path)[0] or ""
+    if not (path.startswith(base + os.sep) and mime.startswith("image/") and os.path.isfile(path)):
+        return url
+    return f"data:{mime};base64," + base64.b64encode(open(path, "rb").read()).decode()
+
+
+# a link or image URL: http(s), mailto or relative; never javascript: or another scheme
+URL = r'((?:https?://|mailto:|(?![A-Za-z][\w+.-]*:))[^)"\s]+)'
+
+
+def inline(t, base="."):
+    # code spans out first (a token each), so markup inside one stays literal and markup around one still matches
+    spans = []
+    def hold(m):
+        spans.append(f"<code>{html.escape(m[1], quote=False)}</code>"); return f"\0{len(spans) - 1}\0"
+    t = html.escape(re.sub(r"`([^`]+)`", hold, t), quote=False)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
     t = re.sub(r"(?<![*\w])\*([^*\s][^*]*)\*(?!\w)", r"<em>\1</em>", t)
-    return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r'!\[([^\]]*)\]\(' + URL + r'\)', lambda m: f'<img alt="{m[1].replace(chr(34), "&quot;")}" src="{img_src(html.unescape(m[2]), base)}">', t)
+    t = re.sub(r'\[([^\]]+)\]\(' + URL + r'\)', r'<a href="\2">\1</a>', t)
+    return re.sub(r"\0(\d+)\0", lambda m: spans[int(m[1])], t)
 
 
 CSS = """
@@ -2000,15 +2019,17 @@ pre{background:var(--code);padding:10px 12px;border-radius:6px;overflow-x:auto}p
 blockquote{margin:8px 0;padding:8px 12px;background:var(--q);border-left:3px solid var(--acc);border-radius:4px}
 table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px;display:block;overflow-x:auto}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--code)}
-a{color:var(--acc)}p{margin:8px 0}
+a{color:var(--acc)}p{margin:8px 0}img{max-width:100%}figure{margin:12px 0}figcaption{color:var(--mut);font-size:13px}
 """
 
 
 def md2html(src, dst):
-    """ponytail: covers only the Markdown subset the reports use (headings, lists, quotes, tables, inline);
+    """ponytail: covers only the Markdown subset the reports use (headings, lists, quotes, tables, images, inline);
     swap for a real converter if they grow."""
     lines_ = open(src, encoding="utf-8").read().split("\n")
     out, i, title = [], 0, "Report"
+    base = os.path.dirname(os.path.realpath(src))  # relative image paths are the .md's
+    il = lambda t: inline(t, base)
     while i < len(lines_):
         l = lines_[i]
         if not l.strip():
@@ -2017,14 +2038,16 @@ def md2html(src, dst):
         if m:
             n = len(m.group(1))
             if n == 1: title = m.group(2)
-            out.append(f"<h{n}>{inline(m.group(2))}</h{n}>"); i += 1; continue
+            out.append(f"<h{n}>{il(m.group(2))}</h{n}>"); i += 1; continue
         if l.startswith("|"):
             rows = []
             while i < len(lines_) and lines_[i].startswith("|"):
-                rows.append([c.strip() for c in lines_[i].strip().strip("|").split("|")]); i += 1
+                # GFM: a \| is a pipe inside the cell, code span too, not a cell break
+                row = re.sub(r"^\||(?<!\\)\|$", "", lines_[i].strip())
+                rows.append([c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", row)]); i += 1
             h, body = rows[0], [r for r in rows[1:] if not re.match(r"^[-: ]+$", "".join(r))]
-            out.append("<table><thead><tr>" + "".join(f"<th>{inline(c)}</th>" for c in h) + "</tr></thead><tbody>"
-                       + "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in body) + "</tbody></table>")
+            out.append("<table><thead><tr>" + "".join(f"<th>{il(c)}</th>" for c in h) + "</tr></thead><tbody>"
+                       + "".join("<tr>" + "".join(f"<td>{il(c)}</td>" for c in r) + "</tr>" for r in body) + "</tbody></table>")
             continue
         if l.lstrip().startswith("```"):
             code, i = [], i + 1
@@ -2039,7 +2062,7 @@ def md2html(src, dst):
                 if mm: items.append(mm.group(1))
                 else: items[-1] += " " + lines_[i].strip()
                 i += 1
-            out.append("<ol>" + "".join(f"<li>{inline(t)}</li>" for t in items) + "</ol>"); continue
+            out.append("<ol>" + "".join(f"<li>{il(t)}</li>" for t in items) + "</ol>"); continue
         if re.match(r"\s*- ", l):
             # nested list by indent; continuation lines (indented, not a bullet) join the previous item
             items = []
@@ -2049,7 +2072,10 @@ def md2html(src, dst):
                 if mm:
                     items.append([len(mm.group(1)), mm.group(2)])
                 elif s.strip().startswith(">"):
-                    items[-1].append(("quote", s.strip()[1:].strip()))
+                    if isinstance(items[-1][-1], list):  # the quote's next line: the same box
+                        items[-1][-1][1] += " " + s.strip()[1:].strip()
+                    else:
+                        items[-1].append(["quote", s.strip()[1:].strip()])
                 else:
                     items[-1][1] += " " + s.strip()
                 i += 1
@@ -2062,9 +2088,9 @@ def md2html(src, dst):
                     buf.append("<ul>"); stack.append(ind)
                 else:
                     buf.append("</li>")
-                buf.append("<li>" + inline(it[1]))
+                buf.append("<li>" + il(it[1]))
                 for q in it[2:]:
-                    buf.append(f"<blockquote>{inline(q[1])}</blockquote>")
+                    buf.append(f"<blockquote>{il(q[1])}</blockquote>")
             while stack:
                 buf.append("</li></ul>"); stack.pop()
             out.append("".join(buf).replace("<ul></li>", "<ul>"))
@@ -2073,12 +2099,16 @@ def md2html(src, dst):
             q = []
             while i < len(lines_) and lines_[i].startswith(">"):
                 q.append(lines_[i][1:].strip()); i += 1
-            out.append("<blockquote>" + inline(" ".join(q)) + "</blockquote>"); continue
+            out.append("<blockquote>" + il(" ".join(q)) + "</blockquote>"); continue
+        m = re.fullmatch(r"!\[([^\]]*)\]\([^)\s]+\)", l.strip())
+        if m:  # an image alone on its line: a figure, its alt text the caption
+            cap = f"<figcaption>{il(m[1])}</figcaption>" if m[1] else ""
+            out.append(f"<figure>{il(l.strip())}{cap}</figure>"); i += 1; continue
         # the first line is always the paragraph's, so a line no rule above takes (`#3879 …`) can't stall the loop
         p, i = [l.strip()], i + 1
         while i < len(lines_) and lines_[i].strip() and not re.match(r"(#{1,4} |\||\s*- |>|\s*```|\d+\. )", lines_[i]):
             p.append(lines_[i].strip()); i += 1
-        out.append("<p>" + inline(" ".join(p)) + "</p>")
+        out.append("<p>" + il(" ".join(p)) + "</p>")
     # the generator mark: reply's done report refuses a page without it (a pandoc page lost dark mode)
     open(dst, "w", encoding="utf-8").write(f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=generator content=retro.py><meta name=viewport content='width=device-width,initial-scale=1'>"
                          f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{''.join(out)}</main></body></html>")

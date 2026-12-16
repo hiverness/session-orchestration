@@ -329,6 +329,19 @@ grep -q '<title>T</title>' "$tmp/r.html" && grep -q '<meta name=generator conten
 printf 'see PRs\n#3879 and #4490\n\n#3879 alone\n' > "$tmp/h.md"
 retro html "$tmp/h.md" "$tmp/h.html"
 grep -q '<p>see PRs #3879 and #4490</p><p>#3879 alone</p>' "$tmp/h.html" || fail "html: # line in a paragraph" "$(cat "$tmp/h.html")"
+# markup inside a code span stays literal; a quote's lines under a bullet are one box; a \| stays in its cell; a
+# relative image is embedded, a relative link links; markup around a code span still matches; no javascript: link,
+# no file outside the .md's folder embedded
+printf 'x' > "$tmp/x.png"
+printf 'run `a **b** c`\n\n- item\n  > q1\n  > q2\n\n| k | v |\n|---|---|\n| `a \\| b` | c |\n\n![shot](x.png)\n\nsee [doc](notes.md)\n\n[`r.py`](https://x/y) **`b`** [j](javascript:alert) ![h](/etc/hosts)\n' > "$tmp/m.md"
+retro html "$tmp/m.md" "$tmp/m.html"
+grep -qF '<p>run <code>a **b** c</code></p>' "$tmp/m.html" \
+  && grep -qF '<li>item<blockquote>q1 q2</blockquote></li>' "$tmp/m.html" \
+  && grep -qF '<td><code>a | b</code></td><td>c</td>' "$tmp/m.html" \
+  && grep -qF '<figure><img alt="shot" src="data:image/png;base64,eA=="><figcaption>shot</figcaption></figure>' "$tmp/m.html" \
+  && grep -qF '<p>see <a href="notes.md">doc</a></p>' "$tmp/m.html" \
+  && grep -qF '<p><a href="https://x/y"><code>r.py</code></a> <strong><code>b</code></strong> [j](javascript:alert) <img alt="h" src="/etc/hosts"></p>' "$tmp/m.html" \
+  || fail "html: code, quote, pipe, image, link" "$(cat "$tmp/m.html")"
 
 # usage: a press in the window counts; one there since 09-01 with none is unused; a 2026-01-01 line is trimmed; a
 # session-status error's --land:2345 counts with --land.
