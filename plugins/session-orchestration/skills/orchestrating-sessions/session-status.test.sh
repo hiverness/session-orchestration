@@ -1935,7 +1935,7 @@ echo '{"features":{"accounts":true},"policy":{"modes":["default","manual"]}}' > 
 setacct cfg "$(sess "$rid" rev idle 1)"; setacct .claude-work ""; nogrants; calls >/dev/null
 printf '%s\n' '{"type":"user","permissionMode":"plan","message":{"content":"x"}}' \
   '{"type":"user","isSidechain":true,"permissionMode":"default","message":{"content":"side"}}' \
-  '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$rid.jsonl"
+  '{"type":"user","timestamp":"2026-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$rid.jsonl"
 a='set 22222222 to mode default'
 for extra in '' '--dry-run'; do
   rc=0; out=$(run --set "$rid" --mode default $extra) || rc=$?
@@ -2341,7 +2341,7 @@ out=$(run --handover "$hp" -- 'x') && c=$(calls) &&
 cp "$proj/$hp.jsonl" "$tmp/hp.jsonl"
 printf '%s\n' '{"type":"user","permissionMode":"acceptEdits","message":{"content":"x"}}' \
   '{"type":"user","isSidechain":true,"permissionMode":"auto","message":{"content":"side"}}' \
-  '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$hp.jsonl"
+  '{"type":"user","timestamp":"2026-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}' >> "$proj/$hp.jsonl"
 echo '{"policy":{"modes":["default","manual","acceptEdits"]}}' > "$root/.claude/coordination.local.json"
 calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls)
 grep -qF -- 'cfg --bg --permission-mode acceptEdits -n ABC-40-fix-it ' <<<"$c" && ! grep -q 'not carried' <<<"$out" ||
@@ -5517,6 +5517,52 @@ rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi
 
+if section keep-awake; then
+# config keep_awake: the project's own watcher holds one caffeinate (a stub logging its pid and args, living while the
+# -w pid does) while the rule holds. any (the default): a busy bg worker, or a queued start; marked: only a worker
+# --launch --insomniac marked; off: none. Gone within a tick once no worker works, and with a killed watcher.
+sleep 3600 & live=$!; trap 'kill $live 2>/dev/null || true; pkill -f "session-status --watch --every 777" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/cfg/sessions"; cl=$root/.claude/coordination.local.json e=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
+printf '#!/bin/sh\necho "$$ $*" >> %s/caff\nwhile [ $# -gt 0 ]; do [ "$1" = -w ] && w=$2; shift; done\nwhile kill -0 "$w" 2>/dev/null; do sleep 0.2; done\n' "$tmp" > "$tmp/bin/caffeinate"
+chmod +x "$tmp/bin/caffeinate"
+# w STATUS: the worker's session file (its last turn replied: an idle one wakes no one)
+w() { jq -nc --arg s "$1" --argjson pid "$live" --arg cwd "$root" '{pid: $pid, sessionId: "w0000000-0000-0000-0000-000000000000", cwd: $cwd,
+  startedAt: 0, kind: "bg", status: $s, statusUpdatedAt: 0, name: "ABC-5-fix"}' > "$tmp/cfg/sessions/1.json"; }
+printf '%s\n' '{"type":"user","timestamp":"2026-01-01T10:00:01Z","message":{"content":"Work on ABC-5"}}' \
+  '{"type":"assistant","timestamp":"2026-01-01T10:00:02Z","message":{"content":[{"type":"tool_use","id":"t1","name":"SendMessage","input":{}}]}}' \
+  '{"type":"user","timestamp":"2026-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"sent"}]}}' > "$proj/w0000000-0000-0000-0000-000000000000.jsonl"
+alive() { local p n=0; while read -r p _; do ! kill -0 "$p" 2>/dev/null || n=$((n + 1)); done < <([ ! -f "$tmp/caff" ] || cat "$tmp/caff"); echo $n; }
+# until N WHAT: caffeinates alive reach N within 30 s
+until_() { local i=0; while [ "$(alive)" != "$1" ]; do i=$((i + 1)); [ $i -lt 150 ] || { echo "keep-awake, $2: $(alive) alive, want $1; log: $(cat "$tmp/caff" 2>/dev/null)"; exit 1; }; sleep 0.2; done; }
+watch_() { run --changes >/dev/null; (CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 run --watch --every 777 >/dev/null 2>&1 || :) & }
+stopw() { pkill -9 -f "session-status --watch --every 777" || true; sleep 1; }
+w busy; watch_; until_ 1 'any, a busy worker'
+sleep 3; [ "$(grep -c . "$tmp/caff")" = 1 ] && grep -q ' -i -s -w [0-9]' "$tmp/caff" || { echo "keep-awake: more than one, or flags: $(cat "$tmp/caff")"; exit 1; }
+wpid=$(sed 's/.* -w //' "$tmp/caff")
+w idle; until_ 0 'any, the worker idle'; kill -0 "$wpid" || { echo "keep-awake: the watcher ended"; exit 1; }
+# a stalled worker (listed busy for good after its turn ended on computer_slept) doesn't
+wt=$proj/w0000000-0000-0000-0000-000000000000.jsonl; cp "$wt" "$tmp/wt"
+echo '{"type":"assistant","isApiErrorMessage":true,"apiError":"computer_slept","message":{"content":[{"type":"text","text":"x"}]}}' >> "$wt"
+touch -t 202601010000 "$wt"; w busy; sleep 3; [ "$(alive)" = 0 ] || { echo "keep-awake: a stalled worker kept it awake"; exit 1; }
+cp "$tmp/wt" "$wt"; w idle
+# a queued start (not failed) holds it too
+echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build"}' > "$e.launches"; until_ 1 'any, a queued start'
+echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build", "failed": "boom"}' > "$e.launches"; until_ 0 'any, a failed start'
+# a killed watcher (SIGKILL: no trap) leaves none behind
+w busy; until_ 1 'any, busy again'; kill -9 "$wpid"; until_ 0 'a killed watcher'
+stopw; : > "$tmp/caff"
+echo '{"keep_awake": "marked"}' > "$cl"; watch_; sleep 4; [ "$(alive)" = 0 ] || { echo "keep-awake, marked: an unmarked worker kept it awake"; exit 1; }
+echo ABC-5-fix > "$e.insomniac"; until_ 1 'marked, a marked worker'; stopw; until_ 0 'marked, the watcher stopped'
+echo '{"keep_awake": "off"}' > "$cl"; : > "$tmp/caff"; watch_; sleep 4; [ ! -s "$tmp/caff" ] || { echo "keep-awake, off: $(cat "$tmp/caff")"; exit 1; }
+stopw
+# no caffeinate (not macOS): one notice, once per machine, and nothing else
+rm "$cl"; [ "$(run --config keep_awake)" = any ] || { echo "keep_awake default: $(run --config keep_awake)"; exit 1; }
+echo '{"keep_awake": "sometimes"}' > "$cl"; [ "$(run --config keep_awake 2>/dev/null)" = any ] || { echo "keep_awake: a bad value"; exit 1; }; rm "$cl"
+nocaff() { (CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 SESSION_STATUS_CAFFEINATE=no-such-caffeinate run --watch --every 777 >/dev/null 2>"$tmp/n.err" || :) & sleep 3; stopw; grep -c "no caffeinate here" "$tmp/n.err" || :; }
+[ "$(nocaff)" = 1 ] && [ "$(nocaff)" = 0 ] || { echo "keep-awake: the no-caffeinate notice"; exit 1; }
+kill "$live"
+fi
+
 if section docs; then
 # The docs watch: a Notices line per watched page a listed doc's reviewed list lacks; the index fetched once a day.
 cat > "$tmp/bin/curl" <<EOF
@@ -5712,6 +5758,13 @@ out=$(run --launch ABC-78-later --kind build:L --at "$tomd 12:00" -- 'do z' 'why
 out=$(run --changes) && ! grep -q 'Scheduled starts' <<<"$out" && [ "$(run --changes)" = "no changes" ] || { echo "--changes reported a scheduled start: $out"; exit 1; }
 rc=0; run --launch ABC-78-later --kind build --at 12:00 -- a b c >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "the same name was scheduled twice ($rc)"; exit 1; }
 [[ $(run --launch ABC-79-night --kind build --at 00:00 a b c) == "scheduled \"ABC-79-night\" · build · $tom 00:00: "* ]] || { echo "a past HH:MM wasn't tomorrow's"; exit 1; }
+# --insomniac (keep_awake marked): a start marks its name ($ENC.insomniac), a plain start of it unmarks it; a queued one carries it
+ins=${lf%.launches}.insomniac
+out=$(run --launch ABC-95-ins --kind build --insomniac -- a b c) && grep -qxF ABC-95-ins "$ins" &&
+  run --launch ABC-95-ins --kind build -- a b c >/dev/null && ! grep -qxF ABC-95-ins "$ins" &&
+  [[ $(run --launch ABC-96-ins --kind build --insomniac --at "$tomd 12:00" -- a b c) == 'scheduled "ABC-96-ins"'* ]] &&
+  [ "$(jq -r 'select(.name == "ABC-96-ins") | .insomniac' "$lf")" = true ] || { echo "--insomniac: $out"; exit 1; }
+run --launch --cancel ABC-96-ins >/dev/null; : > "$tmp/calls"
 [ "$(run --launch --cancel ABC-78-later)" = "cancelled: $line" ] && [ "$(run --launch --list)" = "ABC-79-night · build · $tom 00:00" ] &&
   run --launch --cancel ABC-79-night >/dev/null && [ ! -s "$lf" ] && ! run | grep -q 'Scheduled starts' || { echo "--cancel failed: $(cat "$lf")"; exit 1; }
 rc=0; run --launch --cancel ABC-78-later 2>/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--cancel of none exited $rc"; exit 1; }
