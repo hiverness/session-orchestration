@@ -98,7 +98,7 @@ retries blips and ignores working↔idle flips itself: never wrap it in a loop o
 command (each tick re-sends your whole context). Report what changed, then re-arm it; one watcher at a time. Each
 section of a wake names what to do; `PR events`: [sessions.md](sessions.md), PR events. What wakes it and what it does
 itself (held reports, scheduled starts, cleared leftovers): [status-reference.md](status-reference.md), `--watch`
-and `--changes`. A leftover it leaves stays the user's call: ask before removing it.
+and `--changes`. A leftover it leaves stays the user's call: one ask per task covers its lines (the stop, then the removal).
 
 ## Rules
 

@@ -952,6 +952,21 @@ nl='commits not landed on origin/main (or, for a task'"'"'s branch, on no origin
   [ "$(run --remove-worktree wt22)" = "kept wt22: $nl" ] && [ -d "$root/wt22" ] &&
   [ "$(run --remove-worktree wt23)" = 'removed wt23 and branch feature/ABC-34-again' ] && [ ! -e "$root/wt23" ] &&
   ! git -C "$root" rev-parse -q --verify feature/ABC-34-again >/dev/null || { echo "--remove-worktree: $out"; exit 1; }
+# A task's branch whose commit landed only as a rebased copy (its conflict resolution changed the patch, so cherry finds
+# no match) and whose remote branch is gone: --remove-worktree keeps it while gh names no merged PR head at or past its
+# HEAD (an amend after the merge, say); once one is, the watcher removes it.
+nw wt24 feature/ABC-34-rb && git -C "$root/wt24" -c user.name=t -c user.email=t@t commit -q --amend -m wt24 && git -C "$root" push -q origin :feature/ABC-34-rb && echo resolved > "$tmp/f" &&
+  GIT_INDEX_FILE=$tmp/ix git -C "$root" read-tree origin/main &&
+  GIT_INDEX_FILE=$tmp/ix git -C "$root" update-index --add --cacheinfo "100644,$(git -C "$root" hash-object -w "$tmp/f"),wt24" &&
+  m=$(git -C "$root" commit-tree -p origin/main -m wt24 "$(GIT_INDEX_FILE=$tmp/ix git -C "$root" write-tree)") &&
+  git -C "$root" push -q origin "$m:refs/heads/main" && rm "$tmp/ix" "$tmp/f"
+[ ! -e "$tmp/bin/gh" ] || mv "$tmp/bin/gh" "$tmp/gh.saved"
+printf '#!/bin/sh\n[ "$1 $2 $3 $4" = "pr list --head feature/ABC-34-rb" ] && cat %s\n' "$tmp/merged" > "$tmp/bin/gh" && chmod +x "$tmp/bin/gh"
+echo "$m" > "$tmp/merged"; out=$(run --remove-worktree wt24) || true
+[ "$out" = "kept wt24: $nl" ] && [ -d "$root/wt24" ] && git -C "$root/wt24" rev-parse HEAD > "$tmp/merged" &&
+  run --changes >/dev/null && out=$(SESSION_STATUS_FORWARD=1 run --changes) && [ ! -e "$root/wt24" ] &&
+  grep -qxF '  * ABC-34 Done — removed worktree wt24 and branch feature/ABC-34-rb' <<<"$out" || { echo "a rebased copy's removal: $out"; exit 1; }
+rm "$tmp/bin/gh" "$tmp/merged"; [ ! -e "$tmp/gh.saved" ] || mv "$tmp/gh.saved" "$tmp/bin/gh"
 for w in wt18 wt19 wt21 wt22; do git -C "$root" worktree remove --force "$root/$w"; done
 git -C "$root" remote remove origin   # it takes origin/main and origin/HEAD with it: put them back
 git -C "$root" update-ref refs/remotes/origin/main "$c" && git -C "$root" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
