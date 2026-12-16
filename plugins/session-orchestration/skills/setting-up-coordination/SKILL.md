@@ -225,7 +225,7 @@ below reads the project's:
 Both person files are the user's to change: a session's edit of either asks the user, or is refused in a background
 session (`hooks/coordinator-guard.sh`), so run setup in a session you attend to have it write them.
 
-`handoff.*`, `policy.*`, `compact.window`, `pending.file` and `history.dirs` are person-only too: dropped from the repo file (the
+`handoff.*`, `policy.*`, `compact.window`, `keep_awake`, `pending.file` and `history.dirs` are person-only too: dropped from the repo file (the
 last two name personal state), and setup never writes `pending.file`.
 Set the host's compact window setting to `compact.window` (220000), and a model with its own
 `handoff.models.<model>.window` its per-model one (`modelSettings.claude-fable-5-2.autoCompactWindow` 320000); your
@@ -268,6 +268,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `features.pr_triage` | `true` \| `false`: the watcher has a read-only haiku copy of the owner read a CI failure or changes request before forwarding it: noise isn't sent, a CI flake is rerun once (orchestrating-sessions' `sessions.md`, PR events) | `true`; person-only; setup doesn't write it |
 | `events.<type>` | `wake` \| `batch` \| `off`, and on a PR event type `forward`: what the watcher does with that event (orchestrating-sessions' `status-reference.md`, `--changes`, `--watch`). Types: PR events `ci_failed`, `conflict`, `changes_requested`, `comment`, `merged` (all-merged); `blocked` and `stalled` (Waiting on you lines, and `Stalled:`), `idle` (`Idle:`), `report` (a report written). `wake`: as today; `batch`: held, then sent with the next wake or after `events.batch_s`; `off`: dropped (a PR event isn't sent either); `forward`: sent to its owner only (not listed under Forwarded), an unsent one dropped. Other lines always wake | `wake`; either file; setup doesn't write it |
 | `events.batch_s` | integer seconds, 1 to 999999: how long the oldest batched line waits before it wakes the watcher | `900`; either file; setup doesn't write it |
+| `keep_awake` | `off` \| `any` \| `marked`: the project's watcher (`session-status --watch`) holds one `caffeinate -i -s` (tied to its pid) while a worker of the project works (busy, or waiting on a background command) or a scheduled start is queued; `marked`: only workers started with `--launch --insomniac` (and queued starts with it). macOS only: elsewhere a no-op with one notice | `any`; person-only; setup doesn't write it |
 | `retro.scope` | `project` \| `plugin` \| `both`: whose sessions a retro run reads, this project's or every project's (`features/retro.md`) | `project`; person-only |
 | `retro.schedule` | `<day> HH:MM`, local time, day `mon`…`sun` (e.g. `mon 12:00`): when a scheduled run starts | unset: by hand only; person-only |
 | `retro.account` | the Claude config dir a scheduled run starts under (absolute or `~`; must exist) | the current account; person-only |

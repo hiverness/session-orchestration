@@ -2133,7 +2133,7 @@ nap() {
     # scheduled starts (--launch --at | --after-reset) and limit resumes (limit_check, queued by --due itself): due ones
     # start now, and a start's result is the wake. Only its stdout: a warning on stderr with nothing due would end the
     # watcher at every tick.
-    if [ -z "${IDLE_SCOPE:-}" ]; then cold_check
+    if [ -z "${IDLE_SCOPE:-}" ]; then cold_check; keep_awake
       out=$("$SELF" --launch --due); [ -z "$out" ] || { usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; wake_extras; exit 0; }
       # held messages the coordinator's prompts didn't carry wake it once the first is events.batch_s old (HOLD_WAKE)
       touch "$WATCHING"
@@ -2148,6 +2148,41 @@ nap() {
       link_next=$(( $(date +%s) + LINK_POLL_S )); [ -z "$("$SELF" --link fetch 2>/dev/null)" ] || return 0
     fi
   done
+}
+# keep_awake (the project's own watcher, at its start and each tick; config keep_awake): holds one `caffeinate -i -s`
+# while the rule holds and ends it when it doesn't. any: a live bg worker of the project not idle (busy, or waiting
+# on a background shell, a long turn too; not a coordinator, not the caller), or a scheduled start queued and not failed;
+# marked: the same, only those started with --launch --insomniac ($ENC.insomniac, their names). -w $$ and the EXIT
+# trap: it ends with the watcher, a killed one too. No caffeinate (not macOS): a no-op, its notice once per machine
+# (SESSION_STATUS_CAFFEINATE: another command, for tests).
+fwd_file() { echo ~/.cache/session-status/"$ENC.$1"; }   # the watcher's files: its outbox, launches, insomniac marks…
+AWAKE_PID= CAFF=${SESSION_STATUS_CAFFEINATE:-caffeinate}
+keep_awake() {
+  local mode=${AWAKE_MODE:-off} m want= pid id name idle dir t
+  [ "$mode" != off ] || return 0
+  if ! command -v "$CAFF" >/dev/null; then
+    m=~/.cache/session-status/keep-awake-noop; [ -e "$m" ] ||
+      { echo "keep_awake=$mode: no caffeinate here (macOS only), so the machine may sleep: set keep_awake off to silence this" >&2; mkdir -p "${m%/*}"; touch "$m"; }
+    AWAKE_MODE=off; return 0
+  fi
+  m=$(fwd_file insomniac)
+  [ ! -s "$(fwd_file launches)" ] || ! jq -e --arg m "$mode" 'select((.failed | not) and (.send | not) and ($m == "any" or .insomniac == true))' "$(fwd_file launches)" >/dev/null 2>&1 || want=1
+  [ -n "$want" ] || while IFS=$'\t' read -r pid id _ _ name idle dir; do
+    [ -n "$id" ] && [ "$idle" != 1 ] && [ "$id" != "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ ! $name =~ ^($CNRE)$ && ! $name =~ -prev-[0-9]+$ && ! $name =~ -coordinator(-next)?$ ]] || continue
+    [ "$mode" = any ] || grep -qxF -- "$name" "$m" 2>/dev/null || continue
+    # a stalled turn (listed busy for good after computer_slept) does no work: it mustn't keep the machine up
+    if [ "$idle" = 2 ]; then t=("$dir"/projects/*/"$id".jsonl); ! stalled_of "$id" "${t[0]}" >/dev/null || continue; fi
+    want=1
+  done < <(live_bg 0)
+  if [ -n "$want" ]; then
+    [ -n "$AWAKE_PID" ] && kill -0 "$AWAKE_PID" 2>/dev/null || { "$CAFF" -i -s -w $$ </dev/null >/dev/null 2>&1 & AWAKE_PID=$!; }
+  elif [ -n "$AWAKE_PID" ]; then kill "$AWAKE_PID" 2>/dev/null; AWAKE_PID=; fi
+  return 0
+}
+# insomniac_mark NAME 1|'': --launch --insomniac's mark on NAME (keep_awake marked), or its removal (a plain start)
+insomniac_mark() {
+  local f; f=$(fwd_file insomniac)
+  mkdir -p "${f%/*}"; { [ ! -f "$f" ] || grep -vxF -- "$1" "$f"; [ -z "$2" ] || echo "$1"; } > "$f.$$"; mv "$f.$$" "$f"
 }
 
 # --remove-worktree WT: a Leftovers line's removal, one command the coordinator runs (raw `git worktree remove && git
@@ -2206,8 +2241,10 @@ if [ "${1:-}" = --watch ]; then
   IDLE_KEYRE=$(key_re "$(adapter_path "$ROOT")") IDLE_SCOPE=$(for a in "$@"; do grep -xE "$IDLE_KEYRE" <<<"$a"; done | paste -sd'|' -)
   # the coordinator's watcher: the reply tool holds reports for it only while it runs (held_out)
   if [ -z "$IDLE_SCOPE" ]; then
-    mkdir -p "${WATCHING%/*}"; touch "$WATCHING"; trap 'r=$?; rm -f "$WATCHING"; exit_fault $r' EXIT
+    mkdir -p "${WATCHING%/*}"; touch "$WATCHING"
+    trap 'r=$?; rm -f "$WATCHING"; [ -z "$AWAKE_PID" ] || kill "$AWAKE_PID" 2>/dev/null; exit_fault $r' EXIT
     [ "$(config handoff.at.coordinator 2>/dev/null)" != 0 ] || COLD_CTX=0   # handover off: no Cache: wake either
+    AWAKE_MODE=$(config keep_awake 2>/dev/null); keep_awake
     # a killed watcher's held messages keep their due time (HOLD_WAKE); with none recorded they go at the first tick
     [ -f "$HOLD_WAKE" ] || ! grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null || held_due=$(date +%s)
   fi
@@ -2237,7 +2274,6 @@ fi
 
 # The watcher's forwarded PR events (--changes, SESSION_STATUS_FORWARD): the outbox (EPOCH ID NAME LINE TEXT, tab-
 # separated) holds those for the coordinator pane to SendMessage; .forwarded (ok|failed LINE NOTE, a failed one [NUDGE]) what came of each.
-fwd_file() { echo ~/.cache/session-status/"$ENC.$1"; }
 locked_append() { mkdir -p ~/.cache/session-status; ( inbox_lock "$1"; grep . >> "$1" ); }   # FILE < LINES
 locked_drop() { ( inbox_lock "$1"; [ -f "$1" ] && grep -vxF -f <(printf '%s\n' "$2") "$1" > "$1.$$"; mv "$1.$$" "$1" ) 2>/dev/null; }  # FILE LINES
 locked_take_old() {   # FILE SECS: prints the entries older than SECS and drops them
@@ -2394,6 +2430,7 @@ launch_start() {
   out=$(unset CLAIM_RERUN; bash -c "$(bg_cmd claude) $flags -n \"\$0\" \"\$1\"" "$1" "$brief" 2>&1)
   id=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); id=${id##* }
   [ -n "$id" ] || { echo "\"$1\" didn't start: $(tail -1 <<<"$out")"; return 1; }
+  insomniac_mark "$1" "${INSOMNIAC:-}"
   echo "started \"$1\" ($id) · ${2%%:*} $(sed -E 's/^--model ([^ ]+) --effort ([^ ]+).*/\1\/\2/' <<<"$flags" | tr -d '\\')"
 }
 # launch_fire ENTRY: starts a queued entry: its started line, exit 0. Else it goes back marked failed, the reason printed, exit 1.
@@ -2403,7 +2440,7 @@ launch_fire() {
   n=$(jq -r .name <<<"$e")
   # shortcut: under Desktop+start.sidebar a due entry leaves the queue on the start_session line alone (it reaches
   # the watcher's wake, which may not act on it); keep it queued until started if such starts go missing
-  r=$(CLAIM_RERUN="session-status --launch --now $n --anyway" launch_start "$n" "$(jq -r .kind <<<"$e")" "$(jq -r .anyway <<<"$e")" "$(jq -r .what <<<"$e")" "$(jq -r .why <<<"$e")" "$(jq -r .done <<<"$e")" "$(jq -r '.brief // ""' <<<"$e")" 2>&1) &&
+  r=$(INSOMNIAC=$(jq -r '.insomniac // empty' <<<"$e") CLAIM_RERUN="session-status --launch --now $n --anyway" launch_start "$n" "$(jq -r .kind <<<"$e")" "$(jq -r .anyway <<<"$e")" "$(jq -r .what <<<"$e")" "$(jq -r .why <<<"$e")" "$(jq -r .done <<<"$e")" "$(jq -r '.brief // ""' <<<"$e")" 2>&1) &&
     { tail -1 <<<"$r"; return 0; }
   r=$(tail -1 <<<"$r"); r=${r#"\"$n\" didn't start: "}; r=${r#not started: }; r=${r:-no reason printed}
   # the queue keeps 300 characters of it; the line printed keeps it whole (--claim's ends with the start-anyway command)
@@ -2481,7 +2518,7 @@ if [ "${1:-}" = --overlap ]; then
   if [ "$3" = --brief-file ]; then overlap_lines "$2" "$(cat "$4")"; else overlap_lines "$2" "${*:3}"; fi; exit 0
 fi
 if [ "${1:-}" = --launch ]; then
-  u="usage: session-status --launch NAME --kind KIND[:S|M|L] [--anyway] [--at 'HH:MM'|'YYYY-MM-DD HH:MM' | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN' | --brief-file FILE | --launch --list | --cancel NAME | --now NAME [--anyway]"
+  u="usage: session-status --launch NAME --kind KIND[:S|M|L] [--anyway] [--insomniac] [--at 'HH:MM'|'YYYY-MM-DD HH:MM' | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN' | --brief-file FILE | --launch --list | --cancel NAME | --now NAME [--anyway]"
   lf=$(fwd_file launches); shift
   case ${1:-} in
     --list) [ $# = 1 ] || { echo "$u" >&2; exit 2; }; [ ! -s "$lf" ] || launch_lines < "$lf"; exit 0 ;;
@@ -2499,9 +2536,10 @@ if [ "${1:-}" = --launch ]; then
       launch_fire "$(jq -c --arg a "${3:-}" 'del(.failed) | if $a == "" then . else .anyway = $a end' <<<"$e")"; exit ;;
   esac
   name=${1:-}; [ $# -ge 3 ] && [ "$2" = --kind ] && [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]] || { echo "$u" >&2; exit 2; }
-  kind=$3; shift 3; any= at= acct= label= due= hm= bfile= lbrief=
+  kind=$3; shift 3; any= ins= at= acct= label= due= hm= bfile= lbrief=
   while [ $# -gt 0 ]; do case $1 in
     --anyway) any=--anyway; shift ;;
+    --insomniac) ins=1; shift ;;   # keep_awake marked: this worker keeps the machine awake while it works
     --brief-file) bfile=${2:-}; [ -n "$bfile" ] || { echo "$u" >&2; exit 2; }; shift 2 ;;
     --at) at=${2:-}; [ -n "$at" ] || { echo "$u" >&2; exit 2; }; shift 2 ;;
     # ACCOUNT is a config dir, so it starts with / or ~ (a WHAT that does goes after --)
@@ -2526,7 +2564,7 @@ if [ "${1:-}" = --launch ]; then
   fi
   if [ -z "$at" ]; then
     rr="-- '<the same three texts>'"; [ -z "$bfile" ] || rr="--brief-file $bfile"
-    CLAIM_RERUN="session-status --launch $name --kind $kind --anyway $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief" || exit
+    INSOMNIAC=$ins CLAIM_RERUN="session-status --launch $name --kind $kind --anyway${ins:+ --insomniac} $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief" || exit
     # not after Desktop's start_session line: its prompt runs to the end of the output
     [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "$(config start.sidebar 2>/dev/null)" = true ] || overlap_lines "$name" "${lbrief:-$1 $2 $3}"; exit 0
   fi
@@ -2546,8 +2584,8 @@ if [ "${1:-}" = --launch ]; then
   fi
   [ ! -s "$lf" ] || ! jq -e --arg n "$name" 'select(.name == $n)' "$lf" >/dev/null 2>&1 ||
     { echo "\"$name\" is scheduled already (session-status --launch --list): --cancel $name first" >&2; exit 2; }
-  jq -cn --argjson due "$due" --arg name "$name" --arg kind "$kind" --arg anyway "$any" --arg what "$1" --arg why "$2" --arg done "$3" --arg label "$label" --arg brief "$lbrief" \
-    '{due: $due, name: $name, kind: $kind, anyway: $anyway, what: $what, why: $why, done: $done, label: $label} + if $brief == "" then {} else {brief: $brief} end' | locked_append "$lf"
+  jq -cn --argjson due "$due" --arg name "$name" --arg kind "$kind" --arg anyway "$any" --arg what "$1" --arg why "$2" --arg done "$3" --arg label "$label" --arg brief "$lbrief" --arg ins "$ins" \
+    '{due: $due, name: $name, kind: $kind, anyway: $anyway, what: $what, why: $why, done: $done, label: $label} + if $brief == "" then {} else {brief: $brief} end + if $ins == "" then {} else {insomniac: true} end' | locked_append "$lf"
   echo "scheduled \"$name\" · $kind · $(epochfmt "$due" '%m-%d %H:%M')${label:+ · $label}: a running watcher (session-status --watch) starts it then; --launch --now $name starts it at once, --cancel $name drops it"
   exit 0
 fi
