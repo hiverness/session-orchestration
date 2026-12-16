@@ -1204,4 +1204,32 @@ print(v(6, 40, 40, 40, 0, 40, 0), v(8, 40, 37, 29, 0, 40, 0), v(8, 40, 37, 40, 0
       v(8, 40, 38, 40, 20, 40, 2), v(8, 40, 38, 40, 9, 40, 5), v(8, 40, 38, 40, 4, 0, 0), sep="|")')
 [ "$out" = "wait|wait|fail: coverage|pass (check no new feedback case)|fail: outcome|pass (check no new feedback case)|wait: no baseline" ] ||
   fail "injections: the gate's verdicts (days, n, coverage, a baseline, a worse outcome only when over 5 points and significant)" "$out"
+
+# Subagents and forks, in a home of their own: p0000001 (1M output, handed over before any edit) has a subagent whose
+# request streams twice (2M final) and a fork subagent that copies p0000001's request beside its own (0.5M); the
+# session fork p0000002 (made later) copies p0000001's lines beside its own request (0.3M). Each request counts once,
+# in its own session: 3.5M and 0.3M, not 4.5M and 1.3M. context: p0000001's tool results by bytes, not the fork's copy.
+h2=$tmp/h2; s2=$h2/.claude/projects/-x-proj; mkdir -p "$s2/p0000001-1111/subagents"
+P1='{"uuid":"a1","type":"user","timestamp":"2026-10-12T14:00:00.000Z","message":{"content":"Work on SUB-1"}}'
+P2='{"uuid":"a2","type":"assistant","timestamp":"2026-10-12T14:00:01.000Z","requestId":"pr1","message":{"usage":{"output_tokens":1000000},"content":[{"type":"tool_use","id":"ph","name":"Bash","input":{"command":"/p/session-status --handover --self"}},{"type":"tool_use","id":"pr","name":"Read","input":{"file_path":"/p/big.md"}}]}}'
+P3="{\"uuid\":\"a3\",\"type\":\"user\",\"timestamp\":\"2026-10-12T14:00:02.000Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"ph\",\"content\":\"$(printf 'y%.0s' {1..300})\"},{\"type\":\"tool_result\",\"tool_use_id\":\"pr\",\"content\":[{\"type\":\"text\",\"text\":\"$(printf 'x%.0s' {1..5000})\"}]}]}}"
+printf '%s\n' "$P1" "$P2" "$P3" > "$s2/p0000001-1111.jsonl"
+printf '%s\n' '{"uuid":"s1","type":"assistant","timestamp":"2026-10-12T14:01:00.000Z","requestId":"sr1","message":{"usage":{"output_tokens":10}}}' \
+  '{"uuid":"s2","type":"assistant","timestamp":"2026-10-12T14:01:00.000Z","requestId":"sr1","message":{"usage":{"output_tokens":2000000}}}' > "$s2/p0000001-1111/subagents/agent-x.jsonl"
+printf '%s\n' "$P1" "$P2" '{"uuid":"f1","type":"assistant","timestamp":"2026-10-12T14:02:00.000Z","requestId":"sr2","message":{"usage":{"output_tokens":500000}}}' > "$s2/p0000001-1111/subagents/agent-f.jsonl"
+printf '%s\n' "$P1" "$P2" "$P3" '{"uuid":"g1","type":"assistant","timestamp":"2026-10-12T15:00:00.000Z","requestId":"fr1","message":{"usage":{"output_tokens":300000}}}' > "$s2/p0000002-2222.jsonl"
+touch -t 202610120000 "$s2/p0000001-1111.jsonl"; touch -t 202610120100 "$s2/p0000002-2222.jsonl"   # the parent is the older (birth time, or mtime on Linux)
+retro2() { TZ=UTC HOME=$h2 CLAUDE_CONFIG_DIR=$h2/.claude python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 "$@"; }
+mkdir -p "$tmp/w2"; retro2 sessions 7 > "$tmp/w2/sessions.tsv"; out=$(cat "$tmp/w2/sessions.tsv")
+[ "$(row p0000001 | cut -f9)" = 3500000 ] && [ "$(row p0000002 | cut -f9)" = 300000 ] || fail "sessions: subagents' requests once each, a fork's copy not again" "$out"
+out=$(retro2 waste "$tmp/w2" 7)
+grep -q '^sessions 2 usd [0-9.]* out 3.8M ' <<<"$out" && grep -q '^self-handovers before any edit 1 sessions, tokens 3.5M .*: p0000001$' <<<"$out" ||
+  fail "waste: subagents counted, a fork's copied handover and requests not" "$out"
+retro2 spend 7 "$tmp/sp2" > /dev/null
+out=$(awk -F'\t' 'NR > 1 {print $1, $2, $8}' "$tmp/sp2/spend-req.tsv" | sort)
+[ "$out" = $'p0000001 0 1000000\np0000001 1 2000000\np0000001 1 500000\np0000002 0 300000' ] || fail "spend: subagents' requests once each, a fork's copy not again" "$out"
+out=$(retro2 context 7)
+grep -q $'^tools\tRead\t1\t5000$' <<<"$out" && grep -q $'^tools\tBash\t1\t300$' <<<"$out" &&
+  [ "$(grep $'^tool\t' <<<"$out")" = $'tool\tp0000001\tRead\t5000\t/p/big.md\ntool\tp0000001\tBash\t300\t/p/session-status --handover --self' ] ||
+  fail "context: tool results by bytes, per tool and each session's biggest" "$out"
 echo ok

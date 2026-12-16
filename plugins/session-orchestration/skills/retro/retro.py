@@ -212,10 +212,45 @@ def project_filter(arg):
 
 
 def transcripts(every=False):
-    for r in roots():
-        for f in glob.glob(f"{r}/*/*.jsonl"):
-            if os.path.getmtime(f) >= CUT and (every or not PROJECT or PROJECT(f)):
-                yield f
+    """The window's main transcripts, oldest first, so a fork's copied history counts in its parent (copied())."""
+    fs = [f for r in roots() for f in glob.glob(f"{r}/*/*.jsonl")
+          if os.path.getmtime(f) >= CUT and (every or not PROJECT or PROJECT(f))]
+    # shortcut: where the OS keeps no birth time (Linux) mtime orders them, so a parent written after its fork's
+    # start loses the copied part to the fork (totals stay right); upgrade if retro runs off macOS
+    yield from sorted(fs, key=lambda f: getattr(os.stat(f), "st_birthtime", os.path.getmtime(f)))
+
+
+def copied(o, done, mine):
+    """Whether line O is history copied from a transcript read earlier (its uuid is in DONE: a forked session or a
+    fork subagent); a line of its own goes into MINE, which the caller adds to DONE once the file is read."""
+    u = o.get("uuid")
+    if u in done:
+        return True
+    if u:
+        mine.add(u)
+    return False
+
+
+def sub_requests(f, done):
+    """Main transcript F's subagents (F/subagents/*.jsonl), each as (its path, {request id: dict(ts, u, model,
+    effort)}): every request once at its final usage, lines copied from an earlier transcript left out. Adds their
+    uuids to DONE."""
+    out = []
+    for sf in sorted(glob.glob(f"{f[:-6]}/subagents/*.jsonl")):
+        reqs, mine = {}, set()
+        for _, o in lines(sf):
+            if not isinstance(o, dict) or copied(o, done, mine) or o.get("type") != "assistant":
+                continue
+            m = o.get("message") or {}
+            rid, u = o.get("requestId") or m.get("id"), m.get("usage") or {}
+            if m.get("model") == "<synthetic>" or not rid or not u:
+                continue
+            r = reqs.setdefault(rid, dict(ts=(o.get("timestamp") or "")[:19], u=u, model=m.get("model") or "", effort=o.get("effort") or ""))
+            if u.get("output_tokens", 0) >= r["u"].get("output_tokens", 0):
+                r["u"] = u   # a request's lines repeat its usage as it streams: the most output is the final one
+        done |= mine
+        out.append((sf, reqs))
+    return out
 
 
 def lines(f):
@@ -269,14 +304,15 @@ def sessions(days=7):
     window(days)
     home_enc = re.sub(r"[^A-Za-z0-9]", "-", HOME) + "-"
     print("project\tsession\tname\tstart\tend\tturns\tpeak_ctx\tcompacts\tout_tok\tcache_write\tcache_read\tusd\thuman_msgs\tdenials\tbang_cmds\tasks\ttool_errs\txmsg_in\tsendmsg\tfirst_prompt")
+    done = set()
     for f in transcripts():
         seen, peak, comp, out, cw, cr, inp, cost = set(), 0, 0, 0, 0, 0, 0, 0.0
         human = den = bang = asks = errs = xin = sm = 0
-        name, first, ts = "", "", []
+        name, first, ts, mine = "", "", [], set()
         for _, o in lines(f):
             t = o.get("type")
-            if out_of(o.get("timestamp")):
-                continue  # only activity inside the window
+            if out_of(o.get("timestamp")) or copied(o, done, mine):
+                continue  # only activity inside the window, and not a fork's copy of its parent's
             if o.get("timestamp"):
                 ts.append(o["timestamp"])
             if t == "agent-name":
@@ -318,6 +354,14 @@ def sessions(days=7):
                     human += 1
                     if not first:
                         first = re.sub(r"\s+", " ", txt)[:100]
+        done |= mine
+        for _, reqs in sub_requests(f, done):   # tokens and usd count subagents' requests too; turns and peak_ctx don't
+            for r in reqs.values():
+                if not out_of(r["ts"]):
+                    u = r["u"]
+                    cost += req_usd(u, r["model"])
+                    out += u.get("output_tokens", 0); cw += u.get("cache_creation_input_tokens", 0)
+                    cr += u.get("cache_read_input_tokens", 0); inp += u.get("input_tokens", 0)
         if not seen:
             continue
         proj = os.path.basename(os.path.dirname(f)).replace(home_enc, "")
@@ -448,12 +492,15 @@ def requests(f, whole=False):
 def context(days=7, split="", project=""):
     """Context per request: a row per scope (all, since SPLIT, projects matching PROJECT): requests, average, median,
     over 200K and their excess, base (a session's first request, for sessions that started in the window) median.
-    Then `over` rows (sessions with requests over 200K) and `fork` rows (session pairs sharing >= 10 messages)."""
+    Then `over` rows (sessions with requests over 200K), `fork` rows (session pairs sharing >= 10 messages), `tools`
+    rows (main threads' tool results by tool: count, bytes) and `tool` rows (each session's 5 biggest tool results:
+    tool, bytes, the command's, path's or input's opening; sessions by their tool results' bytes)."""
     window(days)
-    reqs, first, ids = [], {}, {}
+    reqs, first, ids, results, done = [], {}, {}, {}, set()
     for f in transcripts():
         sid, proj = os.path.basename(f)[:8], os.path.basename(os.path.dirname(f))
         ids[sid] = {o["uuid"] for _, o in lines(f) if o.get("uuid") and o.get("type") in ("user", "assistant")}
+        results[sid] = tool_results(f, done)
         mine = [(sid, proj, ts, c) for ts, c, _ in requests(f)]
         reqs += mine
         # Base: the transcript's very first request, if that falls in the window (a session started before it doesn't count).
@@ -482,6 +529,41 @@ def context(days=7, split="", project=""):
             n = len(ids[a] & ids[b])
             if n >= 10:
                 print(f"fork\t{a}\t{b}\t{n}")
+    by = collections.defaultdict(lambda: [0, 0])
+    for rs in results.values():
+        for nm, n, _ in rs:
+            by[nm][0] += 1; by[nm][1] += n
+    for nm, (k, n) in sorted(by.items(), key=lambda kv: -kv[1][1]):
+        print(f"tools\t{nm}\t{k}\t{n}")
+    for sid, rs in sorted(results.items(), key=lambda kv: -sum(r[1] for r in kv[1])):
+        for nm, n, what in sorted(rs, key=lambda r: -r[1])[:5]:
+            print(f"tool\t{sid}\t{nm}\t{n}\t{what}")
+
+
+def tool_results(f, done):
+    """Main transcript F's tool results in the window as (tool, bytes, opening): bytes of the result's text (an image's
+    base64 data), opening the call's command, path, URL, pattern or input, 60 characters. A fork's copy of its
+    parent's results is left out (copied(), DONE)."""
+    calls, out, mine = {}, [], set()
+    for _, o in lines(f):
+        m = o.get("message")
+        if copied(o, done, mine) or o.get("isSidechain") or not isinstance(m, dict) or not isinstance(m.get("content"), list):
+            continue
+        for b in m["content"]:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                arg = next((inp[k] for k in ("command", "file_path", "notebook_path", "url", "pattern", "description") if inp.get(k)), None)
+                calls[b.get("id")] = (b.get("name") or "?", clip(arg if arg is not None else json.dumps(inp), 60))
+            elif b.get("type") == "tool_result" and not out_of(o.get("timestamp") or ""):
+                rc = b.get("content")
+                n = len(rc.encode()) if isinstance(rc, str) else sum(
+                    len(str(x.get("text") or (x.get("source") or {}).get("data") or "").encode()) for x in rc or [] if isinstance(x, dict))
+                nm, what = calls.get(b.get("tool_use_id"), ("?", ""))
+                out.append((nm, n, what))
+    done |= mine
+    return out
 
 
 # The CLI (`…-cli[@version]`, `gh` or `glab`) where a command starts (after npx, env, rtk proxy or VAR=x), so a
@@ -2744,13 +2826,13 @@ def edit_waste():
     """Two waste counts from the window's transcripts: edits refused because the file wasn't read yet (with the Read of
     that file and the repeated edit after each, the calls the refusal cost), and sessions that ran
     `session-status --handover --self` before any Edit or Write (their tokens and USD)."""
-    unread, follow, idle = 0, 0, []   # idle: (session, tokens, usd) handed over before their first edit
+    unread, follow, idle, done = 0, 0, [], set()   # idle: (session, tokens, usd) handed over before their first edit
     for f in transcripts():
-        sid, best, calls, owed = os.path.basename(f)[:8], {}, {}, {}   # owed: path -> calls still due after a refusal
+        sid, best, calls, owed, mine = os.path.basename(f)[:8], {}, {}, {}, set()   # owed: path -> calls still due after a refusal
         edited = handed = False
         for _, o in lines(f):
             m = o.get("message")
-            if not isinstance(m, dict):
+            if not isinstance(m, dict) or copied(o, done, mine):
                 continue
             inwin = not out_of(o.get("timestamp") or "")   # state runs over the whole session; only the counts keep to the window
             c = m.get("content")
@@ -2784,6 +2866,9 @@ def edit_waste():
                         unread += inwin
                         if p:
                             owed[p] = 2
+        done |= mine
+        for _, reqs in sub_requests(f, done):   # its subagents' requests count in its tokens and usd
+            best.update({rid: (r["u"], r["model"]) for rid, r in reqs.items() if not out_of(r["ts"])})
         if handed:
             idle.append((sid, sum(sum(req_tokens(u)) for u, _ in best.values()), sum(req_usd(u, md) for u, md in best.values())))
     print(f"edits refused as unread {unread} (their Read and repeated edit: {follow} calls)")
@@ -3037,12 +3122,13 @@ def spend_extract(d):
     clip80 = lambda s: clip(s, 80).strip()
     h8 = lambda s: hashlib.sha1(re.sub(r"\s+", " ", s).encode()).hexdigest()[:8]
     votes, sess_acct, req_rows, sess_rows, wake_rows, ev_rows = collections.defaultdict(collections.Counter), {}, [], [], [], []
+    done = set()
     for f in transcripts():
         sid = os.path.basename(f)[:8]
         proj = os.path.basename(os.path.dirname(f)).replace(home_enc, "")
         st = dict(owner="", name="", names=[], first="", entry="", coord=False, turn=0, trig="start", flag="first",
                   owners=[], tl=[], edit="")
-        calls, bgids, seen, best, rows, wakes, evs = {}, {}, set(), {}, [], [], []
+        calls, bgids, seen, best, rows, wakes, evs, mine = {}, {}, set(), {}, [], [], [], set()
 
         def wake(o, trig, cls, txt, hashed=None):
             st["turn"] += 1
@@ -3054,6 +3140,7 @@ def spend_extract(d):
         for _, o in lines(f):
             if not isinstance(o, dict):
                 continue
+            cp = copied(o, done, mine)   # a fork's copy of its parent's history: its requests are the parent's
             t, ts = o.get("type"), (o.get("timestamp") or "")[:19]
             if t == "session-owner":
                 st["owner"] = o.get("accountUuid") or st["owner"]
@@ -3175,7 +3262,7 @@ def spend_extract(d):
                     calls[b.get("id")] = dict(ts=ts, bg=bool(inp.get("run_in_background")), tags=tags, gh=gh, cmd=clip80(cmd),
                                               full=cmd[:2000], what=what)
                 mdl, rid, u = m.get("model"), o.get("requestId") or m.get("id"), m.get("usage") or {}
-                if mdl == "<synthetic>" or not rid or not u:
+                if mdl == "<synthetic>" or not rid or not u or cp:
                     continue
                 if u.get("output_tokens", 0) >= best.get(rid, {}).get("output_tokens", -1):
                     best[rid] = u   # a request's lines repeat its usage as it streams: the most output is the final one
@@ -3187,6 +3274,8 @@ def spend_extract(d):
                                      turn=st["turn"], trig=st["trig"], flag=st["flag"]))
                 st["flag"] = ""
                 st["tl"].append((ts, st["owner"]))
+        done |= mine
+        subs = sub_requests(f, done)
         if not rows:
             continue
         held = holds.get(os.path.dirname(os.path.dirname(f)), set()) if len(holds.get(os.path.dirname(os.path.dirname(f)), ())) == 1 else set()
@@ -3205,18 +3294,7 @@ def spend_extract(d):
                              u.get("cache_creation_input_tokens", 0), (u.get("cache_creation") or {}).get("ephemeral_5m_input_tokens", 0),
                              ctx_of(u), round(req_usd(u, r["model"]), 5), r["turn"], r["trig"], gap, r["flag"]])
         tl_ts = [x[0] for x in st["tl"]]
-        for sf in sorted(glob.glob(f"{f[:-6]}/subagents/*.jsonl")):
-            reqs = {}
-            for _, o in lines(sf):
-                if not isinstance(o, dict) or o.get("type") != "assistant":
-                    continue
-                m = o.get("message") or {}
-                rid, u = o.get("requestId") or m.get("id"), m.get("usage") or {}
-                if m.get("model") == "<synthetic>" or not rid or not u:
-                    continue
-                r = reqs.setdefault(rid, dict(ts=(o.get("timestamp") or "")[:19], u=u, model=m.get("model") or "", effort=o.get("effort") or ""))
-                if u.get("output_tokens", 0) >= r["u"].get("output_tokens", 0):
-                    r["u"] = u
+        for _, reqs in subs:
             prev = None
             for r in reqs.values():
                 ts, u = r["ts"], r["u"]

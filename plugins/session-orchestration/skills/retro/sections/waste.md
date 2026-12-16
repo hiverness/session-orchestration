@@ -28,9 +28,13 @@ before any edit (`waste.txt`'s `self-handovers before any edit` line: sessions t
 --self` with no Edit or Write before it, their tokens and $: broad reads or a multi-case batch filled the context
 first; a review or research session edits nothing by design and counts too, so check the listed ids before you call it
 waste), waits over 5 minutes, those tagged `sleep` (the
-machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals). Not counted yet (known gaps, so
-figures stay comparable run to run): subagent transcripts (`<session>/subagents/*.jsonl`), and history a fork copied
-from its parent is counted again in the fork's row. Name them when a figure hinges on them.
+machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals).
+Tokens and $ (`sessions.tsv`'s and the self-handovers') include the session's subagents (`<session>/subagents/*.jsonl`:
+review agents, Explore, forks), each request once; history a fork copied from its parent (a forked session or a fork
+subagent) counts only in the parent. `turns` and `peak_ctx` stay the main thread's. Earlier runs' reports left
+subagents out and counted a fork's copy again: say so when you compare against one. Not counted yet (a known gap,
+so figures stay comparable run to run): `events.tsv`, `waits.tsv` and the `relays` lines still count the events of
+history a forked session copied (refusals, `!` handoffs, waits) again in the fork. Name it when a figure hinges on it.
 
 ## Deep pass (the user runs it)
 
