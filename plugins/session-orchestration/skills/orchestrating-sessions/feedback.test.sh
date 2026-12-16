@@ -5,7 +5,7 @@ FB=$(cd "$(dirname "$0")" && pwd)/feedback
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home" "$T/bin" "$T/acme-widgets/.claude" "$T/plugin-clone"
 printf '#!/bin/sh\n[ "$1" != agents ] || echo "${AGENTS_JSON:-[]}"\n' > "$T/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\ncase "$1 $2" in "pr view") printf "%%b" "${GH_PR:-}" ;; "issue view") printf "%%b" "${GH_VIEW:-}" ;; issue*) printf "%%b" "${GH_OUT:-}" ;; esac\nexit "${GH_RC:-1}"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
+printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\n[ -z "${GH_SLEEP:-}" ] || exec perl -e "\\$SIG{ALRM} = q(IGNORE); sleep shift" "$GH_SLEEP"\ncase "$1 $2" in "pr view") printf "%%b" "${GH_PR:-}" ;; "issue view") printf "%%b" "${GH_VIEW:-}" ;; issue*) printf "%%b" "${GH_OUT:-}" ;; esac\nexit "${GH_RC:-1}"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/claude" "$T/bin/gh"
 export HOME=$T/home XDG_STATE_HOME=$T/state PATH=$T/bin:$PATH
 export GIT_CONFIG_GLOBAL=$T/home/.gitconfig   # it outranks HOME: never touch the real one
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR
@@ -340,6 +340,15 @@ o=$(GH_RC=0 GH_PR=CLOSED "$FB" sync 2>&1)
 "$FB" mark "$s3" sent "https://github.com/$r/pull/41"
 o=$(GH_RC=1 GH_PR=MERGED "$FB" sync 2>&1)
 [[ $o == "feedback sync: 1 links not checked"* ]] && grep -q -- '- status: sent' "$s3" || fail "sync on a failed call: $o"
+# A slow GitHub: each call is cut at FEEDBACK_GH_S, and sync stops at the first one cut (issue 623).
+s5=$("$FB" add features 'Sync five' --where e.sh --found f --evidence e --new); "$FB" mark "$s5" sent "https://github.com/$r/issues/42"
+: > "$T/gh.log"; t0=$(date +%s)
+o=$(GH_SLEEP=20 FEEDBACK_GH_S=1 "$FB" sync 2>&1)
+[ "$o" = "feedback sync: 2 links not checked (gh timed out after 1 s)" ] && [ "$(wc -l < "$T/gh.log" | tr -d ' ')" = 1 ] &&
+  [ $(( $(date +%s) - t0 )) -lt 10 ] || fail "sync on a slow gh: $o; calls: $(cat "$T/gh.log")"
+touch -t 202601010000 "$D/.issues-${r//\//_}"; t0=$(date +%s)
+o=$(GH_SLEEP=20 FEEDBACK_GH_S=1 "$FB" issues)
+[ "$o" = "#70 by z (https://github.com/$r/issues/70)" ] && [ $(( $(date +%s) - t0 )) -lt 10 ] || fail "issues on a slow gh: $o"
 
 # A messages module named only in the person-wide file still has its block dropped from the repo file.
 mkdir -p "$HOME/.config/session-orchestration" "$T/other-proj/.claude/coordination"

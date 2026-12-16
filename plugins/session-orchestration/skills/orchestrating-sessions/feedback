@@ -38,7 +38,9 @@
 #        feedback sync           each plugin case sent to a PR or issue on the plugin's repo, asked once per link:
 #                                a merged PR or an issue closed as completed marks it `fixed URL merged|closed`
 #                                (prints FILE: fixed …); an open link or a failed call leaves it sent, and one closed
-#                                unfixed (not planned, unmerged) or a failed call is named on stderr
+#                                unfixed (not planned, unmerged) or a failed call is named on stderr; each gh call
+#                                (sync's, issues') is killed after FEEDBACK_GH_S seconds (10), and after the first
+#                                timed-out one sync leaves the rest unchecked
 #        feedback brief NAME WHY CASE…   an apply session's brief for these case files, its PR line from config
 #                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first);
 #                                in the pr and fork-pr modes, issue first: one issue per case, then a PR that closes them
@@ -58,6 +60,13 @@ TODAY=$(date +%F)
 LABEL=todo
 
 die() { echo "$*" >&2; exit 2; }
+# ghc ARGS…: gh, killed after FEEDBACK_GH_S seconds (10; exit 142), so a slow GitHub can't hold up session-status --start
+# (a forked child sent TERM: gh is Go, whose runtime ignores the SIGALRM an `alarm; exec gh` would send it)
+ghc() {
+  perl -e '$t = shift; defined($p = fork) or exit 127; $p or exec(@ARGV) or exit 127;
+    $SIG{ALRM} = sub { kill TERM => $p; waitpid $p, 0; exit 142 }; alarm $t; waitpid $p, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${FEEDBACK_GH_S:-10}" gh "$@"
+}
 # project-memory's cases keeps both stores; resolved only by the subcommands that use it.
 cases() {
   [ -n "${CASES:-}" ] || CASES=$(pm_dir)/skills/project-memory/cases || exit 2
@@ -147,12 +156,14 @@ sync)
   sent=$(awk -F'\t' '$2 == "sent" { print $3 }' <<<"$sent" | while IFS= read -r f; do
     k=$(grep -m 1 '^- status: sent ' "$f" | tr A-Z a-z | sed -nE "s#^- status: sent https?://github\\.com/$lr/(issues|pull)/([0-9]+)([^0-9].*)?\$#\\1 \\2#p")
     [ -z "$k" ] || printf '%s\t%s\n' "$k" "$f"; done)
-  failed=0
+  failed=0 why='gh failed: signed in?'
   while read -r kind n; do
     [ -n "$n" ] || continue
-    if [ "$kind" = pull ]; then s=$(gh pr view "$n" -R "$r" --json state -q .state 2>/dev/null)
-    else s=$(gh issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null); fi ||
-      { failed=$((failed + 1)); continue; }
+    # after a timed-out call the rest go unchecked: one slow call per section, not one per link
+    [ "$why" = 'gh failed: signed in?' ] || { failed=$((failed + 1)); continue; }
+    if [ "$kind" = pull ]; then s=$(ghc pr view "$n" -R "$r" --json state -q .state 2>/dev/null)
+    else s=$(ghc issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null); fi ||
+      { [ $? != 142 ] || why="gh timed out after ${FEEDBACK_GH_S:-10} s"; failed=$((failed + 1)); continue; }
     case $s in MERGED) w=merged ;; "CLOSED COMPLETED") w=closed ;; CLOSED*) w= ;; *) continue ;; esac
     u=https://github.com/$r/$kind/$n
     # The status keeps the URL: feedback issues and the approval hook find a case by it.
@@ -161,7 +172,7 @@ sync)
       else echo "$f: $u is $s, unfixed: it stays sent" >&2; fi
     done
   done < <(cut -f1 <<<"$sent" | sort -u)
-  [ "$failed" = 0 ] || echo "feedback sync: $failed links not checked (gh failed: signed in?)" >&2
+  [ "$failed" = 0 ] || echo "feedback sync: $failed links not checked ($why)" >&2
   exit 0 ;;
 brief)
   [ $# -ge 4 ] || die "usage: feedback brief NAME WHY CASE…"
@@ -205,7 +216,7 @@ issues)
   # Issue text comes from outside users: only the number and the login's safe characters are kept, never a title or
   # body, so nothing an outsider wrote reaches a session's context through this line.
   if [ -z "$(find "$c" -mmin -15 2>/dev/null)" ]; then
-    if o=$(gh issue list -R "$r" --state open --limit 100 --json number,author,closedByPullRequestsReferences \
+    if o=$(ghc issue list -R "$r" --state open --limit 100 --json number,author,closedByPullRequestsReferences \
       --jq '.[] | select(.closedByPullRequestsReferences | length == 0) | "\(.number)\t\(.author.login)"' 2>/dev/null); then
       printf '%s\n' "$o" > "$c.$$" && mv "$c.$$" "$c"
     else touch "$c"; fi
