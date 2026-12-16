@@ -90,6 +90,8 @@ def private(no_deny=False):
     if deny:   # an ERE, as scrub-check's grep -E reads it: its classes and word edges in Python's terms
         for c, py in retro.POSIX.items():
             deny = deny.replace(c, py)
+        if m := re.search(r"\[:\w*:\]", deny):   # Python would read it as a literal set: the scrub would fail open
+            sys.exit(f"the deny pattern's {m[0]} has no Python form here: SCRUB_DENY or {p}")
         pats.append("(?:" + re.sub(r"\\[<>]", r"\\b", deny) + ")")
     elif not no_deny:
         sys.exit(f"no deny pattern (the names to keep private): set SCRUB_DENY or write one ERE line to {p}, "
