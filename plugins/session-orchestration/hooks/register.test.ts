@@ -737,6 +737,78 @@ test('Approve all merges counts and answers a nested project\'s merge asks with 
   await ui.unmount()
 })
 
+test('Approve all merges does what each click would: answer times, full-key voids, a name recheck after a long confirm', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.env(on, { HOME: '/h' })
+  on('session.id', async () => ({ value: 'coord-1' }))
+  const nestedFile = `/h/.cache/session-status/asks/${await hex16('/w/hivemind')}.json`
+  const gdir = '/h/.cache/session-status/grants'
+  const files = new Map<string, string>([
+    [nestedFile, JSON.stringify([{ id: '3', key: 'fix-x', question: 'merge acme/hm#7', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' }])],
+    // An ancestor pane's earlier grant for this project's ask, under its full key.
+    [`${gdir}/act-n1-5.json`, JSON.stringify({ kind: 'action', key: 'proj-fix-z', action: 'gh pr merge 1' })],
+  ])
+  on('fs.read', async (_, e) => {
+    const t = files.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  on('fs.write', async (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.exists', async (_, e) => ({ value: e.path === gdir }))
+  on('fs.list', async (_, e) => ({ value: e.path !== gdir ? [] : [...files.keys()].filter(p => p.startsWith(`${gdir}/`)).map(p => ({ name: p.slice(gdir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
+  const kv = new Map<string, unknown>()
+  on('store.get', async (_, e) => ({ value: kv.get(e.key) }))
+  on('store.set', async (_, e) => { kv.set(e.key, e.value); return { value: undefined } })
+  let held = 'free other'
+  const removed: string[] = []
+  on('process.run', async (_, e) => {
+    if (e.argv.join(' ').includes('rm -f')) removed.push(...e.argv.slice(3))
+    const out = e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator'
+      : e.argv.includes('--check') ? 'configured: /w/proj (proj-coordinator)\nactive: tracker=none host=github delegate=off features=phone_inbox\n'
+      : e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? held : ''
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const toasts: string[] = []
+  on('ui.toast', async (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const submitted: string[] = []
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  let wait = 0
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_, e) => {
+    // The user leaves the confirm open; another session takes the coordinator's name meanwhile.
+    if (wait) { await clock.advance(wait); held = 'held other abcdef1234' }
+    return { result: { questions: e.questions, answers: Object.fromEntries(e.questions.map(q => [q.question, 'Yes, approve all 2 merges'])) } }
+  })
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  await clock.advance(0)
+  await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'fix-z', question: 'merge acme/app#1', options: ['Yes', 'No'] })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  wait = NAME_OK_MS + 1
+  await ui.press({ key: 'asks-merge-all' })
+  // The press's check passed; the one after the confirm, which outlived NAME_OK_MS, refuses.
+  expect(submitted).toEqual([])
+  expect(toasts.at(-1)).toMatch(/^The answers weren't sent \(another session \(abcdef12\) holds "proj-coordinator"/)
+  wait = 0
+  held = 'free other'
+  await ui.press({ key: 'asks-merge-all' })
+  expect(submitted).toHaveLength(1)
+  // Each answer's time, under its own project's id and its short key, for that project's phone sweep.
+  const at = kv.get('answers.lastAt') as Record<string, number>
+  expect(Object.keys(at).sort()).toEqual([`${await hex16('/w/hivemind')}:fix-x`, `${await hex16('/w/proj')}:fix-z`].sort())
+  // This project's ask voids the grant its full key carries.
+  expect(removed).toContain(`${gdir}/act-n1-5.json`)
+  await ui.unmount()
+})
+
 test('an ask answered in the user\'s own words submits them as the answer', async ($, on) => {
   const clock = mock.clock(on)
   const submitted: string[] = []

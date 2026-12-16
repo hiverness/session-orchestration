@@ -976,15 +976,15 @@ async function paneSubmit($: EngineInterface, text: string) {
 // the newest answer. Each entry is `lastAtKey`: the project's id as the phone's rows carry it (hex16 of the root),
 // then the key. A pane click records when it was clicked, a phone answer when it was signed (the phone's clock, as the
 // sweep compares), and the later of that and the time already kept stays: two phone answers for one key, handled in
-// signing order, both pass. Only while the phone inbox is on (claimAndSubmit). Best effort: a store that can't be
+// signing order, both pass. Only while the phone inbox is on, or for a nested project's ask (claimAndSubmit). Best effort: a store that can't be
 // written must not hold an answer back.
 export const lastAtKey = (rootId: string, key: string) => `${rootId}:${key}`
 const LAST_ANSWER_KEEP_MS = 86_400_000
-async function noteAnswered($: EngineInterface, key: string, at: number, now: number): Promise<void> {
+async function noteAnswered($: EngineInterface, key: string, at: number, now: number, rootId?: string): Promise<void> {
   try {
-    const r = await projectRoot($)
+    const r = rootId ?? await projectRoot($).then(p => p && hex16(p))
     if (!r) return // no project root: nothing is mirrored, so no phone answer to judge
-    const mine = lastAtKey(await hex16(r), key)
+    const mine = lastAtKey(r, key)
     const v: unknown = await $.store.get('answers.lastAt')
     const kept: Record<string, number> = {}
     if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
@@ -1013,11 +1013,12 @@ async function noteAnswered($: EngineInterface, key: string, at: number, now: nu
 // A nested project's ask (relaying.md, Nested projects' asks): `edit` writes its own store (editStore) in place of this
 // project's, `key` is its full key (nestedKey), which the answer line, the grant and the voids carry, and `note` follows
 // the answer line in the held prompt, `id` its id in the hold and the grant's file name (apart from this project's asks
-// and other nested projects'); noteAnswered is skipped (the phone mirrors only this project's asks). Its cancel there
+// and other nested projects'), `rootId` its root's hex16, under which noteAnswered records the short key (the nested
+// project's own phone sweep judges by it; recorded whatever this pane's phoneOn, which is this project's). Its cancel there
 // can't reach the hold, so the store is read again just before the send: gone, the answer goes back (WITHDRAWN) and its
 // grant with it. Voids cover the short and the full key, and this project's own answers void its full key too: a later
 // answer on either pane stands.
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
   // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
@@ -1061,7 +1062,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   const hold = holdAnswer($, answerText(ak, option) + (opts.note ? `\n${opts.note}` : ''), own, gate, still || undefined)
   await syncStatus($)
   // The claim makes it the key's latest answer, held or not: the phone sweep judges against that time.
-  if (phoneOn && !opts.edit) await noteAnswered($, a.key, opts.answeredAt ?? now, now)
+  if (edit ? opts.rootId : phoneOn) await noteAnswered($, a.key, opts.answeredAt ?? now, now, opts.rootId)
   // Not delivered (refused by the check, a throw, a withdraw or a hook's drop): answerable again in its place, unless
   // cancel_approval took it meanwhile. After the gate, so a grant it was still writing goes too.
   const putBack = async () => {
@@ -3017,7 +3018,7 @@ export const register: Register = on => {
     const answer = (a: Ask, option: string, n?: Nested) => async () => {
       const key = n && nestedKey(n.name, a.key)
       const c = await claimAndSubmit($, a, option, n ? 'Nested approval answer' : 'Approval answer', n && key
-        ? { grant: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}` } : { grant: true })
+        ? { grant: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}`, rootId: n.hex } : { grant: true })
       // Withdrawn, answered, or re-queued with other details since this drawing (the pane draws the new one).
       if (!c) return $.ui.toast('That ask changed or went: check it again.')
       // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
@@ -3042,71 +3043,52 @@ export const register: Register = on => {
     }
     // One press answers every waiting merge ask, after a confirm naming each: one ordinary answer line per ask, as
     // if each Yes were clicked, so each relay still verifies for its own key.
-    // Rechecked after the confirm (an ask may have gone OLD, stale or been withdrawn meanwhile), then all claimed in
-    // one write, so no second press or click sends one twice.
-    // A nested project's merge asks (`n`) count too: each is claimed and held as its own click would (claimAndSubmit:
-    // its store, full key, routing line, grant), before this project's, so all go in the one prompt.
+    // Rechecked after the confirm (an ask may have gone OLD, stale or been withdrawn meanwhile), then each claimed and
+    // held as its own click would (claimAndSubmit: its claim, so no second press or click sends one twice; voids under
+    // the short and full key; grant; the answer time the phone sweep judges by), so all go in the one prompt.
+    // A nested project's merge asks (`n`) count too, with its store, full key and routing line, before this project's.
     const approveAll = (merges: [Ask, string, Nested?][]) => async () => {
       const yes = `Yes, approve all ${merges.length} merges`
       // The name check (seconds) runs while the confirm is up, so the press opens it at once; nothing is claimed before it.
+      // Run again after the confirm: kept NAME_OK_MS, a confirm left open longer checks afresh (another session may
+      // have taken the name meanwhile).
       const check = answerElsewhere($)
       void check.catch(() => undefined)
       const said = await $.ui.ask(`Approve ${merges.map(([a, , n]) => `${n ? nestedKey(n.name, a.key) : a.key} (${oneLine(a.question)})`).join(', ')}?`,
         { options: [yes, 'No'], header: 'Approval' }).catch(() => '')
       if (said !== yes) return
-      const elsewhere = await check
+      const elsewhere = (await check) ?? (await answerElsewhere($))
       if (elsewhere) return $.ui.toast(`The answers weren't sent (${elsewhere}); the asks stay in the pane.`)
       const now = await $.clock.now()
       const bNow = await read($, board)
       const staleNow = staleOf(bNow ? parseStatus(bNow.status) : undefined).asks
       const same = (x: Ask, a: Ask) => x.id === a.id && x.key === a.key && x.question === a.question
       const nestedNow = await read($, nested)
-      const nestedHeld: { key: string; sent: Promise<string | undefined> }[] = []
-      for (const [a, y, n] of merges) {
-        // Rechecked against its store as last read: still a bulk merge there (not OLD meanwhile).
-        if (!n || !bulkMerges(nestedNow.find(x => x.file === n.file)?.asks ?? [], now, new Map()).some(([x]) => same(x, a))) continue
-        const key = nestedKey(n.name, a.key)
-        const c = await claimAndSubmit($, a, y, 'Nested approval answer',
-          { grant: true, checked: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}` })
-        if (c) nestedHeld.push({ key, sent: c.sent.catch((e: unknown) => (e instanceof Error ? e.message : String(e))) })
-      }
-      let claimed: [Ask, string][] = []
-      await setAsks($, l => {
-        const still = bulkMerges(l, now, staleNow)
-        claimed = merges.filter((m): m is [Ask, string] => !m[2]).filter(([a]) => still.some(([x]) => same(x, a)))
-        return l.map((x): Ask => (claimed.some(([a]) => same(x, a)) ? { ...x, sending: now } : x))
-      })
-      logPress($, 'Approval answer all')
-      await syncStatus($)
-      const sent: Ask[] = [], failed: string[] = []
-      const pending = []
-      for (const [a, y] of claimed) {
-        await voidGrants($, a, y)
-        const grant = a.action ? await writeGrant($, a, y) : undefined // a merge ask's yes is no start ask's land grant
-        pending.push({ a, grant, r: holdAnswer($, answerText(a, y), a).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) })) })
+      const ownNow = bulkMerges(await read($, asks), now, staleNow)
+      const held: { key: string; sent: Promise<string | undefined> }[] = []
+      for (const [a, y, n] of [...merges.filter(m => m[2]), ...merges.filter(m => !m[2])]) {
+        // Rechecked against its store as last read: still a bulk merge there (not OLD, stale or withdrawn meanwhile).
+        if (!(n ? bulkMerges(nestedNow.find(x => x.file === n.file)?.asks ?? [], now, new Map()) : ownNow).some(([x]) => same(x, a))) continue
+        const key = n ? nestedKey(n.name, a.key) : a.key
+        const grant = !!a.action // a merge ask's yes is no start ask's land grant
+        const c = await claimAndSubmit($, a, y, n ? 'Nested approval answer' : 'Approval answer all', n
+          ? { grant, checked: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}`, rootId: n.hex }
+          : { grant, checked: true })
+        if (c) held.push({ key, sent: c.sent.catch((e: unknown) => (e instanceof Error ? e.message : String(e))) })
       }
       // One prompt, with any answer clicked just before.
       await sendHeld($)
-      for (const { a, grant, r } of pending) {
-        const { drop } = await r
-        if (drop === undefined) sent.push(a)
-        else { failed.push(`${a.key} (${drop})`); await dropGrant($, grant) }
-      }
       // Put back in its store by claimAndSubmit when not delivered.
-      let nestedSent = 0
-      const withdrawn: string[] = []
-      for (const { key, sent: s } of nestedHeld) {
+      let nSent = 0
+      const failed: string[] = [], withdrawn: string[] = []
+      for (const { key, sent: s } of held) {
         const drop = await s
-        if (drop === undefined) nestedSent++
+        if (drop === undefined) nSent++
         else if (drop === WITHDRAWN) withdrawn.push(key) // cancelled in its own project: gone, not back
         else failed.push(`${key} (${drop})`)
       }
-      // Not delivered: answerable again in its place.
-      if (failed.length) await setAsks($, l => l.map(x => (claimed.some(([a]) => same(x, a)) && !sent.some(a => same(x, a)) ? unsent(x) : x)))
-      await dropAsks($, x => sent.some(a => same(x, a)))
-      await syncStatus($)
-      const left = merges.length - claimed.length - nestedHeld.length
-      if (failed.length || withdrawn.length || left) $.ui.toast([`Sent ${sent.length + nestedSent} of ${merges.length} merge answers.`,
+      const left = merges.length - held.length
+      if (failed.length || withdrawn.length || left) $.ui.toast([`Sent ${nSent} of ${merges.length} merge answers.`,
         failed.length ? `Not sent, back in the pane: ${failed.join(', ')}.` : '',
         withdrawn.length ? `Withdrawn by its coordinator, not sent: ${withdrawn.join(', ')}.` : '',
         left ? `${left} changed meanwhile (answered, withdrawn, OLD or stale): answer it on its own.` : ''].filter(Boolean).join(' '))
