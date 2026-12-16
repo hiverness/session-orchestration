@@ -317,7 +317,10 @@ watcher or opened the pane), `Session task: KEY review` a review (no messages), 
 A project plugs in its tracker and code host with one executable, `.claude/session-status-adapter`
 in the project root (found by walking up from the cwd). Without one, a committed
 `.claude/coordination/session-status-adapter` (shared mode) runs once the person trusts it (Modules, below). It's
-called with the cwd at the root:
+called with the cwd at the root. Each call gets `SESSION_STATUS_ADAPTER_S` (120) seconds, then it and every process it
+started are killed and the call fails with exit 124 (`timed out after 120s`), and the run's later adapter calls fail at
+once, so a stuck tracker or host costs one lookup's cap, not the whole sweep. Each account's session listing likewise
+gets `SESSION_STATUS_LIST_S` (30); a failed one prints a warning above the board (`--changes` exits 1 with it):
 
 | Call | Prints |
 |------|--------|

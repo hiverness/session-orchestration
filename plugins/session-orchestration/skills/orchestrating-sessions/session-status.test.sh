@@ -500,6 +500,18 @@ out=$(run some-arg) && { echo "tasks failure with an argument exited 0"; exit 1;
   { echo "tasks failure with an argument: $out"; exit 1; }
 out=$(SESSION_STATUS_STRICT=1 run) && { echo "strict silent tasks failure exited 0"; exit 1; }
 [ "$out" = "adapter tasks failed (exit 3)" ] || { echo "strict silent tasks failure: $out"; exit 1; }
+# A stuck lookup fails alone, its child (which holds the output pipe) killed too, and the board still shows (issue 617):
+# a hung tracker loses the tracker columns, a hung session listing its sessions.
+printf '#!/bin/sh\n[ "$1" = tasks ] && { sleep 30; exit 0; }; exit 2\n' > "$root/.claude/session-status-adapter"
+cp "$tmp/bin/claude" "$tmp/claude.keep"; printf '#!/bin/sh\nsleep 30\n' > "$tmp/bin/claude"
+s=$SECONDS; out=$(SESSION_STATUS_ADAPTER_S=1 SESSION_STATUS_LIST_S=1 run)
+[ $(( SECONDS - s )) -lt 20 ] && [ "$(head -1 <<<"$out")" = "adapter tasks failed (exit 124): timed out after 1s; the board below has no tracker columns" ] &&
+  grep -qx "an account's session listing failed or timed out; the board below may miss its sessions" <<<"$out" &&
+  grep -q '^ABC-12 ' <<<"$out" || { echo "stuck lookups: $(( SECONDS - s ))s: $out"; exit 1; }
+printf '#!/bin/sh\nexit 2\n' > "$root/.claude/session-status-adapter"
+out=$(SESSION_STATUS_LIST_S=1 SESSION_STATUS_STRICT=1 run) && { echo "strict stuck listing exited 0"; exit 1; }
+[ "$out" = "an account's session listing failed or timed out" ] || { echo "strict stuck listing: $out"; exit 1; }
+mv "$tmp/claude.keep" "$tmp/bin/claude"
 # Not answering the sweep (its fix line kept), the keys found are looked up and its row is used; a key `done`
 # reports isn't a row (Leftovers has it).
 cat > "$root/.claude/session-status-adapter" <<'EOF'
