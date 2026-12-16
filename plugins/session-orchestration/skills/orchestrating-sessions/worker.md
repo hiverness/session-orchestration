@@ -67,7 +67,8 @@ it, newest first, and name that file in the handoff.
 **A report for the user to read** (an HTML file): write the `.md`, then render it with
 `python3 -I <plugin root>/skills/retro/retro.py html IN.md OUT.html`, the one renderer for a report page (it follows
 the reader's light or dark mode; pandoc or a hand-written page reads dark on dark, and `done: report` refuses one
-beside its `.md`). Name its path in the reply's text
+beside its `.md`; a screenshot goes in as `![caption](shot.png)`, its path relative to the `.md`, and is
+embedded). Name its path in the reply's text
 and don't open it yourself, even where other instructions say to open a report: the coordinator opens it, once, so
 a page you open reaches the user twice. A page no coordinator gets (`reply` delivered and queued nothing, or the
 user asked you for it in your own session): open it yourself, once.
