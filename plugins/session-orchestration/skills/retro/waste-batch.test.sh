@@ -36,13 +36,17 @@ req 1 '{"type":"text","text":"hi"}' > "$p/bbbbbbbb-2222.jsonl"
 
 # Never the real config: no deny file, no API key (send stops at "no API key" where it would POST). An empty
 # SCRUB_DENY reads the deny file, which $home hasn't.
-wb() { env -u XDG_CONFIG_HOME -u ANTHROPIC_API_KEY HOME="$home" SCRUB_DENY="$deny" python3 -I "$here/waste-batch.py" "$@"; }
+wb() { env -u XDG_CONFIG_HOME -u ANTHROPIC_API_KEY HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" SCRUB_DENY="$deny" python3 -I "$here/waste-batch.py" "$@"; }
 fail() { echo "FAIL: $1"; echo "$out"; exit 1; }
 deny=
 out=$(wb build "$tmp/nd" --project x-proj 2>&1) && fail "built with no deny pattern"
 grep -q 'no deny pattern' <<<"$out" || fail "no deny pattern"
 out=$(wb build "$tmp/nd" --project x-proj --no-deny)
 grep -q 'sessions: 1 to classify' <<<"$out" || fail "--project with no days"
+# A class Python has no form for would be read as a literal set (failing open): it stops instead.
+deny='acme[[:punct:]]'
+out=$(wb build "$tmp/np" 7 2>&1) && fail "built with an unmapped class"
+grep -q 'has no Python form' <<<"$out" || fail "unmapped class"
 # The deny pattern is an ERE, as scrub-check's grep -E reads it: a POSIX class and a word edge.
 deny='\<acme[[:alpha:]]+'
 out=$(wb build "$tmp/out" 7)
