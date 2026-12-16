@@ -2020,7 +2020,8 @@ async function nameCoordinator($: EngineInterface) {
   if (!r) return `Couldn't find the project root, so this session keeps its name: ${rootFailed}.`
   const name = coordinatorName(r)
   // Two live sessions under one name would split the workers' messages: a successor waits for the old one's rename.
-  const [held, role, holder = ''] = (await nameCheck($, name)).split(' ')
+  // --named: a successor's --await name then knows this rename is queued and owes no name_session
+  const [held, role, holder = ''] = (await nameCheck($, name, true)).split(' ')
   if (held === 'held' && role === 'next') return `"${name}" is still held by ${holder.slice(0, 8)}, the coordinator you succeed: keep your name until it renames itself (successor.md next to the coordinator skill).`
   if (held === 'held') return `Another live session (${holder.slice(0, 8)}) holds "${name}": a coordinator already runs. Stop here and ask the user which session coordinates; don't coordinate beside it.`
   if (held !== 'free') return `Couldn't check whether another session holds "${name}" (${held || 'no answer'}), so this session keeps its name: call open_pane again.`
@@ -2104,9 +2105,9 @@ export async function answerElsewhere($: EngineInterface) {
   return !check || check.startsWith('failed: ') ? `couldn't check which session holds "${name}" (${check || 'no answer'}): try again` : undefined
 }
 // session-status --name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
-async function nameCheck($: EngineInterface, name: string) {
+async function nameCheck($: EngineInterface, name: string, named = false) {
   const r = await projectRoot($)
-  return oneLine(await runStatus($, ['--name-check', name], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } }))
+  return oneLine(await runStatus($, ['--name-check', name, ...(named ? ['--named'] : [])], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } }))
 }
 
 // features.phone_inbox (features/phone-inbox.md), read from --check's `active:` line at open_pane and at a reload: the

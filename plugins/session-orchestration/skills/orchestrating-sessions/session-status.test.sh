@@ -2935,6 +2935,16 @@ echo "$o" > "$hd/p-coordinator.done"; out=$(as "$x" --await name --timeout 2)
 grep -qF 'Now call name_session with name p-coordinator.' <<<"$out" &&
   setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)" &&
   [ "$(as "$x" --name-check p-coordinator)" = "free next" ] || { echo "name_session after open_pane's rename landed: $out"; exit 1; }
+# open_pane found NAME free in that Start (its --name-check --named) and queued the rename: the wait owes no
+# name_session (it would rename twice), and NAME.next stays until the listing shows NAME. A plain --name-check (the
+# pane's and phone's checks, which queue nothing) records nothing.
+setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+echo "$o" > "$hd/p-coordinator.done"; echo "$x" > "$hd/p-coordinator.next"; as "$x" --name-check p-coordinator > /dev/null
+[ ! -e "$hd/p-coordinator.named" ] && [ "$(as "$x" --name-check p-coordinator --named)" = "free next" ] &&
+  [ "$(cat "$hd/p-coordinator.named")" = "$x" ] && out=$(as "$x" --await name --timeout 2) &&
+  [ "$out" = "handover done: the old coordinator (0a0a0a0a) has no terminal: left running; tell the user to close it." ] &&
+  [ ! -e "$hd/p-coordinator.named" ] && [ -e "$hd/p-coordinator.next" ] || { echo "--await name after open_pane queued NAME: $out"; exit 1; }
+rm -f "$hd/p-coordinator.next"
 # The old one's --await started (renamed in the turn it started the successor): no session took NAME by its timeout,
 # so it wakes with the way back, and as NAME-prev-K with its done stamp it may run --successor again (NAME-next runs
 # here: arm --await ready); once the successor holds NAME it never exits, so it never wakes the old one.
