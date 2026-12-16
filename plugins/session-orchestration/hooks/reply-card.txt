@@ -7,7 +7,10 @@ Coordinated session (session-orchestration): messages from other Claude sessions
 - The status report: at most 5 lines, on your own work (<KEY>: the task key, else a 3-5 word name), also
   passed as reply's `report` with `key` so a new coordinator finds it in the replies folder:
   <KEY> · <branch> · <coding | PR #N open | in review | ready to merge | merged, deploying | blocked | idle>
-  Done: <what changed since the last report; when finished, the check that proves it>
+  Done: <what changed since the last report; when finished, each Done-when check by number: D1 holds: <proof>; D2 …>
+  A done report on a code change first runs worker.md's blind acceptance check (a fresh subagent given only the
+  brief) and adds its per-check lines under the five, headed `Acceptance check:`; a session without the Agent
+  tool says it skipped it.
   Blocker: <none | what, and who unblocks it>
   Next: <one line>
 - Send a report unasked only when you're done, blocked, a decision waits on the user or a handoff is

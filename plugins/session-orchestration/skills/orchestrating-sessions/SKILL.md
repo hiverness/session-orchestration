@@ -125,8 +125,9 @@ and `--changes`. A leftover it leaves stays the user's call: one ask per task co
   running or decided, check it now and name the evidence (PR state, SHA, version, URL,
   line), else say "unverified" and why. An earlier summary or a session's report is not evidence.
 - **A report that a task is finished is a claim until its done-when holds** (else what it asked): before telling the
-  user, check the status (PR state, unpushed commits, tracker status) and the check its `Done:` line names. Neither
-  shows it: ask the session; it's not done yet.
+  user, check the status (PR state, unpushed commits, tracker status) and its `Done:` line's answer to each numbered
+  check, with the `Acceptance check:` lines (or why it was skipped) under it on a code change. A check partial or missing, or no answer:
+  ask the session; it's not done yet.
 - **A worker's handover is not news** (its row shows `superseded by`), unless it failed, repeats without progress
   ([plans.md](plans.md)) or changes what waits on the user. **Nor is a session's progress**: tell the user what
   finished, what's blocked and what waits on them.
