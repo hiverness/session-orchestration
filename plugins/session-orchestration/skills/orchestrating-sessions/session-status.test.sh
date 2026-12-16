@@ -5091,11 +5091,19 @@ rm "$g"/act-z-*.json
 for a in 'merge acme/app#11 (ABC-17)' 'merge  acme/app#11 (ABC-17).'; do out=$(ap --relay ABC-17 "$a" 2>&1) &&
   [[ $out == *$'\nQuote: Approval pane answer for ABC-17: Yes. Asked: Land #11? Action: merge acme/app#11 (ABC-17)\nAction: '"$a"$'\n'* ]] ||
   { echo "--relay, the older ask's block ($a): $out"; exit 1; }; done
+# --start lists both asks' Yeses, as --relay KEY ACTION relays each (issue 622).
+out=$(ap --start) || :; [[ $out == *$'\nABC-17: Yes. Asked: Land #12? '*$'\nABC-17: Yes. Asked: Land #11? '* ]] ||
+  { echo "--start, two asks under one key: $out"; exit 1; }
+# An older ask's "Not yet" isn't one: --relay refuses it as a No.
+pane 0.095 'ABC-17: Not yet. Asked: Land #10? Action: merge acme/app#10 (ABC-17)' >> "$proj/$cid.jsonl"
+out=$(ap --start) || :; [[ $out != *'Land #10?'* ]] || { echo "--start, an older ask's Not yet: $out"; exit 1; }
+grep -vF 'Land #10?' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A later No under the key stands over the older ask's Yes, a newer Yes after it too (the hook voids that grant).
 for t in 0.075 0.07; do pane $t "ABC-17: $([ $t = 0.07 ] && echo Yes || echo No). Asked: Land #12? Action: merge acme/app#12 (ABC-17)" >> "$proj/$cid.jsonl"
   rc=0; out=$(ap --relay ABC-17 'merge acme/app#11 (ABC-17)' 2>&1) || rc=$?
   [ $rc = 1 ] && [[ $out == "ABC-17 has a newer pane answer that stands over the Yes to this ACTION's ask, nothing to relay: Approval pane answer for ABC-17: No. "* ]] ||
-    { echo "--relay, a later No over another ask ($t): $rc $out"; exit 1; }; done
+    { echo "--relay, a later No over another ask ($t): $rc $out"; exit 1; }
+  out=$(ap --start) || :; [[ $out != *'Land #11?'* ]] || { echo "--start, a later No over another ask ($t): $out"; exit 1; }; done
 grep -vF 'ABC-17' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A Yes to an ask whose own Action isn't a merge (an issue create) approves no merge; one whose answer says merge does.
 pane 0.08 'ABC-16: Yes. Asked: File it? Action: create issue on acme/app from /x/b.md' >> "$proj/$cid.jsonl"

@@ -1701,7 +1701,8 @@ if [ "${1:-}" = --start ]; then
     [ -z "$hx" ] || printf '\n## Handover lines (the spots it names, as they read now)\n%s\n' "$hx"
   else printf '\n## Handover\n(none%s)\n' "${h:+: no $h}"; fi
   # Only the live answers that still need an action (--approvals lists them all), each rule on data at hand: not
-  # relayed; the newest on its key (a later answer supersedes it); not a No nor a request to explain ("What's this?",
+  # relayed; the newest on its key (a later answer supersedes it), or a Yes, the newest to its ask's Action with only Yeses to
+  # asks with other Actions since (what --relay KEY ACTION still relays, issue 622); not a No nor a request to explain ("What's this?",
   # "Explain"); its task not gone (it speaks of the task's worktree, branch, start or landing, a session of this
   # project is named KEY, none of them live, and no status row has its worktree; not judged under a filtered --start,
   # whose rows leave other tasks out); not a start done since (it speaks of starting, and a session named KEY started
@@ -1718,10 +1719,14 @@ if [ "${1:-}" = --start ]; then
         --arg sess "$sess" --arg wts "$(awk '/ wt /{ print $1 }' "$TMP/rows")" --argjson filtered "$#" '
       def body: .quote | sub("^Approval pane answer for [^:]+: "; "");
       def answer: body | sub(" Asked: [\\s\\S]*$"; "");
+      def act: .quote | if test(" Action: ") then sub("^.* Action: "; "") | gsub("\\s+"; " ") | sub("[ .]+$"; "") else null end;
+      def yesact: act != null and (body | test("^yes\\b"; "i"));
       ($sess | split("\n") | map(split("\t") | select(length == 3) | {n: .[0], live: (.[1] == "1"), at: (.[2] | tonumber? // 0)})) as $s
       | ($wts | split("\n")) as $w
       | [inputs | select(.ts > $now - $age)] as $live
-      | [$live | group_by(.key)[] | max_by(.ts) | select(.relays == [])
+      | [$live | group_by(.key)[] | sort_by(-.ts) | . as $g | range(length) as $i | $g[$i]
+         | select($i == 0 or (yesact and (act as $a | all($g[:$i][]; yesact and act != $a))))
+         | select(.relays == [])
          | select(answer | test("^(no|explain|what|why|how)([^a-z]|$)|\\?\\W*$"; "i") | not)
          | .key as $k | .ts as $t | [$s[] | select(.n == $k)] as $m
          | select($filtered == 0 and (body | test("worktree|branch|(^|[^a-z])(start|resume|merg|land)"; "i"))
