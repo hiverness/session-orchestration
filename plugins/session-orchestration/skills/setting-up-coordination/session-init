@@ -160,11 +160,19 @@ for x in "$mem" "$replies"; do
 done
 # Once no line names a path (a section from layout 19 on, or after m16), the old root is the one a state folder's
 # P/setup.json records (--write, --moved and the migrate stamp do): gone, with this folder's name, the only such one,
-# while this folder's own records none.
+# while this folder's own records none. A record's first_commit (a root commit of the repo, recorded beside the root)
+# must be a root commit of this repo too, so a deleted, unrelated project of the same name isn't offered.
+# shortcut: a record written before first_commit existed is still offered on the name alone, behind m14's ask.
+# roots: this repo's root commits (a history walk: only where needed); setroot: jq, with --arg r ROOT --arg c "$(fcommit)"
+roots() { git -C "$root" rev-list --max-parents=0 HEAD 2>/dev/null | sort; }
+fcommit() { roots | sed -n 1p; }
+setroot='.root = $r | if $c == "" then del(.first_commit) else .first_commit = $c end'
 if [ -z "$ostate$mem$replies" ] && [ -z "$(jq -r '.root // empty' "$P/setup.json" 2>/dev/null)" ]; then
+  rs=$(roots)
   r=$(for f in "$SD"/projects/*/setup.json; do [ "$f" != "$P/setup.json" ] && [ -f "$f" ] && echo "$f"; done |
-    while IFS= read -r f; do x=$(jq -r '.root // empty | strings' "$f" 2>/dev/null)
-      [ -n "$x" ] && [ "${x##*/}" = "${root##*/}" ] && [ ! -e "$x" ] && printf '%s\t%s\n' "${f%/setup.json}" "$x"; done)
+    while IFS= read -r f; do x=$(jq -r '.root // empty | strings' "$f" 2>/dev/null); c=$(jq -r '.first_commit // empty | strings' "$f" 2>/dev/null)
+      [ -n "$x" ] && [ "${x##*/}" = "${root##*/}" ] && [ ! -e "$x" ] && { [ -z "$c" ] || grep -qxF -- "$c" <<<"$rs"; } &&
+        printf '%s\t%s\n' "${f%/setup.json}" "$x"; done)
   [ -z "$r" ] || [[ $r == *$'\n'* ]] || ostate=${r%%$'\t'*} oroot=${r#*$'\t'}
 fi
 # --migrate's stamp (P/setup.json) past LAYOUT: a newer plugin moved this project to a layout this one doesn't know,
@@ -876,7 +884,7 @@ if [ "$mode" = moved ]; then
   if ! jq -e --arg o "$old" '.former_roots // [] | index($o)' "$P/setup.json" >/dev/null 2>&1; then
     say "record $old in $(tilde "$P/setup.json")'s former_roots"
     [ -n "$dry" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
-      jq --arg o "$old" --arg r "$root" '.former_roots = ((.former_roots // []) + [$o] | unique) | .root = $r' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
+      jq --arg o "$old" --arg r "$root" --arg c "$(fcommit)" ".former_roots = ((.former_roots // []) + [\$o] | unique) | $setroot" "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
   fi
   # 6. the worktrees git lists, each at its place now (the main checkout's own line first: skipped)
   if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
@@ -1209,7 +1217,7 @@ if [ "$mode" = migrate ]; then
               done <<<"$gen_facts"
               coord_memo=; [ "$rc" = 0 ] || { rm -f "$g.tmp"; continue; }
             fi
-            { [ -n "$ostate" ] || jset "$P/setup.json" --arg r "$root" '.root = $r'; } && { [ "$g" != "$f" ] || backup "$f"; } && mv "$g.tmp" "$g" || { rm -f "$g.tmp"; rc=1; }
+            { [ -n "$ostate" ] || jset "$P/setup.json" --arg r "$root" --arg c "$(fcommit)" "$setroot"; } && { [ "$g" != "$f" ] || backup "$f"; } && mv "$g.tmp" "$g" || { rm -f "$g.tmp"; rc=1; }
           done
           [ -n "$out" ] || out="nothing left to remove" ;;
       *) out="no fix for $i in this plugin (a session does it by hand)"; return 1 ;;
@@ -1303,8 +1311,8 @@ if [ "$mode" = migrate ]; then
   um=$(grep '^unmeasured: ' <<<"$c2" | paste -sd';' -); [ -z "$um" ] || { echo "stamp: not yet ($um)"; exit 0; }
   dec=$(jq -c '.declined // []' "$stamp" 2>/dev/null); ver=$(jq -r .version "$LIB_DIR/.claude-plugin/plugin.json")
   fr=$(jq -c '.former_roots // empty' "$stamp" 2>/dev/null)   # --moved's record outlives the stamp
-  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" --argjson f "${fr:-null}" --arg r "$root" \
-    '{layout: $l, plugin: $v, at: $at, declined: $d, root: $r} + (if $f then {former_roots: $f} else {} end)' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
+  mkdir -p "$P" && jq -n --argjson l "$LAYOUT" --arg v "$ver" --arg at "$(ts)" --argjson d "${dec:-[]}" --argjson f "${fr:-null}" --arg r "$root" --arg c "$(fcommit)" \
+    '{layout: $l, plugin: $v, at: $at, declined: $d, root: $r} + (if $f then {former_roots: $f} else {} end) + (if $c != "" then {first_commit: $c} else {} end)' > "$stamp.tmp" && mv "$stamp.tmp" "$stamp" || exit 1
   echo "stamp: layout $LAYOUT → $(tilde "$stamp")"; exit 0
 fi
 if [ "$state" = parent ]; then
@@ -1928,9 +1936,11 @@ if [ -n "$delegate$nodelegate" ] && [ "$(jq -r .approvals.delegate "$cfg_person"
   wrote+=(".claude/coordination.local.json (approvals.delegate=$deleg)")
 fi
 # P/setup.json records the root: m14 finds a moved checkout's state folder by it once no CLAUDE.md line names a path.
-# Not while m14 is open (ostate): a root recorded here turns its detector off; --moved records it then.
-[ -n "$ostate" ] || [ "$(jq -r '.root // empty' "$P/setup.json" 2>/dev/null)" = "$root" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
-  jq --arg r "$root" '.root = $r' "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
+# Not while m14 is open (ostate): a root recorded here turns its detector off; --moved records it then. first_commit
+# (backfilled here) tells m14 a deleted project of the same name apart from this one.
+fc=; [ -n "$ostate" ] || fc=$(fcommit)
+[ -n "$ostate" ] || [ "$(jq -r '[.root, .first_commit] | map(. // "") | @tsv' "$P/setup.json" 2>/dev/null)" = "$root"$'\t'"$fc" ] || { mkdir -p "$P" && { [ -s "$P/setup.json" ] || echo '{}' > "$P/setup.json"; } &&
+  jq --arg r "$root" --arg c "$fc" "$setroot" "$P/setup.json" > "$P/setup.json.tmp" && mv "$P/setup.json.tmp" "$P/setup.json"; } || exit 1
 # Keep them out of git: the repo's own .git/info/exclude (shared .gitignore untouched).
 if [ -n "$top" ]; then
   ex=$(git -C "$root" rev-parse --git-path info/exclude); case $ex in /*) ;; *) ex=$root/$ex ;; esac

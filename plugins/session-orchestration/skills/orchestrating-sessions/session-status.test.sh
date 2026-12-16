@@ -4673,6 +4673,15 @@ w=$(mkdir -p "$tmp/init/m14w1/m14w" "$tmp/init/m14w2" && cd "$tmp/init/m14w1/m14
 git -C "$w" init -q; init "$w" --write >/dev/null; mv "$w" "$x"; out=$(init "$x" --write)
 grep -q "^\[m14 ask\] this project moved from $w: " <<<"$(init "$x" --check)" && [ -z "$(jq -r '.root // empty' "$(pof "$x")/setup.json" 2>/dev/null)" ] ||
   { echo "migrate (m14) --write first: $out / $(cat "$(pof "$x")/setup.json" 2>/dev/null)"; exit 1; }
+# a deleted, unrelated repo of the same folder name (its P/setup.json's first_commit isn't this repo's) isn't offered;
+# a copy of it (the same first commit) is
+u=$(mkdir -p "$tmp/init/m14u1/m14u" "$tmp/init/m14u2" "$tmp/init/m14u3" && cd "$tmp/init/m14u1/m14u" && pwd -P)
+git -C "$u" init -q && gc "$u" --allow-empty -m u && init "$u" --write >/dev/null; uc=$(git -C "$u" rev-parse HEAD)
+cp -R "$u" "$tmp/init/m14u2/" && cp -R "$u" "$tmp/init/m14u3/" && rm -rf "$u"; v=$(cd "$tmp/init/m14u2/m14u" && pwd -P); y=$(cd "$tmp/init/m14u3/m14u" && pwd -P)
+rm -rf "$v/.git" && git -C "$v" init -q && gc "$v" --allow-empty -m v
+[ "$(jq -r .first_commit "$(pof "$u")/setup.json")" = "$uc" ] && ! grep -q '^\[m14 ' <<<"$(init "$v" --check)" &&
+  grep -q "^\[m14 ask\] this project moved from $u: " <<<"$(init "$y" --check)" ||
+  { echo "migrate (m14) unrelated: $(cat "$(pof "$u")/setup.json") / $(init "$v" --check)"; exit 1; }
 # migration fixture: m16
 # (m16) setup's old section in CLAUDE.local.md (CLAUDE.md tracked), its Branches line edited by hand, a Worktrees line
 # and a Reserved item of the project's: --check names what goes and the task item it keeps; --migrate (auto: no other
