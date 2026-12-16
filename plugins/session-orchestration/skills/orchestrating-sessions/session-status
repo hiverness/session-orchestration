@@ -1168,9 +1168,10 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #                                 the old one's terminal (close_tty: its tab, or only its split beside others), and
 #                                 stops a background one (claude stop: closing the tab ends only its view); in
 #                                 Desktop it says how to detach from the old one, take its pin and archive it
-#   --name-check NAME             `free|held next|other [HOLDER_ID]`: whether a live session other than the caller holds
+#   --name-check NAME [--named]   `free|held next|other [HOLDER_ID]`: whether a live session other than the caller holds
 #                                 NAME, and whether the caller is NAME-next (by name, or the id in NAME.next; open_pane
-#                                 and name_session ask it) or NAME already (a name_session to it is a no-op)
+#                                 and name_session ask it) or NAME already (a name_session to it is a no-op); --named
+#                                 (open_pane's, which queues the rename): `free next` short of NAME writes NAME.named
 # A successor's --await exits early (exit 3, first line NOT DONE) on an unread inbox entry (it prints them): act on
 # them, mark them read, re-arm.
 # Each --await polls every SESSION_STATUS_AWAIT_S (10, 3 for name and done) seconds and gives up after --timeout SECS, exit 1: 3600, or 86400 for
@@ -1243,10 +1244,15 @@ dk() {
   printf '%s' " detach each$r session you started other than your successor$g, so archiving you leaves it (mcp__ccd_session_mgmt__list_sessions {\"linked\": true} lists them${r:+, mcp__ccd_session_mgmt__get_session says which run}, then mcp__ccd_session_mgmt__detach_session; one that refuses: name it in an inbox entry for the user),"
 }
 if [ "${1:-}" = --name-check ]; then
-  [ -n "${2:-}" ] || { echo "usage: session-status --name-check NAME" >&2; exit 2; }
+  [ -n "${2:-}" ] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --named ]; }; } || { echo "usage: session-status --name-check NAME [--named]" >&2; exit 2; }
   ho_live || exit 1
-  awk -F'\t' -v me="${CLAUDE_CODE_SESSION_ID:-}" -v n="$2" -v mine="$(ho_name "${CLAUDE_CODE_SESSION_ID:-}")" '$1 != me && $2 == n && h == "" { h = $1 }
-    END { print (h == "" ? "free" : "held") " " (mine == n "-next" || (mine == n && h == "") ? "next" : "other") (h == "" ? "" : " " h) }' <<<"$live"
+  id=${CLAUDE_CODE_SESSION_ID:-}; mine=$(ho_name "$id")
+  r=$(awk -F'\t' -v me="$id" -v n="$2" -v mine="$mine" '$1 != me && $2 == n && h == "" { h = $1 }
+    END { print (h == "" ? "free" : "held") " " (mine == n "-next" || (mine == n && h == "") ? "next" : "other") (h == "" ? "" : " " h) }' <<<"$live")
+  echo "$r"
+  # --named (open_pane only, which queues the rename for its turn's end on `free`): a successor not listed NAME yet
+  # records it, so its --await name, which may end before that turn does, owes no name_session
+  [ $# = 2 ] || [ "$r" != "free next" ] || [ "$mine" = "$2" ] || { mkdir -p "$HO_DIR" && echo "$id" > "$HO_DIR/$2.named"; }
   exit 0
 fi
 if [ "${1:-}" = --successor ]; then
@@ -1378,7 +1384,8 @@ if [ "${1:-}" = --await ]; then
     { [ "$what" = name ] && o=$(cat "$HO_DIR/$n.done" 2>/dev/null) && [ -n "$o" ] && [ "$o" != "$id" ]; } || { echo "you are \"$me\", not \"$n-next\": no handover to wait on"; exit 2; }
   [ "$what" != name ] || echo "$id" > "$HO_DIR/$n.ready"
   # aw: the step armed (a successor's `name` goes on to `done` once NAME is free); nm: the name_session line it then owes
-  aw=$what nm=
+  # nq: open_pane queued the rename (NAME.named), so none is owed, yet it may land only after this wait
+  aw=$what nm= nq=
   # A successor's wait (name, done) ends only on its step; inbox entries that came meanwhile print with its outcome.
   inbox_note() { local u; [ "$aw" = ready ] || [ "$aw" = renamed ] || [ "$aw" = started ] || ! u=$(inbox_unread) || [ -z "$u" ] ||
     printf 'Inbox while you waited: act on each, then `%s --inbox --read N`:\n%s\n' "$SELF" "$u"; }
@@ -1404,7 +1411,7 @@ if [ "${1:-}" = --await ]; then
       name) h=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live")
         # its tab drops the NAME-next title, or its own successor's open_view would select this tab
         # then on to `done` in the same wait: the old one wrote its stamp before renaming (an older one's comes after)
-        [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done; [ "$me" = "$n" ] || nm=" Now call name_session with name $n."; continue; } ;;
+        [ -n "$h" ] || { load_terminal; ho_retitle "$id" "$n"; what=done; [ "$me" = "$n" ] || { [ "$(cat "$HO_DIR/$n.named" 2>/dev/null)" = "$id" ] && nq=1; } || nm=" Now call name_session with name $n."; continue; } ;;
       # Busy counts as done for a renamed old one (issues 387, 505): its rename lands only when its handover turn ends,
       # and busy after that is the started flow's endless --await started (NAME.started) or the stuck flag the agent
       # view keeps after a /rename queued at turn end. Never on a prompt, nor in a later turn (forwarding a message
@@ -1457,7 +1464,7 @@ if [ "${1:-}" = --await ]; then
           # NAME.next stays until name_session lands: --name-check knows a Desktop successor only by it (--successor clears it)
           # open_pane gave it NAME already (its rename lands at its turn's end, after this wait was armed): none owed
           [ -z "$nm" ] || [ "$(ho_field 1 "$id" 2)" != "$n" ] || nm=
-          rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done" "$HO_DIR/$n.started"; [ -n "$nm" ] || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
+          rm -f "$HO_DIR/$n.ready" "$HO_DIR/$n.done" "$HO_DIR/$n.started" "$HO_DIR/$n.named"; [ -n "$nm" ] || { [ -n "$nq" ] && [ "$(ho_field 1 "$id" 2)" != "$n" ]; } || rm -f "$HO_DIR/$n.next"; echo "handover done: $msg.$nm"; inbox_note; exit 0
         fi ;;
     esac; fi
     # started's own line even when this poll's listing failed (issue 472): its user is told to start a successor again;

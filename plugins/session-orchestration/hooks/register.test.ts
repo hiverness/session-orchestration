@@ -87,7 +87,7 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
   const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' } as const
   // another coordinator runs: keep the name and ask
   expect(await open()).toBe('Coordinator pane open. Another live session (0c0c0c0c) holds "myproj-coordinator": a coordinator already runs. Stop here and ask the user which session coordinates; don\'t coordinate beside it.')
-  expect(checked).toEqual([[['--name-check', 'myproj-coordinator'], '/work/myproj', 'sess-c']])
+  expect(checked).toEqual([[['--name-check', 'myproj-coordinator', '--named'], '/work/myproj', 'sess-c']])
   // a successor: the old one still holds it
   held = 'held next 0a0a0a0a-0000\n'
   expect(await open()).toBe('Coordinator pane open. "myproj-coordinator" is still held by 0a0a0a0a, the coordinator you succeed: keep your name until it renames itself (successor.md next to the coordinator skill).')
