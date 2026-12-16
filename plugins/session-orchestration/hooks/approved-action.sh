@@ -637,16 +637,25 @@ gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
 # message, a printf line or a path another command reads passes.
 # shortcut: a denylist of the setters and openers seen so far; add one when it shows up.
 if [ "$ghn" -gt 0 ] && [ "$ghcall" = 1 ]; then
-mq=$(printf '%s' "$scan" | awk -v Q="'" '{ s = s $0 } END { n = length(s); iq = ""; d = 0
+# In quotes, an = sets a variable only after a name that starts a word (t, over quoted and plain text alike: 1 at a
+# word's start, 2 in a name there, 3 in an option word, 0 else), as a shell running that text reads it: $3== in an
+# awk program or ?a=b in a URL sets none. An option's = stays (--web=true). shortcut: & starts a word too, so a URL's
+# &per_page=15 still counts beside a gh; tell a URL from code if that bites.
+mq=$(printf '%s' "$scan" | awk -v Q="'" 'function wd(c) { if (c == Q || c == "\"") return
+    t = c ~ /[ \t\n;|&<>(){}`!]/ ? 1 : t == 1 ? (c ~ /[A-Za-z_]/ ? 2 : c == "-" ? 3 : 0) : t == 2 ? (c ~ /[A-Za-z0-9_+]|\[|\]/ ? 2 : 0) : t }
+  { s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s); iq = ""; d = 0; t = 1
   for (j = 1; j <= n; j++) { c = substr(s, j, 1)
     # an escape: the char alone, as bash joins it (g\h is gh)
-    if (iq != Q && c == "\\") { c = substr(s, ++j, 1); printf "%s", (iq != "" && c ~ /[|;&<>()]/ ? "_" : c); continue }
+    if (iq != Q && c == "\\") { c = substr(s, ++j, 1); if (c == "\n") continue   # a line going on
+      wd(c); printf "%s", (iq != "" && c ~ /[|;&<>()]/ ? "_" : c); continue }
     # a "$(…)": read as code, its own quotes too, back in the "…" at its closing )
-    if (d && iq == "") { d += (c == "(") - (c == ")"); if (!d) iq = "\""; if (c != Q && c != "\"") printf "%s", c; else iq = c; continue }
-    if (iq == "\"" && c == "$" && substr(s, j + 1, 1) == "(") { d = 1; iq = ""; printf "$("; j++; continue }
+    if (d && iq == "") { d += (c == "(") - (c == ")"); if (!d) iq = "\""; wd(c); if (c != Q && c != "\"") printf "%s", (c == "\n" ? ";" : c); else iq = c; continue }
+    if (iq == "\"" && c == "$" && substr(s, j + 1, 1) == "(") { d = 1; iq = ""; t = 1; printf "$("; j++; continue }
     if (iq == "" && (c == Q || c == "\"")) { iq = c; continue }
     if (c == iq) { iq = ""; continue }
-    printf "%s", (iq != "" && c ~ /[|;&<>()]/ || iq == Q && c ~ /[`$]/ ? "_" : c) }
+    if (iq != "" && c == "=" && t != 2 && t != 3) c = "_"
+    # a newline: a ; in code, a separator (_) in quotes
+    wd(c); printf "%s", (c == "\n" ? (iq != "" ? "_" : ";") : iq != "" && c ~ /[|;&<>()]/ || iq == Q && c ~ /[`$]/ ? "_" : c) }
   }') || exit 1
 ghcp='(^|[;&|({`]|\$\(|[[:space:]](then|do|else|!))[[:space:]]*'
 # (a gh api field, -f path=x/gh/y, is an argument, never an assignment: its value is dropped here)
