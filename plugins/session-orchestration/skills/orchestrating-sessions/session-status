@@ -2764,7 +2764,15 @@ if [ "${1:-}" = --changes ]; then
 fi
 
 ADAPTER=$(adapter_path "$ROOT")   # local, else the committed one once trusted (lib.sh)
-adapter() { [ -n "$ADAPTER" ] && "$ADAPTER" "$@"; }
+# Each call capped (lib.sh): a stuck tracker fails that lookup, as a failing adapter does, not the whole sweep (issue
+# 617); after one timeout the run's later calls fail at once, so a hung adapter costs one cap, not one per call.
+adapter() {
+  [ -n "$ADAPTER" ] || return 1
+  [ ! -e "${TMP:-/nonexistent}/adapter.timedout" ] || return 124
+  local rc=0; capped "${SESSION_STATUS_ADAPTER_S:-120}" "$ADAPTER" "$@" || rc=$?
+  [ "$rc" != 124 ] || [ -z "${TMP:-}" ] || : > "$TMP/adapter.timedout"
+  return $rc
+}
 [ "${1:-}" = --root ] && { echo "$ROOT"; exit; }
 [ "${1:-}" = --pending ] && { adapter pending 2>/dev/null; exit; }
 # The handoff file's archive and per-entry history (config pending.file): next to this script, `pending`.
@@ -3703,6 +3711,12 @@ dirs=$( { echo "$ROOT"; adapter session-dirs 2>/dev/null | sed "s#^~#$HOME#"; } 
 list_sessions | tee "$TMP/agents.every" | DIRS=$dirs awk -F'\t' 'BEGIN { n = split(ENVIRON["DIRS"], D, "\n") } { for (i = 1; i <= n; i++) if (index($6, D[i]) == 1) { print; next } }' > "$TMP/agents.all"
 # kept apart: a later find_session clears ask.failed; the watcher's removal needs this listing whole
 [ ! -e "$TMP/ask.failed" ] || : > "$TMP/agents.failed"
+# the board still shows (issue 617), its rows without that account's sessions, as without tracker columns above;
+# --changes fails instead: its rows would read as those sessions gone
+if [ -e "$TMP/agents.failed" ] && [ -z "$ACT$COORD$OWNER" ]; then
+  [ -z "${SESSION_STATUS_STRICT:-}" ] || { echo "an account's session listing failed or timed out"; exit 1; }
+  echo "an account's session listing failed or timed out; the board below may miss its sessions"
+fi
 # A session-dir session never owns a task: rows, owners and leftovers read only the root's sessions.
 awk -F'\t' -v r="$ROOT" 'index($6, r) == 1' "$TMP/agents.all" > "$TMP/agents"
 

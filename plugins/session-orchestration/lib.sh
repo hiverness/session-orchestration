@@ -914,7 +914,7 @@ coord_re() { echo "\"command\":\"([^\"]*([;&|(]|\\\\n))? *([A-Za-z_][A-Za-z0-9_]
 # key_re [ADAPTER]: the task-key ERE, in parentheses: config key_pattern, else ADAPTER's key-pattern, else the default.
 key_re() {
   local r; r=$(config key_pattern 2>/dev/null)
-  [ -n "$r" ] || [ -z "${1:-}" ] || r=$("$1" key-pattern 2>/dev/null) || r=
+  [ -n "$r" ] || [ -z "${1:-}" ] || r=$(capped "${SESSION_STATUS_ADAPTER_S:-120}" "$1" key-pattern 2>/dev/null) || r=
   echo "(${r:-[A-Z][A-Z0-9]+-[0-9]+})"
 }
 # first_key FIRST: the key a first prompt names: only at its start (`Work on KEY`, `Task KEY (KIND)`, `Task KEY:`, `Session task: KEY`,
@@ -1073,6 +1073,17 @@ no_cli() {
   echo "no claude CLI on PATH (Claude Code Desktop alone?): task sessions start with claude --bg and are listed by claude agents; install it: curl -fsSL https://claude.ai/install.sh | bash"
 }
 
+# capped SECS CMD [ARG…]: CMD, killed with everything it started (its process group) after SECS: exit 124 and
+# `timed out after SECSs` on stderr. Not `perl -e 'alarm'` alone: that kills CMD but a child it left (an adapter's gh)
+# keeps $(…)'s pipe open, so the caller waits on anyway. A signal to the caller's group (Ctrl-C) ends CMD's group too.
+capped() {
+  perl -e 'my $s = shift; my $p = fork; defined $p or exit 125; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    sub end { kill "TERM", -$p; sleep 1; kill "KILL", -$p }
+    $SIG{$_} = sub { end(); exit 130 } for qw(INT TERM HUP);
+    $SIG{ALRM} = sub { end(); print STDERR "timed out after ${s}s\n"; exit 124 }; alarm $s;
+    waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+}
+
 # list_sessions [--all]: one session per line of every account list_accounts names: id, name, state, command prefix
 # to reach it, started (epoch s), cwd, kind (background/interactive), status, pid, waitingFor, host (with_host) (tabs). `--all` adds
 # retired ones (stopped, done, failed, and blocked background ones whose process ended: no pid). A listing that
@@ -1084,10 +1095,11 @@ no_cli() {
 list_sessions() {
   local d pre out
   no_cli >&2 && { [ -z "${TMP:-}" ] || : > "$TMP/ask.failed"; return; }
+  local s=${SESSION_STATUS_LIST_S:-30}   # a stuck listing fails alone (issue 617), not the whole sweep
   while IFS=$'\t' read -r d pre; do
-    if [ "$pre" = claude ]; then out=$(claude agents --json "$@" 2>/dev/null)
-    elif [ "$d" = "$HOME/.claude" ]; then out=$(env -u CLAUDE_CONFIG_DIR claude agents --json "$@" 2>/dev/null)
-    else out=$(CLAUDE_CONFIG_DIR=$d claude agents --json "$@" 2>/dev/null)
+    if [ "$pre" = claude ]; then out=$(capped "$s" claude agents --json "$@" 2>/dev/null)
+    elif [ "$d" = "$HOME/.claude" ]; then out=$(capped "$s" env -u CLAUDE_CONFIG_DIR claude agents --json "$@" 2>/dev/null)
+    else out=$(CLAUDE_CONFIG_DIR=$d capped "$s" claude agents --json "$@" 2>/dev/null)
     fi
     jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { [ -z "${TMP:-}" ] || : > "$TMP/ask.failed"; continue; }
     # Background sessions report `state` (e.g. blocked) beside `status`. One whose process ended is still listed as
