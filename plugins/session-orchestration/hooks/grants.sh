@@ -2,7 +2,7 @@
 # on an ask that carries an action and a session writes ~/.cache/session-status/grants/act-<ask>-<at>.json, {kind:
 # "action", session, key, action, quote, at, by}. Sourced, definitions only, by hooks/approved-action.sh, which takes one
 # for the action a gated command names, and by session-status, whose --set and --handover take one for a settings
-# change (features/agent-settings.md).
+# change (features/agent-settings.md). Also app_hosted (at the end), shared by both.
 
 # jq -n: pane_texts(SINCE) gives {t, at, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
 # plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy. A row of
@@ -88,3 +88,20 @@ grant_take() {
 # failed: unclaimed, for the next try.
 grant_done() { rm -f "$1"; }
 grant_undo() { rmdir "$1" 2>/dev/null; }
+
+# app_hosted: the caller runs in a session the coordinator app hosts: SO_HOST=app, and the CLI running the caller (its
+# first ancestor that isn't a shell) is a child of SO_APP_PID, the app's own node process. A claude a session starts
+# from its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so it isn't.
+# approved-action.sh asks the user in the app for it; session-status --start marks the registry row `app` by it.
+# shortcut: a program a session writes (node spawning claude with both set) still passes; the upgrade is the app
+# answering the hook itself (a per-session secret the session's env never holds).
+app_hosted() {
+  local p=$PPID c
+  [ "${SO_HOST:-}" = app ] && [[ ${SO_APP_PID:-} =~ ^[0-9]+$ ]] || return 1
+  # Node 24 on Linux names its main thread, so ps shows MainThread there
+  c=$(ps -o comm= -p "$SO_APP_PID" 2>/dev/null) && [[ ${c##*/} =~ ^(node|MainThread)$ ]] || return 1
+  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash)$ ]]; do
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
+  [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]
+}
