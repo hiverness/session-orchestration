@@ -38,6 +38,11 @@
           },
           {
             "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/held-inject.sh\"",
+            "timeout": 120
+          },
+          {
+            "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/section.sh\"",
             "timeout": 30
           }

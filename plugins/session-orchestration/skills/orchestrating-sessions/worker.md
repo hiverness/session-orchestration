@@ -77,9 +77,11 @@ user asked you for it in your own session): open it yourself, once.
 (Handing off), not a progress update ("batch 3 of 8 ready"): the coordinator would pass it on as noise. `reply`
 without `to` finds the coordinator or queues the report, as its schema says; the coordinator's name in your brief is
 a hint, since coordinators get restarted. Pass `hold: true` when it needs nothing from the coordinator now, such as
-a done with no decision for the user: each wake re-sends the coordinator's whole context, so its watcher delivers
-held reports together. Don't hold blocked, an approval or a decision for the user, or `handoff ready`: the
-coordinator acts on those, so they go at once. Without the tool, run
+a done with no decision for the user: each wake re-sends the coordinator's whole context, so a held report rides
+with the coordinator's next prompt, or with the others once the first has waited 15 minutes. Don't hold one your brief
+says a start waits on. Blocked, a decision or approval for the user, `handoff ready`, handing over and an error go at
+once whatever `hold` says (reply checks the first and last lines, and a `Blocker:` line), and its result says so.
+Without the tool, run
 `bash <this file's folder>/session-status --coordinator` from the project root and message the first line it
 prints (a name, or a `uds:` address as it is), then the next.
 

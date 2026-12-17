@@ -222,7 +222,7 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
   await clock.advance(0)
   // The last ask answered: nothing left to batch with, so it goes at once, not in HOLD_MS.
   expect(submitted).toEqual(['Approval pane answer for ABC-1: Yes, merge ABC-1. Asked: Merge ABC-1 (PR #5)?'])
-  expect(await ui.find({ type: 'Text', text: /answer held/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /answer batched/ })).toBeUndefined()
   await ui.unmount()
 
   const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
@@ -256,13 +256,13 @@ test('clicks within the hold go out as one prompt, one answer line each; Send no
   for (const k of ['D-4', 'E-5']) await $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: k, question: `Merge ${k}?`, options: ['Yes', 'No'] })
   await ui.press({ key: 'askgrp-C-3' })
   await ui.press({ key: 'ask-3-0' })
-  expect((await ui.find({ type: 'Text', text: /answer held/ }))?.text).toBe(`1 answer held, sent together ${HOLD_MS / 1000} s after the last answer `)
+  expect((await ui.find({ type: 'Text', text: /answer batched/ }))?.text).toBe(`1 answer batched, sent together ${HOLD_MS / 1000} s after the last answer `)
   await ui.press({ key: 'held-send' })
   expect(submitted.slice(1)).toEqual(['Approval pane answer for C-3: Yes. Asked: Merge C-3?'])
   // Withdrawn while held: the answer is taken back, never sent.
   await ui.press({ key: 'askgrp-D-4' })
   await ui.press({ key: 'ask-4-0' })
-  expect((await ui.find({ type: 'Text', text: /answer held/ }))).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /answer batched/ }))).toBeDefined()
   expect((await $.tool.call({ tool: 'mcp__session-orchestration__cancel_approval', key: 'D-4' })).result)
     .toBe("No queued ask matched D-4. (id 4) was answered but still held: its answer won't be sent.")
   await clock.advance(HOLD_MS)
@@ -2142,12 +2142,31 @@ test('reply with hold waits in the inbox for the coordinator\'s watcher, and goe
   const reply = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__session-orchestration__reply', ...input })
   expect((await reply({ text: 'x', hold: 'yes' })).deny).toBe('reply: hold is true or false.')
   expect((await reply({ text: 'x', hold: true, to: 'proj-coordinator' })).deny).toBe('reply: hold is for an unasked report to the coordinator: leave to out, or drop hold.')
-  expect((await reply({ text: 'PROJ-1 · b · idle', hold: true })).result).toBe('Held in /work/docs/replies/coordinator-inbox.md #4: the coordinator\'s watcher delivers it within ~3 min, with any other held reports. Don\'t send it again.')
+  expect((await reply({ text: 'PROJ-1 · b · idle', hold: true })).result).toBe('Held in /work/docs/replies/coordinator-inbox.md #4: it reaches the coordinator with its next prompt, or with the others held meanwhile once the first has waited events.batch_s (15 min). Don\'t send it again.')
+  // a plain done with a `Blocker: none` line is held too
+  expect((await reply({ text: 'Done: PR #3 merged.\nBlocker: none.', hold: true })).result).toMatch(/^Held in /)
+  expect((await reply({ text: 'Done: PR #3 merged.\n**Blocker:** _none_', hold: true })).result).toMatch(/^Held in /)
   expect(sent).toEqual([])
+  // never held, whatever hold says: sent now, with the reason; the inbox not asked
+  const now = async (text: string, why: string) =>
+    expect((await reply({ text, hold: true })).result).toBe(`Sent to proj-coordinator. Sent now, not held: ${why}.`)
+  await now('PROJ-1 · b · blocked\nwaiting on CI access', 'it is blocked')
+  await now('Done with the fix.\nBlocker: the token has expired', 'it is blocked')
+  await now('Needs your approval: merge #12?\nIt is green.', 'it opens with "needs your approval"')
+  await now('Worked through the list.\nHanding over to PROJ-1-next: context full.', 'it opens with "handing over"')
+  await now('**Decision**: A or B?', 'it opens with "decision"')
+  await now('Done: x\n**Blocker:** nonexistent token', 'it is blocked')
+  // the status in report, text a short note: still sent now
+  expect((await reply({ text: 'Report updated.', report: 'PROJ-1 · b · blocked\nBlocker: CI token expired', hold: true })).result)
+    .toBe('Sent to proj-coordinator. Sent now, not held: it is blocked. Report written to proj-coordinator.')
+  expect(sent.length).toBe(7)
+  sent.length = 0
   // no watcher running (exit 4): sent now
   held = { exitCode: 4, stdout: '', stderr: 'no coordinator watcher running: send it now' }
   expect((await reply({ text: 'PROJ-1 · b · done', hold: true })).result).toBe('Sent to proj-coordinator.')
-  expect(added).toEqual([[['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · idle'], [['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · done']])
+  expect(added).toEqual([[['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · idle'], [['--inbox-add', '--hold', 'sess-3'], 'Done: PR #3 merged.\nBlocker: none.'],
+    [['--inbox-add', '--hold', 'sess-3'], 'Done: PR #3 merged.\n**Blocker:** _none_'],
+    [['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · done']])
   expect(sent).toEqual(['proj-coordinator: PROJ-1 · b · done'])
 })
 
