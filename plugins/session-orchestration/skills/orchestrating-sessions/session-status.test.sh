@@ -5569,44 +5569,68 @@ if section keep-awake; then
 # config keep_awake: the project's own watcher holds one caffeinate (a stub logging its pid and args, living while the
 # -w pid does) while the rule holds. any (the default): a busy bg worker, or a queued start; marked: only a worker
 # --launch --insomniac marked; off: none. Gone within a tick once no worker works, and with a killed watcher.
-sleep 3600 & live=$!; trap 'kill $live 2>/dev/null || true; pkill -f "session-status --watch --every 777" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+wpid=
+stopw() { [ -n "${wpid:-}" ] || return 0; kill -9 -"$wpid" 2>/dev/null || true; wait "$wpid" 2>/dev/null || true
+  local i=0; while kill -0 -"$wpid" 2>/dev/null && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done; wpid=; }
+sleep 3600 & live=$!; trap 'kill $live 2>/dev/null || true; wait $live 2>/dev/null || true; stopw; rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/cfg/sessions"; cl=$root/.claude/coordination.local.json e=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
 printf '#!/bin/sh\necho "$$ $*" >> %s/caff\nwhile [ $# -gt 0 ]; do [ "$1" = -w ] && w=$2; shift; done\nwhile kill -0 "$w" 2>/dev/null; do sleep 0.2; done\n' "$tmp" > "$tmp/bin/caffeinate"
 chmod +x "$tmp/bin/caffeinate"
-# w STATUS: the worker's session file (its last turn replied: an idle one wakes no one)
+# w STATUS: the worker's session file, atomically (its last turn replied: an idle one wakes no one)
 w() { jq -nc --arg s "$1" --argjson pid "$live" --arg cwd "$root" '{pid: $pid, sessionId: "w0000000-0000-0000-0000-000000000000", cwd: $cwd,
-  startedAt: 0, kind: "bg", status: $s, statusUpdatedAt: 0, name: "ABC-5-fix"}' > "$tmp/cfg/sessions/1.json"; }
+  startedAt: 0, kind: "bg", status: $s, statusUpdatedAt: 0, name: "ABC-5-fix"}' > "$tmp/w.json" && mv "$tmp/w.json" "$tmp/cfg/sessions/1.json"; }
 printf '%s\n' '{"type":"user","timestamp":"2026-01-01T10:00:01Z","message":{"content":"Work on ABC-5"}}' \
   '{"type":"assistant","timestamp":"2026-01-01T10:00:02Z","message":{"content":[{"type":"tool_use","id":"t1","name":"SendMessage","input":{}}]}}' \
   '{"type":"user","timestamp":"2026-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"sent"}]}}' > "$proj/w0000000-0000-0000-0000-000000000000.jsonl"
 alive() { local p n=0; while read -r p _; do ! kill -0 "$p" 2>/dev/null || n=$((n + 1)); done < <([ ! -f "$tmp/caff" ] || cat "$tmp/caff"); echo $n; }
-# until N WHAT: caffeinates alive reach N within 30 s
-until_() { local i=0; while [ "$(alive)" != "$1" ]; do i=$((i + 1)); [ $i -lt 150 ] || { echo "keep-awake, $2: $(alive) alive, want $1; log: $(cat "$tmp/caff" 2>/dev/null)"; exit 1; }; sleep 0.2; done; }
-watch_() { run --changes >/dev/null; (CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 run --watch --every 777 >/dev/null 2>&1 || :) & }
-stopw() { pkill -9 -f "session-status --watch --every 777" || true; sleep 1; }
+# alive_w WHAT: assert the watcher still runs, printing its output if it exited
+alive_w() { kill -0 "$wpid" 2>/dev/null || { echo "keep-awake, $1: watcher ($wpid) exited; log: $(cat "$tmp/caff" 2>/dev/null); watch: $(cat "$tmp/w.out" 2>/dev/null)"; exit 1; }; }
+# until_ N WHAT [dead]: caffeinates alive reach N within 30 s (unless `dead`, fail at once if the watcher exited)
+until_() { local i=0; [ "${3:-}" = dead ] || alive_w "$2"
+  while [ "$(alive)" != "$1" ]; do [ "${3:-}" = dead ] || alive_w "$2"; i=$((i + 1))
+    [ $i -lt 150 ] || { echo "keep-awake, $2: $(alive) alive, want $1; log: $(cat "$tmp/caff" 2>/dev/null); watch: $(cat "$tmp/w.out" 2>/dev/null)"; exit 1; }
+    sleep 0.2; done
+  [ "${3:-}" = dead ] || alive_w "$2"; }
+# watch_: start the watcher in its own process group (exact pid in $wpid, output kept in $tmp/w.out) so stopw cleans up
+# the whole tree before rm -rf, and a failed check shows why a watcher exited.
+watch_() { run --changes >/dev/null; : > "$tmp/w.out"
+  (cd "$root" && exec env HOME="$tmp" XDG_STATE_HOME="$tmp/state" CLAUDE_CONFIG_DIR="$tmp/cfg" PATH="$tmp/bin:$PATH" \
+    CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 \
+    perl -e 'setpgrp(0, 0); exec @ARGV' "$here/session-status" --watch --every 777) >"$tmp/w.out" 2>&1 &
+  wpid=$!; }
 w busy; watch_; until_ 1 'any, a busy worker'
-sleep 3; [ "$(grep -c . "$tmp/caff")" = 1 ] && grep -q ' -i -s -w [0-9]' "$tmp/caff" || { echo "keep-awake: more than one, or flags: $(cat "$tmp/caff")"; exit 1; }
-wpid=$(sed 's/.* -w //' "$tmp/caff")
-w idle; until_ 0 'any, the worker idle'; kill -0 "$wpid" || { echo "keep-awake: the watcher ended"; exit 1; }
-# a stalled worker (listed busy for good after its turn ended on computer_slept) doesn't
+sleep 3; alive_w 'any, steady'; [ "$(grep -c . "$tmp/caff")" = 1 ] && grep -q -- " -i -s -w $wpid\$" "$tmp/caff" || { echo "keep-awake: more than one, or flags: $(cat "$tmp/caff")"; exit 1; }
+w idle; until_ 0 'any, the worker idle'
+# a stalled worker (listed busy for good after its turn ended on computer_slept) doesn't; events.stalled off so
+# idle_check doesn't wake and end the watcher on the same stall
+echo '{"events": {"stalled": "off"}}' > "$tmp/cl" && mv "$tmp/cl" "$cl"
 wt=$proj/w0000000-0000-0000-0000-000000000000.jsonl; cp "$wt" "$tmp/wt"
-echo '{"type":"assistant","isApiErrorMessage":true,"apiError":"computer_slept","message":{"content":[{"type":"text","text":"x"}]}}' >> "$wt"
-touch -t 202601010000 "$wt"; w busy; sleep 3; [ "$(alive)" = 0 ] || { echo "keep-awake: a stalled worker kept it awake"; exit 1; }
-cp "$tmp/wt" "$wt"; w idle
+{ cat "$tmp/wt"; echo '{"type":"assistant","isApiErrorMessage":true,"apiError":"computer_slept","message":{"content":[{"type":"text","text":"x"}]}}'; } > "$tmp/wt.stalled"
+touch -t 202601010000 "$tmp/wt.stalled"; mv "$tmp/wt.stalled" "$wt"
+w busy; sleep 3; alive_w 'any, stalled worker'; [ "$(alive)" = 0 ] || { echo "keep-awake: a stalled worker kept it awake"; exit 1; }
+w idle; cp "$tmp/wt" "$tmp/wt.ok" && mv "$tmp/wt.ok" "$wt"; rm "$cl"
 # a queued start (not failed) holds it too
-echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build"}' > "$e.launches"; until_ 1 'any, a queued start'
-echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build", "failed": "boom"}' > "$e.launches"; until_ 0 'any, a failed start'
-# a killed watcher (SIGKILL: no trap) leaves none behind
-w busy; until_ 1 'any, busy again'; kill -9 "$wpid"; until_ 0 'a killed watcher'
+echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build"}' > "$tmp/l" && mv "$tmp/l" "$e.launches"; until_ 1 'any, a queued start'
+echo '{"due": 9999999999, "name": "ABC-6-x", "kind": "build", "failed": "boom"}' > "$tmp/l" && mv "$tmp/l" "$e.launches"; until_ 0 'any, a failed start'
+# a killed watcher (SIGKILL: no trap) leaves none behind; wait reaps $wpid so caffeinate's kill -0 sees it gone
+w busy; until_ 1 'any, busy again'; kill -9 "$wpid"; wait "$wpid" 2>/dev/null || true; until_ 0 'a killed watcher' dead
 stopw; : > "$tmp/caff"
-echo '{"keep_awake": "marked"}' > "$cl"; watch_; sleep 4; [ "$(alive)" = 0 ] || { echo "keep-awake, marked: an unmarked worker kept it awake"; exit 1; }
-echo ABC-5-fix > "$e.insomniac"; until_ 1 'marked, a marked worker'; stopw; until_ 0 'marked, the watcher stopped'
-echo '{"keep_awake": "off"}' > "$cl"; : > "$tmp/caff"; watch_; sleep 4; [ ! -s "$tmp/caff" ] || { echo "keep-awake, off: $(cat "$tmp/caff")"; exit 1; }
+echo '{"keep_awake": "marked"}' > "$tmp/cl" && mv "$tmp/cl" "$cl"; watch_; sleep 4; alive_w 'marked, unmarked worker'; [ "$(alive)" = 0 ] || { echo "keep-awake, marked: an unmarked worker kept it awake"; exit 1; }
+echo ABC-5-fix > "$tmp/ins" && mv "$tmp/ins" "$e.insomniac"; until_ 1 'marked, a marked worker'; stopw; until_ 0 'marked, the watcher stopped' dead
+echo '{"keep_awake": "off"}' > "$tmp/cl" && mv "$tmp/cl" "$cl"; : > "$tmp/caff"; watch_; sleep 4; alive_w 'off'; [ ! -s "$tmp/caff" ] || { echo "keep-awake, off: $(cat "$tmp/caff")"; exit 1; }
 stopw
 # no caffeinate (not macOS): one notice, once per machine, and nothing else
 rm "$cl"; [ "$(run --config keep_awake)" = any ] || { echo "keep_awake default: $(run --config keep_awake)"; exit 1; }
 echo '{"keep_awake": "sometimes"}' > "$cl"; [ "$(run --config keep_awake 2>/dev/null)" = any ] || { echo "keep_awake: a bad value"; exit 1; }; rm "$cl"
-nocaff() { (CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 SESSION_STATUS_CAFFEINATE=no-such-caffeinate run --watch --every 777 >/dev/null 2>"$tmp/n.err" || :) & sleep 3; stopw; grep -c "no caffeinate here" "$tmp/n.err" || :; }
+nocaff() {
+  rm -f "$e.watching"
+  (cd "$root" && exec env HOME="$tmp" XDG_STATE_HOME="$tmp/state" CLAUDE_CONFIG_DIR="$tmp/cfg" PATH="$tmp/bin:$PATH" \
+    CLAUDE_CODE_SESSION_ID=c0000000-0000-0000-0000-000000000000 SESSION_STATUS_TICK_S=1 SESSION_STATUS_CAFFEINATE=no-such-caffeinate \
+    perl -e 'setpgrp(0, 0); exec @ARGV' "$here/session-status" --watch --every 777) >/dev/null 2>"$tmp/n.err" &
+  wpid=$!
+  local i=0; while [ ! -f "$e.watching" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+  sleep 2; stopw; grep -c "no caffeinate here" "$tmp/n.err" || :
+}
 [ "$(nocaff)" = 1 ] && [ "$(nocaff)" = 0 ] || { echo "keep-awake: the no-caffeinate notice"; exit 1; }
 kill "$live"
 fi
