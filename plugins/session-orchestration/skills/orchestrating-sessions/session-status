@@ -522,10 +522,12 @@ WATCHING=~/.cache/session-status/$ENC.watching HOLD_WAKE=~/.cache/session-status
 # `[MM-DD HH:MM SENDER]`, its text indented two spaces; SUFFIX ends the header's parenthesis), marked read under the
 # inbox lock, so two takers never deliver one twice. With MAX, only the oldest that fit in MAX bytes; the rest stay
 # unread. HOLD_WAKE goes once none is left. UNWATCH: WATCHING dropped under the same lock (held_out).
+# HELD_F: another file of such entries instead (a worker's, held_file); HOLD_WAKE is the inbox's only. HELD_IDS: a file
+# that gets the taken entries' numbers (held_back sets them unread again).
 take_held() {
-  local f; f=$(inbox_file) && [ -f "$f" ] || { [ -z "${3:-}" ] || rm -f "$WATCHING"; return 0; }
+  local f; f=${HELD_F:-$(inbox_file)} && [ -f "$f" ] || { [ -z "${3:-}" ] || rm -f "$WATCHING"; return 0; }
   ( inbox_lock "$f"; [ -z "${3:-}" ] || rm -f "$WATCHING"
-    LC_ALL=C awk -v max="${1:-0}" -v sfx="${2:-}" -v blk="$f.$$.b" '
+    LC_ALL=C awk -v max="${1:-0}" -v sfx="${2:-}" -v blk="$f.$$.b" -v ids="${HELD_IDS:-}" '
       FNR == 1 { pass++ }
       pass == 1 && /^## [0-9]+ · / { on = index($0, " · unread · ") > 0 && / · held$/
         if (on) { split($0, p, " · "); fr = $0; sub(/ · held$/, "", fr); fr = substr(fr, index(fr, " · from ") + length(" · from "))
@@ -534,12 +536,16 @@ take_held() {
       pass == 1 { if (on) { l = $0; sub(/^ #/, "#", l); e[n] = e[n] "\n" (l == "" ? "" : "  " l) }; next }
       pass == 2 && FNR == 1 {
         s = 120; for (i = 1; i <= n; i++) { sub(/\n+$/, "", e[i]); s += length(e[i]) + 1; if (max > 0 && s > max) break; take[id[i]]; b = b e[i] "\n"; k++ }
-        if (k) printf "Held messages (%d, oldest first; none needs an action or a reply%s):\n%s", k, sfx, b > blk }
+        if (k) printf "Held messages (%d, oldest first; none needs an action or a reply%s):\n%s", k, sfx, b > blk
+        if (ids != "") for (t in take) print t > ids }
       pass == 2 { if (/^## [0-9]+ · unread · / && ($2 in take)) sub(/ · unread · /, " · read · "); print }' "$f" "$f" > "$f.$$" &&
       mv "$f.$$" "$f"
-    grep -q '^## [0-9]* · unread · .* · held$' "$f" || rm -f "$HOLD_WAKE"
+    [ -n "${HELD_F:-}" ] || grep -q '^## [0-9]* · unread · .* · held$' "$f" || rm -f "$HOLD_WAKE"
     [ ! -f "$f.$$.b" ] || { cat "$f.$$.b"; rm -f "$f.$$.b"; } )
 }
+# held_file ID: a session's held list (--send-when-idle --hold), by its first 8 characters, as --handover names the
+# successor that takes it over.
+held_file() { local rd; rd=$(replies_path) && [ -n "$rd" ] && echo "$rd/held/${1:0:8}.md"; }
 # held_out [alone]: a wake's held entries (take_held), and WATCHING dropped under the same lock, so an add after this
 # goes at once instead of waiting for no watcher. alone: the wake is theirs alone (the cap), and the header says so.
 held_out() {
@@ -2463,7 +2469,7 @@ resume_fire() {
   # stopped while it waited (the user, the watcher's finished-task stop): a stop wins, never a resume
   live_bg 0 | cut -f2 | grep -qxF "$id" || { echo "\"$n\" (${id:0:8}): stopped since its limit row: nothing sent" >&2; return 0; }
   line="\"$n\" (${id:0:8}) 5-hour limit reset"
-  out=$(SESSION_STATUS_WAIT_S=0 "$SELF" --send-when-idle "$id" "$text" </dev/null 2>/dev/null); rc=$?
+  out=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" --send-when-idle "$id" "$text" </dev/null 2>/dev/null); rc=$?
   out=$(tail -1 <<<"$out"); out=${out:-exit $rc}
   if [ "$rc" = 0 ] && [[ $out != send:* ]]; then printf 'ok\t%s\t%s\n' "$line" "$out" | locked_append "$(fwd_file forwarded)"
   elif [ "$rc" = 0 ] || [[ $out == *"still busy"* ]]; then
@@ -2763,7 +2769,7 @@ if [ "${1:-}" = --changes ]; then
       if [ -n "$id" ] && [ "$id" = "${CLAUDE_CODE_SESSION_ID:-}" ]; then line+=" (not forwarded: yours: send it to the session whose PR it is)"
       elif [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ] && [ -n "$id" ]; then
         pr_triage "${line#  \* }" "$id" "$text" </dev/null; [ "$tri_do" = send ] || continue; text=$tri_text
-        r=$(SESSION_STATUS_WAIT_S=0 "$SELF" --send-when-idle "$id" "$text" </dev/null 2>/dev/null); rc=$?
+        r=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" --send-when-idle "$id" "$text" </dev/null 2>/dev/null); rc=$?
         r=$(tail -1 <<<"$r"); r=${r:-exit $rc}
         if [ "$rc" = 0 ] && [[ $r != send:* ]]; then printf 'ok\t%s\t%s\n' "${line#  \* }" "$r" | locked_append "$fw"; continue; fi
         if [ "$rc" = 0 ] || [[ $r == *"still busy"* ]]; then
@@ -3540,23 +3546,27 @@ fi
 # its task now; an event or a note naming the old id would wake a stopped predecessor): it names the newest successor.
 # Exit 6: TEXT holds a relay block and this path would resume the session with it (no_relay); nothing sent.
 # So is a session renamed NAME-prev-K by a handoff (a coordinator's too) while a live session is named NAME.
+# --hold: TEXT needs no action now, so nothing is sent: it waits in the session's held list (held_file,
+# the coordinator inbox's entry shape) and goes as a `Held messages` block under the next --send-when-idle to it,
+# in the resume's text or printed above its `send:` line. A relay is never held (exit 6), nor sent beside held ones.
 if [ -n "$SEND" ]; then
   too_big() {  # TRANSCRIPT NAME ID
     local c max=${SESSION_STATUS_MAX_RESUME:-200000}
     c=$(activity_fields "$1" | cut -f4); [ "${c:-0}" -gt "$max" ] || return 1
     echo "\"$2\" (${3:0:8}) holds $c tokens of context, over $max: not resumed for a follow-up. Hand its task to a fresh session: bash $(printf %q "$SELF") --handover $3 -- '<what next>'"
   }
-  here=; [ "${1:-}" != --here ] || { here=1; shift; }
+  here= hold=; while :; do case ${1:-} in --here) here=1; shift ;; --hold) hold=1; shift ;; *) break ;; esac; done
   want=${1:-}; text=${2:-}
   # a Gemini run's name (features/gemini.md): a new agy run continues its conversation once the last one ended
   am=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/$want.meta
   if [ -f "$am" ] && [ -n "$text" ] && [ "$(jq -r '.root // empty' "$am" 2>/dev/null)" = "$ROOT" ]; then
+    [ -z "$hold" ] || { echo "--hold: not for a Gemini run (its sends don't take held messages); nothing held"; exit 2; }
     # a relay names its sender, this session (verify-approval.sh checks it is the relay's source)
     from=; [[ $text != *'APPROVAL relayed from the user'* ]] ||
       from=$(list_sessions | awk -F'\t' -v s="${CLAUDE_CODE_SESSION_ID:-}" 's != "" && $1 == s && !k++ { print $2 }')
     AGY_FROM=$from exec bash "$(dirname "$SELF")/agy-run" send "$want" "$text"
   fi
-  [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: session-status --send-when-idle [--here] ID TEXT (ID: 8+ characters)"; exit 2; }
+  [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: session-status --send-when-idle [--here | --hold] ID TEXT (ID: 8+ characters)"; exit 2; }
   # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (relaying.md):
   # each path that resumes with TEXT refuses one (exit 6). A live session's `send:` leaves TEXT to SendMessage, which it reads.
   no_relay() {
@@ -3572,6 +3582,42 @@ if [ -n "$SEND" ]; then
     while [ $i -lt 50 ] && n=$(awk -v id="$s" '$1 == id {print $2; exit}' <<<"$pairs") && [ -n "$n" ] && [ "$n" != "$old" ]; do s=$n i=$((i + 1)); done
     [ "$s" = "$old" ] || { echo "${old:0:8} is superseded by ${s:0:8}, which owns its task now: send to that one (--send-when-idle ${here:+--here }${s:0:8} TEXT); nothing sent"; exit 5; }
   fi
+  if [ -n "$hold" ]; then
+    [[ $text != *'APPROVAL relayed from the user'* ]] ||
+      { echo "a relay is never held: whoever acts on it gets it now (send it without --hold); nothing held"; exit 6; }
+    row=$(find_session "$want") || { echo "an account's session listing failed; nothing held"; exit 1; }
+    if [ -n "$row" ]; then
+      read_row id name
+      # a handed-over predecessor gets no more sends, so its list would never go
+      [[ ! $name =~ -prev-[0-9]+$ ]] || { echo "\"$name\" (${id:0:8}) handed over: hold for the session that owns its work now; nothing held"; exit 5; }
+    else
+      set -- "$TRANSCRIPTS/$want"*.jsonl; [ $# = 1 ] && [ -e "$1" ] || { echo "no session $want: not listed, and not one transcript here; nothing held"; exit 2; }
+      id=$(basename "$1" .jsonl) name=${id:0:8}
+    fi
+    f=$(held_file "$id") || { echo "$ROOT isn't set up for coordination (no replies folder); nothing held"; exit 2; }
+    from=$(list_sessions | awk -F'\t' -v s="${CLAUDE_CODE_SESSION_ID:-}" 's != "" && $1 == s { print "\"" $2 "\" (" substr(s, 1, 8) ")"; exit }')
+    mkdir -p "${f%/*}"; inbox_lock "$f"
+    k=$(( $(awk '/^## [0-9]+ · / { n = $2 } END { print n + 0 }' "$f" 2>/dev/null) + 1 ))
+    printf '\n## %s · unread · %s · from %s · held\n%s\n' "$k" "$(date '+%m-%d %H:%M')" "${from:-unknown}" "$(sed 's/^#/ #/' <<<"$text")" >> "$f" ||
+      { echo "couldn't write $f; nothing held"; exit 1; }
+    echo "held for \"$name\" (${id:0:8}): it goes with your next --send-when-idle to it, never on its own ($f #$k)"; exit 0
+  fi
+  # with_held ID: takes ID's held messages (hb) and adds them to TEXT, noting their numbers (held_back sets them unread
+  # again under the lock when the resume fails); none beside a relay, which goes alone. send: a `send:` line's, left
+  # for a later send under SESSION_STATUS_KEEP_HELD (the watcher's forwards, whose one-line outbox entry carries only
+  # their own text).
+  hb=
+  with_held() {
+    [ -z "${2:-}" ] || [ -z "${SESSION_STATUS_KEEP_HELD:-}" ] || return 0
+    hf=$(held_file "$1") && [ -f "$hf" ] && [[ $text != *'APPROVAL relayed from the user'* ]] || return 0
+    rm -f "$hf.ids"; hb=$(HELD_F=$hf HELD_IDS=$hf.ids take_held) && [ -n "$hb" ] && text+=$'\n\n'"$hb"; return 0
+  }
+  held_back() {
+    [ -n "$hb" ] || return 0
+    ( inbox_lock "$hf"; awk -v ids="$hf.ids" 'BEGIN { while ((getline l < ids) > 0) t[l] }
+      /^## [0-9]+ · read · / && ($2 in t) { sub(/ · read · /, " · unread · ") } 1' "$hf" > "$hf.$$" && mv "$hf.$$" "$hf" )
+  }
+  held_shown() { [ -z "$hb" ] || printf '%s\n' "$hb"; }   # above a `send:` line: the caller sends it after the text
   # The account a resume runs under, and the name it keeps there: --here moves one from another account to this one.
   to() { if [ -n "$here" ]; then echo claude; else echo "$pre"; fi; }
   moved() { [ -n "$here" ] && [ "$pre" != claude ]; }
@@ -3594,12 +3640,13 @@ if [ -n "$SEND" ]; then
       fi
       if [ -z "$pid" ]; then
         no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4
-        resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")" || exit 1
+        with_held "$id"; resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")" || { held_back; exit 1; }
         echo "woke \"$name\" (${id:0:8}, was $st) with the text$(moved && echo ', moved to this account')"; exit 0
       fi
       # Live under another account: its socket takes the message at once, mid-turn or on a prompt too.
       if [ -z "$here" ] && [ "$pre" != claude ] && addr=$(sock_addr "$pid"); then
-        echo "send: SendMessage to \"$addr\" now (\"$name\", $status, live under another account); the text is yours to send"; exit 0
+        with_held "$id" send; held_shown
+        echo "send: SendMessage to \"$addr\" now (\"$name\", $status, live under another account); the text is yours to send${hb:+, with the held messages above after it (off its held list now: a failed send resends them)}"; exit 0
       fi
       mid_turn || break
     fi
@@ -3615,21 +3662,23 @@ if [ -n "$SEND" ]; then
       { echo "no session $want in this account, and another account shares these transcripts: it may run there. Turn features.accounts on (session-status --init --check), or resume it yourself once the user confirms it isn't running"; exit 2; }
     sid=$(basename "$1" .jsonl)
     no_relay; ! too_big "$1" "$sid" "$sid" || exit 4
-    resume_with claude "$ROOT" "$sid" "$text" || exit 1
+    with_held "$sid"; resume_with claude "$ROOT" "$sid" "$text" || { held_back; exit 1; }
     echo "resumed ${sid:0:8} with the text (not listed in any account)"; exit 0
   fi
   if [ "$pre" = claude ]; then
-    echo "send: SendMessage to \"$name\" now ($status, live in this account); the text is yours to send"; exit 0
+    with_held "$id" send; held_shown
+    echo "send: SendMessage to \"$name\" now ($status, live in this account); the text is yours to send${hb:+, with the held messages above after it (off its held list now: a failed send resends them)}"; exit 0
   fi
   [ "$status" = idle ] && [ "$kind" = background ] || {
     echo "\"$name\" is $status in another account (SendMessage can't reach it): ask the user to answer it: $pre attach ${id:0:8}"; exit 3; }
   no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4
   stop_session "$pre" "$id" || { echo "couldn't stop \"$name\""; exit 1; }
+  with_held "$id"
   if ! resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")"; then
     # A failed move (e.g. the folder isn't trusted here) mustn't leave it stopped: put it back where it ran.
     moved && resume_with "$pre" "$cwd" "$id" "$text" &&
       { echo "couldn't move \"$name\" (${id:0:8}) here; resumed it with the text in its own account instead, so SendMessage still can't reach it"; exit 1; }
-    exit 1
+    held_back; exit 1
   fi
   if moved; then echo "moved \"$name\" (${id:0:8}) to this account: stopped while idle, resumed here with the text; SendMessage reaches it now"
   else echo "delivered to \"$name\" (${id:0:8}, another account): stopped while idle, resumed with the text"; fi; exit 0
@@ -3825,6 +3874,8 @@ if [ -n "$HANDOVER" ]; then
   nid=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); nid=${nid##* }
   [ -n "$nid" ] || { settings_undo; echo "${pid:+stopped \"$name\" (${id:0:8}), but }the new session didn't start: $(tail -1 <<<"$out")"; exit 1; }
   rm -f "$ovr"; settings_done
+  # its held list (--send-when-idle --hold) goes to the successor, which gets the sends now
+  ho=$(held_file "$id") && [ -f "$ho" ] && { [ -f "${ho%/*}/$nid.md" ] || mv "$ho" "${ho%/*}/$nid.md"; }
   [ -z "$esc" ] || usage "$([ -n "$n" ] && echo chunk || echo task)" escalate "${model%\[1m\]}" "$effort" "$base"
   [ -n "$hmode" ] || ! mode_ok "$hown" ||
     echo "mode $hown not carried: it is looser than default and not in policy.modes, so the successor starts in the account's default mode"

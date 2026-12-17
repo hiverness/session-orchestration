@@ -1365,6 +1365,25 @@ out=$(SESSION_STATUS_POLL_S=1 run --send-when-idle "$rid" "Follow up: X"); wait
 # A relay block to a live session: SendMessage delivers it as a peer message, which its hook reads: not refused.
 out=$(run --send-when-idle "$rid" $'APPROVAL relayed from the user\nQuote: x') && [[ $out == 'send: SendMessage to "rev" now'* ]] ||
   { echo "send of a relay to a live session refused: $out"; exit 1; }
+# --hold: nothing sent, kept in its held list; a relay is never held (exit 6). The next send to it prints them above
+# its `send:` line (marked read, so only once), but never beside a relay, nor for the watcher's forwards (KEEP_HELD).
+mkdir -p "$tmp/replies"; echo "Replies folder: \`$tmp/replies\`" > "$root/CLAUDE.local.md"
+out=$(run --send-when-idle --hold "$rid" $'Note A\n# two') && [[ $out == 'held for "rev" (22222222): it goes with your next --send-when-idle to it, never on its own ('*'/held/22222222.md #1)' ]] &&
+  ! calls | grep -q 'stop\|--bg' || { echo "send --hold: $out"; exit 1; }
+hf=${out##*(}; hf=${hf% #1)}
+rc=0; out=$(run --send-when-idle --hold "$rid" $'APPROVAL relayed from the user\nQuote: x') || rc=$?
+[ "$rc" = 6 ] && grep -q '^a relay is never held' <<<"$out" && [ "$(grep -c '^## ' "$hf")" = 1 ] ||
+  { echo "send --hold of a relay: $rc $out"; exit 1; }
+[[ $(run --send-when-idle "$rid" $'APPROVAL relayed from the user\nQuote: x') == 'send: SendMessage to "rev" now'*'yours to send' ]] &&
+  [[ $(SESSION_STATUS_KEEP_HELD=1 run --send-when-idle "$rid" x) == 'send: '*'yours to send' ]] || { echo "held shown beside a relay, or for a forward"; exit 1; }
+out=$(run --send-when-idle "$rid" "Follow up: Y")
+[[ $out == 'Held messages (1, oldest first; none needs an action or a reply):'$'\n''['[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]' unknown]'$'\n''  Note A'$'\n''  # two'$'\n''send: SendMessage to "rev" now (idle, live in this account); the text is yours to send, with the held messages above after it (off its held list now: a failed send resends them)' ]] &&
+  [ "$(run --send-when-idle "$rid" "Again")" = 'send: SendMessage to "rev" now (idle, live in this account); the text is yours to send' ] ||
+  { echo "held not delivered with the next send: $out"; exit 1; }
+# a handed-over predecessor (NAME-prev-K) gets no more sends: refused (exit 5), nothing held
+setacct cfg "$(sess "$rid" rev-prev-1 idle 1)"
+rc=0; out=$(run --send-when-idle --hold "$rid" "Note") || rc=$?
+[ "$rc" = 5 ] && [ "$(grep -c '^## ' "$hf")" = 1 ] || { echo "send --hold to a -prev-K: $rc $out"; exit 1; }
 setacct cfg ""; setacct .claude-work "$(sess "$rid" rev idle 1)"
 run --activity | grep -q "$rid" && { echo "accounts off still asked the other account"; exit 1; }
 echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
@@ -1398,6 +1417,13 @@ setacct .claude-work "$(sess "$rid" rev waiting 1)"
 setacct .claude-work "$(sess "$rid" rev '' null)"
 run --send-when-idle "$rid" "Wake up" | grep -q '^woke "rev"' && [ "$(calls | grep -v ' agents ')" = ".claude-work --bg --resume $rid Wake up" ] ||
   { echo "send retired failed"; exit 1; }
+# A held note rides in a resume's text; a resume that fails keeps it held for the next send.
+run --send-when-idle --hold "$rid" "Note B" >/dev/null
+rc=0; FAIL_BG_IN=.claude-work run --send-when-idle "$rid" "Wake up" >/dev/null || rc=$?
+calls >/dev/null; run --send-when-idle "$rid" "Wake up" | grep -q '^woke "rev"' && [ "$rc" = 1 ] &&
+  [[ $(calls | grep -v ' agents ') == ".claude-work --bg --resume $rid Wake up"$'\n\n''Held messages (1, oldest first; none needs an action or a reply):'$'\n''['*' unknown]'$'\n''  Note B' ]] ||
+  { echo "held not in the resume's text, or lost on a failed resume: $rc"; exit 1; }
+rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 setacct .claude-work ""
 run --send-when-idle "${rid:0:8}" "Back" | grep -q '^resumed 22222222' && [ "$(calls | grep -v ' agents ')" = "cfg --bg --resume $rid Back" ] ||
   { echo "send unlisted failed"; exit 1; }
@@ -2160,7 +2186,10 @@ printf '%s\n' '{"type":"user","message":{"content":"x"}}' '{"type":"assistant","
   '{"type":"system","subtype":"local_command"}' '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' '{"type":"queue-operation"}' >> "$proj/$hid.jsonl"
 # (Its newest report kept off a plan, ABC-40-report.md, is the one continued from.)
 touch -t 202001010000 "$root/replies/ABC-40.md"; echo report > "$root/replies/ABC-40-report.md"
+# (Its held list, --send-when-idle --hold, goes to the successor.)
+mkdir -p "$root/replies/held"; printf '\n## 1 · unread · 12-17 03:00 · from x · held\nNote\n' > "$root/replies/held/88888888.md"
 [ "$(run --handover "${hid:0:8}" -- 'Do X.')" = 'handed ABC-40 over: "fix it" (88888888) stopped, superseded by "ABC-40-fix-it" (abcdef12)' ] &&
+  [ ! -e "$root/replies/held/88888888.md" ] && grep -q '^Note$' "$root/replies/held/abcdef12.md" && rm -r "$root/replies/held" &&
   [ "$(calls | grep -v ' agents ')" = "$(printf 'cfg stop 88888888\ncfg --bg -n ABC-40-fix-it Work on ABC-40: continue from replies/ABC-40-report.md. Do X. Supersedes: %s (transcript %s; read only the parts you need, never whole).' "$hid" "$proj/$hid.jsonl")" ] ||
   { echo "handover failed"; calls; exit 1; }
 rm "$root/replies/ABC-40-report.md"

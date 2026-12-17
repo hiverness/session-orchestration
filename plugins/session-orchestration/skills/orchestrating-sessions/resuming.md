@@ -37,6 +37,11 @@ while a session of the same project, live or retired but not failed, is named `N
 successor, which owns the task now; send it there.
 A relayed approval in the text is refused (exit 6): a relay is a message ([relaying.md](relaying.md#relaying)).
 
+**A note that needs no action yet** (`--send-when-idle --hold <id> '<text>'`): nothing is sent and the session
+isn't woken; the note waits and goes with your next `--send-when-idle` to it, under `Held messages`. When that send
+prints the held block above its `send:` line, send the block after your text. Never hold a relay, a task or a
+question: they go now.
+
 ## A send with no reply
 
 A successful send isn't proof of delivery. A session in a different permission mode may hold your message for its
