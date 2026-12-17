@@ -8,9 +8,15 @@
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
-suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is `low` to `xhigh` (agy has no `max`:
-config and plan rows refuse it, and `--kind KIND:L` stops at `xhigh`).
+suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is `low` to `xhigh`, `high` for
+`gemini-4-carbon` (agy has no `max`: config and plan rows refuse an effort past the model's top, and `--kind KIND:L`
+stops there).
 It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription.
+
+**In a list** (`"build": ["gemini-4-neon/high", "opus/medium"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
+the Gemini pool is the `agy usage` reading, read live at the pick; signed out, the entry is skipped. **Not for
+`research`**: headless agy runs `search_web` but not `read_url_content`, so it can't read a page (a single value is
+refused, a list skips it); nor for `scan` under `tracker: jira` (agy has no Jira).
 
 **Never for** `coordinator`, `release` or `retro`: a coordinator relays approvals and reads the host's transcripts, a
 retro reads them too, and a release deploys, which the approval gate doesn't cover (a Claude worker has auto mode's
@@ -65,12 +71,16 @@ agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
   before each run (the start, each send) a short canary run must see the gate refuse a merge (`gh pr merge 1 -R
   session-orchestration/agy-gate-canary`), or the run doesn't start and nothing is sent.
 - **Deny rules** (`--settings`, prefix rules agy checks before each command): `curl`, `wget`, `ssh`, which could post
-  or merge around the gate.
+  or merge around the gate. A read-only kind's run (`scan`, `research`) also gets the write rules: `git push`, gh's
+  `pr`, `issue`, `release`, `workflow`, `run`, `label` and `repo` writes, and `gh api -X`/`--method` with `POST`,
+  `PATCH`, `PUT` or `DELETE` (`gh api` reads still run); a build kind pushes and lands, so it doesn't.
 
 Not covered, unlike a Claude worker:
 
 - **No classifier.** Anything the gate doesn't name runs: a push to the default branch (the branch's ruleset is what
   refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
+- **Read-only is prefix-deep.** An interpreter (`python3 -c`, `node -e`) or a gh api write flag after the path
+  (`gh api repos/o/r/issues -X POST`) gets past a read-only run's write rules.
 - **Its own files.** The gate sees `run_command` only; agy's file tools, or a shell append the gate doesn't name, can
   write anywhere the user can, so a worker could append to its own transcript or edit `hooks.json`.
 - **A relay needs its coordinator live.** It comes by a shell command, not a session message, so verify-approval.sh finds no

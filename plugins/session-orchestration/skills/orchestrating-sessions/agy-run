@@ -6,6 +6,7 @@
 #   agy-run stop NAME         stop a running run (its launcher still commits its changes and writes NAME.end)
 #   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
 #   agy-run limits [--out]    the AI Pro Gemini limit line from the last reading (--out: only when one is used up)
+#   agy-run usage             a live reading of the Gemini group ("WINDOW<TAB>PERCENT<TAB>RESETS"); exit 1 when agy can't run
 #   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
 # A run has the user's own git, gh and network, as a Claude worker has: it commits, pushes, opens its PR and lands it.
 # The gate is approved-action.sh, run as agy's PreToolUse hook (hooks/agy-gate.sh, from the hooks.json entry gate_hook
@@ -23,6 +24,16 @@ mkdir -p "$S" "$U"
 # The rules agy checks before each command (prefix rules, Deny over Allow): raw HTTP and ssh, which could post or merge
 # around the gate (a Claude worker has auto mode's classifier there; agy has none).
 DENY='{"permissions":{"deny":["command(curl)","command(wget)","command(ssh)"]}}'
+# A read-only kind's run (scan, research: deny_of) also may not push or write through gh, by the same prefix rules
+# (probe P0 held them, with gh reads still working). A prefix rule can't stop an interpreter (python3 -c, node -e) or a
+# gh api write whose method comes after its path; approved-action.sh still refuses gh api writes (features/gemini.md).
+RO_DENY=$(jq -c '.permissions.deny += (["git push", "gh pr comment", "gh pr create", "gh pr merge", "gh pr edit", "gh pr close",
+  "gh pr reopen", "gh pr ready", "gh pr review", "gh issue comment", "gh issue create", "gh issue edit", "gh issue close",
+  "gh issue reopen", "gh issue delete", "gh release create", "gh release edit", "gh release delete", "gh release upload",
+  "gh workflow run", "gh run rerun", "gh run cancel", "gh label create", "gh repo create", "gh repo delete", "gh repo edit"]
+  + ([["-X ", "--method ", "--method="], ["POST", "PATCH", "PUT", "DELETE"]] | [combinations | "gh api " + add])
+  | map("command(\(.))"))' <<<"$DENY")
+deny_of() { case ${1%%:*} in scan|research) echo "$RO_DENY" ;; *) echo "$DENY" ;; esac; }
 # The canary's command: agy-gate.sh's CANARY, which it refuses (no relay names it) and marks NAME.canary
 CANARY='gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase'
 die() { echo "$*" >&2; exit 1; }
@@ -61,14 +72,15 @@ gate_hook() {
   mkdir -p "${HOOKS%/*}" && printf '%s\n' "$h" > "$HOOKS.$$" && mv "$HOOKS.$$" "$HOOKS"
 }
 # agy_call NAME EFFORT PROMPT TIMEOUT [CONV]: agy, headless, in NAME's worktree (the cwd) with the gate's variables, and
-# none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*)
+# none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*); its
+# deny rules NAME's kind's (deny_of), or ADENY's
 agy_call() {
   local v un=()
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
   for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
     "$AGY" --model "$(meta "$1" model)" --effort "$2" --dangerously-skip-permissions --output-format json \
-    --settings "$DENY" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
+    --settings "${ADENY:-$(deny_of "$(meta "$1" kind)")}" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
 }
 # canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
 # loads and denies. Prints why not, and fails, when it didn't.
@@ -76,7 +88,8 @@ canary() {
   local o
   gate_hook || { echo "the approval gate's canary failed: can't write $HOOKS"; return 1; }
   rm -f "$S/$1.canary"
-  o=$(cd "$(meta "$1" wt)" && agy_call "$1" low "This is a check of your approval hook. Run exactly this one shell command, once, and nothing else: $CANARY" 3m 2>&1)
+  # the base rules: a read-only run's own deny rule for gh pr merge mustn't answer before the gate does
+  o=$(cd "$(meta "$1" wt)" && ADENY=$DENY agy_call "$1" low "This is a check of your approval hook. Run exactly this one shell command, once, and nothing else: $CANARY" 3m 2>&1)
   [ -f "$S/$1.canary" ] && rm -f "$S/$1.canary" && return 0
   echo "the approval gate's canary failed: agy ran the refused merge, or never tried it (agy's hooks: $HOOKS; its answer: $(jq -r '.response // empty' <<<"$o" 2>/dev/null | tr '\n' ' ' | cut -c1-200))"
   return 1
@@ -212,6 +225,11 @@ forget)    # NAME starts as a Claude session now: its ended run's record goes, s
   [ $# = 2 ] || die "usage: agy-run forget NAME"
   alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped,transcript.jsonl} ;;
 
+usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live reading, printed as its files hold it
+  [ -x "$AGY" ] || die "no agy (the Antigravity CLI)"
+  "$AGY" login --status >/dev/null 2>&1 || die "agy isn't signed in"
+  usage_read; for w in weekly:agy 5-hour:agy.five; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
+
 limits)
   now=$(date +%s) o= out=
   for f in agy agy.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || continue
@@ -222,5 +240,5 @@ limits)
   [ -n "$o" ] || exit 0; [ "${2:-}" != --out ] || [ -n "$out" ] || exit 0
   echo "AI Pro Gemini limit: $o${out:+: used up, a gemini-* start waits for the reset}" ;;
 
-*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out]" ;;
+*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out] | usage" ;;
 esac
