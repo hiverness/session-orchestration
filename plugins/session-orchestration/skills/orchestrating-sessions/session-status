@@ -529,8 +529,8 @@ inbox_unread() {   # the unread entries, heading and text, oldest first
 # (hooks/held-inject.sh: --inbox --take-held), and so does any other wake. Not in --changes.
 WATCHING=~/.cache/session-status/$ENC.watching HOLD_WAKE=~/.cache/session-status/$ENC.hold-wake
 # take_held [MAX [SUFFIX [UNWATCH]]]: the unread held entries, oldest first, as a `Held messages` block (each
-# `[MM-DD HH:MM SENDER]`, its text indented two spaces; SUFFIX ends the header's parenthesis), marked read under the
-# inbox lock, so two takers never deliver one twice. With MAX, only the oldest that fit in MAX bytes; the rest stay
+# `[MM-DD HH:MM SENDER] TEXT`, further lines indented two spaces, as hivemind's app; SUFFIX ends the header's
+# parenthesis), marked read under the inbox lock, so two takers never deliver one twice. With MAX, only the oldest that fit in MAX bytes; the rest stay
 # unread. HOLD_WAKE goes once none is left. UNWATCH: WATCHING dropped under the same lock (held_out).
 # HELD_F: another file of such entries instead (a worker's, held_file); HOLD_WAKE is the inbox's only. HELD_IDS: a file
 # that gets the taken entries' numbers (held_back sets them unread again).
@@ -543,7 +543,8 @@ take_held() {
         if (on) { split($0, p, " · "); fr = $0; sub(/ · held$/, "", fr); fr = substr(fr, index(fr, " · from ") + length(" · from "))
           if (fr ~ /^"[^"]*"/) { match(fr, /^"[^"]*"/); fr = substr(fr, 2, RLENGTH - 2) }
           id[++n] = $2; e[n] = "[" p[3] " " fr "]" }; next }
-      pass == 1 { if (on) { l = $0; sub(/^ #/, "#", l); e[n] = e[n] "\n" (l == "" ? "" : "  " l) }; next }
+      pass == 1 { if (on) { l = $0; sub(/^ #/, "#", l)   # the first text line beside its [STAMP SENDER], the rest indented
+          if (got[n]) e[n] = e[n] "\n" (l == "" ? "" : "  " l); else if (l != "") { e[n] = e[n] " " l; got[n] = 1 } }; next }
       pass == 2 && FNR == 1 {
         s = 120; for (i = 1; i <= n; i++) { sub(/\n+$/, "", e[i]); s += length(e[i]) + 1; if (max > 0 && s > max) break; take[id[i]]; b = b e[i] "\n"; k++ }
         if (k) printf "Held messages (%d, oldest first; none needs an action or a reply%s):\n%s", k, sfx, b > blk
