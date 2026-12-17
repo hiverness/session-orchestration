@@ -12,6 +12,13 @@ hand works with the feature off.
 A retro run (the `retro` skill) measures how this setup's sessions turn tokens into finished work and ranks at most 5
 changes. It only measures and proposes; the user approves.
 
+`retro.py kinds` groups `start` lines by `(kind, model, effort)`. Alongside the host-transcript columns (`usd`,
+`usd_median`, `done_share`, `handovers`, `nudges`, `minutes_to_done`, `escalations`, `advisor_calls_median`,
+`advisor_usd`), it reports `fallback` (list starts that fell back past the first entry, `-` for single values) and
+`pool_pct` (median weekly pool percent spent per non-overlapping agy run, `~` when runs overlapped, `-` for Claude
+rows). Gemini/agy starts join their `agy/NAME.meta` and `.end` records, taking `done_share` from the report's first
+line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and `usd` as `-`.
+
 ## Settings
 
 `session-status --config KEY` prints each one in effect.

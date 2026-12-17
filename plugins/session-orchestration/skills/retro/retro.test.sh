@@ -484,7 +484,7 @@ printf '%s\n' "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"
   "{\"t\":1791825000,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"opus\",\"effort\":\"high\",\"sess\":\"$(h kind-worker)\"}" \
   "{\"t\":1791820000,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"opus\",\"effort\":\"high\",\"sess\":\"$(h kind-worker)\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-[ "$(grep -v '^kind' <<<"$out")" = $'build\topus\tmedium\t2\t1\t10.0\t10.0\t1.00\t1\t1\t30\t1\t0\t0.0\nscan\thaiku\tlow\t1\t1\t1.0\t1.0\t0.00\t0\t0\t-\t0\t0\t0.0' ] ||
+[ "$(grep -v '^kind' <<<"$out")" = $'build\topus\tmedium\t2\t1\t10.0\t10.0\t1.00\t1\t1\t30\t1\t0\t0.0\t-\t-\nscan\thaiku\tlow\t1\t1\t1.0\t1.0\t0.00\t0\t0\t-\t0\t0\t0.0\t-\t-' ] ||
   fail "kinds: join by hashed name and Supersedes:, haiku rates, done, handovers, nudges, minutes, escalations after the start" "$out"
 # --project: a start joined only to another project's sessions is left out (kind-far, in -y-proj); one joined to none
 # (the sess-less build start) stays, unjoined.
@@ -531,7 +531,7 @@ mkdir -p "$a/dddddd05-1111/subagents"
 for i in 1 2; do echo '{"type":"assistant","timestamp":"2026-10-12T17:01:00.000Z","message":{"id":"m7","model":"claude-haiku-5-5","usage":{"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":1000000}]}}}'; done > "$a/dddddd05-1111/subagents/agent-x.jsonl"
 echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"opus\",\"effort\":\"medium\",\"sess\":\"$(h kind-adv)\",\"advisor\":\"fable\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t10.0$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
+grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t10.0\t-\t-$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
   fail "kinds: an advisor start is its own arm; fable and sonnet 5.5 rates; advisor calls and cost, subagents' once each" "$out"
 # A split retro's section session replies nothing: it is done when its group's status file says done. Removed again.
 mkdir -p "$tmp/sr/sections"; echo done > "$tmp/sr/sections/g1.status"
@@ -541,6 +541,33 @@ printf '%s\n' '{"type":"custom-title","customTitle":"kind-sec"}' \
 echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"retro\",\"model\":\"sonnet\",\"effort\":\"high\",\"sess\":\"$(h kind-sec)\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7); rm "$a/dddddd06-1111.jsonl"
 grep -q $'^retro\tsonnet\thigh\t1\t1\t[^\t]*\t[^\t]*\t1.00\t' <<<"$out" || fail "kinds: a section session is done by its group's status file" "$out"
+# agy runs and model-pool picks: a gemini start joins agy/NAME.meta, .end, report and transcript (done_share from
+# `· merged`/`· done`, minutes from meta at to .end at, nudges from peer sends, usd `-`, pool_pct from u1 - u0);
+# overlapping runs on the same pool show `~`; alt > 0 counts in fallback, single-value starts stay `-`.
+agy=$home/.cache/session-status/agy rep=$tmp/agy-rep; mkdir -p "$agy" "$rep"
+echo 'gem-clean · branch gem-clean · merged' > "$rep/gem-clean.md"
+printf '{"name":"gem-clean","kind":"build","model":"gemini-4-neon","effort":"high","root":"/x/proj","report":"%s/gem-clean.md","at":1791824410,"u0":4}\n' "$rep" > "$agy/gem-clean.meta"
+echo '{"status":"SUCCESS","rc":0,"at":1791825610,"u1":7}' > "$agy/gem-clean.end"
+printf '%s\n' '{"type":"user","message":{"content":"brief"}}' '{"type":"agent-name","agentName":"gem-clean"}' \
+  '{"type":"user","origin":{"kind":"peer","from":"uds:agy-run","name":"coord","body":"go"},"message":{"content":"go"}}' \
+  '{"type":"user","origin":{"kind":"peer","from":"uds:agy-run","name":"coord","body":"yes"},"message":{"content":"yes"}}' > "$agy/gem-clean.transcript.jsonl"
+echo 'gem-ov1 · branch gem-ov1 · done' > "$rep/gem-ov1.md"
+echo 'gem-ov2 · branch gem-ov2 · blocked' > "$rep/gem-ov2.md"
+printf '{"name":"gem-ov1","kind":"scan","model":"gemini-4-hydrogen","effort":"low","root":"/x/proj","report":"%s/gem-ov1.md","at":1791828010,"u0":10}\n' "$rep" > "$agy/gem-ov1.meta"
+echo '{"status":"SUCCESS","rc":0,"at":1791829210,"u1":16}' > "$agy/gem-ov1.end"
+printf '{"name":"gem-ov2","kind":"scan","model":"gemini-4-hydrogen","effort":"low","root":"/x/proj","report":"%s/gem-ov2.md","at":1791828610,"u0":12}\n' "$rep" > "$agy/gem-ov2.meta"
+echo '{"status":"SUCCESS","rc":0,"at":1791829810,"u1":18}' > "$agy/gem-ov2.end"
+printf '%s\n' "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"gemini-4-neon\",\"effort\":\"high\",\"sess\":\"$(h gem-clean)\",\"alt\":0,\"pick\":\"order\"}" \
+  "{\"t\":1791828000,\"k\":\"start\",\"what\":\"scan\",\"model\":\"gemini-4-hydrogen\",\"effort\":\"low\",\"sess\":\"$(h gem-ov1)\",\"alt\":1,\"pick\":\"headroom\"}" \
+  "{\"t\":1791828600,\"k\":\"start\",\"what\":\"scan\",\"model\":\"gemini-4-hydrogen\",\"effort\":\"low\",\"sess\":\"$(h gem-ov2)\",\"alt\":0,\"pick\":\"headroom\"}" \
+  '{"t":1791828700,"k":"start","what":"mechanical","model":"sonnet","effort":"medium","alt":1,"pick":"order"}' >> "$st/usage.jsonl"
+out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
+grep -q $'^build\tgemini-4-neon\thigh\t1\t1\t-\t-\t1.00\t0\t2\t20\t0\t-\t-\t0\t3$' <<<"$out" &&
+  grep -q $'^scan\tgemini-4-hydrogen\tlow\t2\t2\t-\t-\t0.50\t0\t0\t20\t0\t-\t-\t1\t~$' <<<"$out" &&
+  grep -q $'^mechanical\tsonnet\tmedium\t1\t0\t0\t-\t-\t0\t0\t-\t0\t-\t0.0\t1\t-$' <<<"$out" ||
+  fail "kinds: agy join, pool_pct, overlap ~, fallback count vs single-value -" "$out"
+out=$(XDG_STATE_HOME=$tmp/state retro kinds 7 --project y-proj)
+! grep -q 'gemini-4-neon' <<<"$out" || fail "kinds --project: another project's agy start left out" "$out"
 # kinds with no usage log, or one that starts after the window: unmeasured (exit 2, why on stderr), not empty rows.
 rc=0; out=$(XDG_STATE_HOME=$tmp/nostate retro kinds 7 2>&1) || rc=$?
 [ "$rc" = 2 ] && [ "$out" = "unmeasured: no usage log (telemetry off, or nothing logged yet)" ] || fail "kinds, no log: rc $rc" "$out"

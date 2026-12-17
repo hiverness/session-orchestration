@@ -77,11 +77,15 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   compaction), minutes; then a `ratio` line per kind (median act/est, last 20) and
                                   an `escalations` line (chunk handovers with --escalate in the window, when any)
   kinds [days=7]                  per kind/model/effort of the usage log's start lines (session-status --kind KIND NAME),
-                                  joined to sessions by hashed name and their successors: starts, joined, USD (sum,
-                                  median), share reaching `reply … done`, handovers, nudges, median minutes to done,
-                                  escalations, median advisor calls per start and their USD (subagents' too); a
-                                  sized start (--kind build:L) groups as build:L, one with an advisor
-                                  (plan.advisor.KIND) as build+fable. No usage log, or one starting after the
+                                  joined to sessions by hashed name and their successors (or agy/NAME.meta for Gemini
+                                  runs): starts, joined, USD (sum, median; `-` for flat-pool agy runs), share reaching
+                                  `reply … done` (agy: report first line `· merged` or `· done`), handovers, nudges
+                                  (agy: sends in its transcript), median minutes to done, escalations, median advisor
+                                  calls per start and their USD (subagents' too), fallback (starts from a model list
+                                  with alt > 0; `-` for single-value starts), and pool_pct (median Gemini weekly
+                                  percent change u1 - u0 for non-overlapping agy runs; `~` when overlapping, `-` for
+                                  Claude or unmeasured); a sized start (--kind build:L) groups as build:L, one with an
+                                  advisor (plan.advisor.KIND) as build+fable. No usage log, or one starting after the
                                   window's end: `unmeasured: WHY` on stderr, exit 2 (chunks says it too, and goes on).
                                   With --project, starts joined only to other projects' sessions are left out
   marks [days=28]                 per model id (as handoff.models keys it), non-coordinator sessions: sessions, USD,
@@ -176,6 +180,7 @@ def roots():
 
 
 PROJECT = None  # --project's test on a transcript path; None reads every project
+PROJECT_ROOT = None  # --project's test on an absolute project root (agy meta.root)
 
 
 def former_roots(root):
@@ -209,6 +214,17 @@ def project_filter(arg):
             return any(d == e or d.startswith(e + "--") for e in enc)
         return any(cwd == r or cwd.startswith(r.rstrip("/") + "/") for r in rs)
     return keep
+
+
+def project_root_filter(arg):
+    """--project's value as a test on a project root path (agy NAME.meta's root)."""
+    if arg[:1] not in "/~.":
+        rx = re.compile(arg)
+        return lambda root: bool(root and rx.search(re.sub(r"[^A-Za-z0-9]", "-", root)))
+    rs = {os.path.abspath(os.path.expanduser(arg)), os.path.realpath(os.path.expanduser(arg))}
+    rs |= set(former_roots(os.path.realpath(os.path.expanduser(arg))))
+    return lambda root: bool(root) and any(x == r or x.startswith(r.rstrip("/") + "/")
+                                           for x in (root, os.path.realpath(root)) for r in rs)
 
 
 def transcripts(every=False):
@@ -957,17 +973,83 @@ def log_gap():
     return None
 
 
+def agy_done(path):
+    """Whether an agy worker's report first line ends in `· merged` or `· done`."""
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            line = fh.readline().strip()
+    except OSError:
+        return False
+    if "·" not in line:
+        return False
+    tail = line.rsplit("·", 1)[-1].strip().lower()
+    return bool(re.match(r"^(?:pr\s+#\d+\s+)?(?:merged|done)\b", tail))
+
+
+def agy_runs():
+    """Gemini/agy runs from CACHE/agy/*.meta with .end, report done status, transcript sends and pool-overlap flag."""
+    d = os.path.join(CACHE, "agy")
+    runs = []
+    for f in sorted(glob.glob(os.path.join(d, "*.meta"))):
+        try:
+            m = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict) or not isinstance(m.get("name"), str) or not isinstance(m.get("at"), (int, float)):
+            continue
+        if m["at"] > END:
+            continue
+        end = {}
+        try:
+            e = json.load(open(f[:-5] + ".end", encoding="utf-8"))
+            if isinstance(e, dict):
+                end = e
+        except (OSError, ValueError):
+            pass
+        if end.get("status") == "NOT STARTED":
+            continue
+        end_at = end.get("at") if isinstance(end.get("at"), (int, float)) else None
+        if end_at is not None and end_at > END:
+            end_at, end = None, {}
+        tr = f[:-5] + ".transcript.jsonl"
+        nudges = (sum(1 for _, o in lines(tr) if isinstance(o, dict) and o.get("type") == "user"
+                      and (o.get("origin") or {}).get("kind") == "peer") if os.path.exists(tr) else 0)
+        u0 = m.get("u0") if isinstance(m.get("u0"), int) and not isinstance(m.get("u0"), bool) else None
+        u1 = end.get("u1") if isinstance(end.get("u1"), int) and not isinstance(end.get("u1"), bool) else None
+        pool = "agy-claude" if str(m.get("model", "")).startswith("agy-claude") else "gemini"
+        runs.append({
+            "name": m["name"], "at": m["at"], "end_at": end_at, "root": m.get("root") or "",
+            "done": agy_done(m.get("report") or ""), "nudges": nudges, "u0": u0, "u1": u1, "pool": pool,
+            "overlapped": False,
+        })
+    # Mark any run whose [at, end_at) overlapped another run on the same pool (un-ended: bounded by AGY_TIMEOUT 2h).
+    for i, a in enumerate(runs):
+        a1 = a["end_at"] if a["end_at"] is not None else a["at"] + 7200
+        for j, b in enumerate(runs):
+            if i == j or a["pool"] != b["pool"]:
+                continue
+            b1 = b["end_at"] if b["end_at"] is not None else b["at"] + 7200
+            if a["at"] < b1 and b["at"] < a1:
+                a["overlapped"] = True
+                break
+    return runs
+
+
 def kinds(days=7):
     """Per kind, model and effort of the usage log's start lines in the window (session-status --kind KIND NAME): starts,
     joined (a session whose name hashes to the line's sess, started from it to that name's next start, plus its
-    Supersedes: successors),
-    USD (sum, median per start), the share whose `reply … done` the gate let through, handovers, nudges (cross-session
-    messages in), median minutes from start to done, escalations (session-status --handover --escalate). KIND carries the
-    start's size (build:L) when it had one and its advisor (build+fable) when it logged one, and advisor calls per start
-    (median) and their USD sum, subagents' included. A start without sess (before the name was logged) is unjoined.
+    Supersedes: successors; or agy/NAME.meta for a Gemini/agy model),
+    USD (sum, median per start; `-` for flat-pool agy runs), the share whose `reply … done` the gate let through (agy:
+    report first line `· merged` or `· done`), handovers, nudges (cross-session messages in; agy: sends in its
+    transcript), median minutes from start to done (agy: meta `at` to `.end` `at`), escalations
+    (session-status --handover --escalate), advisor calls per start (median) and their USD sum, fallback (starts with
+    `alt > 0`, `-` for single-value starts), and pool_pct (median weekly percent delta `u1 - u0` of non-overlapping agy
+    runs; `~` when overlapping, `-` for Claude or unmeasured). KIND carries the start's size (build:L) when it had one
+    and its advisor (build+fable) when it logged one. A start without sess (before the name was logged) is unjoined.
     With --project a start that joins only other projects' sessions is left out (a start line logs no root); one that
     joins none (a failed launch, a start without sess) stays, unjoined."""
-    import hashlib
     window(days)
     if gap := log_gap():   # empty rows would read as no starts: a measured zero
         print(f"unmeasured: {gap}", file=sys.stderr)
@@ -978,6 +1060,9 @@ def kinds(days=7):
     for s in (stats(every=True) if PROJECT else ss).values():   # every project's, to tell another's start apart
         for n in s["names"]:
             by_hash.setdefault(hashlib.sha256(n.encode()).hexdigest()[:12], []).append(s)
+    agy_by_hash = {}
+    for r in agy_runs():
+        agy_by_hash.setdefault(hashlib.sha256(r["name"].encode()).hexdigest()[:12], []).append(r)
     succ = {}
     for s in ss.values():
         succ.setdefault(s["sup"], []).append(s)
@@ -987,36 +1072,67 @@ def kinds(days=7):
             continue
         # A reused name: this start's sessions began from it (a minute of clock slack) to the name's next start.
         nxt = next((x["t"] for x in starts[i + 1:] if o.get("sess") and x.get("sess") == o["sess"]), float("inf"))
-        g = [s for s in by_hash.get(o.get("sess"), []) if o["t"] - 60 <= epoch(s["ts0"]) < nxt - 60]
-        if g and not any(s["sid"] in ss for s in g):   # the log has no root: a start joined to another project's sessions
-            continue
-        g = [ss[s["sid"]] for s in g if s["sid"] in ss]
-        seen = {s["sid"] for s in g}
-        for s in g:   # its successors (handovers), whatever they're named; g grows as it's walked
-            for n in succ.get(s["sid"], []):
-                if n["sid"] not in seen:
-                    seen.add(n["sid"]); g.append(n)
-        # its --handover --escalate lines: sess hashes one of its sessions' names, logged from this start to the next
-        hs = {o.get("sess")} | {hashlib.sha256(n.encode()).hexdigest()[:12] for s in g for n in s["names"]}
-        e = sum(1 for x in escs if x.get("sess") and x.get("sess") in hs and o["t"] <= x["t"] < nxt)
+        model = o.get("model", "?")
+        alt = o.get("alt") if isinstance(o.get("alt"), int) and not isinstance(o.get("alt"), bool) else None
+        if model.startswith(("gemini-", "agy-")):
+            ar = [r for r in agy_by_hash.get(o.get("sess"), []) if o["t"] - 60 <= r["at"] < nxt - 60]
+            if ar and PROJECT_ROOT and not any(PROJECT_ROOT(r["root"]) for r in ar):
+                continue
+            g = [r for r in ar if not PROJECT_ROOT or PROJECT_ROOT(r["root"])][:1]
+            e = sum(1 for x in escs if x.get("sess") and x.get("sess") == o.get("sess") and o["t"] <= x["t"] < nxt)
+        else:
+            g = [s for s in by_hash.get(o.get("sess"), []) if o["t"] - 60 <= epoch(s["ts0"]) < nxt - 60]
+            if g and not any(s["sid"] in ss for s in g):   # the log has no root: a start joined to another project's sessions
+                continue
+            g = [ss[s["sid"]] for s in g if s["sid"] in ss]
+            seen = {s["sid"] for s in g}
+            for s in g:   # its successors (handovers), whatever they're named; g grows as it's walked
+                for n in succ.get(s["sid"], []):
+                    if n["sid"] not in seen:
+                        seen.add(n["sid"]); g.append(n)
+            # its --handover --escalate lines: sess hashes one of its sessions' names, logged from this start to the next
+            hs = {o.get("sess")} | {hashlib.sha256(n.encode()).hexdigest()[:12] for s in g for n in s["names"]}
+            e = sum(1 for x in escs if x.get("sess") and x.get("sess") in hs and o["t"] <= x["t"] < nxt)
         kind = o.get("what", "?") + (f":{o['size']}" if o.get("size") in ("S", "L") else "")   # M: as configured
         kind += f"+{o['advisor']}" if o.get("advisor") and isinstance(o["advisor"], str) else ""   # a trial arm: build+fable
-        groups.setdefault((kind, o.get("model", "?"), o.get("effort", "?")), []).append((o["t"], g, e))
+        groups.setdefault((kind, model, o.get("effort", "?")), []).append((o["t"], g, e, alt))
     print("kind\tmodel\teffort\tstarts\tjoined\tusd\tusd_median\tdone_share\thandovers\tnudges\tminutes_to_done\tescalations"
-          "\tadvisor_calls_median\tadvisor_usd")
+          "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct")
     for (kind, model, effort), rows in sorted(groups.items()):
-        j = [(t, g) for t, g, _ in rows if g]
-        cost = [sum(s["usd"] for s in g) for _, g in j]
-        done = [min((s["done_at"] for s in g if s["done_at"]), default="") for _, g in j]
-        mins = [(epoch(d) - t) / 60 for (t, _), d in zip(j, done) if d]
-        print("\t".join(map(str, [kind, model, effort, len(rows), len(j), round(sum(cost), 2),
-                                  round(statistics.median(cost), 2) if cost else "-",
-                                  f"{len(mins) / len(j):.2f}" if j else "-",
-                                  sum(1 for _, g in j for s in g if s.get("handoff")),
-                                  sum(s["nudges"] for _, g in j for s in g),
-                                  round(statistics.median(mins)) if mins else "-", sum(e for _, _, e in rows),
-                                  statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
-                                  round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2)])))
+        alts = [a for _, _, _, a in rows if a is not None]
+        fallback = sum(1 for a in alts if a > 0) if alts else "-"
+        if model.startswith(("gemini-", "agy-")):
+            j = [g[0] for _, g, _, _ in rows if g]
+            done_n = sum(1 for r in j if r["done"])
+            mins = [(r["end_at"] - r["at"]) / 60 for r in j if r["done"] and r["end_at"] is not None and r["end_at"] >= r["at"]]
+            clean = [r["u1"] - r["u0"] for r in j if r["u0"] is not None and r["u1"] is not None and r["u1"] >= r["u0"] and not r["overlapped"]]
+            over = [r for r in j if r["u0"] is not None and r["u1"] is not None and r["u1"] >= r["u0"] and r["overlapped"]]
+            if clean:
+                m = statistics.median(clean)
+                pool_pct = int(m) if m == int(m) else round(m, 1)
+            elif over:
+                pool_pct = "~"
+            else:
+                pool_pct = "-"
+            print("\t".join(map(str, [kind, model, effort, len(rows), len(j), "-", "-",
+                                      f"{done_n / len(j):.2f}" if j else "-", 0,
+                                      sum(r["nudges"] for r in j),
+                                      round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
+                                      "-", "-", fallback, pool_pct])))
+        else:
+            j = [(t, g) for t, g, _, _ in rows if g]
+            cost = [sum(s["usd"] for s in g) for _, g in j]
+            done = [min((s["done_at"] for s in g if s["done_at"]), default="") for _, g in j]
+            mins = [(epoch(d) - t) / 60 for (t, _), d in zip(j, done) if d]
+            print("\t".join(map(str, [kind, model, effort, len(rows), len(j), round(sum(cost), 2),
+                                      round(statistics.median(cost), 2) if cost else "-",
+                                      f"{len(mins) / len(j):.2f}" if j else "-",
+                                      sum(1 for _, g in j for s in g if s.get("handoff")),
+                                      sum(s["nudges"] for _, g in j for s in g),
+                                      round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
+                                      statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
+                                      round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2),
+                                      fallback, "-"])))
 
 
 def marks(days=28):
@@ -2198,6 +2314,7 @@ def md2html(src, dst):
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state", "session-orchestration")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or f"{HOME}/.cache", "session-status")
 
 
 def inventory():
@@ -3816,6 +3933,7 @@ if __name__ == "__main__":
         if i + 1 >= len(a):
             sys.exit("--project needs a ROOT path or a regex")
         PROJECT = project_filter(a[i + 1])
+        PROJECT_ROOT = project_root_filter(a[i + 1])
         if a[i + 1][:1] in "/~.":
             ROOT = os.path.expanduser(a[i + 1])
         a = a[:i] + a[i + 2:]
