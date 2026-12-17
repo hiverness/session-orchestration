@@ -31,14 +31,16 @@ still pairs. Don't set it yourself unless the user asks.
 **A list** (model pools): `plan.models.<kind>` may be a JSON array of 2 to 4 `model/effort` entries, each on a
 different model (`["gemini-4-neon/high", "opus/medium"]`; `session-status --config` prints it as `a/b,c/d`, the form a
 plan cell takes too); never for `coordinator`, `release` or `retro`. `session-status --kind` then takes the entry whose
-pool has room and says why on one stderr line: a pool is Claude (the account's usage readings) or Gemini (`agy usage`),
+pool has room and says why on one stderr line: a pool is Claude (the account's usage readings), Gemini (`agy usage`),
+or `agy-claude` (opt-in only, never a default: `agy-claude-opus-5-5` and `agy-claude-sonnet-5-5`, agy's Claude and GPT
+group, [features/gemini.md](../../features/gemini.md)),
 spent at 90% of its weekly or 5-hour window, and a pool with no reading counts as room. `plan.pick.<kind>` is the rule:
 `order` (the default) takes the first entry with room, `headroom` the one with the most left (100 minus its higher
-window; no reading ranks last). An entry is skipped where it can't run: fable off this account, agy signed out, a
-Gemini model for `research` (agy can't read a page headless) or for `scan` under `tracker: jira`; a list with no
+window; no reading ranks last). An entry is skipped where it can't run: fable off this account, agy signed out, an
+agy model (`gemini-*` or `agy-*`) for `research` (agy can't read a page headless) or for `scan` under `tracker: jira`; a list with no
 entry but those is invalid. `--plan --next` picks per runnable row the same way ([plans.md](../orchestrating-sessions/plans.md)). Every pool spent:
 the one with the most left, noted; every one used up: exit 4, naming the resets. An effort is held at its model's top
-(`gemini-4-carbon` high, other `gemini-*` xhigh). A subagent takes the first Claude entry's family.
+(`gemini-4-carbon` and `agy-*` high, other `gemini-*` xhigh). A subagent takes the first Claude entry's family.
 
 ## Size the work
 

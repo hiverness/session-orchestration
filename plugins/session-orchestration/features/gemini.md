@@ -1,10 +1,10 @@
 # Feature: Gemini workers
 
-> **Start**: nothing to do. A `gemini-*` model in config `plan.models.<kind>` or a plan row starts that work on
+> **Start**: nothing to do. A `gemini-*` or `agy-*` model in config `plan.models.<kind>` or a plan row starts that work on
 > Google's Antigravity CLI (`agy`) instead of the host's background start: start it with `session-status --launch
 > NAME --kind KIND …` or the line `--plan --next` prints, never by hand.
-> **Read when**: `--kind` says a kind "runs on the Antigravity CLI"; a `Gemini runs:` section or an `AI Pro Gemini
-> limit:` line shows in the sweep; a Gemini run asks for an approval.
+> **Read when**: `--kind` says a kind "runs on the Antigravity CLI"; a `Gemini runs:` section or an `AI Pro`
+> limit line shows in the sweep; an agy run asks for an approval.
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
@@ -13,10 +13,19 @@ suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is 
 stops there).
 It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription.
 
-**In a list** (`"build": ["gemini-4-neon/high", "opus/medium"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
-the Gemini pool is the `agy usage` reading, read live at the pick; signed out, the entry is skipped. **Not for
-`research`**: headless agy runs `search_web` but not `read_url_content`, so it can't read a page (a single value is
-refused, a list skips it); nor for `scan` under `tracker: jira` (agy has no Jira).
+**Claude models on agy (opt-in pool `agy-claude`)**: `agy` also offers `claude-opus-5-5` and `claude-sonnet-5-5` under
+its separate "Claude and GPT models" weekly and 5-hour quota. Name them with an `agy-` prefix (`agy-claude-opus-5-5`,
+`agy-claude-sonnet-5-5`) so they stay distinct from the host's own model ids (`agy-run` strips `agy-` before
+`--model`). Their efforts end at `high`, and they are opt-in only (never a default). Because they run on agy's
+harness rather than the host's, every rule on this page holds: agy's tools, no host skills or plugins, no
+pane, no reply tool, no context watch or handover, `agy-gate.sh` on `run_command` only, and the same kind limits
+(never `coordinator`, `release`, `retro` or `research`, nor `scan` under `tracker: jira`).
+
+**In a list** (`"build": ["gemini-4-neon/high", "agy-claude-opus-5-5/high", "opus/medium"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
+the Gemini and `agy-claude` pools come from one live `agy usage` reading at the pick (an unused group with no reset
+clock reads 0%); signed out, agy entries are skipped. **Not for `research`**: headless agy runs `search_web` but not
+`read_url_content`, so it can't read a page (a single value is refused, a list skips it); nor for `scan` under
+`tracker: jira` (agy has no Jira).
 
 **Never for** `coordinator`, `release` or `retro`: a coordinator relays approvals and reads the host's transcripts, a
 retro reads them too, and a release deploys, which the approval gate doesn't cover (a Claude worker has auto mode's
@@ -27,8 +36,8 @@ such a row, and every other start (a handover, a successor, `--set`) refuses a G
 
 `session-status --launch NAME --kind KIND -- WHAT WHY DONE` (and a plan chunk's line) runs `agy-run start`, which:
 
-1. refuses when `agy` is missing or signed out, a run of NAME is still going, or the subscription's weekly or 5-hour
-   Gemini limit is used up;
+1. refuses when `agy` is missing or signed out, a run of NAME is still going, or the model's AI Pro group (Gemini or
+   Claude) weekly or 5-hour limit is used up;
 2. makes worktree `.worktrees/NAME` (`.claude/worktrees/NAME` where the project has no `.worktrees/`) on a branch NAME
    from the remote's default branch, reusing either if it is there;
 3. runs the gate's canary (below); when it fails, the run doesn't start (`didn't start: the approval gate's canary
@@ -96,8 +105,9 @@ flags, the canary and a relay with a fake agy, and `approved-action.test.sh`'s `
 
 Below the sessions, `Gemini runs:` lists each run of this project (running, or ended in the last 3 days): its model,
 `running (agy pid P, since …)` or its status, the commit it made or `no changes`, its report, and how to continue it.
-The `AI Pro Gemini limit:` line follows: weekly and 5-hour use and resets, read by `agy usage --json` at each run's
-start and end (`~/.cache/session-status/usage/agy` and `agy.five`). `--changes` shows it only once one is used up.
+The `AI Pro Gemini limit:` and `AI Pro Claude limit:` lines follow: each group's weekly and 5-hour use and resets, read
+by `agy usage --json` at each run's start and end (`~/.cache/session-status/usage/agy{,.five}` and
+`agy-claude{,.five}`). `--changes` shows a group only once it is used up.
 
 ## Not yet
 

@@ -4881,7 +4881,7 @@ rc=0; out=$(run --plan "$plan" --check) || rc=$?
 c6: unknown dep 9
 c6: unknown kind planning
 c6: no done-when
-c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-* never for release or research, nor past its top effort: high for gemini-4-carbon, else xhigh)
+c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort: high for gemini-4-carbon and agy-*, else xhigh)
 cycle: c6 → c6
 c2 and c3 both touch docs/*.md ~ docs/guide.md
 EOF
@@ -5067,7 +5067,8 @@ case "\$1 \${2:-}" in
   "usage --json") echo 1 >> $tmp/plan-agy-reads
     t=\$(date -u -r $pR +%FT%TZ 2>/dev/null || date -u -d @$pR +%FT%TZ)
     b() { echo "{\"window\":\"\$1\",\"remaining_fraction\":\$(awk -v p="\$(cat \$2)" 'BEGIN { print (100 - p) / 100 }'),\"reset_time\":\"\$t\"}"; }
-    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[\$(b weekly $tmp/pgw),\$(b 5h $tmp/pg5)]}]}}}" ;;
+    cb() { [ -f $tmp/pcw ] && b "\$1" "\$2" || echo "{\"window\":\"\$1\",\"remaining_fraction\":1,\"reset_time\":null}"; }
+    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[\$(b weekly $tmp/pgw),\$(b 5h $tmp/pg5)]},{\"name\":\"Claude and GPT models\",\"buckets\":[\$(cb weekly $tmp/pcw),\$(cb 5h $tmp/pc5)]}]}}}" ;;
 esac
 EOF
 chmod +x "$tmp/bin/agy"
@@ -5139,7 +5140,23 @@ rm -f "$pkd/PROJ-11-c2"
 out=$(run --plan "$pd/PROJ-11.md" --done 2)
 [ "$(sed -E 's/"t":[0-9]+/"t":T/' <<<"$out")" = '{"t":T,"k":"chunk","what":"mechanical","model":"gemini-4-carbon","effort":"medium","est":20}' ] ||
   { echo "--plan --done, fallback first entry: $out"; exit 1; }
-rm -f "$tmp/bin/agy" "$tmp/plan-agy-reads" "$tmp/pgw" "$tmp/pg5" "$tmp/plan-err" "$u"/cfg* "$u"/agy* "$pkd"/PROJ-11-c* "$pkd"/PROJ-12-c* "$tmp/.config/session-orchestration/config.json"
+# agy-claude in a plan row: --next picks it when Gemini is spent (unused group reads 0%), reads agy once, emits agy-run start
+cat > "$pd/PROJ-13.md" <<'EOF'
+# PROJ-13
+
+## Plan
+
+| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |
+|---|---|---|---|---|---|---|---|
+| 1 | a | build | – | `a/a.sh` | 30K | gemini-4-neon/high, agy-claude-opus-5-5/high, opus/medium | ok |
+EOF
+echo 92 > "$tmp/pgw"; rm -f "$tmp/plan-agy-reads" "$tmp/pcw" "$tmp/pc5"
+out=$(run --plan "$pd/PROJ-13.md" --next 2>"$tmp/plan-err")
+[ "$(wc -l < "$tmp/plan-agy-reads" | tr -d ' ')" = 1 ] &&
+  grep -q "agy-run start PROJ-13-c1 build agy-claude-opus-5-5 high $pd " <<<"$out" &&
+  grep -q '^c1: build: agy-claude-opus-5-5/high (order, 2nd of 3): agy Claude weekly 0%, 5-hour 0%' "$tmp/plan-err" ||
+  { echo "--plan --next, agy-claude: reads=$(wc -l < "$tmp/plan-agy-reads" 2>/dev/null) out=$out err=$(cat "$tmp/plan-err")"; exit 1; }
+rm -f "$tmp/bin/agy" "$tmp/plan-agy-reads" "$tmp/pgw" "$tmp/pg5" "$tmp/pcw" "$tmp/pc5" "$tmp/plan-err" "$u"/cfg* "$u"/agy* "$pkd"/PROJ-11-c* "$pkd"/PROJ-12-c* "$pkd"/PROJ-13-c* "$tmp/.config/session-orchestration/config.json"
 fi
 
 if section stale; then
@@ -5981,7 +5998,11 @@ cat > "$tmp/bin/agy" <<EOF
 case "\$1 \${2:-}" in
   "login --status") [ ! -f $tmp/agy-out ] && exit 0 || exit 1 ;;
   "usage --json") f=\$(cat $tmp/agy-frac 2>/dev/null || echo 0.75)
-    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$f,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"},{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)\"}]}]}}}"; exit 0 ;;
+    t=\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)
+    if [ -f $tmp/agy-cfrac ]; then cf=\$(cat $tmp/agy-cfrac); cg="{\"name\":\"Claude and GPT models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$cf,\"reset_time\":\"\$t\"},{\"window\":\"5h\",\"remaining_fraction\":0.8,\"reset_time\":\"\$t\"}]}"
+    elif [ -f $tmp/agy-cnull ]; then cg='{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":1,"reset_time":null},{"window":"5h","remaining_fraction":1,"reset_time":null}]}'
+    else cg=; fi
+    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$f,\"reset_time\":\"\$t\"},{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"\$t\"}]}\${cg:+,\$cg}]}}}"; exit 0 ;;
 esac
 # the canary: agy's hook, as agy runs it (its hooks.json entry's command, via sh, the payload on stdin; agy-nohook: a
 # hook that never loads); a deny is the answer
@@ -6106,7 +6127,49 @@ echo 0.05 > "$tmp/agy-frac"; out=$(run --launch ABC-69-pick --kind build -- a b 
 lf=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root").launches   # as in the launch section
 jq -cn '{due: 1000, name: "ABC-70-due", kind: "build", anyway: "", what: "w", why: "y", done: "d", label: ""}' > "$lf"
 out=$(run --launch --due 2>/dev/null) && [[ $out == 'Scheduled start (due '*'): started "ABC-70-due" (abcdef12) · build opus/medium · pick: order, 2nd of 2: '* ]] || { echo "--due with a list: $out"; exit 1; }
-rm "$tmp/agy-frac"; mv "$tmp/claude.keep" "$tmp/bin/claude"
+rm -f "$tmp/agy-frac"
+# agy's Claude pool (opt-in, agy-claude-*): high passes config, xhigh doesn't; release refuses it; --launch strips
+# agy- before --model, reads the second group into usage/agy-claude (including unused reset_time: null -> 0%), and
+# checks each group's own limit independently
+echo '{"plan": {"models": {"build": "agy-claude-opus-5-5/high", "mechanical": "agy-claude-opus-5-5/xhigh", "release": "agy-claude-sonnet-5-5/low"}}}' > "$gcf"
+[ "$(run --kind build 2>"$tmp/err")" = '--model agy-claude-opus-5-5 --effort high' ] &&
+  grep -q 'start it with session-status --launch NAME --kind build' "$tmp/err" &&
+  [ "$(kind mechanical 2>/dev/null)" = '--model sonnet --effort medium' ] &&
+  [ "$(kind release 2>/dev/null)" = '--model sonnet --effort medium' ] ||
+  { echo "agy-claude config: $(run --kind build 2>&1) / $(kind mechanical 2>&1) / $(kind release 2>&1)"; exit 1; }
+( . "$here/../../lib.sh"; agy_model gemini-4-neon && agy_model agy-claude-opus-5-5 && ! agy_model opus &&
+  ! model_ok agy-claude-opus-5-5 high && plan_models_ok build agy-claude-opus-5-5/high &&
+  ! plan_models_ok build agy-claude-opus-5-5/xhigh && ! plan_models_ok release agy-claude-sonnet-5-5/low ) || { echo "agy_model, plan_models_ok"; exit 1; }
+# unused Claude group (reset_time: null, remaining_fraction: 1): usage/agy-claude reads 0%, u0=0, sweep names both groups
+touch "$tmp/agy-cnull"
+out=$(run --launch ABC-71-ac --kind build -- 'claude on agy' 'w' 'd') &&
+  [[ $out == 'started "ABC-71-ac" (agy '[0-9]*') · build agy-claude-opus-5-5/high · worktree '* ]] && wait_end ABC-71-ac &&
+  grep -A1 -x -- --model "$tmp/agy-args" | grep -qx claude-opus-5-5 &&
+  grep -A1 -x -- --effort "$tmp/agy-args" | grep -qx high &&
+  [ "$(cat "$tmp/.cache/session-status/usage/agy-claude")" = $'0\t' ] &&
+  [ "$(jq -r .model "$tmp/.cache/session-status/agy/ABC-71-ac.meta")" = agy-claude-opus-5-5 ] &&
+  [ "$(jq -r .u0 "$tmp/.cache/session-status/agy/ABC-71-ac.meta")" = 0 ] &&
+  [ "$(jq -r .u1 "$tmp/.cache/session-status/agy/ABC-71-ac.end")" = 0 ] ||
+  { echo "--launch agy-claude unused: $out; args=$(cat "$tmp/agy-args"); usage=$(cat "$tmp/.cache/session-status/usage/agy-claude" 2>&1)"; exit 1; }
+out=$(run) && grep -qx '  \* AI Pro Gemini limit: weekly 25% (resets .*), 5-hour 50% (resets .*)' <<<"$out" &&
+  grep -qx '  \* AI Pro Claude limit: weekly 0%, 5-hour 0%' <<<"$out" || { echo "sweep both limits (unused): $out"; exit 1; }
+# used-up Gemini doesn't block agy-claude; used-up Claude blocks agy-claude and shows under --changes
+rm "$tmp/agy-cnull"; echo 0 > "$tmp/agy-frac"; echo 0.85 > "$tmp/agy-cfrac"
+out=$(run --launch ABC-72-ac --kind build -- a b c) && wait_end ABC-72-ac &&
+  [ "$(jq -r .u0 "$tmp/.cache/session-status/agy/ABC-72-ac.meta")" = 15 ] &&
+  grep -qx "15	$reset" "$tmp/.cache/session-status/usage/agy-claude" ||
+  { echo "agy-claude with gemini used up: $out"; exit 1; }
+echo 0 > "$tmp/agy-cfrac"; rc=0; out=$(run --launch ABC-73-ac --kind build -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *'"ABC-73-ac" didn'"'"'t start: AI Pro Claude limit: weekly 100%'*'used up'* ]] &&
+  run --changes | grep -q 'AI Pro Claude limit: weekly 100%' || { echo "agy-claude used up: $rc $out"; exit 1; }
+rm -f "$tmp/agy-frac" "$tmp/agy-cfrac" "$tmp/.cache/session-status/usage/agy-claude"*
+# --plan with agy-claude rows: build emits agy-run start, release and xhigh fail --check
+printf '# PROJ-10\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | build | – | `a.sh` | 30K | agy-claude-opus-5-5/high | ok |\n| 2 | b | release | 1 | `b.sh` | 10K | agy-claude-sonnet-5-5/low | ok |\n| 3 | c | build | 1 | `c.sh` | 10K | agy-claude-opus-5-5/xhigh | ok |\n' > "$pd/PROJ-10.md"
+[[ $(run --plan "$pd/PROJ-10.md" --next) == *"cd $root && AGY_ROOT=$root bash $here/agy-run start PROJ-10-c1 build agy-claude-opus-5-5 high $pd 'Session task: PROJ-10"* ]] &&
+  out=$({ run --plan "$pd/PROJ-10.md" --check || :; }) &&
+  grep -q '^c2: model/effort agy-claude-sonnet-5-5/low is not like' <<<"$out" &&
+  grep -q '^c3: model/effort agy-claude-opus-5-5/xhigh is not like' <<<"$out" || { echo "--plan agy-claude: $out"; exit 1; }
+rm -f "$tmp/agy-frac"; mv "$tmp/claude.keep" "$tmp/bin/claude"
 fi
 
 if section pools; then
@@ -6120,9 +6183,13 @@ cat > "$tmp/bin/agy" <<EOF
 #!/bin/bash
 case "\$1 \${2:-}" in
   "login --status") [ ! -f $tmp/agy-out ] ;;
-  "usage --json") t=\$(date -u -r $R +%FT%TZ 2>/dev/null || date -u -d @$R +%FT%TZ)
+  "usage --json") echo 1 >> $tmp/pool-agy-reads
+    t=\$(date -u -r $R +%FT%TZ 2>/dev/null || date -u -d @$R +%FT%TZ)
     b() { echo "{\"window\":\"\$1\",\"remaining_fraction\":\$(awk -v p="\$(cat \$2)" 'BEGIN { print (100 - p) / 100 }'),\"reset_time\":\"\$t\"}"; }
-    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[\$(b weekly $tmp/gw),\$(b 5h $tmp/g5)]}]}}}" ;;
+    if [ -f $tmp/cnull ]; then cg='{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":1,"reset_time":null},{"window":"5h","remaining_fraction":1,"reset_time":null}]}'
+    elif [ -f $tmp/cw ]; then cg="{\"name\":\"Claude and GPT models\",\"buckets\":[\$(b weekly $tmp/cw),\$(b 5h $tmp/c5)]}"
+    else cg=; fi
+    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[\$(b weekly $tmp/gw),\$(b 5h $tmp/g5)]}\${cg:+,\$cg}]}}}" ;;
 esac
 EOF
 chmod +x "$tmp/bin/agy"
@@ -6191,6 +6258,26 @@ cfg '{"plan": {"models": {"design": ["fable/xhigh", "opus/xhigh"]}}}'
 cfg '{"plan": {"models": {"build": "gemini-4-carbon/high"}}}'; [ "$(pk build:L ABC-3-c)" = '--model gemini-4-carbon --effort high' ] || { echo "carbon:L: $(cat "$tmp/err")"; exit 1; }
 # the start line carries the pick's index and rule
 cfg "$L"; gm 95 0; cl 10 0; [ "$(pk build ABC-4-alt)" = '--model opus --effort medium' ] && tail -1 "$ul" | grep -q '"what":"build","model":"opus","effort":"medium".*"alt":1,"pick":"order"' || { echo "alt and pick: $(tail -1 "$ul")"; exit 1; }
+# third opt-in pool (agy-claude): unused group (reset_time: null) reads 0% as room; headroom picks across all 3 pools
+# reading agy once; agy_cant skips agy-claude for research and jira scan; effort caps at high
+cfg '{"plan": {"models": {"build": ["gemini-4-neon/high", "agy-claude-opus-5-5/high", "opus/medium"]}}}'
+gm 92 0; cl 10 0; touch "$tmp/cnull"; rm -f "$tmp/cw" "$tmp/c5" "$tmp/pool-agy-reads"
+[ "$(pk build)" = '--model agy-claude-opus-5-5 --effort high' ] &&
+  [ "$(wc -l < "$tmp/pool-agy-reads" | tr -d ' ')" = 1 ] &&
+  grep -q '^build: agy-claude-opus-5-5/high (order, 2nd of 3): agy Claude weekly 0%, 5-hour 0% (as of [0-9:]*); skipped gemini-4-neon/high: Gemini weekly 92%' "$tmp/err" ||
+  { echo "agy-claude order unused: reads=$(wc -l < "$tmp/pool-agy-reads" 2>/dev/null) $(cat "$tmp/err")"; exit 1; }
+rm "$tmp/cnull"; echo 25 > "$tmp/cw"; echo 5 > "$tmp/c5"; gm 40 0; cl 50 0; rm -f "$tmp/pool-agy-reads"
+cfg '{"plan": {"models": {"build": ["gemini-4-neon/high", "agy-claude-opus-5-5/high", "opus/medium"]}, "pick": {"build": "headroom"}}}'
+[ "$(pk build)" = '--model agy-claude-opus-5-5 --effort high' ] &&
+  [ "$(wc -l < "$tmp/pool-agy-reads" | tr -d ' ')" = 1 ] &&
+  grep -q '^build: agy-claude-opus-5-5/high (headroom, 2nd of 3): agy Claude weekly 25%, 5-hour 5%' "$tmp/err" ||
+  { echo "agy-claude headroom: reads=$(wc -l < "$tmp/pool-agy-reads" 2>/dev/null) $(cat "$tmp/err")"; exit 1; }
+cfg '{"plan": {"models": {"build": "agy-claude-opus-5-5/high"}}}'; [ "$(pk build:L ABC-5-ac)" = '--model agy-claude-opus-5-5 --effort high' ] || { echo "agy-claude:L: $(cat "$tmp/err")"; exit 1; }
+cfg '{"tracker": "jira", "plan": {"models": {"research": ["agy-claude-opus-5-5/high", "opus/high"], "scan": ["agy-claude-sonnet-5-5/low", "haiku/low"]}}}'
+[ "$(pk research)" = '--model opus --effort high' ] && grep -q "skipped agy-claude-opus-5-5/high: agy can't read a page headless" "$tmp/err" &&
+  [ "$(pk scan)" = '--model haiku --effort low' ] && grep -q 'skipped agy-claude-sonnet-5-5/low: agy has no Jira' "$tmp/err" ||
+  { echo "agy-claude research/jira: $(cat "$tmp/err")"; exit 1; }
+rm -f "$tmp/cw" "$tmp/c5" "$tmp/cnull" "$tmp/pool-agy-reads"
 fi
 
 if section overlap; then

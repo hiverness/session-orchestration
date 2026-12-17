@@ -92,7 +92,7 @@ if mode == "--check":
         out += [f"c{n}: unknown dep {x}" for x in r["deps"] if x not in R]
         if r["kind"] not in KINDS: out.append(f"c{n}: unknown kind {r['kind'] or '(none)'}")
         if not r["done"]: out.append(f"c{n}: no done-when")
-        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-* never for release or research, nor past its top effort: high for gemini-4-carbon, else xhigh)")
+        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort: high for gemini-4-carbon and agy-*, else xhigh)")
         if r["est"] is None: out.append(f"c{n}: est {r['raw_est'] or '(none)'} is not like 60K")
     for cy in cycles:
         k = frozenset(cy)
@@ -194,7 +194,7 @@ elif mode == "--next":
             started += 1
             deny = f" --disallowedTools={DENY[r['kind']]}" if DENY.get(r["kind"]) else ""
             prompt = f"Session task: {key}\nChunk: {key}/{n}\nRead {d}/{key}-c{n}.md and do it."
-            if m.startswith("gemini-"):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
+            if m.startswith(("gemini-", "agy-")):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
                 print(f"cd {shlex.quote(os.environ['PLAN_ROOT'])} && AGY_ROOT={shlex.quote(os.environ['PLAN_ROOT'])} bash {shlex.quote(os.environ['PLAN_AGY'])} start {shlex.quote(f'{key}-c{n}')} {shlex.quote(r['kind'])} {shlex.quote(m)} {shlex.quote(e)} {shlex.quote(d)} {shlex.quote(prompt)}"); continue
             print(f"{os.environ['PLAN_BG']} --model {shlex.quote(m)} --effort {shlex.quote(e)}{deny} -n {shlex.quote(f'{key}-c{n}')} {shlex.quote(prompt)}")
     if pick_used_up and not started: sys.exit(4)

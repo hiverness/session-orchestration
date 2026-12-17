@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# agy-run: a Gemini worker on the Antigravity CLI (agy), the runtime a gemini-* model starts (features/gemini.md).
+# agy-run: a worker on the Antigravity CLI (agy), the runtime a gemini-* or agy-* model starts (features/gemini.md).
 #   agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF   (cwd: the project root) a worktree and branch NAME from the
 #            remote's default branch, then one detached headless agy run in it; prints `started "NAME" (agy PID) · …`
 #   agy-run send NAME TEXT    a new run that continues NAME's conversation, once its last run has ended
 #   agy-run stop NAME         stop a running run (its launcher still commits its changes and writes NAME.end)
 #   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
-#   agy-run limits [--out]    the AI Pro Gemini limit line from the last reading (--out: only when one is used up)
-#   agy-run usage             a live reading of the Gemini group ("WINDOW<TAB>PERCENT<TAB>RESETS"); exit 1 when agy can't run
+#   agy-run limits [--out]    the AI Pro limit lines (Gemini and Claude groups) from the last reading (--out: used up only)
+#   agy-run usage [GROUP]     a live reading of both agy groups ("WINDOW<TAB>PERCENT<TAB>RESETS" for GROUP, default agy); exit 1 when agy can't run
 #   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
 # A run has the user's own git, gh and network, as a Claude worker has: it commits, pushes, opens its PR and lands it.
 # The gate is approved-action.sh, run as agy's PreToolUse hook (hooks/agy-gate.sh, from the hooks.json entry gate_hook
@@ -15,7 +15,7 @@
 # a merge, or the run doesn't start. When a run ends, this script commits what the worker left uncommitted on NAME
 # (the run's `Commit: MESSAGE` line is the message), and never pushes.
 # State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end,transcript.jsonl}; limits:
-# ../usage/agy{,.five}.
+# ../usage/agy{,.five} and ../usage/agy-claude{,.five}.
 set -uo pipefail
 S=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy U=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage
 AGY=${AGY:-$(command -v agy || echo "$HOME/.local/bin/agy")}
@@ -45,23 +45,48 @@ tree() { local c; echo "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"
 killtree() { local t s; t=$(tree "$1"); for s in STOP TERM CONT; do kill -"$s" $t 2>/dev/null || :; done; }
 meta() { jq -r ".$2 // empty" "$S/$1.meta" 2>/dev/null; }
 
-# usage_read: the Gemini group's weekly and 5-hour use from `agy usage --json` into usage/agy and usage/agy.five
-# ("PERCENT<TAB>RESETS", epoch s). A failed reading leaves the last one; exits 0 when weekly was read.
+# usage_read: both agy groups' weekly and 5-hour use from `agy usage --json` into usage/agy{,.five} (Gemini Models)
+# and usage/agy-claude{,.five} (Claude and GPT models), as "PERCENT<TAB>RESETS" (epoch s; empty RESETS when an unused
+# group reports 0% with no reset clock yet). A failed reading leaves the last one; exits 0 when any weekly was read.
 usage_read() {
-  local j ok=1; j=$("$AGY" usage --json 2>/dev/null) || return 1
-  while IFS=$'\t' read -r w p r; do
-    [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || continue
-    case $w in weekly) printf '%s\t%s\n' "$p" "$r" > "$U/agy"; ok=0 ;; 5h) printf '%s\t%s\n' "$p" "$r" > "$U/agy.five" ;; esac
-  done < <(jq -r '.command.data.groups[]? | select(.name | test("^Gemini")) | .buckets[]?
-    | [.window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null)
+  local j ok=1 g w p r; j=$("$AGY" usage --json 2>/dev/null) || return 1
+  while IFS=$'\t' read -r g w p r; do
+    [[ $p =~ ^[0-9]+$ ]] && { [[ $r =~ ^[0-9]+$ ]] || { [ -z "$r" ] && [ "$p" = 0 ]; }; } || continue
+    case $w in
+      weekly) printf '%s\t%s\n' "$p" "$r" > "$U/$g"; ok=0 ;;
+      5h) printf '%s\t%s\n' "$p" "$r" > "$U/$g.five" ;;
+    esac
+  done < <(jq -r '.command.data.groups[]?
+    | (if (.name // "" | test("^Gemini")) then "agy" elif (.name // "" | test("^Claude")) then "agy-claude" else empty end) as $g
+    | .buckets[]? | select(.remaining_fraction | numbers)
+    | [$g, .window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null)
   return "$ok"
 }
+pool_file() { case ${1:-} in agy-*) echo agy-claude ;; *) echo agy ;; esac; }
 weekly_pct() {
-  local p= r=
-  IFS=$'\t' read -r p r 2>/dev/null < "$U/agy" || { echo null; return; }
-  [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$(date +%s)" ] && echo "$p" || echo null
+  local p= r= f; f=$(pool_file "${1:-}")
+  IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || { echo null; return; }
+  if [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$(date +%s)" ]; then echo "$p"
+  elif [ "$p" = 0 ] && [ -z "$r" ]; then echo 0
+  else echo null; fi
 }
 fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
+# limits_of GROUP [--out]: one AI Pro limit line for GROUP (agy or agy-claude); --out prints only when a window is used up
+limits_of() {
+  local g=$1 only=${2:-} now o= out= f p r lbl pat
+  now=$(date +%s)
+  if [ "$g" = agy-claude ]; then lbl='AI Pro Claude' pat='an agy-claude-*'; else lbl='AI Pro Gemini' pat='a gemini-*'; fi
+  for f in "$g" "$g.five"; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || continue
+    if [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$now" ]; then
+      [ "$p" -lt 100 ] || out=1
+      if [ "$f" = "$g" ]; then o+="${o:+, }weekly $p% (resets $(fmt "$r" '%m-%d %H:%M'))"; else o+="${o:+, }5-hour $p% (resets $(fmt "$r" '%H:%M'))"; fi
+    elif [ "$p" = 0 ] && [ -z "$r" ]; then
+      if [ "$f" = "$g" ]; then o+="${o:+, }weekly 0%"; else o+="${o:+, }5-hour 0%"; fi
+    fi
+  done
+  [ -n "$o" ] || return 0; [ "$only" != --out ] || [ -n "$out" ] || return 0
+  echo "$lbl limit: $o${out:+: used up, $pat start waits for the reset}"
+}
 
 # gate_hook: agy's user hooks.json (HOOKS) holds the gate's entry, beside the user's own hooks. It runs agy-gate.sh
 # only in agy-run's runs (SO_AGY_GATE, set in agy_call); the user's own agy sessions get {} (no decision).
@@ -80,11 +105,11 @@ gate_hook() {
 # none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*); its
 # deny rules NAME's kind's (deny_of), or ADENY's
 agy_call() {
-  local v un=()
+  local v un=() m; m=$(meta "$1" model); m=${m#agy-}
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
   for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
-    "$AGY" --model "$(meta "$1" model)" --effort "$2" --dangerously-skip-permissions --output-format json \
+    "$AGY" --model "$m" --effort "$2" --dangerously-skip-permissions --output-format json \
     --settings "${ADENY:-$(deny_of "$(meta "$1" kind)")}" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
 }
 # canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
@@ -113,8 +138,8 @@ start)
   [ -x "$AGY" ] || die "\"$n\" didn't start: no agy (the Antigravity CLI): install it with curl -fsSL https://antigravity.google/cli/install.sh | bash, then agy login"
   "$AGY" login --status >/dev/null 2>&1 || die "\"$n\" didn't start: agy isn't signed in: run agy login"
   alive "$n" && die "\"$n\" didn't start: its agy run is still going (pid $(cat "$S/$n.pid"))"
-  u0=null; usage_read && u0=$(weekly_pct)
-  l=$(bash "$0" limits --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
+  u0=null; usage_read && u0=$(weekly_pct "$m")
+  l=$(limits_of "$(pool_file "$m")" --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
   [ -n "$rd" ] && mkdir -p "$rd" || die "\"$n\" didn't start: no replies folder"
   # its report: REPLIES/NAME.md, or NAME-report.md where NAME.md is there already (a chunk's brief); a restart keeps it
   rp=$(meta "$n" report); [ -n "$rp" ] || { rp=$rd/$n.md; [ ! -e "$rp" ] || rp=$rd/$n-report.md; }
@@ -132,7 +157,7 @@ start)
     --argjson at "$(date +%s)" --argjson u0 "$u0" \
     '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0}' > "$S/$n.meta"
   cat > "$S/$n.prompt" <<EOF
-You are a worker session of the session-orchestration plugin, running on Gemini; your session name is $n. Your folder is $wt, a git worktree on branch $n.
+You are a worker session of the session-orchestration plugin, running on the Antigravity CLI; your session name is $n. Your folder is $wt, a git worktree on branch $n.
 - Land your work as the instructions say (~/.claude/CLAUDE.md, the project's CLAUDE.md and CLAUDE.local.md, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.
 - An approval hook checks your commands. A merge, a PR or issue create, a comment or a release it refuses until the user approves: the refusal names the exact action. Then write your report with the first line ending \`blocked\` and a line \`needs your approval: <that action>\`, and end your turn. The coordinator relays the user's answer as your next prompt; then run the same command again. Never route a refused action another way.
 - Outside this folder you can use $rd (briefs, plans and reports live there).
@@ -206,7 +231,7 @@ _run)
     if out=$(git add -A 2>&1 && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --no-verify -m "$msg" 2>&1); then sha=$(git rev-parse --short HEAD)
     else note="not committed, the changes are in $wt: $(tr '\n' ' ' <<<"$out" | cut -c1-160)"; fi
   fi
-  u1=null; usage_read && u1=$(weekly_pct)
+  u1=null; usage_read && u1=$(weekly_pct "$(meta "$n" model)")
   jq -n --arg st "$st" --argjson rc "$rc" --arg sha "$sha" --arg msg "$msg" --arg conv "$conv" --arg note "$note" --argjson at "$(date +%s)" --argjson u1 "$u1" \
     '{status: $st, rc: $rc, sha: $sha, msg: $msg, conv: $conv, note: $note, at: $at, u1: $u1}' > "$S/$n.end.$$" && mv "$S/$n.end.$$" "$S/$n.end" ;;
 
@@ -232,20 +257,15 @@ forget)    # NAME starts as a Claude session now: its ended run's record goes, s
   [ $# = 2 ] || die "usage: agy-run forget NAME"
   alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped,transcript.jsonl} ;;
 
-usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live reading, printed as its files hold it
+usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live reading of both groups into usage/
   [ -x "$AGY" ] || die "no agy (the Antigravity CLI)"
   "$AGY" login --status >/dev/null 2>&1 || die "agy isn't signed in"
-  usage_read || :; for w in weekly:agy 5-hour:agy.five; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
+  usage_read || :; g=${2:-agy}
+  for w in "weekly:$g" "5-hour:$g.five"; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
 
 limits)
-  now=$(date +%s) o= out=
-  for f in agy agy.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || continue
-    [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$now" ] || continue
-    [ "$p" -lt 100 ] || out=1
-    if [ "$f" = agy ]; then o+="${o:+, }weekly $p% (resets $(fmt "$r" '%m-%d %H:%M'))"; else o+="${o:+, }5-hour $p% (resets $(fmt "$r" '%H:%M'))"; fi
-  done
-  [ -n "$o" ] || exit 0; [ "${2:-}" != --out ] || [ -n "$out" ] || exit 0
-  echo "AI Pro Gemini limit: $o${out:+: used up, a gemini-* start waits for the reset}" ;;
+  limits_of agy "${2:-}"
+  limits_of agy-claude "${2:-}" ;;
 
 *) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out] | usage" ;;
 esac
