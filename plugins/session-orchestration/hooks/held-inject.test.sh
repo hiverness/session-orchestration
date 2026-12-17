@@ -11,7 +11,7 @@ ib=$tmp/replies/coordinator-inbox.md
 cat > "$tmp/ss" <<'EOF'
 echo "$CLAUDE_CODE_SESSION_ID $*" >> "$CALLS"
 [ "$CLAUDE_CODE_SESSION_ID" = c1 ] || exit 2
-sed -i.bak 's/ · unread · / · read · /' "$INBOX"; printf 'Held messages (1, oldest first; none needs an action or a reply):\n[12-17 14:02 w]\n  PROJ-1 · done\n'
+sed -i.bak 's/ · unread · / · read · /' "$INBOX"; printf 'Held messages (1, oldest first; none needs an action or a reply):\n[12-17 14:02 w] PROJ-1 · done\n'
 EOF
 chmod +x "$tmp/ss"
 fail() { echo "FAIL $1"; exit 1; }

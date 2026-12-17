@@ -56,13 +56,15 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
   with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `--start` marks its
   registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `session-status --inbox
-  --take-held`); with no watcher there is no `events.batch_s` wake for these.
+  --take-held`), and so does the app's `events.batch_s` wake of its own held messages, which takes up to 9000 bytes of
+  them (`--inbox --take-held --max-bytes 9000` as the coordinator) after its block. With none of the app's own held,
+  they wait for its next prompt.
 - **Held messages**: the app's `send` takes `hold: true` for a message that needs no action from the role: it starts
   no turn, wakes and moves nothing, and goes with the next message the app delivers to the role (a `send` moves a
   role that runs outside in; a `reply`, `SendMessage` or `--send-when-idle` carries none), or alone once the oldest
   has waited `events.batch_s` (900 s by default) if the role is live in the app. A worker's held messages are dropped
   when its run ends with nothing to wake (the coordinator's are kept). One whose first or last line opens
-  with a word Messages lists is never held: it is sent now, the result ending `: not held (it opens with "WORD")`;
+  with a word Messages lists other than done is never held (a held `send` opening with done is held): it is sent now, the result ending `: not held (it opens with "WORD")`;
   `hold` with `now` is refused. They wait in the app's `held.json` (in its project state folder) and arrive under
   `Held messages (N, oldest first; none needs an action or a reply):` (`; sent alone: the oldest waited M min` when
   nothing carried them), each `[MM-DD HH:MM FROM] TEXT`, further lines indented two spaces.
