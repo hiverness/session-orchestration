@@ -1389,7 +1389,7 @@ rc=0; out=$(run --send-when-idle --hold "$rid" $'APPROVAL relayed from the user\
 [[ $(run --send-when-idle "$rid" $'APPROVAL relayed from the user\nQuote: x') == 'send: SendMessage to "rev" now'*'yours to send' ]] &&
   [[ $(SESSION_STATUS_KEEP_HELD=1 run --send-when-idle "$rid" x) == 'send: '*'yours to send' ]] || { echo "held shown beside a relay, or for a forward"; exit 1; }
 out=$(run --send-when-idle "$rid" "Follow up: Y")
-[[ $out == 'Held messages (1, oldest first; none needs an action or a reply):'$'\n''['[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]' unknown]'$'\n''  Note A'$'\n''  # two'$'\n''send: SendMessage to "rev" now (idle, live in this account); the text is yours to send, with the held messages above after it (off its held list now: a failed send resends them)' ]] &&
+[[ $out == 'Held messages (1, oldest first; none needs an action or a reply):'$'\n''['[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]' unknown] Note A'$'\n''  # two'$'\n''send: SendMessage to "rev" now (idle, live in this account); the text is yours to send, with the held messages above after it (off its held list now: a failed send resends them)' ]] &&
   [ "$(run --send-when-idle "$rid" "Again")" = 'send: SendMessage to "rev" now (idle, live in this account); the text is yours to send' ] ||
   { echo "held not delivered with the next send: $out"; exit 1; }
 # a handed-over predecessor (NAME-prev-K) gets no more sends: refused (exit 5), nothing held
@@ -1433,7 +1433,7 @@ run --send-when-idle "$rid" "Wake up" | grep -q '^woke "rev"' && [ "$(calls | gr
 run --send-when-idle --hold "$rid" "Note B" >/dev/null
 rc=0; FAIL_BG_IN=.claude-work run --send-when-idle "$rid" "Wake up" >/dev/null || rc=$?
 calls >/dev/null; run --send-when-idle "$rid" "Wake up" | grep -q '^woke "rev"' && [ "$rc" = 1 ] &&
-  [[ $(calls | grep -v ' agents ') == ".claude-work --bg --resume $rid Wake up"$'\n\n''Held messages (1, oldest first; none needs an action or a reply):'$'\n''['*' unknown]'$'\n''  Note B' ]] ||
+  [[ $(calls | grep -v ' agents ') == ".claude-work --bg --resume $rid Wake up"$'\n\n''Held messages (1, oldest first; none needs an action or a reply):'$'\n''['*' unknown] Note B' ]] ||
   { echo "held not in the resume's text, or lost on a failed resume: $rc"; exit 1; }
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 setacct .claude-work ""
@@ -2816,7 +2816,7 @@ rc=0; printf 'early' | as "$z" --inbox-add --hold "$z" >/dev/null 2>&1 || rc=$?
 reg=$tmp/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}"; touch "$reg"; cp "$reg" "$reg.k"
 printf '%s\tcfg\t1\tapp\n' "$tmp/elsewhere" >> "$reg"; rc=0; printf 'early' | as "$z" --inbox-add --hold "$z" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && printf '%s\tcfg\t1\tapp\n' "$(cd "$root" && pwd -P)" >> "$reg" && printf 'app-held' | as "$z" --inbox-add --hold "$z" >/dev/null &&
-  [ "$(grep -c '^## 17 · unread · .* · held$' "$ib")" = 1 ] && mv "$reg.k" "$reg" && grep -qx '  app-held' <<<"$(as "$o" --inbox --take-held)" ||
+  [ "$(grep -c '^## 17 · unread · .* · held$' "$ib")" = 1 ] && mv "$reg.k" "$reg" && grep -q '\] app-held$' <<<"$(as "$o" --inbox --take-held)" ||
   { echo "--inbox-add --hold, an app coordinator: rc=$rc"; cat "$ib"; exit 1; }
 as "$x" --changes >/dev/null
 wf=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$(cd "$root" && pwd -P)").watching hw=${wf%.watching}.hold-wake
@@ -2829,9 +2829,9 @@ printf 'PROJ-1 · b · idle' | as "$z" --inbox-add --hold "$z" >/dev/null && tou
   printf 'PROJ-3 · big\n%0600d' 0 | as "$z" --inbox-add --hold >/dev/null && [ "$(ls -l "$hw" | grep -c ' 2020 ')" = 1 ] &&
   { out=$(as "$z" --inbox --take-held 2>&1); [ $? = 2 ]; } && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 3 ] &&
   out=$(as "$o" --inbox --take-held --max-bytes 400) &&
-  [ "$(printf '%s\n' "$out" | sed 's/^\[[0-9-]* [0-9:]* /[T /')" = "$(printf 'Held messages (2, oldest first; none needs an action or a reply):\n[T (0c0c0c0c)]\n  PROJ-1 · b · idle\n[T unknown]\n  PROJ-2 · c · done\n  # not a heading')" ] &&
+  [ "$(printf '%s\n' "$out" | sed 's/^\[[0-9-]* [0-9:]* /[T /')" = "$(printf 'Held messages (2, oldest first; none needs an action or a reply):\n[T (0c0c0c0c)] PROJ-1 · b · idle\n[T unknown] PROJ-2 · c · done\n  # not a heading')" ] &&
   [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 1 ] && [ -f "$wf" ] && [ -f "$hw" ] &&
-  out=$(as "$o" --inbox --take-held) && grep -q '^Held messages (1, ' <<<"$out" && grep -q '^  PROJ-3 · big$' <<<"$out" &&
+  out=$(as "$o" --inbox --take-held) && grep -q '^Held messages (1, ' <<<"$out" && grep -q '^\[.*\] PROJ-3 · big$' <<<"$out" &&
   [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] && [ ! -e "$hw" ] && [ -z "$(as "$o" --inbox --take-held)" ] ||
   { echo "--inbox --take-held: $out"; cat "$ib"; exit 1; }
 # The watcher: held messages its coordinator's prompts didn't carry wake it once the first is events.batch_s old (1
@@ -2840,8 +2840,8 @@ echo '{"events": {"batch_s": 1}}' > "$root/.claude/coordination.local.json"
 printf 'PROJ-1 · b · idle' | as "$z" --inbox-add --hold "$z" >/dev/null && printf 'PROJ-2 · c · done\n# not a heading' | as "$z" --inbox-add --hold >/dev/null && s=$SECONDS
 SESSION_STATUS_TICK_S=1 as "$x" --watch --every 600 > "$tmp/wout" 2>&1 &&
   [ $((SECONDS - s)) -lt 60 ] && grep -q '^Held messages (2, oldest first; none needs an action or a reply; sent alone: the oldest waited 0 min):$' "$tmp/wout" &&
-  grep -q '^\[[0-9-]* [0-9:]* (0c0c0c0c)\]$' "$tmp/wout" && ! grep -q '^now:.* · held$' "$tmp/wout" && [ "$(as "$x" --changes | grep -c held)" = 0 ] &&
-  grep -qx '  PROJ-1 · b · idle' "$tmp/wout" && grep -qx '  # not a heading' "$tmp/wout" && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] &&
+  grep -q '^\[[0-9-]* [0-9:]* (0c0c0c0c)\] PROJ-1 · b · idle$' "$tmp/wout" && ! grep -q '^now:.* · held$' "$tmp/wout" && [ "$(as "$x" --changes | grep -c held)" = 0 ] &&
+  grep -qx '  # not a heading' "$tmp/wout" && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] &&
   [ "$(grep -c ' · read · .* · held$' "$ib")" = 6 ] && [ ! -e "$wf" ] && [ ! -e "$hw" ] ||
   { echo "held messages under --watch"; cat "$tmp/wout"; exit 1; }
 rm "$root/.claude/coordination.local.json"
