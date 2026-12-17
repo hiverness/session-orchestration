@@ -50,7 +50,10 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   worker's finished turn reaches the coordinator as a `[digest]` message. A worker's `reply` (in the app or outside
   it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
   `session-status --coordinator` needs. Such a message arrives live and starts a turn by itself; the SDK stream
-  doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries).
+  doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
+  with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `--start` marks its
+  registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `session-status --inbox
+  --take-held`); with no watcher there is no `events.batch_s` wake for these.
 - **Tabs**: None here: each role's conversation is in the app's page.
 - **App sessions**: every session the app hosts is one (App sessions).
 - **Approvals**: the approval hook runs before each Bash command; a reserved action it can't pass asks (it denies

@@ -688,8 +688,12 @@ if [ "${1:-}" = --inbox-add ]; then
   esac
   hold=; [ "${1:-}" != --hold ] || { hold=1; shift; }
   body=$(cat); [ -n "${body//[[:space:]]/}" ] && [ "${1:-}" != --root ] || { echo "$usage" >&2; exit 2; }
-  # held only for the project's own coordinator (a live sub-coordinator of the sender's key gets it at once) while its watcher ticked in the last 5 min
-  fresh() { [ -f "$WATCHING" ] && [ $(( $(date +%s) - $(mtime_named "$WATCHING" | cut -d' ' -f1) )) -lt 300 ]; }
+  # held only for the project's own coordinator (a live sub-coordinator of the sender's key gets it at once) while its
+  # watcher ticked in the last 5 min, or when the app hosts it (its registry row's 4th field; its next prompt delivers).
+  # shortcut: the mark lasts until the next --start, so one moved out of the app without a --start still holds (next
+  # prompt delivers); check the live host (with_host) if that case shows up
+  fresh() { [ -f "$WATCHING" ] && [ $(( $(date +%s) - $(mtime_named "$WATCHING" | cut -d' ' -f1) )) -lt 300 ] ||
+    R=$ROOT awk -F'\t' '$1 == ENVIRON["R"] && $4 == "app" { f = 1 } END { exit !f }' "$(coord_registry)" 2>/dev/null; }
   [ -z "$hold" ] || { fresh && [[ $(CLAUDE_CODE_SESSION_ID=${1:-${CLAUDE_CODE_SESSION_ID:-}} "$SELF" --coordinator 2>/dev/null | head -1) =~ ^($CNRE)$ ]]; } ||
     { echo "no coordinator watcher running: send it now" >&2; exit 4; }
   if [ -n "$to" ]; then
@@ -1796,7 +1800,7 @@ if [ "${1:-}" = --start ]; then
     printf '\n## Answers (features.answers)\n%s unread on the pane; each answer you give the user goes to a new file in %s/ (features/answers.md, The file)\n' "$n" "$ad"
   fi
   # Other coordinators find this one by its purpose (--coordinators); the registry holds this root from now on.
-  coord_register "$ROOT" || echo "couldn't write $(coord_registry): other coordinators won't list this one" >&2
+  coord_register "$ROOT" "$(! app_hosted || echo app)" || echo "couldn't write $(coord_registry): other coordinators won't list this one" >&2
   [ -n "$(coord_purpose)" ] || printf '\n## Purpose\n(none: other coordinators route matters by it (--coordinators). Ask the user for one line on what this coordinator is for, then: %s --purpose '"'"'LINE'"'"')\n' "$SELF"
   if [ -z "$rd" ]; then printf '\n## Replies\n(none: not set up for coordination, no replies folder)\n'
   else

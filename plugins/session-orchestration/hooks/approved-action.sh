@@ -95,22 +95,9 @@ decide() {
   [ "$1" = allow ] || fault "approved-action-$1" block "" "hooks/approved-action.sh:${BASH_LINENO[${#BASH_LINENO[@]}-2]}"   # the top-level line whose call decided
   exit 0
 }
-# app: this hook runs for a session the coordinator app hosts: SO_HOST=app, and the CLI running this hook (its first
-# ancestor that isn't a shell) is a child of SO_APP_PID, the app's own node process. A claude a session starts from
-# its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so such a child,
-# whose ask may have no one to click it, is denied as before.
-# shortcut: a program a session writes (node spawning claude with both set) still passes; the upgrade is the app
-# answering the hook itself (a per-session secret the session's env never holds).
-app() {
-  local p=$PPID c
-  [ "${SO_HOST:-}" = app ] && [[ ${SO_APP_PID:-} =~ ^[0-9]+$ ]] || return 1
-  # Node 24 on Linux names its main thread, so ps shows MainThread there
-  c=$(ps -o comm= -p "$SO_APP_PID" 2>/dev/null) && [[ ${c##*/} =~ ^(node|MainThread)$ ]] || return 1
-  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash)$ ]]; do
-    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
-  done
-  [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]
-}
+# app: this hook runs for a session the coordinator app hosts (grants.sh app_hosted); a claude a session starts from its
+# Bash, whose ask may have no one to click it, is denied as before.
+app() { app_hosted; }
 # posting_rules: worker.md's Posting and merging, for a denial of a gated post, merge or create (postdoc set below), once
 # per context (the stamp .postdoc, which context-watch.sh clears at a compaction): 79-85% of the sessions that merged
 # or posted hadn't read it. Not on an ask (the user reads that reason), nor for a coordinator (not its doc) or a

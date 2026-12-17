@@ -316,6 +316,18 @@ out=$(run --start) && [[ $out == *$'\n## Purpose\n(none: '* ]] || { echo "--star
 rc=0; run --purpose '' 2>/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--purpose '': rc=$rc"; exit 1; }
 run --purpose "$(printf 'this machine\x27s\tsetup')" && [ "$(run --config coordinator.purpose)" = "this machine's setup" ] &&
   [[ $(run --start) != *'## Purpose'* ]] || { echo "--purpose: $(run --config coordinator.purpose)"; exit 1; }
+# An app-hosted coordinator's --start (run as the app runs it: node, which sets SO_HOST and SO_APP_PID → the CLI,
+# python3 here → session-status) marks its row `app` (--inbox-add --hold holds for it); one that only inherited the
+# variables (a claude an app session started from its Bash) or a terminal one leaves no mark; --coordinators lists
+# the four-field row.
+reg=$tmp/state/session-orchestration/coordinators.tsv
+cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+as_app() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH node -e "$appjs" "$@" python3 -I -c "$cli" "$here/session-status" --start); }
+out=$(as_app) && [ "$(cut -f4 "$reg")" = app ] && [[ $(run --coordinators) == "proj-coordinator · "*" · this machine's setup" ]] &&
+  out=$(as_app bash -c '"$@"; exit $?' _) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] &&
+  out=$(as_app) && out=$(run --start) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] || { echo "--start, the app mark: $(cat -t "$reg")"; exit 1; }
 printf '%s\t%s\t1\n%s\t/x/.claude-work\t2\n' "$pb" "$tmp/cfg" "$pt/gone" >> "$tmp/state/session-orchestration/coordinators.tsv"
 echo '{"coordinator": {"purpose": "requests to the IT team"}}' > "$pb/.claude/coordination.local.json"
 out=$(run --coordinators) && [ "$(grep -c . <<<"$out")" = 2 ] &&
@@ -2770,6 +2782,13 @@ as "$x" --inbox --read all >/dev/null
 setacct cfg "$(sess "$o" proj-coordinator idle 1 interactive)"; echo '{"type":"assistant","input":{"command":"session-status --watch"}}' > "$proj/$o.jsonl"
 rc=0; printf 'early' | as "$z" --inbox-add --hold "$z" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && [ "$(grep -c '^## ' "$ib")" = 16 ] || { echo "--inbox-add --hold with no watcher: $rc"; exit 1; }
+# An app-hosted coordinator (its registry row's 4th field `app`, from its --start) runs no watcher: held for it all the
+# same, the app's wake taking them (--take-held). Another root's `app` row doesn't count.
+reg=$tmp/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}"; touch "$reg"; cp "$reg" "$reg.k"
+printf '%s\tcfg\t1\tapp\n' "$tmp/elsewhere" >> "$reg"; rc=0; printf 'early' | as "$z" --inbox-add --hold "$z" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 4 ] && printf '%s\tcfg\t1\tapp\n' "$(cd "$root" && pwd -P)" >> "$reg" && printf 'app-held' | as "$z" --inbox-add --hold "$z" >/dev/null &&
+  [ "$(grep -c '^## 17 · unread · .* · held$' "$ib")" = 1 ] && mv "$reg.k" "$reg" && grep -qx '  app-held' <<<"$(as "$o" --inbox --take-held)" ||
+  { echo "--inbox-add --hold, an app coordinator: rc=$rc"; cat "$ib"; exit 1; }
 as "$x" --changes >/dev/null
 wf=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$(cd "$root" && pwd -P)").watching hw=${wf%.watching}.hold-wake
 # --take-held (held-inject.sh, each coordinator prompt): the coordinator's alone, oldest first, in the shared entry
@@ -2794,7 +2813,7 @@ SESSION_STATUS_TICK_S=1 as "$x" --watch --every 600 > "$tmp/wout" 2>&1 &&
   [ $((SECONDS - s)) -lt 60 ] && grep -q '^Held messages (2, oldest first; none needs an action or a reply; sent alone: the oldest waited 0 min):$' "$tmp/wout" &&
   grep -q '^\[[0-9-]* [0-9:]* (0c0c0c0c)\]$' "$tmp/wout" && ! grep -q '^now:.* · held$' "$tmp/wout" && [ "$(as "$x" --changes | grep -c held)" = 0 ] &&
   grep -qx '  PROJ-1 · b · idle' "$tmp/wout" && grep -qx '  # not a heading' "$tmp/wout" && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] &&
-  [ "$(grep -c ' · read · .* · held$' "$ib")" = 5 ] && [ ! -e "$wf" ] && [ ! -e "$hw" ] ||
+  [ "$(grep -c ' · read · .* · held$' "$ib")" = 6 ] && [ ! -e "$wf" ] && [ ! -e "$hw" ] ||
   { echo "held messages under --watch"; cat "$tmp/wout"; exit 1; }
 rm "$root/.claude/coordination.local.json"
 rm "$proj/$o.jsonl"

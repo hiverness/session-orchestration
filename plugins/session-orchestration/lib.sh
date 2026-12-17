@@ -347,8 +347,9 @@ tsv_put() {
     { K=$2 awk -F'\t' '$1 != ENVIRON["K"]' "$f" 2>/dev/null   # not -v: it would read the key's backslashes as escapes
       [ -z "${3:-}" ] || printf '%s\n' "$3"; } > "$t" && mv "$t" "$f" || { rm -f "$t"; exit 1; } )
 }
-# coord_register ROOT: ROOT's line, added or brought up to date.
-coord_register() { tsv_put "$(coord_registry)" "$1" "$(printf '%s\t%s\t%s' "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(date +%s)")"; }
+# coord_register ROOT [app]: ROOT's line, added or brought up to date; a fourth field `app` when the coordinator app
+# hosts it (session-status --start, by grants.sh app_hosted): --inbox-add --hold holds for it with no watcher.
+coord_register() { tsv_put "$(coord_registry)" "$1" "$(printf '%s\t%s\t%s%s' "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(date +%s)" "${2:+$'\t'$2}")"; }
 # The person's remote coordinators (features/remote.md): NAME<TAB>KIND<TAB>PURPOSE<TAB>EPOCH, KIND `rc` (one of their
 # coordinators on another computer, same claude.ai account, reached by SendMessage over Remote Control). Beside the
 # registry, never committed (session-status --remote, --coordinators).
