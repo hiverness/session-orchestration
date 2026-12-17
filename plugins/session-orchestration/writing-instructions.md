@@ -3,7 +3,7 @@
 The plugin's skills, feature docs and the reply card are prompts: Claude follows them. Write them by Anthropic's
 prompting guides, Agent Skills pages and the pages listed below.
 
-Last reviewed 2026-12-15 against: blog/unhobbling-agent-harnesses, prompt-engineering/overview,
+Last reviewed 2026-12-17 against: blog/unhobbling-agent-harnesses, prompt-engineering/overview,
 prompt-engineering/claude-prompting-best-practices, agent-skills/overview, agent-skills/quickstart,
 agent-skills/best-practices, agent-skills/enterprise, agent-skills/claude-api-skill,
 strengthen-guardrails/mitigate-jailbreaks, strengthen-guardrails/reduce-hallucinations,
@@ -12,7 +12,18 @@ strengthen-guardrails/reduce-prompt-leak, strengthen-guardrails/handle-streaming
 cc/best-practices, cc/skills, cc/sub-agents, cc/hooks-guide, cc/context-window, cc/cross-session-messaging,
 cc/large-codebases, cc/agent-teams, cc/workflows, cc/goal, cc/plugins/components,
 prompt-engineering/prompting-claude-fable-5-2, prompt-engineering/prompting-claude-opus-5-5,
-prompt-engineering/prompting-claude-sonnet-5-5, prompt-engineering/prompting-claude-haiku-5-5.
+prompt-engineering/prompting-claude-sonnet-5-5, prompt-engineering/prompting-claude-haiku-5-5,
+blog/the-new-rules-of-context-engineering-for-claude-5-generation-models, blog/rethinking-claude-code-best-practices,
+blog/getting-the-most-out-of-opus-5-5, blog/building-with-claude-sonnet-5-5,
+blog/which-claude-model-should-you-build-with, blog/spending-your-effort, blog/what-a-task-costs-on-opus-5-5,
+blog/lessons-from-building-claude-code-how-we-use-skills,
+blog/lessons-from-building-claude-code-prompt-caching-is-everything, blog/seeing-like-an-agent,
+blog/a-harness-for-every-task-dynamic-workflows-in-claude-code, blog/how-the-claude-code-team-thinks-about-verification,
+blog/using-claude-code-the-unreasonable-effectiveness-of-html, blog/building-effective-agent-automations,
+blog/automating-eval-design-and-hillclimbing, blog/chaos-loop-claude-docs-launch, blog/claude-code-in-the-cloud,
+blog/getting-started-with-claude-code-mods, blog/how-we-made-claude-ai-faster, blog/our-prs-doubled-every-45-days,
+blog/safely-scaling-multi-agent-teams-with-fable-5-2, blog/solving-code-review-at-anthropic,
+blog/the-work-after-you-open-a-pr.
 
 Skipped, older models' pages: prompt-engineering/prompting-claude-fable-5,
 prompt-engineering/prompting-claude-fable-5-1, prompt-engineering/prompting-claude-opus-4-8,
@@ -60,17 +71,24 @@ Put each instruction in the first layer that fits:
 - **Asking a session to go on names what to do next**, never a bare "continue" or "go on" (Fable 5.2, Approvals;
   Opus 5.5, unattended runs: name the open items). When the same failure comes back, don't nudge a third time:
   escalate (the coordinator's "same failure twice").
-- **Name the early stops to avoid and the ones wanted** (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5). The worker's
-  "keep working" paragraph, the reply card and the brief's "Keep working until done or blocked" do this: keep them.
+- **Name the early stops to avoid and the ones wanted** (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5; Safely scaling
+  multi-agent teams: helpers judged 47 of 60 statements infeasible, and the team proved most; How we made claude.ai
+  faster: threads slowed once a target was met). The worker's "keep working" paragraph, the reply card and the
+  brief's "Keep working until done or blocked" do this: keep them.
 - **No instructions to think more or less, or to write reasoning into a reply** (Opus 5.5, Fable 5.2, Sonnet 5.5):
   effort is the control, and asking for written-out reasoning can be refused.
 - **No standing instruction to delegate to subagents** (Fable 5.2).
 - **No hard sentence-style limits** such as "one instruction per sentence, at most 20 words" (Fable 5.2: they make
   the prose choppy).
-- **Reports are for a reader who saw none of the work**: key points first, plain words, no term made up along the
-  way (Fable 5.2).
+- **Reports are for a reader who saw none of the work**: what the reader must act on first, then key points in
+  plain words, no term made up along the way (Fable 5.2; Opus 5.5 blog); a done gives each check's proof, or says
+  which check is partial or missing and why (Sonnet 5.5 blog: at low effort it can skip the check). The reply
+  card's status report does this: its state comes first, its `Done:` line answers the brief's checks by number
+  (worker.md's "Answer each check by number").
 - **Text the harness adds after a tool result stays occasional** (Sonnet 5.5, mid-turn messages: frequent text
-  there reads as an injection). The context watch adds it once per mark, the reply card once per session.
+  there reads as an injection); the same reminder repeated every few turns made newer models hold to a stale plan
+  instead of changing course (Seeing like an agent), and a goal stated once held across compactions (Chaos loop).
+  The context watch adds it once per mark, the reply card once per session.
 - **Effort levels don't carry over to a new model** (all four pages): measure `plan.models` again per model with
   retro's `kinds` report rather than copying the settings.
 - **Context marks don't carry over to a new model**: measure them again with `retro.py marks` before copying
@@ -83,4 +101,29 @@ Put each instruction in the first layer that fits:
   start-no-session lines for this).
 - **Cut rules for gaps the model no longer has, and give each kept rule its reason in a clause**, so the model can
   weigh it against an exception.
-- **No booster bold or "be extra careful" lines**: effort is the control; bold is for a run-in label.
+- **No booster bold, capitals or "be extra careful" lines**: IMPORTANT, MUST or NEVER in capitals makes the
+  model apply the rule too widely (Rethinking best practices), so write the rule as a plain
+  sentence with its reason; effort is the control; bold is for a run-in label.
+
+## From the Claude 5 blog posts
+
+- **Say the goal, the constraints, what done is and the check that proves it, not each step** (Skills, Rethinking
+  best practices; the cloud sessions guide: a self-contained ticket says what's wrong, what done looks like and how
+  to prove it; Chaos loop: ask for the outcome): a mandatory step list, a scratchpad rule or a verify-twice rule made
+  Opus 5.5 write more and repeat tool calls (What a task costs on Opus 5.5), and an eval hillclimb cut such rituals
+  first (Automating eval design). A procedure whose order matters goes in a script, or stays the numbered steps of
+  the skill or linked doc that owns it (the table above), never in a brief or an always-on line.
+- **Write only what a session can't see or infer**: no folder tours, no restating default behavior; the
+  gotchas are the highest-signal lines (Context engineering for Claude 5, Skills).
+- **No two layers that contradict**: a skill saying one thing and CLAUDE.md another makes the model weigh both
+  on every request (Context engineering for Claude 5; Automating eval design cut contradictory rules first).
+- **Shape the interface, not examples**: an enum and one rule in a tool schema guide better than worked
+  examples, which narrow what the model tries, and structured output comes from a schema, not a format
+  instruction (Context engineering for Claude 5, Seeing like an agent). A rule written from an incident names the
+  behavior to change, not the incident's text: worked examples raised a score on the cases they came from and not on
+  held-out ones (Automating eval design).
+- **Always-on text and tool schemas stay fixed within a session; a changing fact goes in a message**: a hook's
+  added context, not CLAUDE.md or a schema, since those are the cached prefix and a change re-bills it
+  (Prompt caching is everything).
+- **Write for the most literal model that reads it**: the plugin's docs are read by sessions on several models
+  (`plan.models`), so precision is set by the smallest (Which Claude model should you build with).
