@@ -432,15 +432,32 @@ printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"PROJ-coordin
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 [[ $(vs proj proj-ABC-11 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?") == rejected:* ]] || { echo "FAIL short key from no coordinator verified"; exit 1; }
 # A nested project's ask answered on its ancestor's pane (relaying.md, Nested projects' asks): the held prompt is the
-# full-key answer line and the pane's routing line; relayed by the ancestor coordinator, it verifies at a worker in the
-# nested project (its PWD inside the source cwd) for that full key, and the routing line alone never does.
+# full-key answer line and the line saying it went to that project's pane. The nested pane checks it from the nested
+# project (its PWD inside the source cwd) for that full key, from the click on (NOT_BEFORE); the note line never does.
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$cid\",\"name\":\"proj-coordinator\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
 na="Approval pane answer for hive-fix: Yes. Asked: Merge PR #7? Action: gh pr merge 7"
-nn="Coordinator pane: the answer above is to ask #3 of the nested project $root/hive (coordinator hive-coordinator), asked there under fix: relay it"
+nn="Coordinator pane: that answer went to hive-coordinator (ask #3 of $root/hive) as its own pane's answer; nothing for you to do."
 jq -nc --arg ts "$now" --arg t "$na"$'\n'"$nn" '{type: "user", origin: {kind: "plugin", name: "session-orchestration", asUser: true}, timestamp: $ts, message: {content: $t}}' >> "$proj/$cid.jsonl"
 mkdir -p "$root/hive"
-vn() { (cd "$root/hive" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$cid" "$root" proj-coordinator "$1" x <<<"$2") || true; }
+vn() { (cd "$root/hive" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/verify-approval.sh" "$cid" "$root" proj-coordinator "$1" <<<"$2") || true; }
 [ "$(vn hive-fix "$na")" = verified ] || { echo "FAIL nested pane answer: $(vn hive-fix "$na")"; exit 1; }
-[[ $(vn hive-fix "$nn") == rejected:* ]] || { echo "FAIL the routing line verified"; exit 1; }
+[[ $(vn hive-fix "$nn") == rejected:* ]] || { echo "FAIL the note line verified"; exit 1; }
 [[ $(vn hive-other "$na") == rejected:* ]] || { echo "FAIL nested pane answer for another key verified"; exit 1; }
+# NOT_BEFORE (the click's time, epoch s): a row before it never answers; a row at or after it does; a bad one refuses.
+[ "$(NOT_BEFORE=$((t0 - 60)) vn hive-fix "$na")" = verified ] || { echo "FAIL NOT_BEFORE before the row: $(NOT_BEFORE=$((t0 - 60)) vn hive-fix "$na")"; exit 1; }
+[[ $(NOT_BEFORE=$((t0 + 120)) vn hive-fix "$na") == rejected:* ]] || { echo "FAIL a row older than NOT_BEFORE verified"; exit 1; }
+[ "$(NOT_BEFORE=1e9 vn hive-fix "$na")" = "rejected: NOT_BEFORE isn't an epoch time" ] || { echo "FAIL a bad NOT_BEFORE: $(NOT_BEFORE=1e9 vn hive-fix "$na")"; exit 1; }
+# ROW_ID=1: the matched click's row too, so that pane takes each click once.
+[[ $(ROW_ID=1 vn hive-fix "$na") =~ ^verified$'\n'row:\ [^[:space:]]+#0$ ]] || { echo "FAIL ROW_ID's row line: $(ROW_ID=1 vn hive-fix "$na")"; exit 1; }
+# A taken answer (register.tsx takeAnswered) ages from its click, the time on the line after it, not from its row: one
+# clicked 25 hours ago no longer verifies, however new its row; one clicked an hour ago does. The note's time is the
+# taking pane's own line: a later time than the row's can't lengthen the window (min of both).
+clicked() { local c; c=$(ago "$1"); echo "Coordinator pane: the answer above was clicked at ${c%.000Z}Z on up-coordinator's pane, and counts from then."; }
+for k in MINT-1:1500 MINT-2:60 MINT-3:-600; do
+  jq -nc --arg ts "$now" --arg t "Approval pane answer for ${k%%:*}: Yes. Asked: Merge ${k%%:*}?"$'\n'"$(clicked "${k#*:}")" \
+    '{type: "user", origin: {kind: "plugin", name: "session-orchestration", asUser: true}, timestamp: $ts, message: {content: $t}}' >> "$proj/$cid.jsonl"
+done
+[[ $(vs proj-coordinator MINT-1 "Approval pane answer for MINT-1: Yes. Asked: Merge MINT-1?") == rejected:* ]] || { echo "FAIL an answer clicked 25 h ago verified"; exit 1; }
+[ "$(vs proj-coordinator MINT-2 "Approval pane answer for MINT-2: Yes. Asked: Merge MINT-2?")" = verified ] || { echo "FAIL an answer clicked an hour ago: $(vs proj-coordinator MINT-2 "Approval pane answer for MINT-2: Yes. Asked: Merge MINT-2?")"; exit 1; }
+[ "$(vs proj-coordinator MINT-3 "Approval pane answer for MINT-3: Yes. Asked: Merge MINT-3?")" = verified ] || { echo "FAIL a click time after the row: $(vs proj-coordinator MINT-3 "Approval pane answer for MINT-3: Yes. Asked: Merge MINT-3?")"; exit 1; }
 echo ok

@@ -115,8 +115,8 @@ if [ -n "${CW_DETACHED:-}" ]; then trap 'rm -f "$s.classifying"' EXIT
   [ -f "$tp" ] || exit 0
 elif [ "$ev" = SessionStart ]; then
   rm -f "$s.soft" "$s.hard" "$s.noted" "$s.ctx"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
-  # (the docs doc-inject.sh and approved-action.sh send once per context go again: .postdoc, .relaydoc, .panedoc, .relayingdoc, .nesteddoc)
-  rm -f "$s.card" "$s.postdoc" "$s.relaydoc" "$s.panedoc" "$s.relayingdoc" "$s.nesteddoc"; [ -e "$s.compact" ] && exit 0
+  # (the docs doc-inject.sh and approved-action.sh send once per context go again: .postdoc, .relaydoc, .panedoc, .relayingdoc)
+  rm -f "$s.card" "$s.postdoc" "$s.relaydoc" "$s.panedoc" "$s.relayingdoc"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
   [ -z "$(find "$s.classifying" -mmin -1 2>/dev/null)" ] || exit 0   # one running (a minute: it died)
   [ "$ev" != UserPromptSubmit ] || { detach

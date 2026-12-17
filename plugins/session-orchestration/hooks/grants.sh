@@ -4,19 +4,24 @@
 # for the action a gated command names, and by session-status, whose --set and --handover take one for a settings
 # change (features/agent-settings.md).
 
-# jq -n: pane_texts(SINCE) gives {t, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
+# jq -n: pane_texts(SINCE) gives {t, at, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
 # plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy. A row of
 # held answers (register.tsx, one "Approval pane answer for " line each) gives one per line, its id the row's, `#N`
-# after it from the second line on.
+# after it from the second line on. An answer a nested project's pane took from an ancestor's (register.tsx
+# takeAnswered) is followed by a line naming the click's time: it ages (`at`, epoch s) and sorts from that time, not the row's.
 pane_def='def pane: (. // {}) | .kind == "plugin" and .name == "session-orchestration";
-  def answer_lines: if startswith("Approval pane answer for ") then [splits("\n")] | map(select(startswith("Approval pane answer for "))) else [.] end;
+  def clicked_at: (capture("^Coordinator pane: the answer above was clicked at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ").t | try fromdate catch null) // null;
+  def answer_lines: if startswith("Approval pane answer for ") then [splits("\n")] as $ls
+      | [range($ls | length) | select($ls[.] | startswith("Approval pane answer for ")) | {t: $ls[.], c: ($ls[. + 1] // "" | clicked_at)}]
+    else [{t: ., c: null}] end;
   def pane_texts($since): inputs | . as $e
     | (if .type == "user" and (.origin | pane) then (.message.content | if type == "string" then . else ([.[]? | .text? // empty] | join(" ")) end)
        elif .type == "attachment" and .attachment.type == "queued_command" and (.attachment.origin | pane) then .attachment.prompt | tostring
        else empty end) as $t
-    | select(($e.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdate catch 0) >= $since)
+    | ($e.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdate catch 0) as $ts
     | $t | answer_lines | to_entries[]
-    | {t: .value, id: "\($e.uuid // $e.timestamp)\(if .key > 0 then "#\(.key)" else "" end)"};'
+    | ([$ts, (.value.c // $ts)] | min) as $at | select($at >= $since)
+    | {t: .value.t, at: $at, id: "\($e.uuid // $e.timestamp)\(if .key > 0 then "#\(.key)" else "" end)"};'
 
 # grant_lines SID ME NOW: the action grants a session may take, unchecked against the pane (grant_backed), one JSON line
 # each in file order, {grant: 1, name, quote, action, key, by, tp} (tp: its file): its fields strings, dated within a
@@ -51,7 +56,7 @@ grant_backed() {
       # a Yes under the key to an ask with another Action (a deletion after a merge) leaves it; a No voids it (register.tsx voidGrants)
       | [pane_texts($since) | select(.t | startswith($p))
          | select(.t | ((test("\\. Asked: .* Action: ") and (.[($p | length):] | test("^yes\\b"; "i"))) | not)
-                       or endswith(" Action: \($g.action)"))] | last // empty
+                       or endswith(" Action: \($g.action)"))] | sort_by(.at) | last // empty
       | select(.t == $g.quote and (.t | endswith(" Action: \($g.action)")) and (.t[($p | length):] | test("^yes\\b"; "i")))
       | .id' 2>/dev/null
 }

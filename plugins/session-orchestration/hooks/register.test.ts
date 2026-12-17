@@ -685,7 +685,8 @@ test('Approve all merges answers each waiting merge ask with its own answer line
 test('Approve all merges counts and answers a nested project\'s merge asks with this project\'s, each as its own click would', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/h' })
-  on('session.id', async () => ({ value: 'coord-1' }))
+  on('session.id', async () => ({ value: '0e2b6c1a-1111-4222-8333-444455556666' }))
+  on('session.cwd', async () => ({ value: '/w/proj' }))
   const nestedFile = `/h/.cache/session-status/asks/${await hex16('/w/hivemind')}.json`
   const files = new Map<string, string>([[nestedFile, JSON.stringify([
     { id: '3', key: 'fix-x', question: 'merge acme/hm#7', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' },
@@ -701,7 +702,7 @@ test('Approve all merges counts and answers a nested project\'s merge asks with 
     return { value: undefined }
   })
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : '', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? 'free other' : '', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -722,17 +723,17 @@ test('Approve all merges counts and answers a nested project\'s merge asks with 
   expect((await ui.find({ type: 'Button', key: 'asks-merge-all' }))?.text).toBe('Approve all 2 merges…')
   await ui.press({ key: 'asks-merge-all' })
   expect(confirms).toEqual(['Approve PROJ-1 (merge acme/app#1), hivemind-fix-x (merge acme/hm#7)?'])
-  // One prompt: the nested answer under its full key with its routing line, then this project's.
+  // One prompt: the nested answer under its full key with the line saying it went to its own pane, then this project's.
   expect(submitted).toHaveLength(1)
   const lines = submitted[0]?.split('\n') ?? []
   expect(lines[0]).toBe('Approval pane answer for hivemind-fix-x: Yes. Asked: merge acme/hm#7 Action: gh pr merge 7')
-  expect(lines[1]).toMatch(/^Coordinator pane: the answer above is to ask #3 of the nested project \/w\/hivemind .*session-status --relay hivemind-fix-x /)
+  expect(lines[1]).toBe('Coordinator pane: that answer went to hivemind-coordinator (ask #3 of /w/hivemind) as its own pane\'s answer; nothing for you to do.')
   expect(lines[2]).toBe('Approval pane answer for PROJ-1: Yes. Asked: merge acme/app#1')
   expect(lines).toHaveLength(3)
-  // Dropped from its own store (the non-merge stays), and its grant carries the full key.
-  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string }[]).map(a => a.id)).toEqual(['4'])
-  const grant = [...files].find(([p]) => /\/grants\/act-n[0-9a-f]+-3-/.test(p))?.[1]
-  expect(JSON.parse(grant ?? '{}')).toMatchObject({ key: 'hivemind-fix-x', action: 'gh pr merge 7' })
+  // Kept in its own store with the answer, for its pane to take as a click there would leave it; no grant here.
+  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string; answered?: { option: string; name: string } }[]).map(a => [a.id, a.answered?.option, a.answered?.name]))
+    .toEqual([['3', 'Yes', 'proj-coordinator'], ['4', undefined, undefined]])
+  expect([...files.keys()].filter(p => /\/act-n[0-9a-f]+-3-/.test(p))).toEqual([])
   expect(await ui.find({ type: 'Button', key: 'asks-merge-all' })).toBeUndefined()
   await ui.unmount()
 })
@@ -740,7 +741,8 @@ test('Approve all merges counts and answers a nested project\'s merge asks with 
 test('Approve all merges does what each click would: answer times, full-key voids, a name recheck after a long confirm', async ($, on) => {
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/h' })
-  on('session.id', async () => ({ value: 'coord-1' }))
+  on('session.id', async () => ({ value: '0e2b6c1a-1111-4222-8333-444455556666' }))
+  on('session.cwd', async () => ({ value: '/w/proj' }))
   const nestedFile = `/h/.cache/session-status/asks/${await hex16('/w/hivemind')}.json`
   const gdir = '/h/.cache/session-status/grants'
   const files = new Map<string, string>([

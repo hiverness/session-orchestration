@@ -20,7 +20,7 @@ import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
 import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
-import type { ActionResult, Actions, Answer, Ask, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
+import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
 
 const PANE = 'coordinator'
 // An ask stays until answered or cancelled; past OLD_MS it is drawn as old (check it still applies). Its answer
@@ -137,10 +137,11 @@ export const answerText = (a: Ask, option: string) =>
 // The asks an "Approve all merges" press answers (this project's, and each nested project's on its own list), each with its yes: the whole question is the hook's merge action
 // (`merge app#271`, a `(KEY)` and `?` allowed), exactly one option starts "Yes", and nothing more needs reading
 // (no details), nor rechecking (OLD, stale). Anything else waits for its own click.
+const mergeAsk = (a: Ask) => /^merge \S+#\d+( \([^()]*\))?\??$/i.test(oneLine(a.question).trim())
 export const bulkMerges = (list: Ask[], now: number, stale: Map<string, string>): [Ask, string][] =>
   list.flatMap((a): [Ask, string][] => {
     const yes = a.options.filter(o => /^yes\b/i.test(o.trim()))
-    const ok = /^merge \S+#\d+( \([^()]*\))?\??$/i.test(oneLine(a.question).trim()) && yes.length === 1 && !a.details &&
+    const ok = mergeAsk(a) && yes.length === 1 && !a.details &&
       !isOld(a, now) && !stale.has(a.id) && a.sending === undefined
     return ok && yes[0] ? [[a, yes[0]]] : []
   })
@@ -869,6 +870,7 @@ async function runAction($: EngineInterface, a: PaneAction) {
 const SENDING_MS = 10 * 60_000
 const liveAsks = async ($: EngineInterface) => (await read($, asks)).filter(a => a.sending === undefined)
 const unsent = ({ sending, ...a }: Ask): Ask => a
+const withoutAnswer = ({ answered, bounced, ...a }: Ask): Ask => a
 // The list with its stuck sends answerable again (the same list when none is).
 const unstick = (l: Ask[], now: number) => {
   const stuck = (a: Ask) => a.sending !== undefined && now - a.sending >= SENDING_MS
@@ -1017,8 +1019,9 @@ async function noteAnswered($: EngineInterface, key: string, at: number, now: nu
 // project's own phone sweep judges by it; recorded whatever this pane's phoneOn, which is this project's). Its cancel there
 // can't reach the hold, so the store is read again just before the send: gone, the answer goes back (WITHDRAWN) and its
 // grant with it. Voids cover the short and the full key, and this project's own answers void its full key too: a later
-// answer on either pane stands.
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+// answer on either pane stands. Delivered, it stays in its store with `answered` (`route` and the option and click
+// time), for the nested project's own pane to take (takeAnswered).
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string; route?: Omit<AskAnswered, 'option' | 'at'> } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
   // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
@@ -1032,7 +1035,8 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   const store = opts.edit ?? ((f: (l: Ask[]) => Ask[]) => setAsks($, f))
   let claimed = false
   await store(l => {
-    claimed = l.some(x => same(x) && x.sending === undefined)
+    // An ancestor's click is one per ask: answered there already, it waits for this project's pane.
+    claimed = l.some(x => same(x) && x.sending === undefined && !(opts.route && x.answered))
     return claimed ? l.map((x): Ask => (same(x) ? { ...x, sending: now } : x)) : l
   })
   if (!claimed) return null
@@ -1082,7 +1086,9 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
       await putBack()
       throw err
     }
-    if (opts.edit) await opts.edit(l => l.filter(x => !same(x)))
+    const route = opts.route
+    if (opts.edit && route) await opts.edit(l => l.map(x => (same(x) ? { ...withoutAnswer(unsent(x)), answered: { ...route, option, at: now } } : x)))
+    else if (opts.edit) await opts.edit(l => l.filter(x => !same(x)))
     else await dropAsks($, same)
     return undefined
   })()
@@ -1111,11 +1117,23 @@ const isStr = (v: unknown): v is string => typeof v === 'string' && clean(v) ===
 const isPrRef = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+$/.test(v)
 // An ask's session: the name (or id) of the session that runs its action, as approved-action.sh matches it.
 const isSessionRef = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(v)
-// A bad still_applies (the file is anyone's to write) drops that field, not the whole ask.
-function withoutBadRef(v: unknown): unknown {
-  if (!v || typeof v !== 'object' || !('still_applies' in v) || isPrRef(v.still_applies)) return v
-  const { still_applies: _, ...rest } = v
-  return rest
+// An ancestor pane's answer record (Ask.answered): takeAnswered verifies all of it but the option against that
+// coordinator's transcript; this only keeps a malformed one from reaching the check.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+function isAnswered(v: unknown): v is AskAnswered {
+  if (!v || typeof v !== 'object') return false
+  const w: Record<string, unknown> = { ...v }
+  return isStr(w.option) && !!w.option.trim() && !w.option.includes('\n') && typeof w.by === 'string' && UUID.test(w.by) &&
+    isStr(w.cwd) && w.cwd.startsWith('/') && isSessionRef(w.name) && typeof w.at === 'number' && Number.isFinite(w.at)
+}
+// A bad still_applies, answered or bounced (the file is anyone's to write) drops that field, not the whole ask.
+function withoutBad(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return v
+  const o: Record<string, unknown> = { ...v }
+  if ('still_applies' in o && !isPrRef(o.still_applies)) delete o.still_applies
+  if ('answered' in o && !isAnswered(o.answered)) delete o.answered
+  if ('bounced' in o && !isStr(o.bounced)) delete o.bounced
+  return o
 }
 function isAsk(v: unknown): v is Ask {
   if (!v || typeof v !== 'object') return false
@@ -1136,7 +1154,7 @@ export function parseAsks(text: string): Ask[] | undefined {
   } catch {
     return
   }
-  return Array.isArray(o) ? o.map(withoutBadRef).filter(isAsk) : undefined
+  return Array.isArray(o) ? o.map(withoutBad).filter(isAsk) : undefined
 }
 // Every write of asks goes through here, one at a time: the store's list (else this session's) in, the result back
 // to both. A failed write keeps the change in this session (storeError says so) rather than losing it.
@@ -1183,7 +1201,8 @@ async function queueAsk($: EngineInterface, ask: Omit<Ask, 'id' | 'at'>, same: (
     const was = list.find(a => a.sending === undefined && same(a))
     again = !!was
     id = was?.id ?? String(Math.max(n, ...list.map(a => Number(a.id) || 0)) + 1)
-    const next: Ask = { ...ask, id, at: was?.at ?? at }
+    // An ancestor pane's answer waiting to be taken stays (takeAnswered rechecks it against this ask's words).
+    const next: Ask = { ...ask, id, at: was?.at ?? at, ...(was?.answered ? { answered: was.answered } : {}) }
     return was ? list.map(a => (a === was ? next : a)) : [...list, next]
   })
   if (!again) await update($, seq, () => Number(id))
@@ -1212,11 +1231,11 @@ export async function loadAsks($: EngineInterface, setUp?: boolean) {
 
 // Nested projects' asks (relaying.md, Nested projects' asks): a project below this one whose person set
 // approvals.from_ancestor has its asks listed on this pane too, read from its own store. Set true: only those with an
-// action, and no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action): the
-// answer goes to this coordinator, which relays it to the session that runs it. Set "all" (`all`): every ask but
-// migrate-/settings-/link- ones; one without an action is forwarded to the nested coordinator, which acts on it (nestedNote).
+// action, and no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action). Set
+// "all" (`all`): every ask but migrate-/settings-/link- ones. A click here records the answer in this session (with
+// nestedNote) and on the ask (`answered`); that project's own pane verifies it and takes it as its own (takeAnswered).
 type NestedRoot = { root: string; name: string; all?: true }
-type Nested = NestedRoot & { hex: string; file: string; asks: Ask[] }
+type Nested = NestedRoot & { hex: string; file: string; asks: Ask[]; waiting: number }
 let nestedRoots: NestedRoot[] | undefined // session-status --nested-roots, read each sweep
 // Its lines, ROOT<TAB>NAME[<TAB>all]; anything else (a failed run's text) is none.
 export const parseNestedRoots = (text: string) => text.split('\n').flatMap((l): NestedRoot[] => {
@@ -1229,15 +1248,16 @@ export const nestedKey = (name: string, key: string) => {
   const p = name.replace(/-coordinator$/, '')
   return key.startsWith(`${p}-`) || /^[A-Z][A-Z0-9_]+-[0-9]+$/.test(key) ? key : `${p}-${key}`
 }
-// The line after a nested ask's answer, telling this coordinator where it goes. Never starts "Approval pane answer for ".
-// An ask without an action (listed under "all") has nothing to relay: its coordinator acts on the answer.
-export const nestedNote = (n: { root: string; name: string }, a: Ask, fullKey: string) =>
-  `Coordinator pane: the answer above is to ask #${a.id} of the nested project ${n.root} (coordinator ${n.name}), asked there under ${a.key}: ` + (a.action
-    ? `relay it per relaying.md (Nested projects' asks): session-status --relay ${fullKey} to the session that runs it (${a.session ?? fullKey}), then tell ${n.name}, which approves nothing.`
-    : `send ${n.name} the answer line and this line as they are, in one message, per relaying.md (Nested projects' asks): it acts on the answer; you relay nothing unless it asks.`)
+// The line after a nested ask's answer: that project's own pane takes it (takeAnswered), so this coordinator does
+// nothing. approvals.jq skips an answer this line follows (no --relay of it here). Never starts "Approval pane answer for ".
+export const NESTED_NOTE = 'Coordinator pane: that answer went to '
+export const nestedNote = (n: { root: string; name: string }, a: Ask) =>
+  `${NESTED_NOTE}${n.name} (ask #${a.id} of ${n.root}) as its own pane's answer; nothing for you to do.`
 // link- too: approved-action.sh takes a link's Yes only from the pane of the session that runs --link (it has no action,
-// so `true` never lists it).
-const nestedListed = (a: Ask, all?: boolean) => a.sending === undefined && (all || !!a.action) && !/^(migrate|settings|link)-/.test(a.key)
+// so `true` never lists it). An answered one waits for its own pane (counted in `waiting`, not listed).
+const nestedListed = (a: Ask, all?: boolean) =>
+  a.sending === undefined && a.answered === undefined && (all || !!a.action) && !/^(migrate|settings|link)-/.test(a.key)
+const nestedWaiting = (l: Ask[]) => l.filter(a => a.sending === undefined && a.answered !== undefined).length
 // Reads each nested project's store; the atom changes only when what it lists does (no redraw each minute). A stuck
 // send (this pane's session died in the hold) lists again, as in this project's store; only a claim writes it.
 async function loadNested($: EngineInterface) {
@@ -1247,10 +1267,16 @@ async function loadNested($: EngineInterface) {
   const next: Nested[] = await Promise.all(nestedRoots.map(async n => {
     const hex = await hex16(n.root)
     const file = `${dir}/${hex}.json`
-    return { ...n, hex, file, asks: unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now).filter(a => nestedListed(a, n.all)) }
+    const l = unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now)
+    return { ...n, hex, file, asks: l.filter(a => nestedListed(a, n.all)), waiting: nestedWaiting(l) }
   }))
   const text = JSON.stringify(next)
   await update($, nested, l => (JSON.stringify(l) === text ? l : next))
+  // An answer its own pane didn't take within 24 h (that pane not open): back here and there, with the reason.
+  const late = (a: Ask) => a.sending === undefined && !!a.answered && now - a.answered.at > NESTED_TAKE_MS
+  for (const n of next.filter(n => n.waiting)) {
+    await editStore($, n.file, l => (l.some(late) ? l.map(a => (late(a) ? bounce(a, 'not taken within 24 hours') : a)) : l))
+  }
 }
 // A change to a nested project's store, queued with this project's writes. An unreadable store is left alone (resolves
 // to []), so a claim on it fails; the nested list is redrawn from what was written.
@@ -1262,11 +1288,90 @@ export function editStore($: EngineInterface, file: string, f: (l: Ask[]) => Ask
     const next = f(u)
     if (next === u) return l
     await $.fs.write(file, JSON.stringify(next))
-    await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(a => nestedListed(a, n.all)) } : n)))
+    await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(a => nestedListed(a, n.all)), waiting: nestedWaiting(next) } : n)))
     return next
   })
   asksQueue = run.catch(() => undefined)
   return run
+}
+// How long an ancestor pane's answer waits for this project's pane to take it (the user's pick, 24 h): past that, or if
+// it doesn't verify, it's put back on both panes with the reason (`bounced`).
+export const NESTED_TAKE_MS = 24 * 3600_000
+const bounce = (a: Ask, why: string): Ask => ({ ...withoutAnswer(a), bounced: `an answer from ${a.answered?.name ?? 'an ancestor'}'s pane didn't verify (${why}): answer here` })
+// The clicked-at line after a taken answer: verify-approval.sh, grants.sh and approvals.jq age that answer from the
+// click, so its relay verifies for 24 h from the click, as one clicked on this pane would.
+export const clickedNote = (w: AskAnswered) =>
+  `Coordinator pane: the answer above was clicked at ${new Date(w.at).toISOString().replace(/\.\d+Z$/, 'Z')} on ${w.name}'s pane, and counts from then.`
+// This project's asks an ancestor coordinator's pane answered (`answered`, relaying.md Nested projects' asks), taken each
+// minute as this pane's own answer (claimAndSubmit: its grant, voids, hold), once that ancestor's prompt verifies:
+// its folder still lists this project as nested (--nested-roots, run there), and its transcript has the answer line
+// rebuilt from this ask, as a pane answer from at or after the click, within 24 h. Anything else is bounced.
+let taking = false
+export async function takeAnswered($: EngineInterface) {
+  if (taking) return
+  const r = await projectRoot($)
+  if (!r) return
+  taking = true
+  try {
+    const now = await $.clock.now()
+    for (const a of (await liveAsks($)).filter(x => x.answered)) {
+      const w = a.answered
+      if (!w) continue
+      const same = (x: Ask) => x.id === a.id && x.key === a.key && x.sending === undefined && x.answered?.at === w.at
+      const v = await answeredCheck($, r, a, w, now)
+      // Each ancestor click is taken once (the store is anyone's to write, so a copy of a taken record would be taken
+      // again): its stamp sits beside the grants, which no tool call may touch.
+      const stamp = v && 'row' in v ? `${await homePath($, GRANTS_DIR)}/taken/${await hex16(`${w.by}|${v.row}`)}` : ''
+      const claim = stamp && await runBash($, ['-c', 'd=${1%/*}; [ -e "$1" ] && exit 3; mkdir -p "$d" && mkdir "$1" || exit 1; find "$d" -mindepth 1 -maxdepth 1 -mtime +2 -exec rmdir {} + 2>/dev/null; exit 0', '_', stamp])
+        .then(x => x.exitCode, () => 1)
+      const why = !v ? undefined : 'why' in v ? v.why : claim === 3 ? 'that click was taken already' : claim === 0 ? '' : undefined
+      if (why === undefined) continue // couldn't check now: next minute
+      if (why) {
+        await setAsks($, l => l.map(x => (same(x) ? bounce(x, why) : x)))
+        $.ui.toast(`Ask #${a.id} (${a.key}): an answer from ${w.name}'s pane didn't verify (${why}); it's back in the pane.`)
+        continue
+      }
+      // Not delivered: claimAndSubmit puts it back with `answered`, and the stamp goes, so it's tried again next minute.
+      // A merge ask's Yes is no start ask's land grant (as Approve all merges).
+      const unstamp = () => runBash($, ['-c', 'rmdir "$1"', '_', stamp]).catch(() => undefined)
+      const c = await claimAndSubmit($, a, w.option, 'Nested answer taken', { grant: !!a.action || !mergeAsk(a), answeredAt: w.at, note: clickedNote(w) })
+      if (!c) await unstamp()
+      else void c.sent.then(e => (e ? unstamp() : undefined), unstamp)
+    }
+  } finally { taking = false }
+}
+// {row} (the ancestor's pane row that verifies) when it does, {why} when it doesn't, undefined when it couldn't be checked now.
+async function answeredCheck($: EngineInterface, r: string, a: Ask, w: AskAnswered, now: number): Promise<{ row: string } | { why: string } | undefined> {
+  const no = (why: string) => ({ why })
+  if (now - w.at > NESTED_TAKE_MS) return no('not taken within 24 hours')
+  if (w.at < a.at || w.at > now + 60_000) return no('its time is outside the ask\'s')
+  if (!r.startsWith(`${w.cwd}/`)) return no(`${w.cwd} isn't a folder above this project`)
+  const roots = await runStatus($, ['--nested-roots'], { cwd: w.cwd, timeoutMs: 60_000 })
+  if (roots.startsWith('failed: ')) return undefined
+  if (!parseNestedRoots(roots).some(n => n.root === r)) return no(`${w.cwd} doesn't list this project as nested (approvals.from_ancestor off)`)
+  const key = nestedKey(coordinatorName(r), a.key)
+  // No relay was sent, so the ancestor's session must still be running under that name (verify-approval.sh check 2).
+  const v = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/verify-approval.sh`, w.by, w.cwd, w.name, key], {
+    cwd: r, stdin: answerText({ ...a, key }, w.option), timeoutMs: 60_000,
+    env: { NOT_BEFORE: String(Math.floor(w.at / 1000)), MAX_AGE_H: '24', ROW_ID: '1' },
+  }).catch(() => undefined)
+  const out = v?.stdout ?? ''
+  const row = out.match(/^row: (\S+)$/m)?.[1]
+  if (out.startsWith('verified')) return row ? { row } : undefined
+  return out.startsWith('rejected: ') ? no(oneLine(out).slice(10)) : undefined
+}
+// A click here on a nested ask: held as this pane's answer with nestedNote, and once sent, recorded on the ask for that
+// project's pane (`route`: this session, its cwd, where its transcript is filed, and name). No grant here: that pane
+// writes its own when it takes it.
+// shortcut: a Windows session's cwd (C:/…) never contains the Git Bash root there (/c/…), so its answers bounce; convert if one is seen.
+// No root (no name to verify it under): nothing is claimed.
+const NO_ROUTE = 'This pane has no project root, so that project\'s pane couldn\'t check the answer: answer it on its own pane.'
+const nestedOpts = async ($: EngineInterface, n: Nested, a: Ask, key: string) => {
+  const r = await projectRoot($)
+  return {
+    edit: (f: (l: Ask[]) => Ask[]) => editStore($, n.file, f), key, note: nestedNote(n, a), id: `n${n.hex}-${a.id}`, rootId: n.hex,
+    ...(r ? { route: { by: await $.session.id(), cwd: await $.session.cwd(), name: coordinatorName(r) } } : {}),
+  }
 }
 // The queued asks, one line each, for open_pane's result: what a new coordinator inherits.
 export const queuedText = (as: Ask[], now: number) => {
@@ -2380,7 +2485,7 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void refreshActivity($))
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
-    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => loadNested($)).then(() => warmNameCheck($)).catch(() => undefined))
+    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => takeAnswered($)).then(() => loadNested($)).then(() => warmNameCheck($)).catch(() => undefined))
     // Later's put-off rows: their own timer, as gh may be slow (sweepSnoozes runs one at a time).
     $.clock.every(60_000, () => void sweepSnoozes($).catch(() => undefined))
     void sweepSnoozes($).catch(() => undefined)
@@ -3018,8 +3123,9 @@ export const register: Register = on => {
     const cols = e.props.bodyColumns
     const answer = (a: Ask, option: string, n?: Nested) => async () => {
       const key = n && nestedKey(n.name, a.key)
-      const c = await claimAndSubmit($, a, option, n ? 'Nested approval answer' : 'Approval answer', n && key
-        ? { grant: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}`, rootId: n.hex } : { grant: true })
+      const o = n && key ? await nestedOpts($, n, a, key) : undefined
+      if (n && !o?.route) return $.ui.toast(NO_ROUTE)
+      const c = await claimAndSubmit($, a, option, n ? 'Nested approval answer' : 'Approval answer', o ? { ...o, grant: false } : { grant: true })
       // Withdrawn, answered, or re-queued with other details since this drawing (the pane draws the new one).
       if (!c) return $.ui.toast('That ask changed or went: check it again.')
       // Not awaited: the answer is held (holdAnswer), and the press shouldn't stay busy until it goes.
@@ -3047,7 +3153,7 @@ export const register: Register = on => {
     // Rechecked after the confirm (an ask may have gone OLD, stale or been withdrawn meanwhile), then each claimed and
     // held as its own click would (claimAndSubmit: its claim, so no second press or click sends one twice; voids under
     // the short and full key; grant; the answer time the phone sweep judges by), so all go in the one prompt.
-    // A nested project's merge asks (`n`) count too, with its store, full key and routing line, before this project's.
+    // A nested project's merge asks (`n`) count too, with its store, full key and note (to its own pane), before this project's.
     const approveAll = (merges: [Ask, string, Nested?][]) => async () => {
       const yes = `Yes, approve all ${merges.length} merges`
       // The name check (seconds) runs while the confirm is up, so the press opens it at once; nothing is claimed before it.
@@ -3072,8 +3178,10 @@ export const register: Register = on => {
         if (!(n ? bulkMerges(nestedNow.find(x => x.file === n.file)?.asks ?? [], now, new Map()) : ownNow).some(([x]) => same(x, a))) continue
         const key = n ? nestedKey(n.name, a.key) : a.key
         const grant = !!a.action // a merge ask's yes is no start ask's land grant
-        const c = await claimAndSubmit($, a, y, n ? 'Nested approval answer' : 'Approval answer all', n
-          ? { grant, checked: true, edit: f => editStore($, n.file, f), key, note: nestedNote(n, a, key), id: `n${n.hex}-${a.id}`, rootId: n.hex }
+        const o = n ? await nestedOpts($, n, a, key) : undefined
+        if (n && !o?.route) continue // counted as not sent
+        const c = await claimAndSubmit($, a, y, n ? 'Nested approval answer' : 'Approval answer all', o
+          ? { ...o, grant: false, checked: true }
           : { grant, checked: true })
         if (c) held.push({ key, sent: c.sent.catch((e: unknown) => (e instanceof Error ? e.message : String(e))) })
       }
@@ -3701,6 +3809,8 @@ export const register: Register = on => {
           {aOpen && (
             <Box flexDirection="column" paddingLeft={2}>
               {isOld(a, now) && <Text color="warning" dimColor wrap="wrap">⚠ Note for you, not sent with the answer: queued {ago(now - a.at)}, it may be out of date. Ask the coordinator to recheck it.</Text>}
+              {a.bounced && <Text color="warning" wrap="wrap">⚠ {clean(a.bounced)}</Text>}
+              {a.answered && <Text dimColor wrap="wrap">Answered “{clean(a.answered.option)}” on {a.answered.name}'s pane {ago(now - a.answered.at)}: this pane takes it within a minute once it verifies.</Text>}
               {why && (
                 <Box columnGap={2}>
                   <Text color="warning" wrap="wrap">Stale: {why}</Text>
@@ -3938,13 +4048,14 @@ export const register: Register = on => {
             })}
           </Box>
         )}
-        {nestedAsks.filter(n => n.asks.length).map(n => (
-          // A nested project's asks (relaying.md, Nested projects' asks): the answer comes here, and this coordinator relays it.
+        {nestedAsks.filter(n => n.asks.length || n.waiting).map(n => (
+          // A nested project's asks (relaying.md, Nested projects' asks): an answer here goes to that project's own pane.
           <Box key={`nested-${n.pre}`} flexDirection="column" marginTop={1} borderStyle="bold" borderColor="permission" paddingX={1}>
             <Text wrap="truncate-end">
               <Text {...solid('permission')}> ⚑ APPROVE · {n.name} {n.asks.length} </Text>
               <Text dimColor> {n.root}</Text>
             </Text>
+            {n.waiting > 0 && <Text dimColor>{n.waiting} answer{n.waiting === 1 ? '' : 's'} waiting for {n.name}</Text>}
             {!list.length && n === firstNested && mergeAll}
             {n.asks.map(a => askItem(a, n))}
           </Box>

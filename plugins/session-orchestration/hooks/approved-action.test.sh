@@ -1791,6 +1791,17 @@ grant act-h-1.json app-fix "post comment $tmp/body.txt on acme/app#67 (sha256 $(
 check "gh pr comment 67 -R acme/app --body-file $tmp/body.txt" deny "a pane grant for another sha256"
 grant act-i-1.json app-fix "post comment $tmp/body.txt on acme/app#68 (sha256 $sha)"
 check "gh pr comment 68 -R acme/app --body-file $tmp/body.txt" allow "a pane grant for the body's sha256"
+# A nested pane's taken answer counts from its click on the outer pane (the line after it), not from its own row.
+clicked() { printf '%s\nCoordinator pane: the answer above was clicked at %s on hive-coordinator'"'"'s pane, and counts from then.' \
+  "Approval pane answer for app-fix: Yes. Asked: Go? Action: $1" "$(jq -nr --argjson t "$2" '$t | todate')"; }
+grant act-n1-1.json app-fix "merge acme/app#81 (app-fix)" "$t0" action "$cby" nopane; pane_row "$(clicked "merge acme/app#81 (app-fix)" $(( t0 - 90000 )))"
+check "gh pr merge 81 -R acme/app" deny "a pane grant whose answer was clicked over a day ago on the outer pane"
+grant act-n2-1.json app-fix "merge acme/app#82 (app-fix)" "$t0" action "$cby" nopane; pane_row "$(clicked "merge acme/app#82 (app-fix)" $(( t0 - 3600 )))"
+check "gh pr merge 82 -R acme/app" allow "a pane grant whose answer was clicked an hour ago on the outer pane"
+# The newest answer goes by click time: a Yes clicked before this pane's No, but taken after it, is still voided.
+pane_row "Approval pane answer for app-fix: No. Asked: Merge?"
+grant act-n3-1.json app-fix "merge acme/app#83 (app-fix)" "$t0" action "$cby" nopane; pane_row "$(clicked "merge acme/app#83 (app-fix)" $(( t0 - 600 )))"
+check "gh pr merge 83 -R acme/app" deny "a pane grant whose Yes was clicked before a later No"
 grant act-j-1.json app-fix "merge acme/app#69 (app-fix)" "$t0" action "$cby" nopane
 check "gh pr merge 69 -R acme/app" deny "a grant with no pane answer in its coordinator's transcript (a session wrote it)"
 grant act-k-1.json app-fix "merge acme/app#70 (app-fix)" "$t0" action ''

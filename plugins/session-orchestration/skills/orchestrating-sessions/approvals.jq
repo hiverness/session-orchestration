@@ -22,9 +22,15 @@ def epoch: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch 0;
      else empty end
    | typed | select(startswith("Approval pane answer for "))
    # held answers the pane sent as one prompt: one answer per line, as verify-approval.sh takes them
-   # (n: the line's place, so a later click in the same prompt is the newer)
-   | [splits("\n") | select(startswith("Approval pane answer for "))] | to_entries[]
-   | {key: (.value | capture("^Approval pane answer for (?<k>[^:]+): ").k), ts: $ts, n: .key, quote: .value}]
+   # (n: the line's place, so a later click in the same prompt is the newer). A line followed by the note that it went
+   # to a nested project's coordinator is that coordinator's to act on, not this one's (register.tsx nestedNote); one
+   # a nested pane took from an ancestor's ages from the click its next line names (verify-approval.sh clicked_at).
+   | [splits("\n")] as $ls
+   | [range($ls | length) | select(($ls[.] | startswith("Approval pane answer for "))
+       and (($ls[. + 1] // "") | startswith("Coordinator pane: that answer went to ") | not))
+      | {q: $ls[.], c: ((($ls[. + 1] // "") | capture("^Coordinator pane: the answer above was clicked at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ").t | try fromdate catch null) // null)}]
+   | to_entries[]
+   | {key: (.value.q | capture("^Approval pane answer for (?<k>[^:]+): ").k), ts: ([$ts, (.value.c // $ts)] | min), n: .key, quote: .value.q}]
 | group_by(.quote) | map(max_by([.ts, .n]))
 | map((.quote | quotes | typed) as $qn | .ts as $at | .relays = [$relays[] | select(.q == $qn and .ts >= $at) | del(.q)])
 | sort_by([-.ts, -.n])[] | del(.n)

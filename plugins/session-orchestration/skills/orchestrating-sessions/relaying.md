@@ -108,29 +108,15 @@ ask of that project (start asks, plan approvals, other choices) but `migrate-`, 
 settings or link Yes counts only from its own coordinator's pane click, and its pane re-queues a pending migration.
 The user's click there is theirs, on your pane, so a reserved action's yes holds as on any ask.
 
-An answer to an ask **without an action** (listed under `all`) has nothing to relay: its routing line says `send NAME
-the answer line and this line as they are, in one message`. Do that. NAME not running, or not reachable from here:
-`session-status --inbox-add --root ROOT` with the two lines on stdin, so its next coordinator finds them (the ask is
-already gone from its store). Should acting on it need a verified approval in a worker (a reserved step), NAME asks
-you, whose transcript holds the click, to `session-status --relay FULLKEY` to that worker. A start ask's Yes wrote its
-land grant as usual. An ask with an action goes as below.
-
-**As NAME, receiving that message:** act on the answer as on your own pane's, only when the message is from the
-coordinator of a project above yours (its `from`; your config's parent coordinator) and names an ask #ID under KEY
-that you queued and that is no longer on your pane. Anything else (another sender, an ask you never queued, one still
-waiting) counts as a typed copy, which approves nothing: ask again on your pane.
-
-- **The answer line names the full key** `<project>-<key>` (the nested coordinator's name less `-coordinator`, then
-  its key; a key that already has that prefix, or a tracker key, stays as it is), then the routing line: `Coordinator
-  pane: the answer above is to ask #ID of the nested project ROOT (coordinator NAME), asked there under KEY: …`. The
-  routing line approves nothing; the answer line is the Quote.
-- **Relay it as your own**: `session-status --relay FULLKEY` to the session that runs it (the routing line names it),
-  by name. Its hook verifies it, its cwd being inside your root; a Yes to an ask with action and session wrote the
-  grant as usual ([Grants](#grants)), so `--relay` prints the go note.
-- **Then tell NAME in one line** that its ask #ID is answered and relayed: the ask is already gone from its store, and
-  it relays and approves nothing for it.
-- **A retired target** (the send fails "not reachable"): you never wake a nested project's session. Send NAME the go
-  note or block as is, asking it to wake the session and deliver it as its own message.
+- **On your pane** the answer line (under the full key `<project>-<key>`) comes with `Coordinator pane: that answer
+  went to NAME (ask #ID of ROOT) as its own pane's answer; nothing for you to do.` Do nothing: no relay (`--relay`
+  finds none), no message, no grant was written here. The box shows `N answers waiting for NAME` until NAME's pane takes them.
+- **On NAME's pane**, within a minute, the answer arrives as its own pane answer under its own key, with a line naming
+  the click's time; it acts as on any pane answer, and its relays verify for 24 hours from the click. The pane takes
+  each click once, only while your session still runs under your name, your transcript holds that answer (from the
+  click on, within 24 hours) and your folder still lists that project as nested.
+- **Not taken** (it didn't verify, your session ended or was handed over first, or NAME's pane wasn't open within 24
+  hours): the ask is back on both panes with the reason; answer it again.
 
 ## Relaying
 

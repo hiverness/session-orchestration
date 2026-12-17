@@ -14,7 +14,14 @@ export type Ask = {
   action?: string
   // The session that runs the action (its name or id): a Yes click grants it the action (relaying.md, Grants).
   session?: string
+  // A click on an ancestor coordinator's pane (relaying.md, Nested projects' asks), written there once its prompt went:
+  // the option, that coordinator's session id, cwd and name, and the click's time (ms). This project's pane verifies
+  // it against that session's transcript and submits it as its own answer.
+  answered?: AskAnswered
+  // Why the last such answer was put back (it didn't verify, or wasn't taken within 24 hours), drawn on both panes.
+  bounced?: string
 }
+export type AskAnswered = { option: string; by: string; cwd: string; name: string; at: number }
 // The project state the pane shows: the status command's output, the adapter's `pending` and `urls` text, and
 // the sessions the sweep saw (session-status --agents).
 export type Board = { status: string; pending: string; urls: string; agents: string; at: string }
@@ -123,8 +130,8 @@ declare module 'claude-code' {
       heldAnswers: number
       // The asks of nested projects that opted in (session-status --nested-roots), read each minute: each project's
       // root, coordinator name, whether it set "all", hex16 of the root, asks store file and the asks this pane lists
-      // (register.tsx nestedListed).
-      nested: { root: string; name: string; all?: true; hex: string; file: string; asks: Ask[] }[]
+      // (register.tsx nestedListed), and how many answered here wait for that project's own pane to take (Ask.answered).
+      nested: { root: string; name: string; all?: true; hex: string; file: string; asks: Ask[]; waiting: number }[]
       // The phone inbox: its page, paired devices, and the last mirror's outcome.
       phone: PhoneView
       // The Waiting on you rows put off (Later), mirrored from $.store each minute; the row whose Later choices show.

@@ -1,24 +1,25 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { claimAndSubmit, editStore, hex16, nestedKey, nestedNote, parseNestedRoots, sendHeld } from './register'
+import { claimAndSubmit, editStore, hex16, nestedKey, nestedNote, parseNestedRoots, sendHeld, takeAnswered } from './register'
 
-// Nested projects' asks (relaying.md, Nested projects' asks): listed on an ancestor coordinator's pane, answered there.
+// Nested projects' asks (relaying.md, Nested projects' asks): listed on an ancestor coordinator's pane, answered there,
+// and taken by the nested project's own pane (takeAnswered).
 
-test('nested projects: --nested-roots lines parse, a short key gets the project prefix, a tracker or prefixed key stays', () => {
-  expect(parseNestedRoots('/w/hivemind\thivemind-coordinator\nfailed: boom\n/w/x\n\tx-coordinator\n/w/y\tnot a name')).toEqual([{ root: '/w/hivemind', name: 'hivemind-coordinator' }])
-  expect(parseNestedRoots('')).toEqual([])
-  expect(nestedKey('hivemind-coordinator', 'fix-x')).toBe('hivemind-fix-x')
-  expect(nestedKey('hivemind-coordinator', 'hivemind-fix-x')).toBe('hivemind-fix-x')
-  expect(nestedKey('hivemind-coordinator', 'ABC-12')).toBe('ABC-12')
-})
+// This project's root in the hand-made tests (the module caches the first root it reads), the ancestor's session.
+const ROOT = '/w/up'
+const OUTER = '0e2b6c1a-1111-4222-8333-444455556666'
+const GRANTS = '/h/.cache/session-status/grants'
+const NESTED_FILE = '/h/.cache/session-status/asks/nested.json'
+// Lets the delivered answer's store writes finish (all of them resolve at once here).
+const tick = async () => { for (let i = 0; i < 100; i++) await Promise.resolve() }
 
-// claimAndSubmit on a hand-made `$`, as register.test.ts's: files kept per path, so the two stores stay apart.
-test('a click on a nested project\'s ask claims it in that project\'s store and sends the full-key answer and the routing line', async () => {
-  const ask = { id: '3', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' }
-  const own = { id: '3', key: 'OWN-1', question: 'Merge own?', options: ['Yes', 'No'], at: 0 }
-  const NESTED = '/h/.cache/session-status/asks/nested.json'
-  const files = new Map<string, string>([[NESTED, JSON.stringify([ask])]])
-  const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: [own], version: 1 }]])
+// A hand-made `$` with a grants folder: rm -f through runBash deletes from `files`, `--root` answers `root`, the name
+// check passes, and `run` answers any other command first.
+type Init = { cwd?: string; stdin?: string; env?: Record<string, string> }
+function hand(files: Map<string, string>, o: { root?: string; own?: unknown[]; now?: number; run?: (argv: string[], init: Init) => string | undefined } = {}) {
+  const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: o.own ?? [{ id: '9', key: 'OWN-1', question: 'Own?', options: ['Yes', 'No'], at: 0 }], version: 1 }]])
   const submits: string[] = []
+  const removed: string[] = []
+  const toasts: string[] = []
   const $ = {
     state: {
       get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
@@ -29,38 +30,69 @@ test('a click on a nested project\'s ask claims it in that project\'s store and 
         return { isSet: true, version }
       },
     },
-    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+    clock: { now: async () => o.now ?? 1000, after: () => ({ cancel: () => undefined }) },
     env: { get: async () => '/h' },
     fs: {
       read: async (p: string) => files.get(p) ?? '', write: async (p: string, t: string) => { files.set(p, t) },
-      exists: async () => false, list: async () => [],
+      exists: async (d: string) => [...files.keys()].some(p => p.startsWith(`${d}/`)),
+      list: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => ({ kind: 'file', name: p.slice(d.length + 1) })),
     },
-    process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    process: {
+      run: async (argv: string[], init: Init = {}) => {
+        const i = argv.indexOf('rm -f "$@"')
+        if (i >= 0) for (const p of argv.slice(i + 2)) if (files.delete(p)) removed.push(p)
+        // takeAnswered's take-once stamp: exit 3 when it's there, else made; rmdir removes it.
+        const p = argv[argv.length - 1] ?? ''
+        if (argv.some(x => x.startsWith('d=${1%/*}'))) {
+          if (files.has(p)) return { exitCode: 3, stdout: '', stderr: '' }
+          files.set(p, '')
+        }
+        if (argv.includes('rmdir "$1"')) files.delete(p)
+        const out = o.run?.(argv, init)
+        return { exitCode: 0, stdout: out ?? (argv.includes('--root') ? o.root ?? ROOT : argv.includes('--name-check') ? 'free next' : ''), stderr: '' }
+      },
+    },
     plugin: { root: '/plugin' },
-    session: { id: async () => 'coord-1' },
-    ui: { status: () => undefined, toast: () => undefined },
+    session: { id: async () => OUTER, cwd: async () => '/w' },
+    ui: { status: () => undefined, toast: (t: string) => { toasts.push(t) } },
     prompt: { submit: async (e: { text: string }) => { submits.push(e.text); return { text: e.text } } },
   } as unknown as Parameters<typeof claimAndSubmit>[0]
+  return { $, submits, removed, store, toasts }
+}
+const grantFiles = (files: Map<string, string>) => [...files.keys()].filter(p => p.startsWith(GRANTS) && !p.startsWith(`${GRANTS}/taken/`))
+const stamps = (files: Map<string, string>) => [...files.keys()].filter(p => p.startsWith(`${GRANTS}/taken/`))
+
+test('nested projects: --nested-roots lines parse, a short key gets the project prefix, a tracker or prefixed key stays', () => {
+  expect(parseNestedRoots('/w/hivemind\thivemind-coordinator\nfailed: boom\n/w/x\n\tx-coordinator\n/w/y\tnot a name')).toEqual([{ root: '/w/hivemind', name: 'hivemind-coordinator' }])
+  expect(parseNestedRoots('')).toEqual([])
+  expect(nestedKey('hivemind-coordinator', 'fix-x')).toBe('hivemind-fix-x')
+  expect(nestedKey('hivemind-coordinator', 'hivemind-fix-x')).toBe('hivemind-fix-x')
+  expect(nestedKey('hivemind-coordinator', 'ABC-12')).toBe('ABC-12')
+})
+
+test('a click on a nested project\'s ask sends the full-key answer and the note, and records it on the ask there, with no grant', async () => {
+  const ask = { id: '3', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' }
+  const own = { id: '3', key: 'OWN-1', question: 'Merge own?', options: ['Yes', 'No'], at: 0 }
+  const files = new Map<string, string>([[NESTED_FILE, JSON.stringify([ask])]])
+  const { $, submits, store } = hand(files, { own: [own] })
   const n = { root: '/w/hivemind', name: 'hivemind-coordinator' }
   const key = nestedKey(n.name, ask.key)
-  const edit = (f: Parameters<typeof editStore>[2]) => editStore($, NESTED, f)
-  const c = await claimAndSubmit($, ask, 'Yes', 'x', { grant: true, edit, key, note: nestedNote(n, ask, key), id: 'nabc-3' })
+  const edit = (f: Parameters<typeof editStore>[2]) => editStore($, NESTED_FILE, f)
+  const route = { by: OUTER, cwd: '/w', name: 'up-coordinator' }
+  const c = await claimAndSubmit($, ask, 'Yes', 'x', { grant: false, edit, key, note: nestedNote(n, ask), id: 'nabc-3', route })
   expect(c).not.toBeNull()
-  expect((JSON.parse(files.get(NESTED) ?? '[]') as { sending?: number }[]).map(a => a.sending)).toEqual([1000]) // claimed there
+  expect((JSON.parse(files.get(NESTED_FILE) ?? '[]') as { sending?: number }[]).map(a => a.sending)).toEqual([1000]) // claimed there
   void sendHeld($)
   expect(await c!.sent).toBeUndefined()
-  expect(files.get(NESTED)).toBe('[]') // dropped from its store on delivery
+  expect(JSON.parse(files.get(NESTED_FILE) ?? '[]')).toEqual([{ ...ask, answered: { ...route, option: 'Yes', at: 1000 } }]) // kept, answered
   expect(store.get('session-orchestration/asks')?.value).toEqual([own]) // this project's ask of the same id untouched
   expect(submits).toEqual([
     'Approval pane answer for hivemind-fix-x: Yes. Asked: Merge PR 7? Action: gh pr merge 7\n' +
-    'Coordinator pane: the answer above is to ask #3 of the nested project /w/hivemind (coordinator hivemind-coordinator), asked there under fix-x: relay it per relaying.md (Nested projects\' asks): session-status --relay hivemind-fix-x to the session that runs it (hivemind-fix-x), then tell hivemind-coordinator, which approves nothing.',
+    'Coordinator pane: that answer went to hivemind-coordinator (ask #3 of /w/hivemind) as its own pane\'s answer; nothing for you to do.',
   ])
-  // The grant carries the full key, in a file named apart from this project's ask 3.
-  const [grantFile, grant] = [...files].find(([p]) => p.includes('/grants/')) ?? []
-  expect(grantFile).toMatch(/\/grants\/act-nabc-3-1\.json$/)
-  expect(JSON.parse(grant ?? '{}')).toMatchObject({ key: 'hivemind-fix-x', session: 'hivemind-fix-x', action: 'gh pr merge 7' })
-  // A second click finds it gone.
-  expect(await claimAndSubmit($, ask, 'No', 'x', { edit, key })).toBeNull()
+  expect(grantFiles(files)).toEqual([]) // that project's pane writes the grant when it takes the answer
+  // A second click here finds it answered.
+  expect(await claimAndSubmit($, ask, 'No', 'x', { edit, key, route })).toBeNull()
 })
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
@@ -86,9 +118,11 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
     return { value: undefined }
   })
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : '', stderr: '',
-    isStdoutTruncated: false, isStderrTruncated: false },
-  }))
+    exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+    stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('--root') ? ROOT : e.argv.includes('--name-check') ? 'free next' : '',
+  } }))
+  on('session.id', async () => ({ value: OUTER }))
+  on('session.cwd', async () => ({ value: '/w' }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   const submitted: string[] = []
   on('prompt.submit', async (_, e) => {
@@ -104,13 +138,17 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
   expect(await ui.find({ type: 'Button', key: `${pre}5-0` })).toBeUndefined()
   await ui.press({ key: `${pre}3-0` })
   await clock.advance(0)
-  // The last ask answered: it goes at once.
-  expect(submitted).toEqual([expect.stringMatching(/^Approval pane answer for hivemind-fix-x: Yes\. Asked: Merge PR 7\? Action: gh pr merge 7\nCoordinator pane: the answer above is to ask #3 of the nested project \/w\/hivemind /)])
-  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string }[]).map(a => a.id)).toEqual(['4', '5'])
+  // The last ask answered: it goes at once, and waits in that project's store for its own pane.
+  expect(submitted).toEqual([expect.stringMatching(/^Approval pane answer for hivemind-fix-x: Yes\. Asked: Merge PR 7\? Action: gh pr merge 7\nCoordinator pane: that answer went to hivemind-coordinator \(ask #3 of \/w\/hivemind\) as its own pane's answer; nothing for you to do\.$/)])
+  const kept = JSON.parse(files.get(nestedFile) ?? '[]') as { id: string; answered?: unknown }[]
+  expect(kept.map(a => a.id)).toEqual(['3', '4', '5'])
+  expect(kept[0]?.answered).toEqual({ by: OUTER, cwd: '/w', name: 'up-coordinator', option: 'Yes', at: expect.any(Number) })
+  expect(await ui.find({ type: 'Button', key: `${pre}3-0` })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /waiting for hivemind-coordinator/ }))?.text).toBe('1 answer waiting for hivemind-coordinator')
   await ui.unmount()
 })
 
-test('a project set to all: its line parses with all, and its asks without an action list and route to its coordinator', async ($, on) => {
+test('a project set to all: its line parses with all, and its asks without an action list and go to its own pane', async ($, on) => {
   expect(parseNestedRoots('/w/so\tso-coordinator\tall\n/w/x\tx-coordinator\tsome')).toEqual([{ root: '/w/so', name: 'so-coordinator', all: true }])
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/h' })
@@ -132,9 +170,11 @@ test('a project set to all: its line parses with all, and its asks without an ac
     return { value: undefined }
   })
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/so\tso-coordinator\tall' : '', stderr: '',
-    isStdoutTruncated: false, isStderrTruncated: false },
-  }))
+    exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+    stdout: e.argv.includes('--nested-roots') ? '/w/so\tso-coordinator\tall' : e.argv.includes('--root') ? ROOT : e.argv.includes('--name-check') ? 'free next' : '',
+  } }))
+  on('session.id', async () => ({ value: OUTER }))
+  on('session.cwd', async () => ({ value: '/w' }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   const submitted: string[] = []
   on('prompt.submit', async (_, e) => {
@@ -151,55 +191,118 @@ test('a project set to all: its line parses with all, and its asks without an ac
   await ui.press({ key: `${pre}6-1` })
   await ui.press({ key: `${pre}4-0` })
   await clock.advance(0)
-  // The last ask answered: both go at once, each with the line that sends it to its coordinator, which acts on it.
+  // The last ask answered: both go at once, each with the line saying it went to that project's own pane.
   expect(submitted).toEqual([
     'Approval pane answer for so-plan-z: B. Asked: Which plan?\n' +
-    'Coordinator pane: the answer above is to ask #6 of the nested project /w/so (coordinator so-coordinator), asked there under plan-z: send so-coordinator the answer line and this line as they are, in one message, per relaying.md (Nested projects\' asks): it acts on the answer; you relay nothing unless it asks.\n' +
+    'Coordinator pane: that answer went to so-coordinator (ask #6 of /w/so) as its own pane\'s answer; nothing for you to do.\n' +
     'Approval pane answer for so-start-y: Yes. Asked: Start y? Starts: so-y\n' +
-    'Coordinator pane: the answer above is to ask #4 of the nested project /w/so (coordinator so-coordinator), asked there under start-y: send so-coordinator the answer line and this line as they are, in one message, per relaying.md (Nested projects\' asks): it acts on the answer; you relay nothing unless it asks.',
+    'Coordinator pane: that answer went to so-coordinator (ask #4 of /w/so) as its own pane\'s answer; nothing for you to do.',
   ])
-  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string }[]).map(a => a.id)).toEqual(['5', '7'])
+  expect((JSON.parse(files.get(nestedFile) ?? '[]') as { id: string; answered?: { option: string } }[]).map(a => [a.id, a.answered?.option]))
+    .toEqual([['4', 'Yes'], ['6', 'B'], ['5', undefined], ['7', undefined]])
   await ui.unmount()
 })
 
-// A hand-made `$` with a grants folder: rm -f through runBash deletes from `files`, and `--root` answers `root`.
-function hand(files: Map<string, string>, root = '', own: unknown[] = [{ id: '9', key: 'OWN-1', question: 'Own?', options: ['Yes', 'No'], at: 0 }]) {
-  const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: own, version: 1 }]])
-  const submits: string[] = []
-  const removed: string[] = []
-  const $ = {
-    state: {
-      get: async (ref: { plugin: string; key: string }) => store.get(`${ref.plugin}/${ref.key}`) ?? { value: undefined, version: 0 },
-      set: async (ref: { plugin: string; key: string }, value: unknown) => {
-        const k = `${ref.plugin}/${ref.key}`
-        const version = (store.get(k)?.version ?? 0) + 1
-        store.set(k, { value, version })
-        return { isSet: true, version }
-      },
+// takeAnswered, on this project's (ROOT's) pane: the ancestor at /w answered ask #3 at 500 s. verify-approval.sh is
+// mocked as the ancestor's transcript would answer it: only the line it holds (`row`, at `rowAt` s), from NOT_BEFORE on.
+const ASKED = { id: '3', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0, session: 'up-fix-x', action: 'gh pr merge 7' }
+const ROW = 'Approval pane answer for up-fix-x: Yes. Asked: Merge PR 7? Action: gh pr merge 7'
+const ANSWERED = { option: 'Yes', by: OUTER, cwd: '/w', name: 'w-coordinator', at: 500_000 }
+function taker(o: { answered?: Partial<typeof ANSWERED>; ask?: Partial<typeof ASKED>; now?: number; nested?: string; row?: string; rowAt?: number } = {}) {
+  const files = new Map<string, string>()
+  const verifies: { args: string[]; init: Init }[] = []
+  const own = [{ ...ASKED, ...o.ask, answered: { ...ANSWERED, ...o.answered } }]
+  const h = hand(files, {
+    own, now: o.now ?? 600_000,
+    run: (argv, init) => {
+      if (argv.includes('--nested-roots')) return init.cwd === '/w' ? o.nested ?? `${ROOT}\tup-coordinator` : ''
+      if (!argv[1]?.endsWith('/verify-approval.sh')) return undefined
+      verifies.push({ args: argv.slice(2), init })
+      const row = 'row' in o ? o.row : ROW
+      return init.stdin === row && Number(init.env?.NOT_BEFORE) <= (o.rowAt ?? 500) ? 'verified\nrow: r1#0' : 'rejected: no pane answer matches'
     },
-    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
-    env: { get: async () => '/h' },
-    fs: {
-      read: async (p: string) => files.get(p) ?? '', write: async (p: string, t: string) => { files.set(p, t) },
-      exists: async (d: string) => [...files.keys()].some(p => p.startsWith(`${d}/`)),
-      list: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => ({ kind: 'file', name: p.slice(d.length + 1) })),
-    },
-    process: {
-      run: async (argv: string[]) => {
-        const i = argv.indexOf('rm -f "$@"')
-        if (i >= 0) for (const p of argv.slice(i + 2)) if (files.delete(p)) removed.push(p)
-        return { exitCode: 0, stdout: argv.includes('--root') ? root : '', stderr: '' }
-      },
-    },
-    plugin: { root: '/plugin' },
-    session: { id: async () => 'coord-1' },
-    ui: { status: () => undefined, toast: () => undefined },
-    prompt: { submit: async (e: { text: string }) => { submits.push(e.text); return { text: e.text } } },
-  } as unknown as Parameters<typeof claimAndSubmit>[0]
-  return { $, submits, removed }
+  })
+  const asks = () => h.store.get('session-orchestration/asks')?.value as { answered?: unknown; bounced?: string }[]
+  return { ...h, files, verifies, asks }
 }
-const GRANTS = '/h/.cache/session-status/grants'
-const NESTED_FILE = '/h/.cache/session-status/asks/nested.json'
+
+test('takeAnswered: a verified answer from an ancestor\'s pane is submitted as this pane\'s own, with its grant and the click time', async () => {
+  const t = taker()
+  await takeAnswered(t.$)
+  await sendHeld(t.$)
+  await tick()
+  expect(t.verifies).toEqual([{
+    args: [OUTER, '/w', 'w-coordinator', 'up-fix-x'],
+    init: { cwd: ROOT, stdin: ROW, timeoutMs: 60_000, env: { NOT_BEFORE: '500', MAX_AGE_H: '24', ROW_ID: '1' } },
+  }])
+  expect(stamps(t.files)).toEqual([`${GRANTS}/taken/${await hex16(`${OUTER}|r1#0`)}`])
+  expect(t.submits).toEqual([
+    'Approval pane answer for fix-x: Yes. Asked: Merge PR 7? Action: gh pr merge 7\n' +
+    'Coordinator pane: the answer above was clicked at 1970-01-01T00:08:20Z on w-coordinator\'s pane, and counts from then.',
+  ])
+  const [grant] = grantFiles(t.files)
+  expect(JSON.parse(t.files.get(grant ?? '') ?? '{}')).toMatchObject({ session: 'up-fix-x', action: 'gh pr merge 7' })
+  expect(t.asks()).toEqual([]) // taken: gone from the store
+})
+
+test('takeAnswered: what it can\'t verify mints nothing and puts the ask back with the reason', async () => {
+  const cases: [string, Parameters<typeof taker>[0], string, boolean][] = [
+    ['a forged answer with no row', { row: undefined }, 'no pane answer matches', true],
+    ['an option the row doesn\'t carry', { answered: { option: 'Delete prod' } }, 'no pane answer matches', true],
+    ['a row older than the answer time', { answered: { at: 550_000 } }, 'no pane answer matches', true],
+    ['an answer time older than the ask', { ask: { at: 520_000 } }, 'its time is outside the ask\'s', false],
+    ['one over 24 hours', { now: 500_000 + 24 * 3600_000 + 1 }, 'not taken within 24 hours', false],
+    ['from_ancestor off', { nested: '' }, '/w doesn\'t list this project as nested (approvals.from_ancestor off)', false],
+    ['a cwd not above this project', { answered: { cwd: '/elsewhere' } }, '/elsewhere isn\'t a folder above this project', false],
+  ]
+  for (const [what, o, why, verified] of cases) {
+    const t = taker(o)
+    await takeAnswered(t.$)
+    await sendHeld(t.$)
+    await tick()
+    expect([what, t.submits]).toEqual([what, []])
+    expect([what, grantFiles(t.files)]).toEqual([what, []])
+    expect([what, t.verifies.length]).toEqual([what, verified ? 1 : 0])
+    const [a] = t.asks()
+    expect([what, a?.answered, a?.bounced]).toEqual([what, undefined, `an answer from w-coordinator's pane didn't verify (${why}): answer here`])
+  }
+})
+
+test('takeAnswered: a copy of a taken answer record is never taken again (the click\'s stamp)', async () => {
+  const t = taker()
+  await takeAnswered(t.$)
+  await sendHeld(t.$)
+  await tick()
+  // A session writes the same ask and answer record back into the store (it's anyone's to write).
+  await t.$.state.set({ plugin: 'session-orchestration', key: 'asks' } as never, [{ ...ASKED, answered: ANSWERED }])
+  await takeAnswered(t.$)
+  await sendHeld(t.$)
+  await tick()
+  expect(t.submits.length).toBe(1)
+  expect(grantFiles(t.files).length).toBe(1)
+  expect(t.asks()[0]?.bounced).toBe('an answer from w-coordinator\'s pane didn\'t verify (that click was taken already): answer here')
+})
+
+test('takeAnswered: a merge-shaped ask with no action writes no land grant (as Approve all merges)', async () => {
+  const q = 'merge acme/hm#7'
+  const t = taker({ ask: { question: q, action: undefined }, row: `Approval pane answer for up-fix-x: Yes. Asked: ${q} Starts: up-fix-x` })
+  await takeAnswered(t.$)
+  await sendHeld(t.$)
+  await tick()
+  expect(t.submits.length).toBe(1)
+  expect(grantFiles(t.files)).toEqual([])
+})
+
+test('takeAnswered: a check that couldn\'t run leaves the answer for the next minute', async () => {
+  const t = taker()
+  t.verifies.length = 0
+  const h = hand(t.files, { own: t.asks(), now: 600_000, run: argv => (argv[1]?.endsWith('/verify-approval.sh') ? 'jq: error' : argv.includes('--nested-roots') ? `${ROOT}\tup-coordinator` : undefined) })
+  await takeAnswered(h.$)
+  await sendHeld(h.$)
+  expect(h.submits).toEqual([])
+  expect((h.store.get('session-orchestration/asks')?.value as { answered?: unknown }[])[0]?.answered).toEqual(ANSWERED)
+})
+
 const MERGE = { id: '3', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' }
 const grantOf = (key: string) => JSON.stringify({ kind: 'action', session: 'hivemind-fix-x', key, action: 'gh pr merge 7', at: 1, by: 'other' })
 
@@ -214,7 +317,7 @@ test('a nested ask its coordinator cancelled during the hold: the answer isn\'t 
   expect(await c!.sent).toBe('withdrawn')
   expect(submits).toEqual([])
   expect(removed).toContain(`${GRANTS}/act-nabc-3-1.json`) // written by its gate, then dropped
-  expect([...files.keys()].filter(p => p.startsWith(GRANTS))).toEqual([])
+  expect(grantFiles(files)).toEqual([])
 })
 
 test('a stuck send in a nested store is answerable again; a No there voids grants under its short and full key', async () => {
@@ -229,17 +332,16 @@ test('a stuck send in a nested store is answerable again; a No there voids grant
   await sendHeld($)
   expect(await c!.sent).toBeUndefined()
   expect(submits).toEqual([expect.stringMatching(/^Approval pane answer for hivemind-fix-x: No\./)])
-  expect([...files.keys()].filter(p => p.startsWith(GRANTS))).toEqual([`${GRANTS}/act-3-1.json`])
+  expect(grantFiles(files)).toEqual([`${GRANTS}/act-3-1.json`])
 })
 
-// Last: it sets the module's cached project root.
 test('this project\'s own No voids a grant an ancestor\'s pane wrote under its full key', async () => {
-  const files = new Map<string, string>([[`${GRANTS}/act-n1-1.json`, grantOf('hivemind-fix-x')]])
+  const files = new Map<string, string>([[`${GRANTS}/act-n1-1.json`, grantOf('up-fix-x')]])
   const mine = { id: '9', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0 }
-  const { $ } = hand(files, '/w/hivemind', [mine])
+  const { $ } = hand(files, { own: [mine] })
   const c = await claimAndSubmit($, mine, 'No', 'x', { checked: true })
   expect(c).not.toBeNull()
   await sendHeld($)
   expect(await c!.sent).toBeUndefined()
-  expect([...files.keys()].filter(p => p.startsWith(GRANTS))).toEqual([])
+  expect(grantFiles(files)).toEqual([])
 })

@@ -7,9 +7,7 @@
 #   project action's): pane.md, whole while it fits, else its Card actions and Handed-over commands, plus Project
 #   actions, Stale flags or Chat about an ask for the prompt that needs it (.panedoc; 78-88%);
 # - an `Approval pane answer for` prompt (answerText): relaying.md's Answers, The relay block and Relaying (.relayingdoc;
-#   33-42%);
-# - a peer message forwarding a pane answer to a nested project's ask (nestedNote's routing line): relaying.md's
-#   Nested projects' asks (.nesteddoc).
+#   33-42%).
 # Each additionalContext stays within 10,000 bytes: past 10,000 chars Claude Code saves it to a file and shows a
 # preview. Its own hook entry, so context-watch.sh's text on the same prompt has its own budget. The stamps are
 # ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.<name>; context-watch.sh clears them at a compaction (which
@@ -35,13 +33,6 @@ if [[ $input == *'<cross-session-message from='*'APPROVAL relayed from the user'
   emit "From $dir/worker.md, the rules for a relayed approval (sent once per context):
 
 $(sections "$dir/worker.md" 'Approvals')"
-elif [[ $input == *'<cross-session-message from='*'Coordinator pane: the answer above is to ask #'* ]]; then
-  # an ancestor coordinator's forward of a pane answer to this nested project's ask: not the Answers rules (a typed copy
-  # doesn't count there), Nested projects' asks says when it does
-  claim nesteddoc || exit 0
-  emit "From $dir/relaying.md, the rules for an ancestor coordinator's forwarded answer (sent once per context):
-
-$(sections "$dir/relaying.md" "Nested projects' asks")"
 elif grep -qE '^Coordinator pane( action for | reply for the session |: the user (ran the command session |pressed Run on the command session |pressed a project action,|cancelled the stale ask |wants to talk about the ask ))' <<<"$p"; then
   claim panedoc || exit 0
   m="pane.md, sent once per context:

@@ -517,8 +517,7 @@ here: the whole question is the hook's action (`merge app#271`, a trailing `(KEY
 option starts "Yes", and it has no `details`; OLD and stale ones are left out. The asks are rechecked after the
 confirm and claimed together; a toast names any not sent (back in the pane) or changed meanwhile. A nested project's
 merge asks listed here (relaying.md, Nested projects' asks) count too: each goes as its own click would (full key,
-its routing line, its own store, the grant), in the same prompt; with no ask of this project's, the button sits in the
-first nested box.
+to that project's own pane), in the same prompt; with no ask of this project's, the button sits in the first nested box.
 An ask the Stale section flags shows `STALE · WHY` on its line and, opened, the reason with **Cancel** (not for age
 alone): the ask is dropped and the coordinator told (pane.md, Stale flags). A Pending entry flagged there gets the
 same chip and, in its card, **Archive** (`e`; see Stale above for when it's left out). The Stale section itself keeps only the lines with no row of their own

@@ -6,12 +6,9 @@ it. The answer, and relaying it to a session: [relaying.md](relaying.md).
 When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`, the default), decide and
 give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
-A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action listed on the
-outer coordinator's pane too; an answer there reaches you only as that coordinator's one-line note (the ask is gone
-from your store), and it relays the answer itself ([relaying.md](relaying.md), Nested projects' asks). Set to `all`,
-every ask but `migrate-`, `settings-` and `link-` ones is listed there; an answer to one without an action reaches you
-as that coordinator's message of the answer line and its routing line: act on it as on your own pane's answer, but only
-when it comes from that coordinator and names an ask you queued that has left your pane (relaying.md, Nested
+A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action (`all`: every ask
+but `migrate-`, `settings-` and `link-` ones) listed on the outer coordinator's pane too. An answer clicked there
+reaches you as your own pane's answer, once your pane has checked it against that coordinator's transcript (relaying.md, Nested
 projects' asks).
 
 - **Every decision waiting on the user goes on the coordinator pane**, one `ask_approval` per decision: a reserved
