@@ -235,7 +235,7 @@ adapter's `brief`.
 `--plan FILE` reads the first Markdown table under a heading matching `^## (Build )?[Pp]lan` (the table must sit in that
 heading's own section). Columns, in order: `# | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when`.
 `#` is a number, a letter allowed (`3b`); Deps is `–` or a comma list (`1, 2` or `c1`); Touches a comma list of backticked
-paths or globs; Est like `60K`, the growth in context the chunk is expected to add (a signal, not a cap); Model/effort like `opus/medium`, or
+paths or globs; Est like `60K`, the growth in context the chunk is expected to add (a signal, not a cap); Model/effort like `opus/medium`, a comma list of 2 to 4 entries (`gemini-4-neon/high, opus/medium`, never for `release`), or
 `default` for `plan.models.<kind>`. Kind is `design`, `build`, `mechanical`, `review`, `release` or `scan`.
 
 - **Alone**: the waves (a chunk's wave is 1 + the latest wave of its deps) and each chunk's state: `done` when
@@ -243,8 +243,9 @@ paths or globs; Est like `60K`, the growth in context the chunk is expected to a
   named `KEY-cN` (a `KEY-cN-prev-K` name isn't), else `handoff` when it has a `## cN: handoff` heading, else
   `ready`, `waiting` or `blocked`.
 - **`--check`**: one line per problem, exit 1; errors go to stderr (exit 2). It reports: a row with the wrong number of
-  cells, a duplicate `#`, an unknown dep, an unknown kind, an empty done-when, a model/effort that isn't a model and one of
-  `low medium high xhigh max` (`fable` only under an account config `fable.accounts` lists: `config` and `--handover`'s flags use the same rule, lib.sh `model_ok`), an est
+  cells, a duplicate `#`, an unknown dep, an unknown kind, an empty done-when, a model/effort that fails lib.sh
+  `plan_models_ok` (a model and an effort up to its top, or a comma list of 2 to 4 distinct models, never for `release`,
+  `fable` in a single value only under an account config `fable.accounts` lists), an est
   that isn't like `60K`, a dependency cycle, and two chunks that may run at once (neither depends on the other,
   directly or not) whose touches overlap.
 - **`--next`**: the waves, then a start line per runnable chunk (deps done, own state not done), up to
@@ -254,9 +255,10 @@ paths or globs; Est like `60K`, the growth in context the chunk is expected to a
   was started but has no live `KEY-cN` session and no `## cN: done` (it died, or handed off) is listed again: that's its
   successor's launch. A listing that failed for an account adds a stderr line (`couldn't list an account's sessions: …`). It doesn't check that the briefs exist, and it skips a row whose model/effort `--check` reports.
   With `plan.enabled: false` it prints `plan.enabled is false: run tasks without a plan` and no start line. An account whose settings default to plan mode gets `--permission-mode default`, as `--handover`.
+  For a list cell (or `default` from a `plan.models` list), it runs `pick_model` per runnable row (reading the agy pool once per run), prints the picked model's start line, writes `cN: …` with the reason on stderr, and records `MODEL EFFORT` in `~/.cache/session-status/picks/KEY-cN` for `--done`. Rows picked in one run don't subtract each other's use; if every pool is used up for every runnable row, it exits 4.
 - **`--brief N`**: a skeleton for row N's brief (title, kind, model, est, deps, wave, touches, done-when) to finish by hand.
 - **`--done N`**: run by chunk N once it landed. With `telemetry` `local` or `full` (the default) it appends a `chunk` line to the usage log
-  (`{"k":"chunk","what":KIND,"model":…,"effort":…,"est":K,"act":K}`; act is the growth of this session and
+  (`{"k":"chunk","what":KIND,"model":…,"effort":…,"est":K,"act":K}`; model and effort come from `~/.cache/session-status/picks/KEY-cN` when `--next` recorded a pick, else the row's first entry; act is the growth of this session and
   the predecessors its `Supersedes:` chain reaches, from `retro.py chunks 7 --session`, left out when there's no session id
   or retro fails); it prints the line, or why nothing was logged (telemetry off, a bad est or model/effort). `retro.py chunks`
   joins each line to the chunk whose own `--done` printed it (by its `t`), and reads them for its ratio.

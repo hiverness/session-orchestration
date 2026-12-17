@@ -1,6 +1,6 @@
 """session-status --plan: a design's plan table (session-status runs it with the PLAN_* environment; its
 --plan block documents the modes)."""
-import os, re, shlex, subprocess, sys
+import os, re, shlex, subprocess, sys, tempfile
 die = lambda msg: sys.exit(print(msg, file=sys.stderr) or 2)
 usage = "usage: session-status --plan FILE [--check | --next | --brief N | --done N]"
 a = sys.argv[1:]
@@ -12,8 +12,17 @@ path = os.path.abspath(a[0]); mode = a[1] if len(a) > 1 else ""
 d, key = os.path.dirname(path), os.path.basename(path).removesuffix(".md")
 KINDS = dict(m.split("=", 1) for m in os.environ["PLAN_MODELS"].split())
 DENY = dict(m.split("=", 1) for m in os.environ.get("PLAN_DENY", "").split())   # lib.sh denied_tools per kind
+PICKS = os.environ.get("PLAN_PICKS", "")
 MAXP = max(1, int(os.environ["PLAN_MAXP"]))
-okme = lambda me, kind="": "/" in me and subprocess.run(["bash", "-c", '. "$0" && [[ $1 != *,* ]] && plan_models_ok "$2" "$1"', os.environ["PLAN_LIB"], me, kind]).returncode == 0   # lib.sh's one rule for a single value (a gemini-* model: features/gemini.md); a list cell is M2's
+def norm_me(me):
+    parts = [x.strip() for x in me.split(",")]
+    return ",".join(parts) if parts and all(parts) else ""
+def okme(me, kind=""):
+    nm = norm_me(me)
+    return "/" in nm and subprocess.run(["bash", "-c", '. "$0" && plan_models_ok "$2" "$1"', os.environ["PLAN_LIB"], nm, kind]).returncode == 0
+def pick_file(n):
+    name = f"{key}-c{n}"
+    return os.path.join(PICKS, name) if PICKS and os.path.basename(name) == name else ""
 
 lines, i = open(path).read().splitlines(), 0
 while i < len(lines) and not re.match(r"## (Build )?[Pp]lan(\s|$)", lines[i]): i += 1
@@ -97,10 +106,16 @@ if mode == "--check":
     if out: sys.exit(print("\n".join(out)) or 1)
     sys.exit()
 
-if mode == "--done":   # row N's kind, model/effort and est, and this session's act from retro.py, as a usage chunk line
+if mode == "--done":   # row N's kind, model/effort (from --next's pick, else the row's first entry) and est, and this session's act from retro.py, as a usage chunk line
     n = a[2].removeprefix("c")
     if n not in R: die(f"no row {n} in {path}")
-    r = R[n]; m, _, e = (KINDS.get(r["kind"], "") if r["model"] == "default" else r["model"]).partition("/")
+    r = R[n]; m = e = ""; pf = pick_file(n)
+    if pf and os.path.isfile(pf):
+        toks = open(pf).read().split()
+        if len(toks) == 2: m, e = toks
+    if not m:
+        me = KINDS.get(r["kind"], "") if r["model"] == "default" else r["model"]
+        m, _, e = me.split(",", 1)[0].strip().partition("/")
     if r["est"] is None: sys.exit(print(f"nothing logged: c{n}'s est {r['raw_est'] or '(none)'} is not like 60K"))
     if os.environ["PLAN_TELEMETRY"] not in ("local", "full"):
         sys.exit(print(f"nothing logged: telemetry is {os.environ['PLAN_TELEMETRY']}, not local or full (config telemetry)"))
@@ -120,7 +135,7 @@ if mode == "--done":   # row N's kind, model/effort and est, and this session's 
 if mode == "--brief":
     n = a[2].removeprefix("c")
     if n not in R: die(f"no row {n} in {path}")
-    r = R[n]; me = KINDS.get(r["kind"], "?") if r["model"] == "default" else r["model"]
+    r = R[n]; me = KINDS.get(r["kind"], "?") if r["model"] == "default" else (norm_me(r["model"]) or r["model"])
     print(f"""# {key} c{n} · {r['title']}
 
 Kind: {r['kind']} · Model: {me} · Est: {r['est_txt']} growth · Deps: {', '.join(r['deps']) or 'none'} · Wave {wave[n] or '?'}
@@ -150,15 +165,39 @@ elif mode == "--next":
         k = max(1, len(run))   # keeping the running ones (or the first pick), preferring a disjoint one
         cand = cand[:k] + ([n for n, t in zip(cand[k:], tops[k:]) if not t & tops[0]] or cand[k:k + 1])[:max(0, 2 - k)]
     cand = [n for n in cand[:MAXP] if n not in run]
-    for n in cand:
-        r = R[n]; me = KINDS.get(r["kind"], "opus/medium") if r["model"] == "default" else r["model"]
-        if not okme(me, r["kind"]): print(f"c{n}: model/effort {me} not allowed (--check): not started"); continue
-        m, _, e = me.partition("/")
-        deny = f" --disallowedTools={DENY[r['kind']]}" if DENY.get(r["kind"]) else ""
-        prompt = f"Session task: {key}\nChunk: {key}/{n}\nRead {d}/{key}-c{n}.md and do it."
-        if m.startswith("gemini-"):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
-            print(f"cd {shlex.quote(os.environ['PLAN_ROOT'])} && AGY_ROOT={shlex.quote(os.environ['PLAN_ROOT'])} bash {shlex.quote(os.environ['PLAN_AGY'])} start {shlex.quote(f'{key}-c{n}')} {shlex.quote(r['kind'])} {shlex.quote(m)} {shlex.quote(e)} {shlex.quote(d)} {shlex.quote(prompt)}"); continue
-        print(f"{os.environ['PLAN_BG']} --model {shlex.quote(m)} --effort {shlex.quote(e)}{deny} -n {shlex.quote(f'{key}-c{n}')} {shlex.quote(prompt)}")
+    started, pick_used_up = 0, False
+    with tempfile.TemporaryDirectory() as pcache:   # pool_state caches readings here so agy is read once per --next run
+        penv = {**os.environ, "POOL_CACHE": pcache}
+        for n in cand:
+            r = R[n]; raw = KINDS.get(r["kind"], "opus/medium") if r["model"] == "default" else r["model"]
+            if not okme(raw, r["kind"]): print(f"c{n}: model/effort {raw} not allowed (--check): not started"); continue
+            nm = norm_me(raw); pf = pick_file(n)
+            if "," in nm:
+                # shortcut: rows picked in one --next run don't subtract each other's use; the next --next reads again
+                res = subprocess.run(["bash", "-c", '. "$0" && pick_model "$1" "$2"', os.environ["PLAN_LIB"], r["kind"], nm],
+                                     capture_output=True, text=True, env=penv)
+                out_lines = res.stdout.splitlines()
+                if res.returncode != 0 or len(out_lines) < 2:
+                    print(f"c{n}: {(res.stdout or res.stderr).strip() or 'model pick failed'}", file=sys.stderr)
+                    if res.returncode == 4: pick_used_up = True
+                    continue
+                m, e, *_ = out_lines[0].split()
+                print(f"c{n}: {out_lines[1]}", file=sys.stderr)
+                if pf:
+                    os.makedirs(PICKS, exist_ok=True)
+                    with open(pf, "w") as fh: fh.write(f"{m} {e}\n")
+            else:
+                m, _, e = nm.partition("/")
+                if pf and os.path.exists(pf):
+                    try: os.unlink(pf)
+                    except OSError: pass
+            started += 1
+            deny = f" --disallowedTools={DENY[r['kind']]}" if DENY.get(r["kind"]) else ""
+            prompt = f"Session task: {key}\nChunk: {key}/{n}\nRead {d}/{key}-c{n}.md and do it."
+            if m.startswith("gemini-"):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
+                print(f"cd {shlex.quote(os.environ['PLAN_ROOT'])} && AGY_ROOT={shlex.quote(os.environ['PLAN_ROOT'])} bash {shlex.quote(os.environ['PLAN_AGY'])} start {shlex.quote(f'{key}-c{n}')} {shlex.quote(r['kind'])} {shlex.quote(m)} {shlex.quote(e)} {shlex.quote(d)} {shlex.quote(prompt)}"); continue
+            print(f"{os.environ['PLAN_BG']} --model {shlex.quote(m)} --effort {shlex.quote(e)}{deny} -n {shlex.quote(f'{key}-c{n}')} {shlex.quote(prompt)}")
+    if pick_used_up and not started: sys.exit(4)
 else:
     for n, r in R.items():
         st = "running" if running(n) else state.get(n) or ("ready" if wave[n] and all(isdone(x) for x in r["deps"]) else "waiting" if wave[n] else "blocked")
