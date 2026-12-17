@@ -88,6 +88,10 @@ to a session whose first prompt or `Session task:` names the key.
 **Blocked isn't done.** In the status, blocked means idle *or* waiting and done means retired ([status-reference.md](status-reference.md#footers-in-detail),
 Other sessions); `--activity` tells idle from waiting. Read the session's last turn before saying what it waits on.
 
+**Say in a brief when its done mustn't wait.** A worker's done sent with `hold: true` reaches you with your next
+prompt, or alone up to `events.batch_s` (15 min) later. When another start waits on that done, end the brief with
+`Don't hold your done: the next start waits on it.`
+
 ## Sub-coordinators
 
 A plan of 3 or more chunks runs under its own coordinator, `KEY-coordinator`, on the user's yes

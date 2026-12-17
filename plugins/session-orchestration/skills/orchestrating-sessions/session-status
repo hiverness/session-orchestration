@@ -512,19 +512,40 @@ inbox_unread() {   # the unread entries, heading and text, oldest first
   local f; f=$(inbox_file) && [ -f "$f" ] || return 0
   awk '/^## [0-9]+ · / { on = index($0, " · unread · ") > 0 } on' "$f"
 }
-# Held reports (the reply tool's hold: nothing needed from the coordinator now) wait in the inbox, their heading ending
-# ` · held`, while the coordinator's unscoped watcher runs: it touches WATCHING at each tick, and an add (checking it
-# under the inbox lock) touches HOLD_WAKE, after which the watcher wakes once with all of them, CONFIRM_S later
-# (--watch's nap). Every other wake of it carries them too. Not in --changes: only that watcher delivers them.
+# Held messages (the reply tool's hold: nothing needed from the coordinator now) wait in the inbox, their heading ending
+# ` · held`, while the coordinator's unscoped watcher runs: it touches WATCHING at each tick, and the first held add
+# (checking it under the inbox lock) touches HOLD_WAKE, whose mtime is their due time: the watcher wakes with all of
+# them once it is events.batch_s old (--watch's nap). Before that, every prompt the coordinator gets carries them
+# (hooks/held-inject.sh: --inbox --take-held), and so does any other wake. Not in --changes.
 WATCHING=~/.cache/session-status/$ENC.watching HOLD_WAKE=~/.cache/session-status/$ENC.hold-wake
-# held_out: a wake's held entries in full, marked read (the wake delivered them, as a direct message would have), and
-# WATCHING dropped under the same lock, so an add after this goes at once instead of waiting for no watcher.
+# take_held [MAX [SUFFIX [UNWATCH]]]: the unread held entries, oldest first, as a `Held messages` block (each
+# `[MM-DD HH:MM SENDER]`, its text indented two spaces; SUFFIX ends the header's parenthesis), marked read under the
+# inbox lock, so two takers never deliver one twice. With MAX, only the oldest that fit in MAX bytes; the rest stay
+# unread. HOLD_WAKE goes once none is left. UNWATCH: WATCHING dropped under the same lock (held_out).
+take_held() {
+  local f; f=$(inbox_file) && [ -f "$f" ] || { [ -z "${3:-}" ] || rm -f "$WATCHING"; return 0; }
+  ( inbox_lock "$f"; [ -z "${3:-}" ] || rm -f "$WATCHING"
+    LC_ALL=C awk -v max="${1:-0}" -v sfx="${2:-}" -v blk="$f.$$.b" '
+      FNR == 1 { pass++ }
+      pass == 1 && /^## [0-9]+ · / { on = index($0, " · unread · ") > 0 && / · held$/
+        if (on) { split($0, p, " · "); fr = $0; sub(/ · held$/, "", fr); fr = substr(fr, index(fr, " · from ") + length(" · from "))
+          if (fr ~ /^"[^"]*"/) { match(fr, /^"[^"]*"/); fr = substr(fr, 2, RLENGTH - 2) }
+          id[++n] = $2; e[n] = "[" p[3] " " fr "]" }; next }
+      pass == 1 { if (on) { l = $0; sub(/^ #/, "#", l); e[n] = e[n] "\n" (l == "" ? "" : "  " l) }; next }
+      pass == 2 && FNR == 1 {
+        s = 120; for (i = 1; i <= n; i++) { sub(/\n+$/, "", e[i]); s += length(e[i]) + 1; if (max > 0 && s > max) break; take[id[i]]; b = b e[i] "\n"; k++ }
+        if (k) printf "Held messages (%d, oldest first; none needs an action or a reply%s):\n%s", k, sfx, b > blk }
+      pass == 2 { if (/^## [0-9]+ · unread · / && ($2 in take)) sub(/ · unread · /, " · read · "); print }' "$f" "$f" > "$f.$$" &&
+      mv "$f.$$" "$f"
+    grep -q '^## [0-9]* · unread · .* · held$' "$f" || rm -f "$HOLD_WAKE"
+    [ ! -f "$f.$$.b" ] || { cat "$f.$$.b"; rm -f "$f.$$.b"; } )
+}
+# held_out [alone]: a wake's held entries (take_held), and WATCHING dropped under the same lock, so an add after this
+# goes at once instead of waiting for no watcher. alone: the wake is theirs alone (the cap), and the header says so.
 held_out() {
-  local f t; f=$(inbox_file) && [ -f "$f" ] || { rm -f "$WATCHING"; return 0; }
-  t=$( inbox_lock "$f"; rm -f "$WATCHING"
-    awk '/^## [0-9]+ · / { on = index($0, " · unread · ") > 0 && / · held$/; sub(/ · unread · /, " · read · ") } on' "$f"
-    awk '/^## [0-9]+ · unread · .* · held$/ { sub(/ · unread · /, " · read · ") } { print }' "$f" > "$f.$$" && mv "$f.$$" "$f" )
-  [ -z "$t" ] || printf '\nHeld reports (sent together; already marked read):\n%s\n' "$t"
+  local t a=; [ -z "${1:-}" ] || { a='; sent alone'; [ ! -f "$HOLD_WAKE" ] || a="$a: the oldest waited $(( ($(date +%s) - $(mtime "$HOLD_WAKE")) / 60 )) min"; }
+  t=$(take_held 0 "$a" 1)
+  [ -z "$t" ] || printf '\n%s\n' "$t"
 }
 # inbox_lock FILE: an add and a --read's rewrite never interleave (an add between the read and the mv was lost; two adds
 # took one number). A flock(2) on FILE.flock, held on fd 9 until this process exits, so a killed run frees it at once:
@@ -702,7 +723,7 @@ if [ "${1:-}" = --inbox-add ]; then
   w=$(date '+%m-%d %H:%M')
   printf '\n## %s · unread · %s · from %s%s\n%s\n' "$k" "$w" "$(tr -d '\n' <<<"${from:-unknown}")" "${hold:+ · held}" "$(sed 's/^#/ #/' <<<"$body")" >> "$f" ||
     { echo "couldn't write $f" >&2; exit 1; }
-  [ -z "$hold" ] || touch "$HOLD_WAKE"
+  [ -z "$hold" ] || [ -f "$HOLD_WAKE" ] || touch "$HOLD_WAKE"   # the first held one's time: the cap counts from it
   # --root: logged, so --inbox --sent and the status footer show it until the other coordinator reads it
   [ -z "$to" ] || { mkdir -p "${SENT_LOG%/*}"; printf '%s\t%s\t%s\t%s\n' "$f" "$k" "$d" "$w" >> "$SENT_LOG"; }
   echo "$f #$k"; exit 0
@@ -774,6 +795,15 @@ if [ "${1:-}" = --inbox ]; then
     [ -f "$f" ] || { echo "no $f"; exit 2; }
     inbox_lock "$f"; awk -v ks=" $* " '/^## [0-9]+ · unread · / && (index(ks, " all ") || index(ks, " " $2 " ")) { sub(/ · unread · /, " · read · ") } { print }' "$f" > "$f.$$" &&
       mv "$f.$$" "$f" && echo "marked read: $*"; exit
+  fi
+  # --take-held [--max-bytes N]: the coordinator's held messages as a block, marked read (hooks/held-inject.sh, each
+  # prompt; an app's wake). The watcher keeps running (WATCHING stays).
+  if [ "${1:-}" = --take-held ]; then
+    max=0; [ "${2:-}" != --max-bytes ] || { max=${3:-}; shift 2; }
+    [ $# = 1 ] && [[ $max =~ ^[0-9]+$ ]] || { echo "usage: session-status --inbox --take-held [--max-bytes N]" >&2; exit 2; }
+    grep -q '^## [0-9]* · unread · .* · held$' "$f" 2>/dev/null || exit 0
+    # past SESSION_STATUS_TAKE_S (20) the listing ran long: taken now, a hook timeout could drop them already read
+    coord_me "takes held messages"; [ "$SECONDS" -lt "${SESSION_STATUS_TAKE_S:-20}" ] || exit 0; take_held "$max"; exit 0
   fi
   inbox_unread; exit 0
 fi
@@ -2105,9 +2135,9 @@ nap() {
     # watcher at every tick.
     if [ -z "${IDLE_SCOPE:-}" ]; then cold_check
       out=$("$SELF" --launch --due); [ -z "$out" ] || { usage wake wake "$(grep -c . <<<"$out")"; echo "$out"; wake_extras; exit 0; }
-      # a held report wakes the watcher CONFIRM_S after the first, so reports held meanwhile join it
-      touch "$WATCHING"; [ ! -f "$HOLD_WAKE" ] || { rm -f "$HOLD_WAKE"; held_due=${held_due:-$(( $(date +%s) + confirm ))}; }
-      if [ -n "${held_due:-}" ] && [ "$(date +%s)" -ge "$held_due" ]; then held_due=; out=$(held_out)
+      # held messages the coordinator's prompts didn't carry wake it once the first is events.batch_s old (HOLD_WAKE)
+      touch "$WATCHING"
+      if [ -n "${held_due:-}" ] || { [ -f "$HOLD_WAKE" ] && [ $(( $(date +%s) - $(mtime "$HOLD_WAKE") )) -ge "$batch_s" ]; }; then held_due=; out=$(held_out alone)
         [ -z "$out" ] || { usage wake wake 1; echo "${out#$'\n'}"; batched_out; exit 0; }; touch "$WATCHING"; fi
     fi
     # batched events (react): a wake once the oldest held one is events.batch_s old
@@ -2176,10 +2206,10 @@ if [ "${1:-}" = --watch ]; then
   IDLE_KEYRE=$(key_re "$(adapter_path "$ROOT")") IDLE_SCOPE=$(for a in "$@"; do grep -xE "$IDLE_KEYRE" <<<"$a"; done | paste -sd'|' -)
   # the coordinator's watcher: the reply tool holds reports for it only while it runs (held_out)
   if [ -z "$IDLE_SCOPE" ]; then
-    mkdir -p "${WATCHING%/*}"; touch "$WATCHING"; rm -f "$HOLD_WAKE"; trap 'r=$?; rm -f "$WATCHING"; exit_fault $r' EXIT
+    mkdir -p "${WATCHING%/*}"; touch "$WATCHING"; trap 'r=$?; rm -f "$WATCHING"; exit_fault $r' EXIT
     [ "$(config handoff.at.coordinator 2>/dev/null)" != 0 ] || COLD_CTX=0   # handover off: no Cache: wake either
-    # leftovers of a killed watcher go at the first tick
-    grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null && held_due=$(date +%s)
+    # a killed watcher's held messages keep their due time (HOLD_WAKE); with none recorded they go at the first tick
+    [ -f "$HOLD_WAKE" ] || ! grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null || held_due=$(date +%s)
   fi
   while :; do
     if [ -n "$seen" ]; then out=$(SESSION_STATUS_FORWARD=1 "$SELF" --changes "$@"); else out=$(SESSION_STATUS_PEEK=1 "$SELF" --changes "$@"); fi; rc=$?

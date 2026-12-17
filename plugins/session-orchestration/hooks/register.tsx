@@ -1415,6 +1415,18 @@ const NAME_SCHEMA = {
   required: ['name'],
 }
 const DONE_KINDS = ['pr', 'pushed', 'report']
+// The shared hold definition's never-held list (its amendment A1: the first or last line opens with the word), plus
+// our host's reading of blocked: a `KEY · branch · blocked` status line, or a `Blocker:` line that isn't none.
+const NEVER_HELD = /^[\s*_#>`-]*(blocked|decision|needs your approval|handoff ready|handing over|error)\b/i
+export function neverHeld(text: string): string | undefined {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
+  for (const l of [lines[0], lines[lines.length - 1]]) {
+    const m = l === undefined ? null : NEVER_HELD.exec(l)
+    if (m?.[1]) return m[1].toLowerCase()
+  }
+  if (lines.some(l => /^\S+ · \S+ · blocked\b/.test(l) || /^[\s*_-]*blocker:[\s*_]*(?!none(?![a-z]))[^\s*_]/i.test(l))) return 'blocked'
+  return undefined
+}
 const REPLY_SCHEMA = {
   type: 'object',
   properties: {
@@ -1422,7 +1434,7 @@ const REPLY_SCHEMA = {
     to: { type: 'string', description: 'A received message\'s `from`, or a session name. Left out: this project\'s coordinator' },
     report: { type: 'string', description: 'Your status report in full (markdown). Written first to <KEY>.md in the replies folder (key, else this session\'s name), replacing the report at its top and keeping its `## Handoff` and any section added below the last report (a `# ` section it drops, such as a deliverable, moves to <KEY>-archive.md), so you never write that file by hand; text can then be the short message. Left out on a done reply with key to the coordinator (and no artifact): text is written as the report when the file has none at its top. Not written: nothing is sent' },
     done: { type: 'string', enum: DONE_KINDS, description: 'Only on the report that says the task is done; the reply is sent once what this kind needs holds, else it comes back with what is missing. pr: the worktree is clean, its commits are on the remote, the board shows a PR for key with no failing checks or conflict. pushed: clean and pushed, no PR (a branch someone else releases). report: no code; every file path the text names exists, and each .html it names, made by retro.py html (its generator mark) when a same-name .md is beside it. Never open a page yourself: the coordinator opens it' },
-    hold: { type: 'boolean', description: 'true on an unasked report that needs nothing from the coordinator now (a done with no decision for the user): while its watcher runs it waits in the coordinator inbox and reaches it within ~3 min in one wake with the others held meanwhile; else it is sent now. Never on blocked, an approval or decision for the user, or handoff ready. Not with to' },
+    hold: { type: 'boolean', description: 'true on an unasked report that needs nothing from the coordinator now (a done with no decision for the user): while its watcher runs it waits in the coordinator inbox and reaches it with the coordinator\'s next prompt, or alone with the others held meanwhile once the first has waited events.batch_s (15 min); else it is sent now. Ignored (sent now) on a report whose first or last line opens with blocked, decision, needs your approval, handoff ready, handing over or error, or with a `KEY · branch · blocked` line or a `Blocker:` line other than none. Not with to' },
     key: { type: 'string', description: 'Your task key: with done pr, the key whose PR the board shows; with report, the file is <key>.md' },
     worktree: { type: 'string', description: 'With done pr or pushed: the task\'s worktree (absolute path), when it isn\'t this session\'s cwd' },
     artifact: {
@@ -2582,12 +2594,16 @@ export const register: Register = on => {
       else if (r?.exitCode === 3) { body = `${msg}\n\n${report}`; filed += ' No replies folder, so the report went with the message.' }
       else return { deny: `reply: not sent, the report wasn't written (${why}). Fix that and reply again.` }
     }
-    // Held (the sender's call: nothing needed now): into the inbox, which the coordinator's running watcher delivers
-    // with the others held meanwhile, as one wake. No watcher (exit 4) or a failed add: sent now, as unheld.
-    if (hold && !toName) {
+    // Held (the sender's call: nothing needed now): into the inbox, which reaches the coordinator with its next prompt
+    // (hooks/held-inject.sh) or its watcher's wake. No watcher (exit 4) or a failed add: sent now, as unheld. A
+    // report the shared definition never holds goes now whatever hold says, and the result says why.
+    // report too: the 5-line status (`KEY · branch · blocked`, `Blocker:`) often goes there, text a short note
+    const never = hold && !toName ? neverHeld(text) ?? (report ? neverHeld(report) : undefined) : undefined
+    if (never) filed = ` Sent now, not held: ${never === 'blocked' ? 'it is blocked' : `it opens with "${never}"`}.${filed}`
+    else if (hold && !toName) {
       const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--inbox-add', '--hold', id],
         { cwd, stdin: msg, timeoutMs: 60_000 }).catch(() => undefined)
-      if (r?.exitCode === 0) return { result: `Held in ${r.stdout.trim()}: the coordinator's watcher delivers it within ~3 min, with any other held reports. Don't send it again.${filed}` }
+      if (r?.exitCode === 0) return { result: `Held in ${r.stdout.trim()}: it reaches the coordinator with its next prompt, or with the others held meanwhile once the first has waited events.batch_s (15 min). Don't send it again.${filed}` }
     }
     const names = toName ? [toName]
       : (await runStatus($, ['--coordinator'], { cwd, env: { CLAUDE_CODE_SESSION_ID: id } }))
@@ -3909,7 +3925,7 @@ export const register: Register = on => {
 
         {nHeld > 0 && (
           <Box key="held" marginTop={1} paddingX={1}>
-            <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} held, sent together {HOLD_MS / 1000} s after the last answer </Text>
+            <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} batched, sent together {HOLD_MS / 1000} s after the last answer </Text>
             <Button key="held-send" label="Send now" onPress={() => (logPress($, 'Send held answers'), sendHeld($))} />
           </Box>
         )}

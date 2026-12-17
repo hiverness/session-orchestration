@@ -2770,15 +2770,33 @@ as "$x" --inbox --read all >/dev/null
 setacct cfg "$(sess "$o" proj-coordinator idle 1 interactive)"; echo '{"type":"assistant","input":{"command":"session-status --watch"}}' > "$proj/$o.jsonl"
 rc=0; printf 'early' | as "$z" --inbox-add --hold "$z" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 4 ] && [ "$(grep -c '^## ' "$ib")" = 16 ] || { echo "--inbox-add --hold with no watcher: $rc"; exit 1; }
-as "$x" --changes >/dev/null; s=$SECONDS
-(SESSION_STATUS_CONFIRM_S=2 SESSION_STATUS_TICK_S=1 as "$x" --watch --every 600 > "$tmp/wout" 2>&1) & w=$!
-for _ in $(seq 100); do compgen -G "$tmp/.cache/session-status/*.watching" >/dev/null && break; sleep 0.1; done
-printf 'PROJ-1 · b · idle' | as "$z" --inbox-add --hold "$z" >/dev/null && printf 'PROJ-2 · c · done\n# not a heading' | as "$z" --inbox-add --hold >/dev/null &&
-  wait "$w" && [ $((SECONDS - s)) -lt 60 ] && grep -q '^Held reports (sent together; already marked read):$' "$tmp/wout" &&
-  grep -q '^## 17 · read · .* · held$' "$tmp/wout" && ! grep -q '^now:.* · held$' "$tmp/wout" && [ "$(as "$x" --changes | grep -c held)" = 0 ] &&
-  grep -qx 'PROJ-1 · b · idle' "$tmp/wout" && grep -qx ' # not a heading' "$tmp/wout" && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] &&
-  [ "$(grep -c ' · read · .* · held$' "$ib")" = 2 ] && ! compgen -G "$tmp/.cache/session-status/*.watching" >/dev/null ||
-  { echo "held reports under --watch"; cat "$tmp/wout"; exit 1; }
+as "$x" --changes >/dev/null
+wf=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$(cd "$root" && pwd -P)").watching hw=${wf%.watching}.hold-wake
+# --take-held (held-inject.sh, each coordinator prompt): the coordinator's alone, oldest first, in the shared entry
+# shape, marked read; WATCHING stays (the watcher still runs). --max-bytes leaves what doesn't fit unread; HOLD_WAKE
+# (the first add's time, kept by later adds) goes once none is left.
+mkdir -p "${wf%/*}"; touch "$wf"
+printf 'PROJ-1 · b · idle' | as "$z" --inbox-add --hold "$z" >/dev/null && touch -t 202001010000 "$hw" &&
+  printf 'PROJ-2 · c · done\n# not a heading' | as "$z" --inbox-add --hold >/dev/null &&
+  printf 'PROJ-3 · big\n%0600d' 0 | as "$z" --inbox-add --hold >/dev/null && [ "$(ls -l "$hw" | grep -c ' 2020 ')" = 1 ] &&
+  { out=$(as "$z" --inbox --take-held 2>&1); [ $? = 2 ]; } && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 3 ] &&
+  out=$(as "$o" --inbox --take-held --max-bytes 400) &&
+  [ "$(printf '%s\n' "$out" | sed 's/^\[[0-9-]* [0-9:]* /[T /')" = "$(printf 'Held messages (2, oldest first; none needs an action or a reply):\n[T (0c0c0c0c)]\n  PROJ-1 · b · idle\n[T unknown]\n  PROJ-2 · c · done\n  # not a heading')" ] &&
+  [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 1 ] && [ -f "$wf" ] && [ -f "$hw" ] &&
+  out=$(as "$o" --inbox --take-held) && grep -q '^Held messages (1, ' <<<"$out" && grep -q '^  PROJ-3 · big$' <<<"$out" &&
+  [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] && [ ! -e "$hw" ] && [ -z "$(as "$o" --inbox --take-held)" ] ||
+  { echo "--inbox --take-held: $out"; cat "$ib"; exit 1; }
+# The watcher: held messages its coordinator's prompts didn't carry wake it once the first is events.batch_s old (1
+# here), alone, its header saying so; marked read, and it drops its running mark on exit. Not in --changes.
+echo '{"events": {"batch_s": 1}}' > "$root/.claude/coordination.local.json"
+printf 'PROJ-1 · b · idle' | as "$z" --inbox-add --hold "$z" >/dev/null && printf 'PROJ-2 · c · done\n# not a heading' | as "$z" --inbox-add --hold >/dev/null && s=$SECONDS
+SESSION_STATUS_TICK_S=1 as "$x" --watch --every 600 > "$tmp/wout" 2>&1 &&
+  [ $((SECONDS - s)) -lt 60 ] && grep -q '^Held messages (2, oldest first; none needs an action or a reply; sent alone: the oldest waited 0 min):$' "$tmp/wout" &&
+  grep -q '^\[[0-9-]* [0-9:]* (0c0c0c0c)\]$' "$tmp/wout" && ! grep -q '^now:.* · held$' "$tmp/wout" && [ "$(as "$x" --changes | grep -c held)" = 0 ] &&
+  grep -qx '  PROJ-1 · b · idle' "$tmp/wout" && grep -qx '  # not a heading' "$tmp/wout" && [ "$(grep -c '^## [0-9]* · unread · ' "$ib")" = 0 ] &&
+  [ "$(grep -c ' · read · .* · held$' "$ib")" = 5 ] && [ ! -e "$wf" ] && [ ! -e "$hw" ] ||
+  { echo "held messages under --watch"; cat "$tmp/wout"; exit 1; }
+rm "$root/.claude/coordination.local.json"
 rm "$proj/$o.jsonl"
 # --report-file (the reply tool's report): the top of <replies>/<NAME>.md, its `## Handoff` and what follows kept.
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$z" p-fix-thing-prev-2 idle 1)"
@@ -5466,7 +5484,7 @@ ago() { touch -t "$(date -d "-$1 minutes" +%Y%m%d%H%M.%S 2>/dev/null || date -v-
 reply() { printf '{"type":"assistant","timestamp":"2026-01-01T10:00:09Z","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$1" >> "$proj/$(uid l).jsonl"; ago 20; }
 cold() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_S=900 SESSION_STATUS_COLD_CTX=${1:-} run --watch --every 30; }
 cf=$tmp/.cache/session-status/$(uid l).cold nf=$tmp/.cache/session-status/handoff-$(uid l).note
-quiet() { held1; rm -f "$cf"; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ ! -e "$cf" ] || { echo "cold cache, $1: $out"; exit 1; }; }
+quiet() { held1; rm -f "$cf"; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ ! -e "$cf" ] || { echo "cold cache, $1: $out"; exit 1; }; }
 st() { jq -c --arg s "$1" '.status = $s' "$tmp/cfg/sessions/12.json" > "$tmp/s12" && mv "$tmp/s12" "$tmp/cfg/sessions/12.json"; }
 reply 5m; quiet 'the 5m cache'
 # the caller reads shell while its watcher (a background shell) runs: the state it is always in at this check
@@ -5475,10 +5493,10 @@ reply 1h; st shell; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $ou
 # and past SESSION_STATUS_COLD_MAX_S (6 h) it stops
 read -r _ m0 < "$cf"   # m0: the transcript's mtime, as the wake read it
 echo "$(( m0 - 60 )) $(( m0 - 3600 ))" > "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 8'[0-9]'m at 120K'* ]] || { echo "cold cache, repeat: $out"; exit 1; }
-echo "$(( m0 - 60 )) $(( m0 - 21600 ))" > "$cf"; held1; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ "$(cat "$cf")" = "$(( m0 - 60 )) $(( m0 - 21600 ))" ] || { echo "cold cache, past COLD_MAX_S: $out"; exit 1; }
+echo "$(( m0 - 60 )) $(( m0 - 21600 ))" > "$cf"; held1; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ "$(cat "$cf")" = "$(( m0 - 60 )) $(( m0 - 21600 ))" ] || { echo "cold cache, past COLD_MAX_S: $out"; exit 1; }
 # a wake longer ago than 5 minutes before the last change: a new idle, counted from that change; with a held report
 # waiting, the wake is the reports (no Cache: line, no .note stamp)
-echo "$(( m0 - 400 )) $(( m0 - 21600 ))" > "$cf"; held1; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held reports'* && $out != *Cache:* ]] && [ ! -e "$nf" ] && [ "$(cut -d' ' -f2 "$cf")" = "$m0" ] || { echo "cold cache, new idle with a report: $out"; exit 1; }
+echo "$(( m0 - 400 )) $(( m0 - 21600 ))" > "$cf"; held1; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ ! -e "$nf" ] && [ "$(cut -d' ' -f2 "$cf")" = "$m0" ] || { echo "cold cache, new idle with a report: $out"; exit 1; }
 quiet 'under COLD_CTX' 200000
 echo '{"handoff": {"at": {"coordinator": 0}}}' > "$root/.claude/coordination.local.json"; quiet 'handoff.at.coordinator 0'
 rm "$root/.claude/coordination.local.json"; st busy; quiet 'the caller busy'
