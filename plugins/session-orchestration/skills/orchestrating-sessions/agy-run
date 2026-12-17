@@ -46,15 +46,20 @@ killtree() { local t s; t=$(tree "$1"); for s in STOP TERM CONT; do kill -"$s" $
 meta() { jq -r ".$2 // empty" "$S/$1.meta" 2>/dev/null; }
 
 # usage_read: the Gemini group's weekly and 5-hour use from `agy usage --json` into usage/agy and usage/agy.five
-# ("PERCENT<TAB>RESETS", epoch s). A failed reading leaves the last one.
+# ("PERCENT<TAB>RESETS", epoch s). A failed reading leaves the last one; exits 0 when weekly was read.
 usage_read() {
-  local j; j=$("$AGY" usage --json 2>/dev/null) || return 0
-  jq -r '.command.data.groups[]? | select(.name | test("^Gemini")) | .buckets[]?
-    | [.window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null |
-    while IFS=$'\t' read -r w p r; do
-      [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || continue
-      case $w in weekly) printf '%s\t%s\n' "$p" "$r" > "$U/agy" ;; 5h) printf '%s\t%s\n' "$p" "$r" > "$U/agy.five" ;; esac
-    done
+  local j ok=1; j=$("$AGY" usage --json 2>/dev/null) || return 1
+  while IFS=$'\t' read -r w p r; do
+    [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || continue
+    case $w in weekly) printf '%s\t%s\n' "$p" "$r" > "$U/agy"; ok=0 ;; 5h) printf '%s\t%s\n' "$p" "$r" > "$U/agy.five" ;; esac
+  done < <(jq -r '.command.data.groups[]? | select(.name | test("^Gemini")) | .buckets[]?
+    | [.window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null)
+  return "$ok"
+}
+weekly_pct() {
+  local p= r=
+  IFS=$'\t' read -r p r 2>/dev/null < "$U/agy" || { echo null; return; }
+  [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$(date +%s)" ] && echo "$p" || echo null
 }
 fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
 
@@ -108,7 +113,8 @@ start)
   [ -x "$AGY" ] || die "\"$n\" didn't start: no agy (the Antigravity CLI): install it with curl -fsSL https://antigravity.google/cli/install.sh | bash, then agy login"
   "$AGY" login --status >/dev/null 2>&1 || die "\"$n\" didn't start: agy isn't signed in: run agy login"
   alive "$n" && die "\"$n\" didn't start: its agy run is still going (pid $(cat "$S/$n.pid"))"
-  usage_read; l=$(bash "$0" limits --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
+  u0=null; usage_read && u0=$(weekly_pct)
+  l=$(bash "$0" limits --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
   [ -n "$rd" ] && mkdir -p "$rd" || die "\"$n\" didn't start: no replies folder"
   # its report: REPLIES/NAME.md, or NAME-report.md where NAME.md is there already (a chunk's brief); a restart keeps it
   rp=$(meta "$n" report); [ -n "$rp" ] || { rp=$rd/$n.md; [ ! -e "$rp" ] || rp=$rd/$n-report.md; }
@@ -123,7 +129,8 @@ start)
     else out=$(git -C "$top" worktree add -q --no-track -b "$n" "$wt" "$base" 2>&1); fi || die "\"$n\" didn't start: git worktree add: $out"
   fi
   jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
-    --argjson at "$(date +%s)" '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at}' > "$S/$n.meta"
+    --argjson at "$(date +%s)" --argjson u0 "$u0" \
+    '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0}' > "$S/$n.meta"
   cat > "$S/$n.prompt" <<EOF
 You are a worker session of the session-orchestration plugin, running on Gemini; your session name is $n. Your folder is $wt, a git worktree on branch $n.
 - Land your work as the instructions say (~/.claude/CLAUDE.md, the project's CLAUDE.md and CLAUDE.local.md, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.
@@ -199,9 +206,9 @@ _run)
     if out=$(git add -A 2>&1 && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --no-verify -m "$msg" 2>&1); then sha=$(git rev-parse --short HEAD)
     else note="not committed, the changes are in $wt: $(tr '\n' ' ' <<<"$out" | cut -c1-160)"; fi
   fi
-  usage_read
-  jq -n --arg st "$st" --argjson rc "$rc" --arg sha "$sha" --arg msg "$msg" --arg conv "$conv" --arg note "$note" --argjson at "$(date +%s)" \
-    '{status: $st, rc: $rc, sha: $sha, msg: $msg, conv: $conv, note: $note, at: $at}' > "$S/$n.end.$$" && mv "$S/$n.end.$$" "$S/$n.end" ;;
+  u1=null; usage_read && u1=$(weekly_pct)
+  jq -n --arg st "$st" --argjson rc "$rc" --arg sha "$sha" --arg msg "$msg" --arg conv "$conv" --arg note "$note" --argjson at "$(date +%s)" --argjson u1 "$u1" \
+    '{status: $st, rc: $rc, sha: $sha, msg: $msg, conv: $conv, note: $note, at: $at, u1: $u1}' > "$S/$n.end.$$" && mv "$S/$n.end.$$" "$S/$n.end" ;;
 
 list)
   [ $# = 2 ] || die "usage: agy-run list ROOT"
@@ -228,7 +235,7 @@ forget)    # NAME starts as a Claude session now: its ended run's record goes, s
 usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live reading, printed as its files hold it
   [ -x "$AGY" ] || die "no agy (the Antigravity CLI)"
   "$AGY" login --status >/dev/null 2>&1 || die "agy isn't signed in"
-  usage_read; for w in weekly:agy 5-hour:agy.five; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
+  usage_read || :; for w in weekly:agy 5-hour:agy.five; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
 
 limits)
   now=$(date +%s) o= out=

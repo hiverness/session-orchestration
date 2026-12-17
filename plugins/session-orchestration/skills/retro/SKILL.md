@@ -93,11 +93,15 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory). It
   shows which calls the hook or classifier refused and which waited on the user.
 - `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
-  by hashed name (and the successors it handed over to), and gives per kind, model and effort: starts, joined, cost,
-  share reaching `reply … done` (a split run's section session: its `sections/G.status` saying done), handovers, nudges (every cross-session message in, answers and approvals too),
-  minutes to done and escalations (`--handover --escalate`); an S or L start (`--kind build:L`) is its own row, and
-  so is a start with an advisor (config `plan.advisor.KIND`, as `build+fable`), with `advisor_calls_median` and
-  `advisor_usd` (its subagents' calls too, which `usd` leaves out: it isn't a share of `usd`).
+  by hashed name (and the successors it handed over to; agy runs join `agy/NAME.meta`, `.end`, report and transcript),
+  and gives per kind, model and effort: starts, joined, cost (`-` for flat-pool agy runs), share reaching `reply … done`
+  (a split run's section session: its `sections/G.status` saying done; agy: report first line `· merged` or `· done`),
+  handovers, nudges (every cross-session message in, answers and approvals too), minutes to done and escalations
+  (`--handover --escalate`); an S or L start (`--kind build:L`) is its own row, and so is a start with an advisor
+  (config `plan.advisor.KIND`, as `build+fable`), with `advisor_calls_median` and `advisor_usd` (its subagents' calls
+  too, which `usd` leaves out: it isn't a share of `usd`). The last two columns are `fallback` (list starts with
+  `alt > 0`, `-` for single-value starts) and `pool_pct` (median weekly percent delta `u1 - u0` for clean agy runs,
+  `~` when overlapping, `-` for Claude or unmeasured).
 - `marks [days=28]` measures the context marks per model id (as `handoff.models.<model>` keys it), over every session
   but a coordinator's: peak context, the context watch's soft and hard hits, growth per request, and, from the
   successors of a `--handover --self`, their first context and re-read before the first edit; its `mark` column is

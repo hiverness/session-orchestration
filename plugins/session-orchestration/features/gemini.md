@@ -102,6 +102,5 @@ start and end (`~/.cache/session-status/usage/agy` and `agy.five`). `--changes` 
 ## Not yet
 
 - A Gemini session has no pane and no reply tool: it asks only through its report, read when the run ends.
-- Retro doesn't count agy runs.
 - A project of several repos (an adapter with `repos`): start a Gemini run from the repo's own folder; `--launch`
   from the project root refuses.
