@@ -50,16 +50,18 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   worker's turn end whose first or last line opens with done, blocked, decision, needs your approval, handoff ready,
   handing over or error reaches the coordinator at once as a `[digest]` message; any other turn end is held (a newer
   one of the same worker replaces it, with a count), and so is a handover. With no live app coordinator, a `[digest]`
-  is kept and opens its next prompt, ahead of the held block. A worker's `reply` (in the app or outside it) reaches
-  the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
+  is kept and comes right after the next message the app delivers it, ahead of the held block. A worker's `reply`
+  (in the app or outside it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
   `session-status --coordinator` needs. Such a message arrives live and starts a turn by itself; the SDK stream
   doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
   with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `--start` marks its
   registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `session-status --inbox
   --take-held`); with no watcher there is no `events.batch_s` wake for these.
 - **Held messages**: the app's `send` takes `hold: true` for a message that needs no action from the role: it starts
-  no turn, wakes and moves nothing, and goes with the role's next message that isn't held, or alone once the oldest
-  has waited `events.batch_s` (900 s by default) if the role is live in the app. One whose first or last line opens
+  no turn, wakes and moves nothing, and goes with the next message the app delivers to the role (a `send` moves a
+  role that runs outside in; a `reply`, `SendMessage` or `--send-when-idle` carries none), or alone once the oldest
+  has waited `events.batch_s` (900 s by default) if the role is live in the app. A worker's held messages are dropped
+  when its run ends with nothing to wake (the coordinator's are kept). One whose first or last line opens
   with a word Messages lists is never held: it is sent now, the result ending `: not held (it opens with "WORD")`;
   `hold` with `now` is refused. They wait in the app's `held.json` (in its project state folder) and arrive under
   `Held messages (N, oldest first; none needs an action or a reply):` (`; sent alone: the oldest waited M min` when
