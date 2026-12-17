@@ -510,9 +510,9 @@ detect_host() {
 #                       sonnet/medium, opus/xhigh, sonnet/medium, haiku/low, opus/medium, opus/xhigh, opus/high
 #                       (coordinator: what coord_start, the feature doc's start and --successor fall back to when the
 #                       predecessor's transcript names none; fable/medium under an account fable.accounts lists;
-#                       design, review, retro: fable/xhigh there). A gemini-* model (gemini-4-neon/high) starts the
-#                       Antigravity CLI instead of claude --bg (features/gemini.md); never for coordinator, release, retro,
-#                       nor where agy_cant (research; scan with tracker jira). A JSON array of 2-4 such values (no model
+#                       design, review, retro: fable/xhigh there). A gemini-* or agy-* model (gemini-4-neon/high,
+#                       agy-claude-opus-5-5/high) starts the Antigravity CLI instead of claude --bg (features/gemini.md);
+#                       never for coordinator, release, retro, nor where agy_cant (research; scan with tracker jira). A JSON array of 2-4 such values (no model
 #                       twice; never for coordinator, release, retro) is a list: --kind starts the one pick_model takes;
 #                       printed as "a/b,c/d"; one bad entry makes the whole value invalid
 #   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list    default order
@@ -563,25 +563,27 @@ fable_no() {
 # model_ok MODEL [EFFORT]: a model name the CLI takes (a 1M-context [1m] suffix too), fable only where fable_ok, and
 # an effort it takes. The one rule for config plan.models, --plan and --handover's flags.
 # FABLE_OK=1: fable passes anyway (a model the user chose for that session by hand, which a handover keeps).
-# A gemini-* model (features/gemini.md) only with GEMINI_OK=1: plan.models and a plan's rows, which start through agy;
-# every claude --bg start (a handover, a successor, --set) refuses one.
+# A gemini-* or agy-* model (features/gemini.md) only with GEMINI_OK=1: plan.models and a plan's rows, which start
+# through agy; every claude --bg start (a handover, a successor, --set) refuses one.
 model_ok() {
   local re='^[a-z][a-z0-9.-]*(\[1m\])?$'
   [[ $1 =~ $re ]] && { [ "${FABLE_OK:-}" = 1 ] || [[ $1 != *fable* ]] || fable_ok; } &&
-    { ! gemini_model "$1" || { [ "${GEMINI_OK:-}" = 1 ] && [ "${2:-}" != max ]; }; } &&
+    { ! agy_model "$1" || { [ "${GEMINI_OK:-}" = 1 ] && [ "${2:-}" != max ]; }; } &&
     { [ $# = 1 ] || [[ $2 =~ ^(low|medium|high|xhigh|max)$ ]]; }
 }
-# gemini_model MODEL: a Gemini model id, which runs on the Antigravity CLI (agy-run), never claude --bg.
-gemini_model() { [[ $1 == gemini-* ]]; }
-# gemini_kind KIND: a kind a Gemini model may run. Never coordinator, release or retro: they relay approvals, read
+# agy_model MODEL: a model id that runs on the Antigravity CLI (agy-run), never claude --bg: gemini-* or agy-*
+# (agy-claude-opus-5-5, agy-claude-sonnet-5-5; agy-run strips agy- before --model).
+agy_model() { [[ $1 == gemini-* || $1 == agy-* ]]; }
+# gemini_kind KIND: a kind an agy model may run. Never coordinator, release or retro: they relay approvals, read
 # Claude transcripts or deploy, which an agy worker (and the gate it runs under) cannot cover (features/gemini.md).
 gemini_kind() { case ${1%%:*} in coordinator|release|retro) return 1 ;; esac; }
 
 # Model pools (choosing-model-effort, features/gemini.md): a plan.models value may list 2-4 MODEL/EFFORT entries
 # (config: a JSON array, printed as "a/b,c/d", the form a plan cell's list takes too), and pick_model starts KIND on
-# the one whose limit pool has room: claude (the caller's account) or gemini (agy's Gemini group).
+# the one whose limit pool has room: claude (the caller's account), gemini (agy's Gemini group) or agy-claude (agy's
+# Claude and GPT group, opt-in).
 # top_effort MODEL: the highest effort MODEL takes. shortcut: from `agy models` on 12-17; add a model when agy lists one
-top_effort() { case $1 in gemini-4-carbon*) echo high ;; gemini-*) echo xhigh ;; *) echo max ;; esac; }
+top_effort() { case $1 in gemini-4-carbon*|agy-*) echo high ;; gemini-*) echo xhigh ;; *) echo max ;; esac; }
 # effort_cap EFFORT MODEL: EFFORT, held at MODEL's top effort (the efforts after the top one are capped to it)
 effort_cap() { local t l=" low medium high xhigh max "; t=$(top_effort "$2"); l=${l#* $t }; [[ " $l" == *" $1 "* ]] && echo "$t" || echo "$1"; }
 # agy_cant KIND: why an agy run can't serve KIND here (exit 0), else exit 1. Research reads pages, which agy's
@@ -593,53 +595,69 @@ agy_cant() {
     *) return 1 ;;
   esac
 }
-# model_entry_ok KIND MODEL/EFFORT: one entry: a model and effort model_ok takes (a gemini-* one only for a kind
+# model_entry_ok KIND MODEL/EFFORT: one entry: a model and effort model_ok takes (an agy one only for a kind
 # gemini_kind allows) and an effort at or under the model's top
 model_entry_ok() {
-  [[ $2 == */* ]] && GEMINI_OK=1 model_ok "${2%%/*}" "${2#*/}" && { ! gemini_model "$2" || gemini_kind "$1"; } &&
+  [[ $2 == */* ]] && GEMINI_OK=1 model_ok "${2%%/*}" "${2#*/}" && { ! agy_model "$2" || gemini_kind "$1"; } &&
     [ "$(effort_cap "${2#*/}" "${2%%/*}")" = "${2#*/}" ]
 }
 # plan_models_ok KIND VALUE: VALUE ("a/b" or "a/b,c/d") is a valid plan.models value for KIND. One entry as model_ok
-# (fable where fable_ok), a gemini-* one not where agy_cant. A list: 2-4 entries, no model twice, never for
+# (fable where fable_ok), an agy one not where agy_cant. A list: 2-4 entries, no model twice, never for
 # coordinator, release or retro (they run Claude Code only); fable is checked for syntax only, the pick skipping it
-# where this account has none, and a gemini-* entry agy_cant serves is skipped at the pick too, so one entry must be
+# where this account has none, and an agy entry agy_cant serves is skipped at the pick too, so one entry must be
 # neither.
 plan_models_ok() {
   local k=${1%%:*} x seen=, l run=
-  [[ $2 == *,* ]] || { model_entry_ok "$k" "$2" && { ! gemini_model "$2" || ! agy_cant "$k" >/dev/null; }; return; }
+  [[ $2 == *,* ]] || { model_entry_ok "$k" "$2" && { ! agy_model "$2" || ! agy_cant "$k" >/dev/null; }; return; }
   [[ ! $k =~ ^(coordinator|release|retro)$ ]] && IFS=, read -ra l <<<"$2" && [ "${#l[@]}" -ge 2 ] && [ "${#l[@]}" -le 4 ] || return 1
   for x in "${l[@]}"; do
     FABLE_OK=1 model_entry_ok "$k" "$x" && [[ $seen != *",${x%%/*},"* ]] || return 1; seen+="${x%%/*},"
-    [[ $x == fable/* ]] || { gemini_model "$x" && agy_cant "$k" >/dev/null; } || run=1
+    [[ $x == fable/* ]] || { agy_model "$x" && agy_cant "$k" >/dev/null; } || run=1
   done
   [ -n "$run" ]
 }
-# pool_of MODEL: the limit pool MODEL draws on: gemini or claude
-pool_of() { if gemini_model "$1"; then echo gemini; else echo claude; fi; }
+# pool_of MODEL: the limit pool MODEL draws on: gemini, agy-claude or claude
+pool_of() { case $1 in gemini-*) echo gemini ;; agy-*) echo agy-claude ;; *) echo claude ;; esac; }
 # pool_state POOL: "STATE<TAB>LEFT<TAB>DESC<TAB>RESET". STATE: out (agy missing or signed out, DESC why), used (a
 # window at 100%), spent (at 90% or more), unknown (no reading), room. LEFT: 100 minus the higher window. DESC: the
-# readings and their age. RESET: when a used-up window resets (epoch s). A window whose reset has passed reads 0%.
-# gemini is read live (agy-run usage, which leaves the last reading when it fails); claude from the cache the
-# plugin's sessions write (register.tsx), as old as its last request that changed it. POOL_CACHE (a directory): reuse
-# a pool's reading across picks in one run (plan.py --next reads agy once).
+# readings and their age. RESET: when a used-up window resets (epoch s). A window whose reset has passed reads 0%, and
+# an unused agy group (0% with no reset clock yet) reads 0% too. gemini and agy-claude are read live in one `agy-run
+# usage` call (which leaves the last reading when it fails); claude from the cache the plugin's sessions write
+# (register.tsx), as old as its last request that changed it. POOL_CACHE (a directory): reuse a pool's reading and the
+# agy live check across picks in one run (pick_model and plan.py --next read agy once).
 pool_state() {
   local cf=; [ ! -d "${POOL_CACHE:-}" ] || cf=$POOL_CACHE/$1
   [ -z "$cf" ] || [ ! -s "$cf" ] || { cat "$cf"; return 0; }
-  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r out
-  if [ "$1" = gemini ]; then
+  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r out ac=
+  if [ "$1" = gemini ] || [ "$1" = agy-claude ]; then
     # capped: a hung agy (network, a sign-in prompt) mustn't hold a start or the watcher's tick
-    d=$(capped 20 bash "$(dirname "${BASH_SOURCE[0]}")/skills/orchestrating-sessions/agy-run" usage 2>&1 >/dev/null) ||
-      { out=$(printf 'out\t0\t%s\t' "${d:-agy fails}"); [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"; printf '%s\n' "$out"; return 0; }
-    f=$u/agy nm=Gemini
+    [ ! -d "${POOL_CACHE:-}" ] || ac=$POOL_CACHE/.agy
+    if [ -n "$ac" ] && [ -s "$ac" ]; then
+      d=$(cat "$ac")
+      if [[ $d == err:* ]]; then
+        out=$(printf 'out\t0\t%s\t' "${d#err:}"); [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"; printf '%s\n' "$out"; return 0
+      fi
+    elif d=$(capped 20 bash "$(dirname "${BASH_SOURCE[0]}")/skills/orchestrating-sessions/agy-run" usage 2>&1 >/dev/null); then
+      [ -z "$ac" ] || printf 'ok\n' > "$ac"
+    else
+      [ -z "$ac" ] || printf 'err:%s\n' "${d:-agy fails}" > "$ac"
+      out=$(printf 'out\t0\t%s\t' "${d:-agy fails}"); [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"; printf '%s\n' "$out"; return 0
+    fi
+    if [ "$1" = agy-claude ]; then f=$u/agy-claude nm="agy Claude"; else f=$u/agy nm=Gemini; fi
   else d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; f=$u/${d##*/} nm="Claude $(tilde "$d")"; fi
   now=$(date +%s) d=
   for t in weekly: 5-hour:.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$f${t#*:}"
-    [[ $p =~ ^[0-9]+(\.[0-9]+)?$ && $r =~ ^[0-9]+$ ]] || continue
-    p=${p%.*}; [ "$r" -gt "$now" ] || p=0
-    d+="${d:+, }${t%%:*} $p%"
-    if [ "$r" -le "$now" ]; then d+=" (reset since its last reading)"; elif [ "$p" -ge 90 ]; then d+=" (resets $(epochfmt "$r" '%m-%d %H:%M'))"; fi
+    [[ $p =~ ^[0-9]+(\.[0-9]+)?$ ]] && { [[ $r =~ ^[0-9]+$ ]] || { [ -z "$r" ] && [ "${p%.*}" = 0 ]; }; } || continue
+    p=${p%.*}
+    if [ -z "$r" ]; then
+      d+="${d:+, }${t%%:*} 0%"
+    else
+      [ "$r" -gt "$now" ] || p=0
+      d+="${d:+, }${t%%:*} $p%"
+      if [ "$r" -le "$now" ]; then d+=" (reset since its last reading)"; elif [ "$p" -ge 90 ]; then d+=" (resets $(epochfmt "$r" '%m-%d %H:%M'))"; fi
+    fi
     [ "$p" -le "$hi" ] || hi=$p
-    [ "$p" -lt 100 ] || [ "$r" -le "${rs:-0}" ] || rs=$r
+    [ "$p" -lt 100 ] || [ -z "$r" ] || [ "$r" -le "${rs:-0}" ] || rs=$r
   done
   if [ "$hi" -lt 0 ]; then t=unknown d="$nm: no reading"
   else d="$nm $d (as of $(epochfmt "$(mtime "$f" 2>/dev/null || mtime "$f.five")" '%H:%M'))"
@@ -654,15 +672,18 @@ pool_state() {
 # EFFORT ALT" (ALT: its index, 0 the first) and the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit
 # 4 with one line naming each entry's state and the --at that starts it after the first reset.
 pick_model() {
-  local k=${1%%:*} rule l i m p s cs= gs= pick= best=-1 unk= sp= spl=-1 note= why at= r
+  local k=${1%%:*} rule l i m p s cs= gs= as= pick= best=-1 unk= sp= spl=-1 note= why at= r
+  local POOL_CACHE=${POOL_CACHE:-} _pc=
   local -a S=() LF=() D=() R=()
+  [ -d "$POOL_CACHE" ] || { _pc=$(mktemp -d); POOL_CACHE=$_pc; }
   rule=$(config "plan.pick.$k" 2>/dev/null)
   IFS=, read -ra l <<<"$2"
   for i in "${!l[@]}"; do
     m=${l[i]%%/*}; p=$(pool_of "$m")
     if [[ $m == *fable* ]] && ! fable_ok; then s=$'out\t0\tno fable on this account (config fable.accounts, or its Fable limit is hit)\t'
-    elif [ "$p" = gemini ] && why=$(agy_cant "$k"); then s="out"$'\t'0$'\t'"$why"$'\t'
+    elif agy_model "$m" && why=$(agy_cant "$k"); then s="out"$'\t'0$'\t'"$why"$'\t'
     elif [ "$p" = gemini ]; then [ -n "$gs" ] || gs=$(pool_state gemini); s=$gs
+    elif [ "$p" = agy-claude ]; then [ -n "$as" ] || as=$(pool_state agy-claude); s=$as
     else [ -n "$cs" ] || cs=$(pool_state claude); s=$cs; fi
     IFS=$'\t' read -r 'S[i]' 'LF[i]' 'D[i]' 'R[i]' <<<"$s"
     case ${S[i]} in
@@ -677,6 +698,7 @@ pick_model() {
   if [ -z "$pick" ]; then
     why=; for i in "${!l[@]}"; do why+="${why:+; }${l[i]}: ${D[i]}"
       [ -z "${R[i]}" ] || [ "${R[i]}" -ge "${at:-9999999999}" ] || at=${R[i]}; done
+    [ -z "$_pc" ] || rm -rf "$_pc"
     echo "plan.models.$k: every pool is used up or can't run $k ($why)${at:+: session-status --launch NAME --kind $1 --at '$(epochfmt $(( at + 60 )) '%Y-%m-%d %H:%M')' … starts it then}"
     return 4
   fi
@@ -685,6 +707,7 @@ pick_model() {
     case ${S[i]} in room|unknown) why+="; over ${l[i]}: ${D[i]}" ;; *) why+="; skipped ${l[i]}: ${D[i]}" ;; esac
   done
   case $pick in 0) r=1st ;; 1) r=2nd ;; 2) r=3rd ;; *) r=$(( pick + 1 ))th ;; esac
+  [ -z "$_pc" ] || rm -rf "$_pc"
   echo "${l[pick]%%/*} ${l[pick]#*/} $pick"
   echo "$k: ${l[pick]} (${rule:-order}, $r of ${#l[@]}): ${D[pick]}$note$why"
 }

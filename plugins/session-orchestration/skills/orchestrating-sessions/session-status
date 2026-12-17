@@ -306,9 +306,9 @@ if [ "${1:-}" = --kind ]; then
     CLAIM_RERUN="${CLAIM_RERUN:-session-status --kind $2 $3 --anyway}" bash "$0" --claim "$cn" ${4:+"$4"} >&2; [ $? != 3 ] || exit 3
   fi
   case $sz in S) e=$(effort_step "$e" -1) ;; L) e=$(effort_step "$e" 1) ;; esac
-  e=$(effort_cap "$e" "$m")   # agy's efforts end at xhigh, carbon's at high
-  # a Gemini model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
-  if gemini_model "$m"; then
+  e=$(effort_cap "$e" "$m")   # agy's efforts end at xhigh, carbon's and agy-*'s at high
+  # an agy model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
+  if agy_model "$m"; then
     [ $# -lt 3 ] || ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
     echo "--model $m --effort $e"
     # (not under --launch, which starts it so: CLAIM_RERUN is its)
@@ -2444,10 +2444,10 @@ launch_start() {
   mem=$(memory_path)
   read -r _ m _ e _ <<<"$flags"
   # the blind check needs a subagent: not for a kind started without Agent (denied_tools) or an agy worker
-  [[ $flags == *=Agent,* ]] || gemini_model "$m" || bc=" Before that, a code change runs worker.md's blind acceptance check."
+  [[ $flags == *=Agent,* ]] || agy_model "$m" || bc=" Before that, a code change runs worker.md's blind acceptance check."
   [ -n "$brief" ] || brief="Work on ${key:-$1}: ${4%.}. Why: ${5%.}. Done when: $(done_checks "$6")${mem:+ Read $mem first.} Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof).$bc"
-  # a Gemini model: an agy worker in its own worktree (agy-run), wherever this runs
-  if gemini_model "$m"; then
+  # an agy model (gemini-* or agy-*): an agy worker in its own worktree (agy-run), wherever this runs
+  if agy_model "$m"; then
     out=$(AGY_ROOT=$ROOT bash "$(dirname "$SELF")/agy-run" start "$1" "$2" "$m" "$e" "$(replies_path)" "$brief" 2>&1); rc=$?
     [ "$rc" != 0 ] || out+=$pk; printf '%s\n' "$out"; return "$rc"
   fi
@@ -4664,7 +4664,7 @@ done; }
 # its percent moves on every run).
 [ $# != 0 ] || { ag=$(bash "$(dirname "$SELF")/agy-run" list "$ROOT" 2>/dev/null)
   if [ -n "${SESSION_STATUS_STRICT:-}" ]; then al=$(bash "$(dirname "$SELF")/agy-run" limits --out 2>/dev/null); else al=$(bash "$(dirname "$SELF")/agy-run" limits 2>/dev/null); fi
-  [ -z "$ag" ] || { printf '\nGemini runs:\n'; sed 's/^/  * /' <<<"$ag"; [ -z "$al" ] || echo "  * $al"; }; }
+  [ -z "$ag" ] || { printf '\nGemini runs:\n'; sed 's/^/  * /' <<<"$ag"; [ -z "$al" ] || sed 's/^/  * /' <<<"$al"; }; }
 # Scheduled starts (--launch --at | --after-reset) until the watcher starts them. Not under --changes: scheduling one is
 # no news. The title stays short: the pane logs its presses under it (register.tsx USAGE_SECTIONS, 40 characters).
 [ $# != 0 ] || [ -n "${SESSION_STATUS_STRICT:-}" ] || [ ! -s "$(fwd_file launches)" ] ||
