@@ -511,7 +511,11 @@ detect_host() {
 #                       (coordinator: what coord_start, the feature doc's start and --successor fall back to when the
 #                       predecessor's transcript names none; fable/medium under an account fable.accounts lists;
 #                       design, review, retro: fable/xhigh there). A gemini-* model (gemini-4-neon/high) starts the
-#                       Antigravity CLI instead of claude --bg (features/gemini.md); never for coordinator, release, retro
+#                       Antigravity CLI instead of claude --bg (features/gemini.md); never for coordinator, release, retro,
+#                       nor where agy_cant (research; scan with tracker jira). A JSON array of 2-4 such values (no model
+#                       twice; never for coordinator, release, retro) is a list: --kind starts the one pick_model takes;
+#                       printed as "a/b,c/d"; one bad entry makes the whole value invalid
+#   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list    default order
 #   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -572,6 +576,113 @@ gemini_model() { [[ $1 == gemini-* ]]; }
 # gemini_kind KIND: a kind a Gemini model may run. Never coordinator, release or retro: they relay approvals, read
 # Claude transcripts or deploy, which an agy worker (and the gate it runs under) cannot cover (features/gemini.md).
 gemini_kind() { case ${1%%:*} in coordinator|release|retro) return 1 ;; esac; }
+
+# Model pools (choosing-model-effort, features/gemini.md): a plan.models value may list 2-4 MODEL/EFFORT entries
+# (config: a JSON array, printed as "a/b,c/d", the form a plan cell's list takes too), and pick_model starts KIND on
+# the one whose limit pool has room: claude (the caller's account) or gemini (agy's Gemini group).
+# top_effort MODEL: the highest effort MODEL takes. shortcut: from `agy models` on 12-17; add a model when agy lists one
+top_effort() { case $1 in gemini-4-carbon*) echo high ;; gemini-*) echo xhigh ;; *) echo max ;; esac; }
+# effort_cap EFFORT MODEL: EFFORT, held at MODEL's top effort (the efforts after the top one are capped to it)
+effort_cap() { local t l=" low medium high xhigh max "; t=$(top_effort "$2"); l=${l#* $t }; [[ " $l" == *" $1 "* ]] && echo "$t" || echo "$1"; }
+# agy_cant KIND: why an agy run can't serve KIND here (exit 0), else exit 1. Research reads pages, which agy's
+# read_url_content doesn't do headless (probe P0); a scan where tracker is jira needs Jira, and agy has no MCP servers.
+agy_cant() {
+  case ${1%%:*} in
+    research) echo "agy can't read a page headless" ;;
+    scan) [ "$(config tracker 2>/dev/null)" = jira ] && echo "agy has no Jira" ;;
+    *) return 1 ;;
+  esac
+}
+# model_entry_ok KIND MODEL/EFFORT: one entry: a model and effort model_ok takes (a gemini-* one only for a kind
+# gemini_kind allows) and an effort at or under the model's top
+model_entry_ok() {
+  [[ $2 == */* ]] && GEMINI_OK=1 model_ok "${2%%/*}" "${2#*/}" && { ! gemini_model "$2" || gemini_kind "$1"; } &&
+    [ "$(effort_cap "${2#*/}" "${2%%/*}")" = "${2#*/}" ]
+}
+# plan_models_ok KIND VALUE: VALUE ("a/b" or "a/b,c/d") is a valid plan.models value for KIND. One entry as model_ok
+# (fable where fable_ok), a gemini-* one not where agy_cant. A list: 2-4 entries, no model twice, never for
+# coordinator, release or retro (they run Claude Code only); fable is checked for syntax only, the pick skipping it
+# where this account has none, and a gemini-* entry agy_cant serves is skipped at the pick too, so one entry must be
+# neither.
+plan_models_ok() {
+  local k=${1%%:*} x seen=, l run=
+  [[ $2 == *,* ]] || { model_entry_ok "$k" "$2" && { ! gemini_model "$2" || ! agy_cant "$k" >/dev/null; }; return; }
+  [[ ! $k =~ ^(coordinator|release|retro)$ ]] && IFS=, read -ra l <<<"$2" && [ "${#l[@]}" -ge 2 ] && [ "${#l[@]}" -le 4 ] || return 1
+  for x in "${l[@]}"; do
+    FABLE_OK=1 model_entry_ok "$k" "$x" && [[ $seen != *",${x%%/*},"* ]] || return 1; seen+="${x%%/*},"
+    [[ $x == fable/* ]] || { gemini_model "$x" && agy_cant "$k" >/dev/null; } || run=1
+  done
+  [ -n "$run" ]
+}
+# pool_of MODEL: the limit pool MODEL draws on: gemini or claude
+pool_of() { if gemini_model "$1"; then echo gemini; else echo claude; fi; }
+# pool_state POOL: "STATE<TAB>LEFT<TAB>DESC<TAB>RESET". STATE: out (agy missing or signed out, DESC why), used (a
+# window at 100%), spent (at 90% or more), unknown (no reading), room. LEFT: 100 minus the higher window. DESC: the
+# readings and their age. RESET: when a used-up window resets (epoch s). A window whose reset has passed reads 0%.
+# gemini is read live (agy-run usage, which leaves the last reading when it fails); claude from the cache the
+# plugin's sessions write (register.tsx), as old as its last request that changed it.
+pool_state() {
+  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r
+  if [ "$1" = gemini ]; then
+    # capped: a hung agy (network, a sign-in prompt) mustn't hold a start or the watcher's tick
+    d=$(capped 20 bash "$(dirname "${BASH_SOURCE[0]}")/skills/orchestrating-sessions/agy-run" usage 2>&1 >/dev/null) ||
+      { printf 'out\t0\t%s\t\n' "${d:-agy fails}"; return 0; }
+    f=$u/agy nm=Gemini
+  else d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; f=$u/${d##*/} nm="Claude $(tilde "$d")"; fi
+  now=$(date +%s) d=
+  for t in weekly: 5-hour:.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$f${t#*:}"
+    [[ $p =~ ^[0-9]+(\.[0-9]+)?$ && $r =~ ^[0-9]+$ ]] || continue
+    p=${p%.*}; [ "$r" -gt "$now" ] || p=0
+    d+="${d:+, }${t%%:*} $p%"
+    if [ "$r" -le "$now" ]; then d+=" (reset since its last reading)"; elif [ "$p" -ge 90 ]; then d+=" (resets $(epochfmt "$r" '%m-%d %H:%M'))"; fi
+    [ "$p" -le "$hi" ] || hi=$p
+    [ "$p" -lt 100 ] || [ "$r" -le "${rs:-0}" ] || rs=$r
+  done
+  if [ "$hi" -lt 0 ]; then t=unknown d="$nm: no reading"
+  else d="$nm $d (as of $(epochfmt "$(mtime "$f" 2>/dev/null || mtime "$f.five")" '%H:%M'))"
+    if [ "$hi" -ge 100 ]; then t=used; elif [ "$hi" -ge 90 ]; then t=spent; else t=room; fi; fi
+  printf '%s\t%s\t%s\t%s\n' "$t" "$(( hi < 0 ? 0 : 100 - hi ))" "$d" "$rs"
+}
+# pick_model KIND LIST: the entry of LIST ("a/b,c/d") to start KIND on, by plan.pick.KIND: order takes the first whose
+# pool has room or no reading; headroom the one with the most left (ties: list order), else the first with no
+# reading. Every pool spent (90%+): the one with the most left that isn't used up. Two lines on stdout: "MODEL
+# EFFORT ALT" (ALT: its index, 0 the first) and the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit
+# 4 with one line naming each entry's state and the --at that starts it after the first reset.
+pick_model() {
+  local k=${1%%:*} rule l i m p s cs= gs= pick= best=-1 unk= sp= spl=-1 note= why at= r
+  local -a S=() LF=() D=() R=()
+  rule=$(config "plan.pick.$k" 2>/dev/null)
+  IFS=, read -ra l <<<"$2"
+  for i in "${!l[@]}"; do
+    m=${l[i]%%/*}; p=$(pool_of "$m")
+    if [[ $m == *fable* ]] && ! fable_ok; then s=$'out\t0\tno fable on this account (config fable.accounts, or its Fable limit is hit)\t'
+    elif [ "$p" = gemini ] && why=$(agy_cant "$k"); then s="out"$'\t'0$'\t'"$why"$'\t'
+    elif [ "$p" = gemini ]; then [ -n "$gs" ] || gs=$(pool_state gemini); s=$gs
+    else [ -n "$cs" ] || cs=$(pool_state claude); s=$cs; fi
+    IFS=$'\t' read -r 'S[i]' 'LF[i]' 'D[i]' 'R[i]' <<<"$s"
+    case ${S[i]} in
+      room) if [ "$rule" = headroom ]; then [ "${LF[i]}" -le "$best" ] || { pick=$i best=${LF[i]}; }; else [ -n "$pick" ] || pick=$i; fi ;;
+      unknown) [ -n "$unk" ] || unk=$i ;;
+      spent) [ "${LF[i]}" -le "$spl" ] || { sp=$i spl=${LF[i]}; } ;;
+    esac
+  done
+  # no reading counts as room: order takes it where it comes first, headroom only when none has room
+  if [ -n "$unk" ] && { [ -z "$pick" ] || { [ "$rule" != headroom ] && [ "$unk" -lt "$pick" ]; }; }; then pick=$unk; fi
+  [ -n "$pick" ] || { pick=$sp; note="; every pool is past 90%"; }
+  if [ -z "$pick" ]; then
+    why=; for i in "${!l[@]}"; do why+="${why:+; }${l[i]}: ${D[i]}"
+      [ -z "${R[i]}" ] || [ "${R[i]}" -ge "${at:-9999999999}" ] || at=${R[i]}; done
+    echo "plan.models.$k: every pool is used up or can't run $k ($why)${at:+: session-status --launch NAME --kind $1 --at '$(epochfmt $(( at + 60 )) '%Y-%m-%d %H:%M')' … starts it then}"
+    return 4
+  fi
+  why=; for i in "${!l[@]}"; do [ "$i" != "$pick" ] || continue
+    [ "$i" -lt "$pick" ] || [ "$rule" = headroom ] || [ -n "$note" ] || continue
+    case ${S[i]} in room|unknown) why+="; over ${l[i]}: ${D[i]}" ;; *) why+="; skipped ${l[i]}: ${D[i]}" ;; esac
+  done
+  case $pick in 0) r=1st ;; 1) r=2nd ;; 2) r=3rd ;; *) r=$(( pick + 1 ))th ;; esac
+  echo "${l[pick]%%/*} ${l[pick]#*/} $pick"
+  echo "$k: ${l[pick]} (${rule:-order}, $r of ${#l[@]}): ${D[pick]}$note$why"
+}
 # mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
 mode_ok() { [[ $1 =~ ^(default|manual|acceptEdits|auto|dontAsk|plan|bypassPermissions)$ ]]; }
 # mode_rank MODE: how loose a permission mode is, as a number (plan 0, dontAsk 1, default and manual 2, acceptEdits 3,
@@ -662,6 +773,7 @@ config() {
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
     plan.advisor.design|plan.advisor.build|plan.advisor.mechanical|plan.advisor.review|plan.advisor.release|plan.advisor.scan|plan.advisor.coordinator|plan.advisor.retro|plan.advisor.research) ;;
+    plan.pick.design|plan.pick.build|plan.pick.mechanical|plan.pick.review|plan.pick.scan|plan.pick.research) ;;
     handoff.at.chunk|handoff.at.task|handoff.at.coordinator|handoff.hard_after|handoff.stop_room|compact.window) ;;
     handoff.models.*.task|handoff.models.*.chunk|handoff.models.*.coordinator|handoff.models.*.hard_after|handoff.models.*.window) ;;
     policy.models|policy.max_effort|policy.modes) ;;
@@ -670,7 +782,7 @@ config() {
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -717,7 +829,10 @@ config() {
       done <<<"$l"; [ -z "$ok" ] || v=$l ;;
     policy.max_effort) [[ $v =~ ^(low|medium|high|xhigh|max)$ ]] && ok=1 ;;
     plan.max_parallel) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && ok=1 ;;
-    plan.models.*) [[ $v == */* ]] && GEMINI_OK=1 model_ok "${v%%/*}" "${v#*/}" && { ! gemini_model "$v" || gemini_kind "${key#plan.models.}"; } && ok=1 ;;
+    # a JSON array is a list, printed normalized ("a/b,c/d")
+    plan.models.*) local l; l=$(jq -r 'if type == "array" and all(.[]; type == "string") then join(",") else error end' <<<"$v" 2>/dev/null) || l=$v
+      plan_models_ok "${key#plan.models.}" "$l" && v=$l && ok=1 ;;
+    plan.pick.*) case $v in order|headroom) ok=1 ;; esac ;;
     plan.advisor.*) case $v in fable|opus|sonnet) ok=1 ;; esac ;;
     handoff.*|compact.window) [[ $v =~ ^(0|[1-9][0-9]{0,6})$ ]] && ok=1 ;;
     features.notify) [[ $v =~ ^(0|[1-9][0-9]{0,2})$ ]] && ok=1 ;;
@@ -746,7 +861,7 @@ config() {
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
     policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
-    plan.enabled) echo true ;; plan.max_parallel) echo 3 ;;
+    plan.enabled) echo true ;; plan.max_parallel) echo 3 ;; plan.pick.*) echo order ;;
     plan.models.*) case ${key#plan.models.} in design|review) v=opus/xhigh ;; build|coordinator) v=opus/medium ;;
         mechanical|release) v=sonnet/medium ;; scan) v=haiku/low ;; retro) v=opus/xhigh ;; research) v=opus/high ;; esac
       # the kinds that default to fable where the account has it (fable_ok), at the same effort; today's model elsewhere
@@ -865,7 +980,8 @@ person_set() {
 # its kind, then its model, effort and optionally the -n session name, logged as sess: the first 12 hex of its sha256,
 # so retro can join a start to its session by hashing session names; the name isn't in clear, but someone who knows or
 # guesses a name can confirm it; then optionally its size S, M or L, logged as size; env ADVISOR, the advisor it
-# starts with, logged as advisor) or escalate (session-status
+# starts with, logged as advisor; for a plan.models list, env ALT and PICK, the picked entry's index and the rule,
+# logged as alt and pick) or escalate (session-status
 # --handover --escalate: NAME task or chunk, then the successor's model and effort and the old session's name, as
 # sess) or auto (the watcher acting on its own: NAME stop, a finished task's session at rest, or remove, its
 # landed worktree). With telemetry=full only, the fault kinds too, as `usage NAME KIND [N [AT]]`, each with the plugin's version
@@ -893,6 +1009,7 @@ usage() {
     [ $# -ge 5 ] && x+=",\"sess\":\"$(sha256_of <(printf %s "$5") | cut -c1-12)\""
     [ $# = 6 ] && x+=",\"size\":\"$6\""
     [ "$2" = start ] && [[ ${ADVISOR:-} =~ ^(fable|opus|sonnet)$ ]] && x+=",\"advisor\":\"$ADVISOR\""
+    [ "$2" = start ] && [[ ${ALT:-} =~ ^[0-3]$ && ${PICK:-} =~ ^(order|headroom)$ ]] && x+=",\"alt\":$ALT,\"pick\":\"$PICK\""
   elif [ "${2:-}" = chunk ]; then
     [[ ${3:-} =~ ^[a-z][a-z0-9.-]{0,39}$ && ${4:-} =~ ^(low|medium|high|xhigh|max)$ && ${5:-} =~ ^[0-9]{1,4}$ &&
        ${6:-0} =~ ^[0-9]{1,5}$ && $# -le 6 ]] || return 0

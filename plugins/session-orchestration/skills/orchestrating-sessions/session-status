@@ -284,23 +284,32 @@ fi
 # trial): ` --advisor A` too, logged on the start line, only where it pairs with the model (lib.sh advisor_ok); else
 # left off with one stderr line saying why. In Desktop with config start.sidebar true, a stderr line gives the pair as
 # start_session's model and effort too. Then lib.sh denied_tools' flag: the tools a task of KIND goes without.
+# A plan.models list: lib.sh pick_model takes the entry, its reason one stderr line, its index and rule logged as alt
+# and pick; exit 4 when every pool is used up or can't run KIND. The effort is held at the model's top (effort_cap).
 if [ "${1:-}" = --kind ]; then
   k=${2:-} sz=; [[ $k =~ ^(.+):([SML])$ ]] && { k=${BASH_REMATCH[1]}; sz=${BASH_REMATCH[2]}; }
   { { [ $# = 2 ] && [ -z "$sz" ]; } || { { [ $# = 3 ] || { [ $# = 4 ] && [ "$4" = --anyway ]; }; } && [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; }; } &&
     me=$(config "plan.models.$k" 2>/dev/null) ||
     { echo "usage: session-status --kind design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L] [SESSION-NAME [--anyway]] (SESSION-NAME: a letter or digit, then letters, digits, \`.\`, \`_\`, \`-\`, at most 80)" >&2; exit 2; }
+  # a list (lib.sh pick_model): the pick first, so a refused one (exit 4) claims nothing; its reason on stderr, and in
+  # PICK_FILE for --launch's started line
+  m=${me%%/*} e=${me#*/} alt= pr=
+  if [[ $me == *,* ]]; then
+    pk=$(pick_model "$k" "$me") || { echo "$pk" >&2; exit 4; }
+    read -r m e alt <<<"${pk%%$'\n'*}"; pr=$(config "plan.pick.$k"); pk=${pk#*$'\n'}
+    echo "$pk" >&2; [ -z "${PICK_FILE:-}" ] || printf '%s\n' "$pk" > "$PICK_FILE"
+  fi
   # Ownership on start (--claim): only its exit 3 stops the start; a failed lookup or claim says so and lets it go.
   # A sub-coordinator (KEY-coordinator) claims KEY; the project's own coordinator names no key.
   cn=${3:-}; [ "$k" != coordinator ] || cn=${cn%-coordinator}
   if [ $# -ge 3 ] && ! [[ $k =~ ^(review|retro|research)$ ]] && { [ "$k" != coordinator ] || [ "$cn" != "$3" ]; }; then
     CLAIM_RERUN="${CLAIM_RERUN:-session-status --kind $2 $3 --anyway}" bash "$0" --claim "$cn" ${4:+"$4"} >&2; [ $? != 3 ] || exit 3
   fi
-  m=${me%%/*} e=${me#*/}
   case $sz in S) e=$(effort_step "$e" -1) ;; L) e=$(effort_step "$e" 1) ;; esac
-  ! gemini_model "$m" || [ "$e" != max ] || e=xhigh   # agy's efforts end at xhigh
+  e=$(effort_cap "$e" "$m")   # agy's efforts end at xhigh, carbon's at high
   # a Gemini model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
   if gemini_model "$m"; then
-    [ $# -lt 3 ] || usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
+    [ $# -lt 3 ] || ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
     echo "--model $m --effort $e"
     # (not under --launch, which starts it so: CLAIM_RERUN is its)
     [ -n "${CLAIM_RERUN:-}" ] || echo "$m runs on the Antigravity CLI: start it with session-status --launch NAME --kind $2 …, not claude --bg (features/gemini.md)" >&2
@@ -311,7 +320,7 @@ if [ "${1:-}" = --kind ]; then
   elif ! FABLE_OK=1 advisor_ok "$m" "$a"; then echo "plan.advisor.$k=$a doesn't pair with $m (an advisor ranks at or above the model, none on fable): no --advisor" >&2
   elif ! advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
   else adv=$a; fi
-  [ $# -lt 3 ] || ADVISOR=$adv usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
+  [ $# -lt 3 ] || ADVISOR=$adv ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
   echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")"   # %q: a [1m] model would glob where it's pasted
   # Desktop with sidebar tasks: the pair as start_session's arguments too (stderr: stdout stays the flags to paste)
   [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || [ "$(config start.sidebar 2>/dev/null)" != true ] ||
@@ -414,7 +423,11 @@ cur_mode() {
 }
 own_mode() { cur_mode "$1" "$2" "${3:-}" own; }
 if [ "${1:-}" = --plan ]; then
-  models= deny=; for k in design build mechanical review release scan; do models+="$k=$(config "plan.models.$k") " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
+  # shortcut: a plan.models list's first entry that can run here (fable, agy_cant) stands for the kind's default,
+  # pools unread, until --plan picks per row (M2)
+  models= deny=; for k in design build mechanical review release scan; do v=$(config "plan.models.$k")
+    if [[ $v == *,* ]]; then IFS=, read -ra ml <<<"$v"; v=${ml[0]}; for mx in "${ml[@]}"; do plan_models_ok "$k" "$mx" && { v=$mx; break; }; done; fi
+    models+="$k=$v " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
   live= lfail=   # live names (a KEY-cN one is running), listed only where they're read
   if [ -f "${2:-}" ] && { [ -z "${3:-}" ] || { [ "$3" = --next ] && [ "$(config plan.enabled)" != false ]; }; }; then
     TMP=$(mktemp -d); live=$(list_sessions | cut -f2; bash "$(dirname "$0")/agy-run" running); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
@@ -2424,8 +2437,11 @@ done_checks() { awk 'NF { sub(/^[ \t]*(D?[0-9]+[.):]|[-*])[ \t]+/, ""); sub(/[ \
 # launch_start NAME KIND ANYWAY WHAT WHY DONE [BRIEF]: the plain start (BRIEF, when given, is the whole first prompt).
 # Its line on stdout; exit 0 started, else --kind's, or 1.
 launch_start() {
-  local flags rc key mem brief=${7:-} out id bc=
-  flags=$(bash "$SELF" --kind "$2" "$1" ${3:+"$3"}); rc=$?; [ "$rc" = 0 ] && [ -n "$flags" ] || return $(( rc ? rc : 1 ))
+  local flags rc key mem brief=${7:-} out id bc= pf pk=
+  pf=$(mktemp); flags=$(PICK_FILE=$pf bash "$SELF" --kind "$2" "$1" ${3:+"$3"}); rc=$?
+  # a list's pick: its reason ends the started line (` · pick:`: the pane offers what follows `— …: ` as a command)
+  [ ! -s "$pf" ] || pk=" · pick: $(sed -E 's/^[^ ]+ [^ ]+ \(([^)]*)\)/\1/' "$pf" | cut -c1-120)"; rm -f "$pf"
+  [ "$rc" = 0 ] && [ -n "$flags" ] || return $(( rc ? rc : 1 ))
   key=$(grep -oE -m1 "^$(key_re "$(adapter_path "$ROOT")")" <<<"$1" | head -1)
   mem=$(memory_path)
   read -r _ m _ e _ <<<"$flags"
@@ -2433,7 +2449,10 @@ launch_start() {
   [[ $flags == *=Agent,* ]] || gemini_model "$m" || bc=" Before that, a code change runs worker.md's blind acceptance check."
   [ -n "$brief" ] || brief="Work on ${key:-$1}: ${4%.}. Why: ${5%.}. Done when: $(done_checks "$6")${mem:+ Read $mem first.} Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof).$bc"
   # a Gemini model: an agy worker in its own worktree (agy-run), wherever this runs
-  if gemini_model "$m"; then AGY_ROOT=$ROOT bash "$(dirname "$SELF")/agy-run" start "$1" "$2" "$m" "$e" "$(replies_path)" "$brief" 2>&1; return; fi
+  if gemini_model "$m"; then
+    out=$(AGY_ROOT=$ROOT bash "$(dirname "$SELF")/agy-run" start "$1" "$2" "$m" "$e" "$(replies_path)" "$brief" 2>&1); rc=$?
+    [ "$rc" != 0 ] || out+=$pk; printf '%s\n' "$out"; return "$rc"
+  fi
   bash "$(dirname "$SELF")/agy-run" forget "$1"   # a name that ran on Gemini before: messages go to this session now
   # Desktop with sidebar tasks: the app starts it (start_session), so it shows in the sidebar; nothing starts here
   # (never a sub-coordinator: it always runs as claude --bg)
@@ -2447,7 +2466,7 @@ launch_start() {
   id=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); id=${id##* }
   [ -n "$id" ] || { echo "\"$1\" didn't start: $(tail -1 <<<"$out")"; return 1; }
   insomniac_mark "$1" "${INSOMNIAC:-}"
-  echo "started \"$1\" ($id) · ${2%%:*} $(sed -E 's/^--model ([^ ]+) --effort ([^ ]+).*/\1\/\2/' <<<"$flags" | tr -d '\\')"
+  echo "started \"$1\" ($id) · ${2%%:*} $(sed -E 's/^--model ([^ ]+) --effort ([^ ]+).*/\1\/\2/' <<<"$flags" | tr -d '\\')$pk"
 }
 # launch_fire ENTRY: starts a queued entry: its started line, exit 0. Else it goes back marked failed, the reason printed, exit 1.
 launch_fire() {

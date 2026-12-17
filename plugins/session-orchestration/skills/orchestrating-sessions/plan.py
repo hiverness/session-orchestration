@@ -13,7 +13,7 @@ d, key = os.path.dirname(path), os.path.basename(path).removesuffix(".md")
 KINDS = dict(m.split("=", 1) for m in os.environ["PLAN_MODELS"].split())
 DENY = dict(m.split("=", 1) for m in os.environ.get("PLAN_DENY", "").split())   # lib.sh denied_tools per kind
 MAXP = max(1, int(os.environ["PLAN_MAXP"]))
-okme = lambda me, kind="": "/" in me and subprocess.run(["bash", "-c", '. "$0" && GEMINI_OK=1 model_ok "${1%%/*}" "${1#*/}" && { ! gemini_model "$1" || gemini_kind "$2"; }', os.environ["PLAN_LIB"], me, kind]).returncode == 0   # lib.sh's one rule (a gemini-* model: features/gemini.md)
+okme = lambda me, kind="": "/" in me and subprocess.run(["bash", "-c", '. "$0" && [[ $1 != *,* ]] && plan_models_ok "$2" "$1"', os.environ["PLAN_LIB"], me, kind]).returncode == 0   # lib.sh's one rule for a single value (a gemini-* model: features/gemini.md); a list cell is M2's
 
 lines, i = open(path).read().splitlines(), 0
 while i < len(lines) and not re.match(r"## (Build )?[Pp]lan(\s|$)", lines[i]): i += 1
@@ -83,7 +83,7 @@ if mode == "--check":
         out += [f"c{n}: unknown dep {x}" for x in r["deps"] if x not in R]
         if r["kind"] not in KINDS: out.append(f"c{n}: unknown kind {r['kind'] or '(none)'}")
         if not r["done"]: out.append(f"c{n}: no done-when")
-        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-* never for release, nor at max)")
+        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-* never for release or research, nor past its top effort: high for gemini-4-carbon, else xhigh)")
         if r["est"] is None: out.append(f"c{n}: est {r['raw_est'] or '(none)'} is not like 60K")
     for cy in cycles:
         k = frozenset(cy)
