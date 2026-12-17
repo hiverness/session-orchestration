@@ -2196,7 +2196,7 @@ keep_awake() {
   done < <(live_bg 0)
   if [ -n "$want" ]; then
     [ -n "$AWAKE_PID" ] && kill -0 "$AWAKE_PID" 2>/dev/null || { "$CAFF" -i -s -w $$ </dev/null >/dev/null 2>&1 & AWAKE_PID=$!; }
-  elif [ -n "$AWAKE_PID" ]; then kill "$AWAKE_PID" 2>/dev/null; AWAKE_PID=; fi
+  elif [ -n "$AWAKE_PID" ]; then kill "$AWAKE_PID" 2>/dev/null; wait "$AWAKE_PID" 2>/dev/null || :; AWAKE_PID=; fi
   return 0
 }
 # insomniac_mark NAME 1|'': --launch --insomniac's mark on NAME (keep_awake marked), or its removal (a plain start)
@@ -2426,7 +2426,8 @@ launch_lines() { jq -r '"\(.name) · \(.kind) · \(.due | strflocaltime("%m-%d %
 # jq can't read gives none: an entry printed but not dropped would start again at every tick.
 launch_take() {
   local f t; f=$(fwd_file launches); [ -s "$f" ] || return 0
-  ( inbox_lock "$f"; t=$(jq -c "select($1)" "${@:2}" "$f") && jq -c "select(($1) | not)" "${@:2}" "$f" > "$f.$$" && mv "$f.$$" "$f" && printf '%s\n' "$t" || rm -f "$f.$$" )
+  ( inbox_lock "$f"; t=$(jq -c "select($1)" "${@:2}" "$f") && [ -n "$t" ] || exit 0
+    jq -c "select(($1) | not)" "${@:2}" "$f" > "$f.$$" && mv "$f.$$" "$f" && printf '%s\n' "$t" || rm -f "$f.$$" )
 }
 # done_checks DONE-WHEN: its numbered checks, `D1. a. D2. b.`, one per non-empty line (a line's own `D1.`, `1.` or `-`
 # dropped), so a one-line free-text done-when is D1.
