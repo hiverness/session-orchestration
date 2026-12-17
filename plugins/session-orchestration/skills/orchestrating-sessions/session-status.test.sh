@@ -5055,6 +5055,91 @@ printf '#!/bin/sh\necho junk\n' > "$tmp/bin/claude"
 [ "$(run --plan "$pd/PROJ-10.md" --next 2>&1 >/dev/null)" = "couldn't list an account's sessions: a running chunk may show as not running" ] ||
   { echo "--plan --next, failed listing"; exit 1; }
 mv "$tmp/claude.saved" "$tmp/bin/claude"; rm "$tmp/.config/session-orchestration/config.json"
+# Model-pool list cells in plan rows: --check takes a list cell and refuses one in a release row (or bad entries);
+# --next picks per runnable row, reading agy once, printing agy-run start when Gemini has room and claude --bg when
+# spent, with one stderr reason line per row (cN: …); --done logs the recorded pick, else the row's first entry.
+u=$tmp/.cache/session-status/usage; pkd=$tmp/.cache/session-status/picks; mkdir -p "$u" "$tmp/.config/session-orchestration"
+pnow=$(date +%s); pR=$(( pnow + 7200 ))
+cat > "$tmp/bin/agy" <<EOF
+#!/bin/bash
+case "\$1 \${2:-}" in
+  "login --status") exit 0 ;;
+  "usage --json") echo 1 >> $tmp/plan-agy-reads
+    t=\$(date -u -r $pR +%FT%TZ 2>/dev/null || date -u -d @$pR +%FT%TZ)
+    b() { echo "{\"window\":\"\$1\",\"remaining_fraction\":\$(awk -v p="\$(cat \$2)" 'BEGIN { print (100 - p) / 100 }'),\"reset_time\":\"\$t\"}"; }
+    echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[\$(b weekly $tmp/pgw),\$(b 5h $tmp/pg5)]}]}}}" ;;
+esac
+EOF
+chmod +x "$tmp/bin/agy"
+cat > "$pd/PROJ-11.md" <<'EOF'
+# PROJ-11
+
+## Plan
+
+| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |
+|---|---|---|---|---|---|---|---|
+| 1 | api | build | – | `api/a.sh` | 30K | gemini-4-neon/high, opus/medium | tests pass |
+| 2 | cli | mechanical | – | `cli/b.sh` | 20K | gemini-4-carbon/medium, sonnet/medium | cli green |
+| 3 | rel | release | 1, 2 | `rel/c.sh` | 10K | sonnet/medium | released |
+EOF
+out=$(run --plan "$pd/PROJ-11.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, list cells: $out"; exit 1; }
+# a list in a release row, a trailing comma, or carbon/xhigh fail --check
+sed 's#| sonnet/medium | released#| sonnet/medium, opus/medium | released#' "$pd/PROJ-11.md" > "$pd/PROJ-11-bad.md"
+printf '| 4 | d | build | – | `d/x.sh` | 10K | opus/medium,  | ok |\n| 5 | e | build | – | `e/x.sh` | 10K | gemini-4-carbon/xhigh, opus/medium | ok |\n' >> "$pd/PROJ-11-bad.md"
+rc=0; out=$(run --plan "$pd/PROJ-11-bad.md" --check 2>&1) || rc=$?
+[ "$rc" = 1 ] && grep -q '^c3: model/effort sonnet/medium, opus/medium is not like' <<<"$out" &&
+  grep -q '^c4: model/effort opus/medium, is not like' <<<"$out" &&
+  grep -q '^c5: model/effort gemini-4-carbon/xhigh, opus/medium is not like' <<<"$out" || { echo "--plan --check, bad list cells ($rc): $out"; exit 1; }
+# Gemini has room: --next prints agy-run start for both runnable rows, one cN: reason each on stderr, reads agy once
+echo 4 > "$tmp/pgw"; echo 0 > "$tmp/pg5"
+printf '20\t%s\n' "$pR" > "$u/cfg"; printf '5\t%s\n' "$pR" > "$u/cfg.five"
+rm -f "$tmp/plan-agy-reads" "$pkd"/PROJ-11-c*
+out=$(run --plan "$pd/PROJ-11.md" --next 2>"$tmp/plan-err")
+[ "$(wc -l < "$tmp/plan-agy-reads" | tr -d ' ')" = 1 ] &&
+  grep -q "agy-run start PROJ-11-c1 build gemini-4-neon high $pd " <<<"$out" &&
+  grep -q "agy-run start PROJ-11-c2 mechanical gemini-4-carbon medium $pd " <<<"$out" &&
+  grep -q '^c1: build: gemini-4-neon/high (order, 1st of 2): Gemini weekly 4%' "$tmp/plan-err" &&
+  grep -q '^c2: mechanical: gemini-4-carbon/medium (order, 1st of 2): Gemini weekly 4%' "$tmp/plan-err" &&
+  [ "$(cat "$pkd/PROJ-11-c1")" = "gemini-4-neon high" ] && [ "$(cat "$pkd/PROJ-11-c2")" = "gemini-4-carbon medium" ] ||
+  { echo "--plan --next, gemini room: reads=$(wc -l < "$tmp/plan-agy-reads" 2>/dev/null) out=$out err=$(cat "$tmp/plan-err")"; exit 1; }
+# Gemini spent: --next prints claude --bg for both rows, reasons on stderr, still reads agy once, updates picks
+echo 92 > "$tmp/pgw"; rm -f "$tmp/plan-agy-reads"
+out=$(run --plan "$pd/PROJ-11.md" --next 2>"$tmp/plan-err")
+[ "$(wc -l < "$tmp/plan-agy-reads" | tr -d ' ')" = 1 ] &&
+  grep -q '^claude --bg --model opus --effort medium .* -n PROJ-11-c1 ' <<<"$out" &&
+  grep -q '^claude --bg --model sonnet --effort medium .* -n PROJ-11-c2 ' <<<"$out" &&
+  grep -q '^c1: build: opus/medium (order, 2nd of 2): Claude ~/cfg weekly 20%.*; skipped gemini-4-neon/high: Gemini weekly 92%' "$tmp/plan-err" &&
+  grep -q '^c2: mechanical: sonnet/medium (order, 2nd of 2): Claude ~/cfg weekly 20%.*; skipped gemini-4-carbon/medium: Gemini weekly 92%' "$tmp/plan-err" &&
+  [ "$(cat "$pkd/PROJ-11-c1")" = "opus medium" ] && [ "$(cat "$pkd/PROJ-11-c2")" = "sonnet medium" ] ||
+  { echo "--plan --next, gemini spent: reads=$(wc -l < "$tmp/plan-agy-reads" 2>/dev/null) out=$out err=$(cat "$tmp/plan-err")"; exit 1; }
+# default cell resolves a config plan.models list and picks per pool
+cat > "$pd/PROJ-12.md" <<'EOF'
+# PROJ-12
+
+## Plan
+
+| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |
+|---|---|---|---|---|---|---|---|
+| 1 | a | build | – | `a/a.sh` | 30K | default | ok |
+EOF
+echo '{"telemetry": "local", "plan": {"models": {"build": ["gemini-4-neon/high", "opus/medium"]}}}' > "$tmp/.config/session-orchestration/config.json"
+out=$(run --plan "$pd/PROJ-12.md" --next 2>"$tmp/plan-err")
+grep -q '^claude --bg --model opus --effort medium .* -n PROJ-12-c1 ' <<<"$out" &&
+  grep -q '^c1: build: opus/medium (order, 2nd of 2):' "$tmp/plan-err" || { echo "--plan --next, default config list: $out $(cat "$tmp/plan-err")"; exit 1; }
+# every pool used up: no start line, reason on stderr, exit 4
+echo 100 > "$tmp/pgw"; printf '100\t%s\n' "$pR" > "$u/cfg"
+rc=0; out=$(run --plan "$pd/PROJ-12.md" --next 2>"$tmp/plan-err") || rc=$?
+[ "$rc" = 4 ] && ! grep -q -E '^(claude|cd )' <<<"$out" && grep -q '^c1: plan.models.build: every pool is used up' "$tmp/plan-err" ||
+  { echo "--plan --next, all used up ($rc): $out $(cat "$tmp/plan-err")"; exit 1; }
+# --done: logs the recorded pick (c1 picked opus/medium), else the row's first entry (c2 after removing its pick file)
+out=$(run --plan "$pd/PROJ-11.md" --done 1)
+[ "$(sed -E 's/"t":[0-9]+/"t":T/' <<<"$out")" = '{"t":T,"k":"chunk","what":"build","model":"opus","effort":"medium","est":40}' ] ||
+  { echo "--plan --done, recorded pick: $out"; exit 1; }
+rm -f "$pkd/PROJ-11-c2"
+out=$(run --plan "$pd/PROJ-11.md" --done 2)
+[ "$(sed -E 's/"t":[0-9]+/"t":T/' <<<"$out")" = '{"t":T,"k":"chunk","what":"mechanical","model":"gemini-4-carbon","effort":"medium","est":20}' ] ||
+  { echo "--plan --done, fallback first entry: $out"; exit 1; }
+rm -f "$tmp/bin/agy" "$tmp/plan-agy-reads" "$tmp/pgw" "$tmp/pg5" "$tmp/plan-err" "$u"/cfg* "$u"/agy* "$pkd"/PROJ-11-c* "$pkd"/PROJ-12-c* "$tmp/.config/session-orchestration/config.json"
 fi
 
 if section stale; then
@@ -6068,7 +6153,7 @@ for v in '"release": ["sonnet/medium", "opus/medium"]' '"build": ["gemini-4-neon
   [ "$(cv "plan.models.$k" 2>"$tmp/err")" = "$want" ] &&
     grep -q 'is not valid' "$tmp/err" || { echo "invalid $v: $(cv "plan.models.$k" 2>&1)"; exit 1; }
 done
-# --plan: a list's first entry that can run here stands for the kind's default (no fable on this account: opus)
+# --plan: a config list picks per row (no fable on this account: opus)
 pd=$tmp/pd; mkdir -p "$pd"; printf '# PROJ-8\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | design | – | `a.sh` | 30K | default | ok |\n' > "$pd/PROJ-8.md"
 cfg '{"plan": {"models": {"design": ["fable/xhigh", "opus/xhigh"]}}}'
 [[ $(run --plan "$pd/PROJ-8.md" --next 2>&1) == *'--model opus --effort xhigh'* ]] || { echo "--plan, a list's default: $(run --plan "$pd/PROJ-8.md" --next 2>&1)"; exit 1; }

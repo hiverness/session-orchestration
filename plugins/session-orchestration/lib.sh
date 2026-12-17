@@ -620,13 +620,16 @@ pool_of() { if gemini_model "$1"; then echo gemini; else echo claude; fi; }
 # window at 100%), spent (at 90% or more), unknown (no reading), room. LEFT: 100 minus the higher window. DESC: the
 # readings and their age. RESET: when a used-up window resets (epoch s). A window whose reset has passed reads 0%.
 # gemini is read live (agy-run usage, which leaves the last reading when it fails); claude from the cache the
-# plugin's sessions write (register.tsx), as old as its last request that changed it.
+# plugin's sessions write (register.tsx), as old as its last request that changed it. POOL_CACHE (a directory): reuse
+# a pool's reading across picks in one run (plan.py --next reads agy once).
 pool_state() {
-  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r
+  local cf=; [ ! -d "${POOL_CACHE:-}" ] || cf=$POOL_CACHE/$1
+  [ -z "$cf" ] || [ ! -s "$cf" ] || { cat "$cf"; return 0; }
+  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r out
   if [ "$1" = gemini ]; then
     # capped: a hung agy (network, a sign-in prompt) mustn't hold a start or the watcher's tick
     d=$(capped 20 bash "$(dirname "${BASH_SOURCE[0]}")/skills/orchestrating-sessions/agy-run" usage 2>&1 >/dev/null) ||
-      { printf 'out\t0\t%s\t\n' "${d:-agy fails}"; return 0; }
+      { out=$(printf 'out\t0\t%s\t' "${d:-agy fails}"); [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"; printf '%s\n' "$out"; return 0; }
     f=$u/agy nm=Gemini
   else d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; f=$u/${d##*/} nm="Claude $(tilde "$d")"; fi
   now=$(date +%s) d=
@@ -641,7 +644,9 @@ pool_state() {
   if [ "$hi" -lt 0 ]; then t=unknown d="$nm: no reading"
   else d="$nm $d (as of $(epochfmt "$(mtime "$f" 2>/dev/null || mtime "$f.five")" '%H:%M'))"
     if [ "$hi" -ge 100 ]; then t=used; elif [ "$hi" -ge 90 ]; then t=spent; else t=room; fi; fi
-  printf '%s\t%s\t%s\t%s\n' "$t" "$(( hi < 0 ? 0 : 100 - hi ))" "$d" "$rs"
+  out=$(printf '%s\t%s\t%s\t%s' "$t" "$(( hi < 0 ? 0 : 100 - hi ))" "$d" "$rs")
+  [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"
+  printf '%s\n' "$out"
 }
 # pick_model KIND LIST: the entry of LIST ("a/b,c/d") to start KIND on, by plan.pick.KIND: order takes the first whose
 # pool has room or no reading; headroom the one with the most left (ties: list order), else the first with no

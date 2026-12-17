@@ -423,17 +423,14 @@ cur_mode() {
 }
 own_mode() { cur_mode "$1" "$2" "${3:-}" own; }
 if [ "${1:-}" = --plan ]; then
-  # shortcut: a plan.models list's first entry that can run here (fable, agy_cant) stands for the kind's default,
-  # pools unread, until --plan picks per row (M2)
-  models= deny=; for k in design build mechanical review release scan; do v=$(config "plan.models.$k")
-    if [[ $v == *,* ]]; then IFS=, read -ra ml <<<"$v"; v=${ml[0]}; for mx in "${ml[@]}"; do plan_models_ok "$k" "$mx" && { v=$mx; break; }; done; fi
-    models+="$k=$v " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
+  models= deny=; for k in design build mechanical review release scan; do
+    models+="$k=$(config "plan.models.$k") " d=$(denied_tools "$k") deny+="$k=${d#*=} "; done
   live= lfail=   # live names (a KEY-cN one is running), listed only where they're read
   if [ -f "${2:-}" ] && { [ -z "${3:-}" ] || { [ "$3" = --next ] && [ "$(config plan.enabled)" != false ]; }; }; then
     TMP=$(mktemp -d); live=$(list_sessions | cut -f2; bash "$(dirname "$0")/agy-run" running); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
   fi
   shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
-    PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) \
+    PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) PLAN_PICKS=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/picks \
     PLAN_BG=$(bg_cmd claude) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi
 if [ "${1:-}" = --open ]; then
