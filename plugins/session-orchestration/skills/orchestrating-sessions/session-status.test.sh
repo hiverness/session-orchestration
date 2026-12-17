@@ -5302,6 +5302,17 @@ out=$(ap --approvals); [[ $out == *'ABC-70: Yes. Asked: Ship ABC-70? · 23h left
 pane 0.03 $'ABC-72: No, wait. Asked: Ship ABC-72?\nApproval pane answer for ABC-72: Yes. Asked: Ship ABC-72?' >> "$proj/$cid.jsonl"
 [ "$(ap --approvals | grep -m1 '^ABC-72: ' | cut -d. -f1)" = 'ABC-72: Yes' ] ||
   { echo "--approvals, held answers' order: $(ap --approvals)"; exit 1; }
+# A nested project's ask answered here (the line after it says it went to that project's pane): not this coordinator's
+# to act on, so neither listed nor relayed; another answer in the same prompt still is.
+pane 0.02 $'hive-fix: Yes. Asked: Merge hive#7? Action: merge hive#7 (hive-fix)\nCoordinator pane: that answer went to hive-coordinator (ask #3 of /w/hive) as its own pane\'s answer; nothing for you to do.\nApproval pane answer for ABC-73: Yes. Asked: Ship ABC-73?' >> "$proj/$cid.jsonl"
+out=$(ap --approvals); [[ $out != *'hive-fix'* && $out == *'ABC-73: Yes. Asked: Ship ABC-73?'* ]] || { echo "--approvals, a nested answer: $out"; exit 1; }
+rc=0; out=$(ap --relay hive-fix 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out != *'APPROVAL relayed'* ]] || { echo "--relay of a nested answer: $rc $out"; exit 1; }
+# A taken answer ages from its click (the time on the line after it), however new its row: clicked 25 hours ago, it's done.
+click=$(jq -nr 'now - 25 * 3600 | todate')
+pane 0.01 "ABC-74: Yes. Asked: Ship ABC-74?"$'\n'"Coordinator pane: the answer above was clicked at $click on up-coordinator's pane, and counts from then." >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay ABC-74 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out != *'APPROVAL relayed'* ]] || { echo "--relay of an answer clicked 25 h ago: $rc $out"; exit 1; }
 fi
 
 if section idle; then

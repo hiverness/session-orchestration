@@ -27,12 +27,19 @@
 #     origin is this plugin and which starts "Approval pane answer for ", names the key and question itself.
 #     The engine sets that origin from the calling plugin, so no other plugin can produce one, and a worker
 #     only writes rows into its own session.
+#     A pane answer a nested project's pane took from an ancestor's (register.tsx takeAnswered) is followed by a line
+#     `Coordinator pane: the answer above was clicked at <ISO time> …`: it ages from that click, not from its row.
+#     ROW_ID=1: a matched pane click also prints `row: <row uuid>#<line>` on a line of its own (that pane takes each
+#     click once).
+#     NOT_BEFORE (epoch s): only a message at or after it counts (that pane passes the ask's answer time, so a click
+#     before it, under the same key, never answers it).
 #     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, the prompt of that
 #     predecessor's own session-status --successor or start_session call) count as that session.
 set -uo pipefail
 id=${1:-}; cwd=${2:-}; sender=${3:-}; key=${4:-}; action=${5:-}; q=$(cat)
-max_age_h=${MAX_AGE_H:-24}
+max_age_h=${MAX_AGE_H:-24} not_before=${NOT_BEFORE:-0}
 reject() { echo "rejected: $1"; exit 1; }
+[[ $not_before =~ ^[0-9]{1,12}$ ]] || reject "NOT_BEFORE isn't an epoch time"
 # A relay may carry the double quotes of the quote escaped (\") or curled: both sides compare with them straight.
 quotes_def='def quotes: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub("[‘’]"; "'"'"'"); '
 
@@ -105,8 +112,10 @@ else
     esac
   fi
 fi
-matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" "$quotes_def"'
+matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" --argjson nb "$not_before" --argjson rowid "$([ "${ROW_ID:-}" = 1 ] && echo true || echo false)" "$quotes_def"'
   def trim: gsub("^\\s+|\\s+$"; "");
+  # grants.sh pane_def'"'"'s: the click time a taken nested answer'"'"'s next line names.
+  def clicked_at: (capture("^Coordinator pane: the answer above was clicked at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ").t | try fromdate catch null) // null;
   # The Desktop app adds <system-reminder> blocks (e.g. "Linked sessions now") to the message the user typed; a
   # relay may quote the message with them, as the coordinator saw it.
   def typed: gsub("\\s*<system-reminder>[\\s\\S]*?</system-reminder>\\s*"; "\n") | trim;
@@ -132,8 +141,9 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      # Held answers the pane sent as one prompt: each "Approval pane answer for " line is a message of its own.
      | if $text != null and .start and (pane($o) | not) then .turn = "" | .cands = []
        elif $text != null then (if pane($o) then "" else .turn end) as $answered
-       | .cands = [(if pane($o) then [$text | splits("\n") | select(startswith("Approval pane answer for "))] else [$text] end)[]
-                   | {text: ., answered: $answered, ts: $e.timestamp}] | .turn = ""
+       | .cands = [(if pane($o) then [$text | splits("\n")] as $ls | range($ls | length) | select($ls[.] | startswith("Approval pane answer for "))
+                      | {text: $ls[.], c: ($ls[. + 1] // "" | clicked_at), row: "\($e.uuid // $e.timestamp)#\(.)"} else {text: $text, c: null} end)
+                   | . + {answered: $answered, ts: $e.timestamp}] | .turn = ""
        # Another prompt from the pane (the Ask button of an item) ends the turn too: a later answer answers
        # what follows it. A slash command it ran is no prompt: the turn before it stays the one a typed answer
        # answers (the isMeta "named this session" reminder of the /rename name_session runs at turn end; the
@@ -167,9 +177,11 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
        else .cands = [] end;
      .cands[]
      | select(.text | contains("<pasted_content") | not)
-     | select((.ts | sub("\\.[0-9]+Z$"; "Z") | fromdate) >= ($ref - $maxage))
+     | ([(.ts | sub("\\.[0-9]+Z$"; "Z") | fromdate), (.c // 1e18)] | min) as $at
+     | select($at >= ($ref - $maxage) and $at >= $nb)
      | select((.text | quotes | trim) == $qn)
-     | (if (.note // "") != "" then ", with the user'"'"'s note: \(.note | gsub("\\s+"; " "))" else "" end) as $note
+     | (if (.note // "") != "" then ", with the user'"'"'s note: \(.note | gsub("\\s+"; " "))" else "" end
+        + if $rowid and .row != null then "\nrow: \(.row)" else "" end) as $note
      | if .text | names_key then "verified\($note)"
        elif .answered | names_key then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
        else empty end)] | last // empty' "$1"; }
