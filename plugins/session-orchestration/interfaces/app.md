@@ -46,14 +46,24 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 - **Background sessions**: the app starts each task as its own session (App sessions), not `claude --bg`. A role that
   runs outside the app (a `claude --bg` job, a terminal) shows in the same list, its state and conversation read from
   its transcript; a `send` to it moves it into the app (Moving into the app).
-- **Messages**: the coordinator's `send` puts text into a role's next turn (or at once, after an interrupt), and a
-  worker's finished turn reaches the coordinator as a `[digest]` message. A worker's `reply` (in the app or outside
-  it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
+- **Messages**: the coordinator's `send` puts text into a role's next turn (or at once, after an interrupt). A
+  worker's turn end whose first or last line opens with done, blocked, decision, needs your approval, handoff ready,
+  handing over or error reaches the coordinator at once as a `[digest]` message; any other turn end is held (a newer
+  one of the same worker replaces it, with a count), and so is a handover. With no live app coordinator, a `[digest]`
+  is kept and opens its next prompt, ahead of the held block. A worker's `reply` (in the app or outside it) reaches
+  the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
   `session-status --coordinator` needs. Such a message arrives live and starts a turn by itself; the SDK stream
   doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
   with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `--start` marks its
   registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `session-status --inbox
   --take-held`); with no watcher there is no `events.batch_s` wake for these.
+- **Held messages**: the app's `send` takes `hold: true` for a message that needs no action from the role: it starts
+  no turn, wakes and moves nothing, and goes with the role's next message that isn't held, or alone once the oldest
+  has waited `events.batch_s` (900 s by default) if the role is live in the app. One whose first or last line opens
+  with a word Messages lists is never held: it is sent now, the result ending `: not held (it opens with "WORD")`;
+  `hold` with `now` is refused. They wait in the app's `held.json` (in its project state folder) and arrive under
+  `Held messages (N, oldest first; none needs an action or a reply):` (`; sent alone: the oldest waited M min` when
+  nothing carried them), each `[MM-DD HH:MM FROM] TEXT`, further lines indented two spaces.
 - **Tabs**: None here: each role's conversation is in the app's page.
 - **App sessions**: every session the app hosts is one (App sessions).
 - **Approvals**: the approval hook runs before each Bash command; a reserved action it can't pass asks (it denies
@@ -66,7 +76,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | Verb | Call here |
 |------|-----------|
 | Start a worker | The app's `start_session` (name, kind, brief): a worktree `.worktrees/NAME` on branch NAME, model and effort from `session-status --kind`. In the page: New task |
-| Message a session | The coordinator: the app's `send`, to a role wherever it runs. A worker: `reply` with `report` (the replies-folder report the app's board reads) |
+| Message a session | The coordinator: the app's `send`, to a role wherever it runs; `hold: true` for a note that needs no action (Held messages). A worker: `reply` with `report` (the replies-folder report the app's board reads); `hold: true` on a done with no decision, held for an app coordinator as in a terminal |
 | Wake a session | The app's `send`: an asleep role wakes on a message (the same session id) |
 | Stop a session | The app's `stop` |
 | List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones |
