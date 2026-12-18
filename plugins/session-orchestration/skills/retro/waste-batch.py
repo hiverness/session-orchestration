@@ -113,6 +113,7 @@ def scrub(s, n):
     if len(s) > cap:   # the token the cap splits could be a key's head, too short left for a mask to know it: dropped
         s = re.sub(r"\S+$", "", s[:cap])
     s = PEM.sub("<masked>", s)
+    s = re.sub(re.escape(retro.HOME) + r"(?![\w.-])", "~", s)   # before B64: a long home (e.g. macOS $TMPDIR) can read as base64
     s = s.replace(re.sub(r"[^A-Za-z0-9]", "-", retro.HOME), "~")   # the home as Claude Code names its folders
     s = retro.mask(B64.sub("<masked>", s))
     if PRIVATE:

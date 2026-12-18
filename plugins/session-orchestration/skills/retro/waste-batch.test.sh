@@ -5,7 +5,9 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-home=$tmp/home; p=$home/.claude/projects/-x-proj
+# A home whose path matches B64 (40+ chars of [A-Za-z0-9+/] with upper, lower and digit, as macOS's $TMPDIR can):
+# HOME must turn into ~ before B64 runs, never <masked>.
+home=$tmp/t.a/0123456789abcdef0123456789abcdef01234567/T/tmp.Aa1/home; p=$home/.claude/projects/-x-proj
 mkdir -p "$p"
 ts=$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z"))')
 key='sk-ant-api03-Zq9xVb7Rt2LmN4pK8sW1yH6dF3gJ0cE5'
@@ -56,7 +58,7 @@ grep -q 'sessions: 1 to classify · skipped 1 headless (-p, dontAsk), 1 under 5 
 for leak in "$key" Zq9xVb7Rt2LmN4pK8sW1yH6dF3gJ0cE5 Wm4kTz8Qp MIIEowIBAAKCAQEA ops@ acmecorp "$home" "$(sed 's/[^A-Za-z0-9]/-/g' <<<"$home")"; do
   ! grep -qF -- "$leak" <<<"$sent" || fail "leaked: $leak"
 done
-for row in 'U Deploy with ANTHROPIC_API_KEY=<masked>' 'D Bash: gh pr merge 7 -> denied' 'A working x2' \
+for row in 'U Deploy with ANTHROPIC_API_KEY=<masked>, mail <email>, cwd ~/work' 'D Bash: gh pr merge 7 -> denied' 'A working x2' \
            "T Edit: /a.txt -\\\"x\\\" +\\\"$(printf 'y%.0s' {1..55}) ~/z\\\"" 'E rate_limit: API Error: 429' 'Session: <private>-task' 'A tail /tmp/claude-501/~-x-proj/t.output' ' ~/notes.t -> no'; do
   grep -qF -- "$row" <<<"$sent" || fail "missing row: $row"
 done
