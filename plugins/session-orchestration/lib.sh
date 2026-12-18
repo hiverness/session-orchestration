@@ -428,8 +428,8 @@ detect_host() {
 #                       default ask
 #   features.accounts   true | false: ask every Claude account sharing this transcript store (features/accounts.*)
 #                                                                       default false
-#   features.accounts_weekly_switch  true | false: past 90% of the weekly limit, the coordinator hands over to an
-#                       account under it (features/accounts.md, Weekly limits; person only)   default false
+#   features.accounts_weekly_switch  true | false: ahead of pace on the weekly limit (pace), the coordinator hands
+#                       over to an account with room (features/accounts.md, Weekly limits; person only)   default false
 #   features.review_inbox  true | false: PR findings go to the review inbox page (features/review-inbox.md);
 #                       GitHub, Bitbucket or Forgejo                    default false
 #   features.remote     true | false: coordinators start with Remote Control, so the person's coordinators on their
@@ -516,7 +516,8 @@ detect_host() {
 #                       twice; never for coordinator, release, retro) is a list: --kind starts the one pick_model takes;
 #                       printed as "a/b,c/d"; one bad entry makes the whole value invalid
 #   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list (the first pool on pace, or
-#                       the one with the most pace room: pool_state)                       default order
+#                       the one with the most pace room: pool_state; a Claude entry weighs every listed account,
+#                       claude_pool, features/accounts.md)                                 default order
 #   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -621,19 +622,24 @@ plan_models_ok() {
 pool_of() { case $1 in gemini-*) echo gemini ;; agy-*) echo agy-claude ;; *) echo claude ;; esac; }
 # inspan SECS: a duration as "2d 5h", "3h 10m" or "40m"
 inspan() { if [ "$1" -ge 86400 ]; then echo "$(( $1 / 86400 ))d $(( $1 % 86400 / 3600 ))h"; elif [ "$1" -ge 3600 ]; then echo "$(( $1 / 3600 ))h $(( $1 % 3600 / 60 ))m"; else echo "$(( $1 / 60 ))m"; fi; }
-# pool_state POOL: "STATE<TAB>PACE<TAB>DESC<TAB>RESET", judged by pace, as /usage shows it. A window's pace room is
-# what's left over the share of the window (weekly 7 d, 5-hour 5 h) still to run before its reset, in percent: 100
-# on pace, over it spare that expires at the reset, under it running out first. A window with no clock running (a
-# reset since its last reading reads 0%, as does an unused agy group: 0% with no reset clock yet) is fresh and doesn't
-# bind. STATE: out (agy missing or signed out, DESC why), used (a window at 100%), short (a window's pace room under
-# 90), unknown (no reading), room. PACE: the lowest pace room of its windows with a clock, 100 with none. DESC: the
-# readings, each window's time to reset, and their age. RESET: when a used-up window resets (epoch s). gemini and
-# agy-claude are read live in one `agy-run usage` call (which leaves the last reading when it fails); claude from the
-# cache the plugin's sessions write (register.tsx), as old as its last request that changed it. POOL_CACHE (a
-# directory): reuse a pool's reading and the agy live check across picks in one run (pick_model and plan.py --next
-# read agy once).
+# pace PERCENT RESET WINDOW: a window's pace room, as /usage shows it: what's left over the share of WINDOW (s) still
+# to run before RESET (epoch s), in percent: 100 on pace, over it spare that expires at the reset, under it running
+# out first. A reset further off than the window counts as all of it; a passed one (no clock running) is 100.
+pace() { local t; t=$(( $2 - $(date +%s) )); [ "$t" -gt 0 ] || { echo 100; return; }; echo $(( (100 - $1) * $3 / (t < $3 ? t : $3) )); }
+# pool_state POOL [DIR]: "STATE<TAB>PACE<TAB>DESC<TAB>RESET", judged by each window's pace room (weekly 7 d, 5-hour
+# 5 h). A window with no clock running (a reset since its last reading reads 0%, as does an unused agy group: 0% with
+# no reset clock yet) is fresh and doesn't bind. STATE: out (agy missing or signed out, DESC why), used (a window at
+# 100%), short (a window's pace room under 90), unknown (no reading), room. PACE: the lowest pace room of its windows
+# with a clock, 100 with none. DESC: the readings, each window's time to reset, and their age. RESET: when a used-up
+# window resets (epoch s). gemini and agy-claude are read live in one `agy-run usage` call (which leaves the last
+# reading when it fails); claude from the cache the plugin's sessions write (register.tsx), as old as its last request
+# that changed it: DIR's account (default the caller's), where for another account a passed reset is no reading (its
+# sessions may run elsewhere). POOL_CACHE (a directory): reuse a pool's reading and the agy live check across picks in
+# one run (pick_model and plan.py --next read agy once).
 pool_state() {
+  local own=${CLAUDE_CONFIG_DIR:-$HOME/.claude} dir; own=${own%/}; dir=${2:-$own}; dir=${dir%/}
   local cf=; [ ! -d "${POOL_CACHE:-}" ] || cf=$POOL_CACHE/$1
+  [ "$1" != claude ] || [ -z "$cf" ] || cf+=.${dir##*/}
   [ -z "$cf" ] || [ ! -s "$cf" ] || { cat "$cf"; return 0; }
   local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 lo= rs= t p r n w q x out ac=
   if [ "$1" = gemini ] || [ "$1" = agy-claude ]; then
@@ -651,7 +657,7 @@ pool_state() {
       out=$(printf 'out\t0\t%s\t' "${d:-agy fails}"); [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"; printf '%s\n' "$out"; return 0
     fi
     if [ "$1" = agy-claude ]; then f=$u/agy-claude nm="agy Claude"; else f=$u/agy nm=Gemini; fi
-  else d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; f=$u/${d##*/} nm="Claude $(tilde "$d")"; fi
+  else f=$u/${dir##*/} nm="Claude $(tilde "$dir")"; fi
   now=$(date +%s) d=
   for t in weekly:604800: 5-hour:18000:.five; do p= r= n=${t%%:*} w=${t#*:}; w=${w%:*}
     IFS=$'\t' read -r p r 2>/dev/null < "$f${t##*:}"
@@ -659,10 +665,10 @@ pool_state() {
     # a fraction rounds up: 99.7% is used up, not 99% with pace room near its reset
     [[ $p == *.*[1-9]* ]] && p=$(( ${p%.*} + 1 )) || p=${p%.*}
     if [ -z "$r" ] || [ "$r" -le "$now" ]; then
+      [ "$dir" = "$own" ] || continue
       p=0 d+="${d:+, }$n 0%${r:+ (reset since its last reading)}"
     else
-      # pace room: left over the share of the window still to run (a reset further off than the window counts as all of it)
-      q=$(( (100 - p) * w / (r - now < w ? r - now : w) )) x=
+      q=$(pace "$p" "$r" "$w") x=
       [ "$q" -ge 90 ] || [ "$p" -ge 100 ] || x=': ahead of pace'
       d+="${d:+, }$n $p% (resets in $(inspan $(( r - now )))$x)"
       [ -n "$lo" ] && [ "$lo" -le "$q" ] || lo=$q
@@ -677,26 +683,48 @@ pool_state() {
   [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"
   printf '%s\n' "$out"
 }
+# claude_pool [fable]: pool_state claude of the account a Claude entry starts under, then a tab and that account's
+# config dir: of the accounts list_accounts names (the caller's first), the best by state (room, then no reading,
+# short, used) and then pace room, ties to the first; another account only with a live reading (features/accounts.md,
+# Starting under another account). Every one used up: the caller's, so pick_model's --at is its reset even when
+# another's comes sooner: past that one the other has no live reading, so a start then would be refused too. fable:
+# only accounts where fable runs (fable_ok); none: out, with no dir.
+claude_pool() {
+  local own=${CLAUDE_CONFIG_DIR:-$HOME/.claude} d s st q b= br=-1 bq=-1 r
+  own=${own%/}
+  while IFS=$'\t' read -r d _; do
+    [ -z "${1:-}" ] || FABLE_ACCT=$d fable_ok || continue
+    s=$(pool_state claude "$d"); IFS=$'\t' read -r st q _ <<<"$s"
+    case $st in room) r=3 ;; unknown) r=2 ;; short) r=1 ;; *) r=0 ;; esac
+    [ "$d" = "$own" ] || [ "$r" != 2 ] || continue
+    if [ "$r" -gt "$br" ] || { [ "$r" = "$br" ] && [ "$q" -gt "$bq" ]; }; then b=$s$'\t'$d br=$r bq=$q; fi
+  done < <(list_accounts)
+  [ -n "$b" ] || b=$'out\t0\tno fable on this account (config fable.accounts, or its Fable limit is hit)\t\t'
+  printf '%s\n' "$b"
+}
 # pick_model KIND LIST: the entry of LIST ("a/b,c/d") to start KIND on, by plan.pick.KIND: order takes the first whose
 # pool has room or no reading; headroom the one with the most pace room (pool_state's PACE; ties: list order), else
-# the first with no reading. Every pool short (ahead of pace): the one with the most pace room that isn't used up,
-# noted. Two lines on stdout: "MODEL
-# EFFORT ALT" (ALT: its index, 0 the first) and the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit
-# 4 with one line naming each entry's state and the --at that starts it after the first reset.
+# the first with no reading. A Claude entry's pool is its best account's (claude_pool). Every pool short (ahead of
+# pace): the one with the most pace room that isn't used up, noted. Two lines on stdout: "MODEL EFFORT ALT [DIR]"
+# (ALT: its index, 0 the first; DIR: the config dir of the account it starts under, only when not the caller's) and
+# the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit 4 with one line naming each entry's state and
+# the --at that starts it after the first reset.
 pick_model() {
-  local k=${1%%:*} rule l i m p s cs= gs= as= pick= best=-1 unk= sp= spl=-1 note= why at= r
-  local POOL_CACHE=${POOL_CACHE:-} _pc=
-  local -a S=() LF=() D=() R=()
+  local k=${1%%:*} rule l i m p s cs= fs= gs= as= pick= best=-1 unk= sp= spl=-1 note= why at= r
+  local POOL_CACHE=${POOL_CACHE:-} _pc= own=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  local -a S=() LF=() D=() R=() A=()
   [ -d "$POOL_CACHE" ] || { _pc=$(mktemp -d); POOL_CACHE=$_pc; }
   rule=$(config "plan.pick.$k" 2>/dev/null)
   IFS=, read -ra l <<<"$2"
   for i in "${!l[@]}"; do
     m=${l[i]%%/*}; p=$(pool_of "$m")
-    if [[ $m == *fable* ]] && ! fable_ok; then s=$'out\t0\tno fable on this account (config fable.accounts, or its Fable limit is hit)\t'
-    elif agy_model "$m" && why=$(agy_cant "$k"); then s="out"$'\t'0$'\t'"$why"$'\t'
+    if agy_model "$m" && why=$(agy_cant "$k"); then s="out"$'\t'0$'\t'"$why"$'\t'
     elif [ "$p" = gemini ]; then [ -n "$gs" ] || gs=$(pool_state gemini); s=$gs
     elif [ "$p" = agy-claude ]; then [ -n "$as" ] || as=$(pool_state agy-claude); s=$as
-    else [ -n "$cs" ] || cs=$(pool_state claude); s=$cs; fi
+    elif [[ $m == *fable* ]]; then [ -n "$fs" ] || fs=$(claude_pool fable); s=$fs
+    else [ -n "$cs" ] || cs=$(claude_pool); s=$cs; fi
+    # a Claude entry's account: kept only when it isn't the caller's
+    if [ "$p" = claude ]; then A[i]=${s##*$'\t'} s=${s%$'\t'*}; [ "${A[i]}" != "${own%/}" ] || A[i]=; fi
     IFS=$'\t' read -r 'S[i]' 'LF[i]' 'D[i]' 'R[i]' <<<"$s"
     case ${S[i]} in
       room) if [ "$rule" = headroom ]; then [ "${LF[i]}" -le "$best" ] || { pick=$i best=${LF[i]}; }; else [ -n "$pick" ] || pick=$i; fi ;;
@@ -720,7 +748,7 @@ pick_model() {
   done
   case $pick in 0) r=1st ;; 1) r=2nd ;; 2) r=3rd ;; *) r=$(( pick + 1 ))th ;; esac
   [ -z "$_pc" ] || rm -rf "$_pc"
-  echo "${l[pick]%%/*} ${l[pick]#*/} $pick"
+  echo "${l[pick]%%/*} ${l[pick]#*/} $pick${A[pick]:+ ${A[pick]}}"
   echo "$k: ${l[pick]} (${rule:-order}, $r of ${#l[@]}): ${D[pick]}$note$why"
 }
 # mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
@@ -1325,19 +1353,19 @@ limits_line() {
   [[ ${1:-} =~ ^[1-9][0-9]*$ ]] && out+="${out:+; }handoff mark: ${1} tokens of context (the context watch tells you when you reach it)"
   [ -z "$out" ] || printf -- '- Limits: %s.\n' "$out"
 }
-# weekly_warn [WEEKLY_USE]: one line when this account is past 90% of its weekly limit and another is under it (the
-# first listed, not the least used: that one would flip between polls), naming both; nothing otherwise. Stable while
-# it holds, so --changes reports it once.
+# weekly_warn [WEEKLY_USE]: one line when this account is ahead of pace on its weekly limit (lib.sh pace under 90) and
+# another has room (90 or more: the first listed, not the most room, which would flip between polls), naming both;
+# nothing otherwise. Stable while it holds, so --changes reports it once.
 weekly_warn() {
   local d p r cur= cp= cr= best=
   [ "$(config features.accounts_weekly_switch 2>/dev/null)" = true ] || return 0
   while IFS=$'\t' read -r d p r; do
     if [ -z "$cur" ]; then cur=$d cp=$p cr=$r
-    elif [ -z "$best" ] && [ -n "$p" ] && [ "$p" -lt 90 ]; then best=$d
+    elif [ -z "$best" ] && [ -n "$p" ] && [ "$(pace "$p" "$r" 604800)" -ge 90 ]; then best=$d
     fi
   done <<<"${1-$(weekly_use)}"
-  [ -n "$cp" ] && [ "$cp" -ge 90 ] && [ -n "$best" ] || return 0
-  printf '%s is past 90%% of its weekly limit (resets %s), %s is under it: hand over to a coordinator under %s (session-status --successor --account %s; features/accounts.md, Weekly limits)\n' \
+  [ -n "$cp" ] && [ "$(pace "$cp" "$cr" 604800)" -lt 90 ] && [ -n "$best" ] || return 0
+  printf '%s is ahead of pace on its weekly limit (resets %s), %s has room: hand over to a coordinator under %s (session-status --successor --account %s; features/accounts.md, Weekly limits)\n' \
     "$(tilde "$cur")" "$(epochfmt "$cr" '%m-%d %H:%M')" "$(tilde "$best")" "$(tilde "$best")" "$(tilde "$best")"
 }
 # tilde PATH: PATH with a leading $HOME as ~ (bash 5.2 expands a bare ~ in ${x/#$HOME/~}, so it goes in a variable).
