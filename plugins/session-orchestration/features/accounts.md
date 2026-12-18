@@ -1,13 +1,15 @@
 # Feature: accounts
 
 > **Start**: nothing to do. Workers you start or resume run under your account (don't change the account your
-> commands run under); keep them there unless the user names another. A live session under another account takes
+> commands run under); keep them there unless the user names another or a start's model pick does (Starting under
+> another account). A live session under another account takes
 > a message by its name (the plugin sends it to its socket) or at its `uds:` address (`session-status --address
 > NAME|ID`). Before resuming a closed
 > session, ask the user to confirm it isn't running under another account.
 > **Read when**: a session under another account needs a message, resume, wake, stop or follow-up; a `Reports:` line
-> shows; a `Weekly limit:` line or "past 90% of its weekly limit" shows; a command was handed over under another
-> account; a worker start says the folder isn't trusted; or the review inbox's watch says "no live-channel credential".
+> shows; a `Weekly limit:` line or "ahead of pace on its weekly limit" shows; a start says it runs under another
+> account; a command was handed over under another account; a worker start says the folder isn't trusted; or the
+> review inbox's watch says "no live-channel credential".
 
 On when `features.accounts` is `true` in `.claude/coordination.local.json` (a person key: the repo file can't set
 it). Setup turns it on when it finds a second account sharing this one's transcripts, and `session-status
@@ -23,9 +25,20 @@ approval verifies from a worker under another account. The list comes from `feat
 
 ## Coordinating across accounts
 
-Workers you start or resume inherit your account; don't change it. That is what lets them message you. If a worker
-start fails because the folder isn't trusted, ask the user to trust it under your account (your host doc says how);
-don't start the worker under another account to get around it.
+Workers you start or resume inherit your account; don't change it yourself (only a model pick does, below). That is
+what lets them message you by name. If a worker start fails because the folder isn't trusted, ask the user to trust
+it under the account it started under (your host doc says how); don't start the worker under another account to get
+around it.
+
+**Starting under another account.** A kind whose `plan.models` entry is a list (choosing-model-effort) weighs each
+Claude entry on every listed account: it takes the one with the most pace room (lib.sh `pool_state`; ties to yours),
+and another account only with a live reading (none since its reset is no reading, never headroom). When that isn't
+yours, `session-status --kind` says so on stderr and names both ways to start it there, since its flags after your
+usual start command would run it under yours: `--launch`, which starts it there itself (its started line adds
+` · under ~/X`; never as an app session, which can't), or that account's prefix in place of your command's. `plan.py
+--next` puts the account's prefix before a chunk's start line. A folder
+not trusted under that account fails the start with the CLI's message: ask the user to trust it there. Once started,
+it is a worker under another account like any other (below: it finds you at your `uds:` address).
 
 The host's listing, attach, logs and stop only see sessions of your own account, and the engine's message by name or
 id reaches only those (the plugin readdresses a name, below). A session running under
@@ -48,7 +61,9 @@ engine delivers costs nothing extra, and an address passes as it is. Two live se
 or one with no socket leave the engine's refusal, with the reason after it (`under another account: …`). The host's in-session listing
 still lists only your account: `session-status --activity` lists every account's sessions, coordinators included.
 
-**Keep every task session under your own account** unless the user names the other one.
+**Keep every task session under the account it started under** (yours, unless the user or a start's model pick
+named another). A `--handover` successor starts under the caller's account (Weekly limits): one you hand over comes
+back to yours, even from an account a pick chose.
 - **Messages and approvals** to a live session under another account go to its `uds:` address. A relay goes straight
   there, no move first: the approval hook and `verify-approval.sh` already check the coordinator in every account.
 - **Moving a session to your account** (the user wants it moved, or it has no live socket): `session-status
@@ -115,13 +130,17 @@ sessions itself, and an approval never travels in an inbox file.
 
 An account at its weekly limit freezes every session on it until the window resets, days later. Each session records
 its account's 7-day use as it goes (the plugin's `session.measure` hook, into `usage/` in the stamp folder), and
-`session-status --init --check` (so `--start`) prints `accounts weekly use:` per account. That is information only
-unless the person key `features.accounts_weekly_switch` is `true` (default `false`): with it off, nothing wakes you,
-you don't hand over, and new sessions start under your account as usual. With it on, when yours is past 90% and
-another is under it, `--init --check` adds `accounts weekly limit:` "`<yours>` is past 90% of its weekly limit
-(resets …), `<other>` is under it: hand over to a coordinator under `<other>`", and `--watch` wakes you with it under
-`Weekly limit:`, once. Then:
-- Start no new task session: it would run under your account.
+`session-status --init --check` (so `--start`) prints `accounts weekly use:` per account. Each start's model pick
+weighs every account's readings either way (Starting under another account). For the coordinator the use is
+information only unless the person key `features.accounts_weekly_switch` is `true` (default `false`): with it off,
+nothing wakes you and you don't hand over. With it on, it goes by pace on the weekly window alone (a switch outlasts
+any 5-hour window): an account's pace room is what's left of its weekly limit over the share of the week still to
+run before its reset (lib.sh `pace`; 100 on pace), and under 90 it is ahead of pace. When yours is ahead of pace and
+another's live reading has room (90 or more; the first listed), `--init --check` adds `accounts weekly limit:`
+"`<yours>` is ahead of pace on its weekly limit (resets …), `<other>` has room: hand over to a coordinator under
+`<other>`", and `--watch` wakes you with it under `Weekly limit:`, once (again each time it comes back: near the cut
+your pace room rises while you idle). Then:
+- Start no new task session by hand: it would run under your account (a pick under another account, above, is fine).
 - Write your handover (the coordinator skill's handover.md), saying the move is why, and hand over with
   `session-status --successor --account <other>`: it starts the next coordinator under that account and the handover
   goes on as there. With no terminal configured it prints the command for the user to run (their usual command with
@@ -129,7 +148,7 @@ another is under it, `--init --check` adds `accounts weekly limit:` "`<yours>` i
   across accounts: the handover steps use files and the coordinator inbox instead.
 - The next coordinator moves the workers it still needs to its account (`--send-when-idle --here`, above); one left
   where it is freezes at the limit. A `--handover` successor starts under the caller's account, unless (with the
-  key on) that one is past 90% and the old session's is under it.
+  key on) that one is ahead of pace on its weekly limit and the old session's isn't.
 
 No reading for an account (none of its sessions has measured since its window reset) says `no reading` and never counts
 as headroom: a session started there takes one on its first turn.

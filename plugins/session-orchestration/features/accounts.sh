@@ -11,7 +11,7 @@ list_accounts() {
     [ -d "$d" ] && [ "$(cd "$d/projects" 2>/dev/null && pwd -P)" = "$proj" ] || continue
     if [ "$d" = "$cur" ]; then printf '%s\tclaude\n' "$d"
     elif [ "$d" = "$HOME/.claude" ]; then printf '%s\tenv -u CLAUDE_CONFIG_DIR claude\n' "$d"
-    else printf '%s\tCLAUDE_CONFIG_DIR=%s claude\n' "$d" "${d/#$HOME/~}"
+    else printf '%s\tCLAUDE_CONFIG_DIR=%s claude\n' "$d" "$(tilde "$d")"
     fi
   done
 }

@@ -2076,9 +2076,10 @@ touch "$tmp/signed-out"; run --changes >/dev/null; [ "$(run --changes)" = "no ch
   [ "$(run --changes | head -2 | tail -1)" = "  * Sign in — blocked on it: ABC-42" ] && [ "$(run --changes)" = "no changes" ] ||
   { echo "login restored failed: $(run --changes)"; exit 1; }
 rm "$root/.claude/coordinator-actions.json" "$root/replies/ABC-4"[234].md; run --changes >/dev/null
-# Weekly limit (accounts and accounts_weekly_switch on): this account past 90% while the other is under it wakes
-# --changes once, and goes quietly; --init --check (so --start) names each account's use. A reading whose window has
-# reset is none. With the switch off (the default) the use is shown and nothing wakes.
+# Weekly limit (accounts and accounts_weekly_switch on): this account ahead of pace while the other has room wakes
+# --changes once, and goes quietly; --init --check (so --start) names each account's use. Pace, not a 90% cut: 92% an
+# hour from its reset has room, 50% with 6.5 days to go is ahead. A reading whose window has reset is none. With the
+# switch off (the default) the use is shown and nothing wakes.
 echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"; run --changes >/dev/null
 u=$tmp/.cache/session-status/usage; mkdir -p "$u"; later=$(( $(date +%s) + 86400 ))
 printf '92.5\t%s\n' "$later" > "$u/cfg"; printf '40\t%s\n' "$later" > "$u/.claude-work"
@@ -2087,9 +2088,15 @@ c=$(run --init --check)
   { echo "weekly limit, switch off: $c"; exit 1; }
 echo '{"features":{"accounts":true,"accounts_weekly_switch":true}}' > "$root/.claude/coordination.local.json"
 out=$(run --changes); c=$(run --init --check)
-grep -q '^now:   \* ~/cfg is past 90% of its weekly limit (resets [0-9-]* [0-9:]*), ~/.claude-work is under it: hand over to a coordinator under ~/.claude-work ' <<<"$out" &&
+grep -q '^now:   \* ~/cfg is ahead of pace on its weekly limit (resets [0-9-]* [0-9:]*), ~/.claude-work has room: hand over to a coordinator under ~/.claude-work ' <<<"$out" &&
   [ "$(run --changes)" = "no changes" ] && grep -q '^  accounts weekly use: ~/cfg 92% (resets [0-9-]* [0-9:]*), ~/.claude-work 40% (resets ' <<<"$c" &&
-  grep -q '^  accounts weekly limit: ~/cfg is past 90%' <<<"$c" || { echo "weekly limit: $out / $c"; exit 1; }
+  grep -q '^  accounts weekly limit: ~/cfg is ahead of pace' <<<"$c" || { echo "weekly limit: $out / $c"; exit 1; }
+printf '92\t%s\n' "$(( $(date +%s) + 3600 ))" > "$u/cfg"; c=$(run --init --check)
+[ "$(run --changes)" = "no changes" ] && ! grep -q 'accounts weekly limit' <<<"$c" || { echo "weekly limit, 92% an hour from its reset: $c"; exit 1; }
+far=$(( $(date +%s) + 561600 )); printf '50\t%s\n' "$far" > "$u/cfg"; printf '10\t%s\n' "$far" > "$u/.claude-work"
+out=$(run --changes); c=$(run --init --check)
+grep -q '^now:   \* ~/cfg is ahead of pace on its weekly limit (resets ' <<<"$out" && grep -q '^  accounts weekly limit: ~/cfg is ahead of pace' <<<"$c" ||
+  { echo "weekly limit, 50% with 6.5 days to go: $out / $c"; exit 1; }
 printf '40\t1\n' > "$u/.claude-work"; c=$(run --init --check)
 [ "$(run --changes)" = "no changes" ] && grep -q ', ~/.claude-work no reading$' <<<"$c" && ! grep -q 'accounts weekly limit' <<<"$c" ||
   { echo "weekly limit, a reset reading: $c"; exit 1; }
@@ -2226,8 +2233,8 @@ echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
 setacct cfg ""; setacct .claude-work "$(sess "$oid" "ABC-43-x" busy 1 | sed 's/"state":"blocked"/"state":"done"/')"; calls >/dev/null
 out=$(run --handover "$oid" -- 'Do Y.') && [ "$(calls | grep -v ' agents ' | cut -d' ' -f1-4)" = "$(printf '.claude-work stop bbbbbbbb\ncfg --bg -n ABC-43-x')" ] ||
   { echo "handover from the other account: $out"; calls; exit 1; }
-# Unless this account is past 90% of its weekly limit, the old one's is under it and accounts_weekly_switch is on:
-# the successor stays there. With the switch off it still starts here.
+# Unless this account is ahead of pace on its weekly limit, the old one's isn't and accounts_weekly_switch is on:
+# the successor stays there. With the switch off it still starts here; at 92% an hour from its reset, too.
 oid2=cccccccc-2222-3333-4444-555555555555; u=$tmp/.cache/session-status/usage; mkdir -p "$u"; later=$(( $(date +%s) + 86400 ))
 printf '95\t%s\n' "$later" > "$u/cfg"; printf '40\t%s\n' "$later" > "$u/.claude-work"
 echo '{"type":"user","message":{"content":"Work on ABC-44"}}' > "$proj/$oid2.jsonl"; echo report > "$root/replies/ABC-44.md"
@@ -2239,6 +2246,10 @@ echo '{"type":"user","message":{"content":"Work on ABC-44"}}' > "$proj/$oid2.jso
 setacct cfg ""; setacct .claude-work "$(sess "$oid2" "ABC-44-x" idle 1)"; calls >/dev/null
 out=$(run --handover "$oid2" -- 'Do Z.') && [ "$(calls | grep -v ' agents ' | cut -d' ' -f1-4)" = "$(printf '.claude-work stop cccccccc\n.claude-work --bg -n ABC-44-x')" ] ||
   { echo "handover, this account full: $out"; calls; exit 1; }
+printf '92\t%s\n' "$(( $(date +%s) + 3600 ))" > "$u/cfg"; echo '{"type":"user","message":{"content":"Work on ABC-44"}}' > "$proj/$oid2.jsonl"
+setacct cfg ""; setacct .claude-work "$(sess "$oid2" "ABC-44-x" idle 1)"; calls >/dev/null
+out=$(run --handover "$oid2" -- 'Do Z.') && [ "$(calls | grep -v ' agents ' | cut -d' ' -f1-4)" = "$(printf '.claude-work stop cccccccc\ncfg --bg -n ABC-44-x')" ] ||
+  { echo "handover, this account 92% an hour from its reset: $out"; calls; exit 1; }
 rm -r "$u" "$proj/$oid2.jsonl" "$root/replies/ABC-44.md"
 setacct .claude-work ""; rm "$proj/$oid.jsonl" "$root/replies/ABC-43.md" "$root/.claude/coordination.local.json"
 # The new session owns ABC-40, even after the old one is resumed (its transcript newest); the old one shows under
@@ -6299,6 +6310,46 @@ cfg '{"tracker": "jira", "plan": {"models": {"research": ["agy-claude-opus-5-5/h
   [ "$(pk scan)" = '--model haiku --effort low' ] && grep -q 'skipped agy-claude-sonnet-5-5/low: agy has no Jira' "$tmp/err" ||
   { echo "agy-claude research/jira: $(cat "$tmp/err")"; exit 1; }
 rm -f "$tmp/cw" "$tmp/c5" "$tmp/cnull" "$tmp/pool-agy-reads"
+# Another account (features.accounts on, .claude-work sharing the transcripts): a Claude entry starts under the
+# account with the most pace room, ties to this one, never under one with no live reading (none, or its reset
+# passed). The pick's first line gains the account; --kind says so on stderr, --launch starts under it, --plan --next
+# prefixes the chunk's start.
+accounts_claude; uw=$u/.claude-work; A='"features": {"accounts": true}'
+cfg "{$A, \"plan\": {\"models\": {\"build\": [\"gemini-4-neon/high\", \"opus/medium\"]}}}"; gm 95 0; cl 10 0
+[ "$(cv features.accounts)" = true ] && [ "$(pk build)" = '--model opus --effort medium' ] && grep -q '^build: opus/medium (order, 2nd of 2): Claude ~/cfg ' "$tmp/err" &&
+  ! grep -q 'runs under' "$tmp/err" || { echo "accounts, the other with no reading: $(cat "$tmp/err")"; exit 1; }
+printf '5\t%s\n' $(( now - 60 )) > "$uw"; [ "$(pk build)" = '--model opus --effort medium' ] && ! grep -q 'runs under' "$tmp/err" ||
+  { echo "accounts, the other's reset passed: $(cat "$tmp/err")"; exit 1; }
+printf '10\t%s\n' "$RW" > "$uw"; [ "$(pk build)" = '--model opus --effort medium' ] && ! grep -q 'runs under' "$tmp/err" ||
+  { echo "accounts, a tie: $(cat "$tmp/err")"; exit 1; }
+printf '5\t%s\n' "$RW" > "$uw"
+[ "$(pk build ABC-6-acct)" = '--model opus --effort medium' ] && grep -q '^build: opus/medium (order, 2nd of 2): Claude ~/.claude-work weekly 5% ' "$tmp/err" &&
+  grep -qx 'opus runs under ~/.claude-work (more pace room): start it with session-status --launch NAME --kind build …, or with CLAUDE_CONFIG_DIR=~/.claude-work claude --bg in place of claude --bg' "$tmp/err" &&
+  tail -1 "$ul" | grep -q '"alt":1,"pick":"order"' || { echo "accounts, more room there: $(cat "$tmp/err") $(tail -1 "$ul")"; exit 1; }
+# this one with no reading: another with room beats it, one ahead of pace doesn't
+mv "$u/cfg" "$u/cfg.x"; mv "$u/cfg.five" "$u/cfg.fx"; pk build >/dev/null && grep -q 'runs under ~/.claude-work' "$tmp/err" &&
+  printf '80\t%s\n' "$RW" > "$uw" && pk build >/dev/null && ! grep -q 'runs under' "$tmp/err" || { echo "accounts, no reading here: $(cat "$tmp/err")"; exit 1; }
+mv "$u/cfg.x" "$u/cfg"; mv "$u/cfg.fx" "$u/cfg.five"; printf '5\t%s\n' "$RW" > "$uw"
+out=$(run --launch ABC-7-acct --kind build -- 'do x.' 'it breaks y' 'the test passes') && [[ $out == 'started "ABC-7-acct" (abcdef12) · build opus/medium · under ~/.claude-work · pick: '* ]] &&
+  [ "$(calls | grep -v ' agents ' | cut -d' ' -f1-6)" = '.claude-work --bg --model opus --effort medium' ] || { echo "accounts, --launch: $out"; calls; exit 1; }
+# every account used up: exit 4's --at is this account's reset even when the other's comes sooner, since once the
+# other's has passed it has no live reading and the pick at that --at would refuse again
+cfg "{$A, \"plan\": {\"models\": {\"build\": [\"gemini-4-neon/high\", \"opus/medium\"]}}}"; gm 100 0 $(( RW + 86400 )); cl 100 0; printf '100\t%s\n' $(( now + 3600 )) > "$uw"
+at=$(date -r $(( RW + 60 )) '+%Y-%m-%d %H:%M' 2>/dev/null || date -d @$(( RW + 60 )) '+%Y-%m-%d %H:%M'); rc=0; pk build >/dev/null || rc=$?
+[ "$rc" = 4 ] && grep -q "opus/medium: Claude ~/cfg weekly 100% .* --at '$at' … starts it then$" "$tmp/err" &&
+  printf '100\t%s\n' $(( now - 60 )) > "$uw" && rc=0 && { pk build >/dev/null || rc=$?; } && [ "$rc" = 4 ] || { echo "accounts, all used up: $rc $(cat "$tmp/err")"; exit 1; }
+cl 10 0; gm 95 0; printf '5\t%s\n' "$RW" > "$uw"
+# a fable entry weighs only the accounts where fable runs; --plan --next prefixes its start; that account defaulting
+# to plan mode: its start (and --kind's hint) adds --permission-mode default, as this account's would
+cfg "{$A, \"fable\": {\"accounts\": [\"~/.claude-work\"]}, \"plan\": {\"models\": {\"design\": [\"fable/xhigh\", \"opus/xhigh\"]}}}"
+[ "$(pk design)" = '--model fable --effort xhigh' ] && grep -q '^fable runs under ~/.claude-work ' "$tmp/err" &&
+  [[ $(run --plan "$pd/PROJ-8.md" --next 2>&1) == *"CLAUDE_CONFIG_DIR=~/.claude-work claude --bg --model fable --effort xhigh"* ]] ||
+  { echo "accounts, fable: $(cat "$tmp/err") / $(run --plan "$pd/PROJ-8.md" --next 2>&1)"; exit 1; }
+echo '{"permissions": {"defaultMode": "plan"}}' > "$tmp/.claude-work/settings.json"
+pk design >/dev/null && grep -q 'or with CLAUDE_CONFIG_DIR=~/.claude-work claude --bg --permission-mode default in place' "$tmp/err" &&
+  [[ $(run --plan "$pd/PROJ-8.md" --next 2>&1) == *"CLAUDE_CONFIG_DIR=~/.claude-work claude --bg --permission-mode default --model fable "* ]] ||
+  { echo "accounts, plan mode there: $(cat "$tmp/err") / $(run --plan "$pd/PROJ-8.md" --next 2>&1)"; exit 1; }
+rm -f "$uw" "$tmp/.claude-work/settings.json"
 fi
 
 if section overlap; then

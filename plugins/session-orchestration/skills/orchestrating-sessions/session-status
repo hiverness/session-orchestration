@@ -277,6 +277,21 @@ if [ "${1:-}" = --land ]; then
   [ "$(git branch --show-current)" != "$2" ] || { echo "$2 is this worktree's own branch: name the branch to land on" >&2; exit 1; }
   git push --receive-pack='git -c receive.denyCurrentBranch=updateInstead receive-pack' . "HEAD:refs/heads/$2"; exit
 fi
+# bg_cmd PREFIX [MODE]: `PREFIX --bg`, plus ` --permission-mode default` when that account's settings default to plan mode
+# (--handover and --plan --next start sessions with it); with MODE, ` --permission-mode MODE` instead.
+# pre_dir PREFIX: the config dir a command prefix runs under, no trailing slash.
+# acct_mode PREFIX: permissions.defaultMode in the settings of the account PREFIX runs under, else nothing (bg_cmd,
+# saved_mode, set.sh's resume tier).
+pre_dir() {
+  local cfg
+  case $1 in claude) cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude} ;; 'env -u CLAUDE_CONFIG_DIR claude') cfg=$HOME/.claude ;; *) cfg=${1#CLAUDE_CONFIG_DIR=}; cfg=${cfg% claude}; cfg=${cfg/#\~/$HOME} ;; esac
+  printf '%s' "${cfg%/}"
+}
+acct_mode() { jq -r '.permissions.defaultMode // empty' "$(pre_dir "$1")/settings.json" 2>/dev/null; }
+bg_cmd() {
+  printf '%s --bg' "$1"; [ -z "${2:-}" ] || { printf ' --permission-mode %s' "$2"; return; }
+  [ "$(acct_mode "$1")" != plan ] || printf ' --permission-mode default'
+}
 # --kind KIND [NAME]: `--model M --effort E` from plan.models.KIND for a plain task start's `claude --bg` line, logged as
 # a usage start line (lib.sh usage) with NAME (the -n session name) hashed, so `retro.py kinds` ties a kind to its
 # session's cost and outcome. Without NAME it is a lookup: no start line (one would count a start nothing joins). KIND:S | KIND:M | KIND:L sizes it: S one effort step down, L one up (low…max, held at
@@ -293,11 +308,16 @@ if [ "${1:-}" = --kind ]; then
     { echo "usage: session-status --kind design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L] [SESSION-NAME [--anyway]] (SESSION-NAME: a letter or digit, then letters, digits, \`.\`, \`_\`, \`-\`, at most 80)" >&2; exit 2; }
   # a list (lib.sh pick_model): the pick first, so a refused one (exit 4) claims nothing; its reason on stderr, and in
   # PICK_FILE for --launch's started line
-  m=${me%%/*} e=${me#*/} alt= pr=
+  m=${me%%/*} e=${me#*/} alt= pr= acct=
   if [[ $me == *,* ]]; then
     pk=$(pick_model "$k" "$me") || { echo "$pk" >&2; exit 4; }
-    read -r m e alt <<<"${pk%%$'\n'*}"; pr=$(config "plan.pick.$k"); pk=${pk#*$'\n'}
-    echo "$pk" >&2; [ -z "${PICK_FILE:-}" ] || printf '%s\n' "$pk" > "$PICK_FILE"
+    read -r m e alt acct <<<"${pk%%$'\n'*}"; pr=$(config "plan.pick.$k"); pk=${pk#*$'\n'}
+    echo "$pk" >&2; [ -z "${PICK_FILE:-}" ] || printf '%s\n' "$pk" ${acct:+"$acct"} > "$PICK_FILE"
+    # another account (features/accounts.md, Starting under another account): --launch reads it from PICK_FILE; a
+    # pasted claude --bg would start under this one
+    if [ -n "$acct" ] && [ -z "${CLAIM_RERUN:-}" ]; then
+      echo "$m runs under $(tilde "$acct") (more pace room): start it with session-status --launch NAME --kind $2 …, or with $(bg_cmd "$(list_accounts | awk -F'\t' -v d="$acct" '$1 == d { print $2 }')") in place of claude --bg" >&2
+    fi
   fi
   # Ownership on start (--claim): only its exit 3 stops the start; a failed lookup or claim says so and lets it go.
   # A sub-coordinator (KEY-coordinator) claims KEY; the project's own coordinator names no key.
@@ -318,7 +338,7 @@ if [ "${1:-}" = --kind ]; then
   a=$(config "plan.advisor.$k" 2>/dev/null) adv=
   if [ -z "$a" ]; then :
   elif ! FABLE_OK=1 advisor_ok "$m" "$a"; then echo "plan.advisor.$k=$a doesn't pair with $m (an advisor ranks at or above the model, none on fable): no --advisor" >&2
-  elif ! advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
+  elif ! FABLE_ACCT=${acct:-${FABLE_ACCT:-}} advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
   else adv=$a; fi
   [ $# -lt 3 ] || ADVISOR=$adv ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
   echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")"   # %q: a [1m] model would glob where it's pasted
@@ -372,21 +392,6 @@ fi
 # and est, with this session's act_K from `retro.py chunks 7 --session` (summed over the sessions its Supersedes: chain
 # reaches; left out if retro fails), go to lib.sh usage as a
 # chunk line; it prints the line or why nothing was logged.
-# bg_cmd PREFIX [MODE]: `PREFIX --bg`, plus ` --permission-mode default` when that account's settings default to plan mode
-# (--handover and --plan --next start sessions with it); with MODE, ` --permission-mode MODE` instead.
-# pre_dir PREFIX: the config dir a command prefix runs under, no trailing slash.
-# acct_mode PREFIX: permissions.defaultMode in the settings of the account PREFIX runs under, else nothing (bg_cmd,
-# saved_mode, set.sh's resume tier).
-pre_dir() {
-  local cfg
-  case $1 in claude) cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude} ;; 'env -u CLAUDE_CONFIG_DIR claude') cfg=$HOME/.claude ;; *) cfg=${1#CLAUDE_CONFIG_DIR=}; cfg=${cfg% claude}; cfg=${cfg/#\~/$HOME} ;; esac
-  printf '%s' "${cfg%/}"
-}
-acct_mode() { jq -r '.permissions.defaultMode // empty' "$(pre_dir "$1")/settings.json" 2>/dev/null; }
-bg_cmd() {
-  printf '%s --bg' "$1"; [ -z "${2:-}" ] || { printf ' --permission-mode %s' "$2"; return; }
-  [ "$(acct_mode "$1")" != plan ] || printf ' --permission-mode default'
-}
 # job_flags PRE ID: the job's saved options (respawnFlags in Claude Code's jobs/ID8/state.json, undocumented) under
 # PRE's account, NUL-separated; read-only. Exit 1 when the file isn't ID's, or its flags aren't a list of strings.
 job_flags() {
@@ -431,7 +436,7 @@ if [ "${1:-}" = --plan ]; then
   fi
   shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
     PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) PLAN_PICKS=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/picks \
-    PLAN_BG=$(bg_cmd claude) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
+    PLAN_BG=$(bg_cmd claude) PLAN_BGS=$(list_accounts | while IFS=$'\t' read -r d p; do printf '%s\t%s\n' "$d" "$(bg_cmd "$p")"; done) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi
 if [ "${1:-}" = --open ]; then
   case ${2:-} in view) fn=open_view ;; split) fn=open_split ;; *) echo "usage: session-status --open view|split …" >&2; exit 1 ;; esac
@@ -2436,10 +2441,14 @@ done_checks() { awk 'NF { sub(/^[ \t]*(D?[0-9]+[.):]|[-*])[ \t]+/, ""); sub(/[ \
 # launch_start NAME KIND ANYWAY WHAT WHY DONE [BRIEF]: the plain start (BRIEF, when given, is the whole first prompt).
 # Its line on stdout; exit 0 started, else --kind's, or 1.
 launch_start() {
-  local flags rc key mem brief=${7:-} out id bc= pf pk=
+  local flags rc key mem brief=${7:-} out id bc= pf pk= acct pre=claude
   pf=$(mktemp); flags=$(PICK_FILE=$pf bash "$SELF" --kind "$2" "$1" ${3:+"$3"}); rc=$?
-  # a list's pick: its reason ends the started line (` · pick:`: the pane offers what follows `— …: ` as a command)
-  [ ! -s "$pf" ] || pk=" · pick: $(sed -E 's/^[^ ]+ [^ ]+ \(([^)]*)\)/\1/' "$pf" | cut -c1-120)"; rm -f "$pf"
+  # a list's pick: its reason ends the started line (` · pick:`: the pane offers what follows `— …: ` as a command);
+  # its second line, the account it starts under when not this one (lib.sh pick_model)
+  [ ! -s "$pf" ] || pk=" · pick: $(head -1 "$pf" | sed -E 's/^[^ ]+ [^ ]+ \(([^)]*)\)/\1/' | cut -c1-120)"
+  acct=$(sed -n 2p "$pf"); rm -f "$pf"
+  [ -z "$acct" ] || pre=$(list_accounts | awk -F'\t' -v d="$acct" '$1 == d { print $2 }')
+  [ -n "$pre" ] || pre=claude acct=
   [ "$rc" = 0 ] && [ -n "$flags" ] || return $(( rc ? rc : 1 ))
   key=$(grep -oE -m1 "^$(key_re "$(adapter_path "$ROOT")")" <<<"$1" | head -1)
   mem=$(memory_path)
@@ -2454,18 +2463,18 @@ launch_start() {
   fi
   bash "$(dirname "$SELF")/agy-run" forget "$1"   # a name that ran on Gemini before: messages go to this session now
   # Desktop with sidebar tasks: the app starts it (start_session), so it shows in the sidebar; nothing starts here
-  # (never a sub-coordinator: it always runs as claude --bg)
-  if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "${2%%:*}" != coordinator ] && [ "$(config start.sidebar 2>/dev/null)" = true ]; then
+  # (never a sub-coordinator: it always runs as claude --bg; nor one picked under another account, which the app can't)
+  if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "${2%%:*}" != coordinator ] && [ -z "$acct" ] && [ "$(config start.sidebar 2>/dev/null)" = true ]; then
     read -r _ m _ e _ <<<"$(tr -d '\\' <<<"$flags")"
     echo "Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch it) with title \"$1\", model \"$m\", effort \"$e\", prompt: $brief"
     return 0
   fi
   # CLAIM_RERUN is --kind's only: the started session's own --kind runs would print this start's rerun line
-  out=$(unset CLAIM_RERUN; bash -c "$(bg_cmd claude) $flags -n \"\$0\" \"\$1\"" "$1" "$brief" 2>&1)
+  out=$(unset CLAIM_RERUN; bash -c "$(bg_cmd "$pre") $flags -n \"\$0\" \"\$1\"" "$1" "$brief" 2>&1)
   id=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); id=${id##* }
   [ -n "$id" ] || { echo "\"$1\" didn't start: $(tail -1 <<<"$out")"; return 1; }
   insomniac_mark "$1" "${INSOMNIAC:-}"
-  echo "started \"$1\" ($id) · ${2%%:*} $(sed -E 's/^--model ([^ ]+) --effort ([^ ]+).*/\1\/\2/' <<<"$flags" | tr -d '\\')$pk"
+  echo "started \"$1\" ($id) · ${2%%:*} $(sed -E 's/^--model ([^ ]+) --effort ([^ ]+).*/\1\/\2/' <<<"$flags" | tr -d '\\')${acct:+ · under $(tilde "$acct")}$pk"
 }
 # launch_fire ENTRY: starts a queued entry: its started line, exit 0. Else it goes back marked failed, the reason printed, exit 1.
 launch_fire() {
@@ -2709,7 +2718,7 @@ if [ "${1:-}" = --changes ]; then
     done < <(find "$rd" -maxdepth 1 -type f -name '*.md' ! -name '*-archive.md' "${nw[@]}" -print0 2>/dev/null)
     [ ${#r[@]} = 0 ] || new+=$'\nReports:'$(mtime_named "${r[@]}" | sort -rn |
       while read -r m f; do printf '\n  * report written: %s (%s)' "${f##*/}" "$(epochfmt "$m" '%m-%d %H:%M:%S')"; done)
-    # This account past 90% of its weekly limit while another has headroom: wake the coordinator once to move.
+    # This account ahead of pace on its weekly limit while another has room: wake the coordinator once to move.
     w=$(weekly_warn); [ -z "$w" ] || new+=$'\nWeekly limit:\n  * '"$w"
   fi
   # The coordinator inbox's unread headings (a message no live coordinator took): one appearing is news.
@@ -3882,12 +3891,13 @@ if [ -n "$HANDOVER" ]; then
     [ -z "$ex" ] || text+=$'\n\n'"The lines it names, as they read at the handover (each from the file named beside it):"$'\n'"$(defuse <<<"$ex")"
   fi
   # The caller's account, not the old one's: that one may be at its weekly limit, and only the caller's sessions can
-  # message the coordinator (features/accounts.md). Unless features.accounts_weekly_switch is on, the caller's is past
-  # 90% and the old one's is under it.
-  acct=claude wu= cp=
-  [ "$(config features.accounts_weekly_switch 2>/dev/null)" != true ] || { wu=$(weekly_use); cp=$(head -1 <<<"$wu" | cut -f2); }
-  if [ -n "$cp" ] && [ "$cp" -ge 90 ]; then
-    op=$(awk -F'\t' -v d="$(pre_dir "$pre")" '$1 == d { print $2 }' <<<"$wu"); [ -z "$op" ] || [ "$op" -ge 90 ] ||
+  # message the coordinator (features/accounts.md). Unless features.accounts_weekly_switch is on, the caller's is ahead
+  # of pace on its weekly limit (lib.sh pace under 90) and the old one's isn't.
+  acct=claude wu= cp= cr=
+  [ "$(config features.accounts_weekly_switch 2>/dev/null)" != true ] || { wu=$(weekly_use); IFS=$'\t' read -r _ cp cr <<<"$(head -1 <<<"$wu")"; }
+  if [ -n "$cp" ] && [ "$(pace "$cp" "$cr" 604800)" -lt 90 ]; then
+    IFS=$'\t' read -r op opr <<<"$(awk -F'\t' -v d="$(pre_dir "$pre")" '$1 == d { print $2 "\t" $3 }' <<<"$wu")"
+    [ -z "$op" ] || [ "$(pace "$op" "$opr" 604800)" -lt 90 ] ||
       { [[ $model == *fable* ]] && fable_no "$(pre_dir "$pre")"; } || acct=$pre   # never fable where it isn't
   fi
   # fable where the account it starts under has none (or hit its Fable limit): opus, its rung below, at that effort

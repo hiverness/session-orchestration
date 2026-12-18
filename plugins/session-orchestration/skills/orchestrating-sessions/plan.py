@@ -181,13 +181,14 @@ elif mode == "--next":
                     print(f"c{n}: {(res.stdout or res.stderr).strip() or 'model pick failed'}", file=sys.stderr)
                     if res.returncode == 4: pick_used_up = True
                     continue
-                m, e, *_ = out_lines[0].split()
+                m, e, *rest = out_lines[0].split(None, 3)
+                acct = rest[1] if len(rest) > 1 else ""   # another account's config dir (features/accounts.md)
                 print(f"c{n}: {out_lines[1]}", file=sys.stderr)
                 if pf:
                     os.makedirs(PICKS, exist_ok=True)
                     with open(pf, "w") as fh: fh.write(f"{m} {e}\n")
             else:
-                m, _, e = nm.partition("/")
+                m, _, e = nm.partition("/"); acct = ""
                 if pf and os.path.exists(pf):
                     try: os.unlink(pf)
                     except OSError: pass
@@ -196,7 +197,9 @@ elif mode == "--next":
             prompt = f"Session task: {key}\nChunk: {key}/{n}\nRead {d}/{key}-c{n}.md and do it."
             if m.startswith(("gemini-", "agy-")):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
                 print(f"cd {shlex.quote(os.environ['PLAN_ROOT'])} && AGY_ROOT={shlex.quote(os.environ['PLAN_ROOT'])} bash {shlex.quote(os.environ['PLAN_AGY'])} start {shlex.quote(f'{key}-c{n}')} {shlex.quote(r['kind'])} {shlex.quote(m)} {shlex.quote(e)} {shlex.quote(d)} {shlex.quote(prompt)}"); continue
-            print(f"{os.environ['PLAN_BG']} --model {shlex.quote(m)} --effort {shlex.quote(e)}{deny} -n {shlex.quote(f'{key}-c{n}')} {shlex.quote(prompt)}")
+            # another account's pick: its own start (PLAN_BGS: config dir, tab, bg_cmd under its prefix), its plan-mode fix too
+            bg = dict(l.split("\t", 1) for l in os.environ.get("PLAN_BGS", "").splitlines() if "\t" in l).get(acct) if acct else None
+            print(f"{bg or os.environ['PLAN_BG']} --model {shlex.quote(m)} --effort {shlex.quote(e)}{deny} -n {shlex.quote(f'{key}-c{n}')} {shlex.quote(prompt)}")
     if pick_used_up and not started: sys.exit(4)
 else:
     for n, r in R.items():
