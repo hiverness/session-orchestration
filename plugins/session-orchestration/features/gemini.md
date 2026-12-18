@@ -23,7 +23,8 @@ pane, no reply tool, no context watch or handover, `agy-gate.sh` on `run_command
 
 **In a list** (`"build": ["gemini-4-neon/high", "agy-claude-opus-5-5/high", "opus/medium"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
 the Gemini and `agy-claude` pools come from one live `agy usage` reading at the pick (an unused group with no reset
-clock reads 0%); signed out, agy entries are skipped. **Not for `research`**: headless agy runs `search_web` but not
+clock reads 0%); every pool, Claude's and both agy groups, is judged by pace: what's left against the time to its
+reset ([choosing-model-effort](../skills/choosing-model-effort/SKILL.md)); signed out, agy entries are skipped. **Not for `research`**: headless agy runs `search_web` but not
 `read_url_content`, so it can't read a page (a single value is refused, a list skips it); nor for `scan` under
 `tracker: jira` (agy has no Jira).
 

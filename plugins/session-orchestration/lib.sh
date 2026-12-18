@@ -515,7 +515,8 @@ detect_host() {
 #                       never for coordinator, release, retro, nor where agy_cant (research; scan with tracker jira). A JSON array of 2-4 such values (no model
 #                       twice; never for coordinator, release, retro) is a list: --kind starts the one pick_model takes;
 #                       printed as "a/b,c/d"; one bad entry makes the whole value invalid
-#   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list    default order
+#   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list (the first pool on pace, or
+#                       the one with the most pace room: pool_state)                       default order
 #   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -618,17 +619,23 @@ plan_models_ok() {
 }
 # pool_of MODEL: the limit pool MODEL draws on: gemini, agy-claude or claude
 pool_of() { case $1 in gemini-*) echo gemini ;; agy-*) echo agy-claude ;; *) echo claude ;; esac; }
-# pool_state POOL: "STATE<TAB>LEFT<TAB>DESC<TAB>RESET". STATE: out (agy missing or signed out, DESC why), used (a
-# window at 100%), spent (at 90% or more), unknown (no reading), room. LEFT: 100 minus the higher window. DESC: the
-# readings and their age. RESET: when a used-up window resets (epoch s). A window whose reset has passed reads 0%, and
-# an unused agy group (0% with no reset clock yet) reads 0% too. gemini and agy-claude are read live in one `agy-run
-# usage` call (which leaves the last reading when it fails); claude from the cache the plugin's sessions write
-# (register.tsx), as old as its last request that changed it. POOL_CACHE (a directory): reuse a pool's reading and the
-# agy live check across picks in one run (pick_model and plan.py --next read agy once).
+# inspan SECS: a duration as "2d 5h", "3h 10m" or "40m"
+inspan() { if [ "$1" -ge 86400 ]; then echo "$(( $1 / 86400 ))d $(( $1 % 86400 / 3600 ))h"; elif [ "$1" -ge 3600 ]; then echo "$(( $1 / 3600 ))h $(( $1 % 3600 / 60 ))m"; else echo "$(( $1 / 60 ))m"; fi; }
+# pool_state POOL: "STATE<TAB>PACE<TAB>DESC<TAB>RESET", judged by pace, as /usage shows it. A window's pace room is
+# what's left over the share of the window (weekly 7 d, 5-hour 5 h) still to run before its reset, in percent: 100
+# on pace, over it spare that expires at the reset, under it running out first. A window with no clock running (a
+# reset since its last reading reads 0%, as does an unused agy group: 0% with no reset clock yet) is fresh and doesn't
+# bind. STATE: out (agy missing or signed out, DESC why), used (a window at 100%), short (a window's pace room under
+# 90), unknown (no reading), room. PACE: the lowest pace room of its windows with a clock, 100 with none. DESC: the
+# readings, each window's time to reset, and their age. RESET: when a used-up window resets (epoch s). gemini and
+# agy-claude are read live in one `agy-run usage` call (which leaves the last reading when it fails); claude from the
+# cache the plugin's sessions write (register.tsx), as old as its last request that changed it. POOL_CACHE (a
+# directory): reuse a pool's reading and the agy live check across picks in one run (pick_model and plan.py --next
+# read agy once).
 pool_state() {
   local cf=; [ ! -d "${POOL_CACHE:-}" ] || cf=$POOL_CACHE/$1
   [ -z "$cf" ] || [ ! -s "$cf" ] || { cat "$cf"; return 0; }
-  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 rs= t p r out ac=
+  local u=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage f nm d now hi=-1 lo= rs= t p r n w q x out ac=
   if [ "$1" = gemini ] || [ "$1" = agy-claude ]; then
     # capped: a hung agy (network, a sign-in prompt) mustn't hold a start or the watcher's tick
     [ ! -d "${POOL_CACHE:-}" ] || ac=$POOL_CACHE/.agy
@@ -646,29 +653,34 @@ pool_state() {
     if [ "$1" = agy-claude ]; then f=$u/agy-claude nm="agy Claude"; else f=$u/agy nm=Gemini; fi
   else d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; f=$u/${d##*/} nm="Claude $(tilde "$d")"; fi
   now=$(date +%s) d=
-  for t in weekly: 5-hour:.five; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$f${t#*:}"
+  for t in weekly:604800: 5-hour:18000:.five; do p= r= n=${t%%:*} w=${t#*:}; w=${w%:*}
+    IFS=$'\t' read -r p r 2>/dev/null < "$f${t##*:}"
     [[ $p =~ ^[0-9]+(\.[0-9]+)?$ ]] && { [[ $r =~ ^[0-9]+$ ]] || { [ -z "$r" ] && [ "${p%.*}" = 0 ]; }; } || continue
-    p=${p%.*}
-    if [ -z "$r" ]; then
-      d+="${d:+, }${t%%:*} 0%"
+    # a fraction rounds up: 99.7% is used up, not 99% with pace room near its reset
+    [[ $p == *.*[1-9]* ]] && p=$(( ${p%.*} + 1 )) || p=${p%.*}
+    if [ -z "$r" ] || [ "$r" -le "$now" ]; then
+      p=0 d+="${d:+, }$n 0%${r:+ (reset since its last reading)}"
     else
-      [ "$r" -gt "$now" ] || p=0
-      d+="${d:+, }${t%%:*} $p%"
-      if [ "$r" -le "$now" ]; then d+=" (reset since its last reading)"; elif [ "$p" -ge 90 ]; then d+=" (resets $(epochfmt "$r" '%m-%d %H:%M'))"; fi
+      # pace room: left over the share of the window still to run (a reset further off than the window counts as all of it)
+      q=$(( (100 - p) * w / (r - now < w ? r - now : w) )) x=
+      [ "$q" -ge 90 ] || [ "$p" -ge 100 ] || x=': ahead of pace'
+      d+="${d:+, }$n $p% (resets in $(inspan $(( r - now )))$x)"
+      [ -n "$lo" ] && [ "$lo" -le "$q" ] || lo=$q
     fi
     [ "$p" -le "$hi" ] || hi=$p
-    [ "$p" -lt 100 ] || [ -z "$r" ] || [ "$r" -le "${rs:-0}" ] || rs=$r
+    [ "$p" -lt 100 ] || [ "$r" -le "${rs:-0}" ] || rs=$r
   done
   if [ "$hi" -lt 0 ]; then t=unknown d="$nm: no reading"
   else d="$nm $d (as of $(epochfmt "$(mtime "$f" 2>/dev/null || mtime "$f.five")" '%H:%M'))"
-    if [ "$hi" -ge 100 ]; then t=used; elif [ "$hi" -ge 90 ]; then t=spent; else t=room; fi; fi
-  out=$(printf '%s\t%s\t%s\t%s' "$t" "$(( hi < 0 ? 0 : 100 - hi ))" "$d" "$rs")
+    if [ "$hi" -ge 100 ]; then t=used; elif [ "${lo:-100}" -lt 90 ]; then t=short; else t=room; fi; fi
+  out=$(printf '%s\t%s\t%s\t%s' "$t" "${lo:-100}" "$d" "$rs")
   [ -z "$cf" ] || printf '%s\n' "$out" > "$cf"
   printf '%s\n' "$out"
 }
 # pick_model KIND LIST: the entry of LIST ("a/b,c/d") to start KIND on, by plan.pick.KIND: order takes the first whose
-# pool has room or no reading; headroom the one with the most left (ties: list order), else the first with no
-# reading. Every pool spent (90%+): the one with the most left that isn't used up. Two lines on stdout: "MODEL
+# pool has room or no reading; headroom the one with the most pace room (pool_state's PACE; ties: list order), else
+# the first with no reading. Every pool short (ahead of pace): the one with the most pace room that isn't used up,
+# noted. Two lines on stdout: "MODEL
 # EFFORT ALT" (ALT: its index, 0 the first) and the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit
 # 4 with one line naming each entry's state and the --at that starts it after the first reset.
 pick_model() {
@@ -689,12 +701,12 @@ pick_model() {
     case ${S[i]} in
       room) if [ "$rule" = headroom ]; then [ "${LF[i]}" -le "$best" ] || { pick=$i best=${LF[i]}; }; else [ -n "$pick" ] || pick=$i; fi ;;
       unknown) [ -n "$unk" ] || unk=$i ;;
-      spent) [ "${LF[i]}" -le "$spl" ] || { sp=$i spl=${LF[i]}; } ;;
+      short) [ "${LF[i]}" -le "$spl" ] || { sp=$i spl=${LF[i]}; } ;;
     esac
   done
   # no reading counts as room: order takes it where it comes first, headroom only when none has room
   if [ -n "$unk" ] && { [ -z "$pick" ] || { [ "$rule" != headroom ] && [ "$unk" -lt "$pick" ]; }; }; then pick=$unk; fi
-  [ -n "$pick" ] || { pick=$sp; note="; every pool is past 90%"; }
+  [ -n "$pick" ] || { pick=$sp; note="; every pool is ahead of pace"; }
   if [ -z "$pick" ]; then
     why=; for i in "${!l[@]}"; do why+="${why:+; }${l[i]}: ${D[i]}"
       [ -z "${R[i]}" ] || [ "${R[i]}" -ge "${at:-9999999999}" ] || at=${R[i]}; done
