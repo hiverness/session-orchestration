@@ -8,6 +8,7 @@
 set -Eeuo pipefail; unset XDG_CONFIG_HOME XDG_CACHE_HOME   # the person-wide config.json and stamps: never the real ones
 unset CLAUDECODE   # the same results inside Claude Code and out (settings_caller reads it)
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../hooks/grants.sh"
 if [ -z "${TEST_SECTION:-}" ]; then
   all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
   for s; do grep -qx -- "$s" <<<"$all" || { echo "no section $s; sections:" $all; exit 2; }; done
@@ -481,7 +482,7 @@ echo "chat: ping" > "$tmp/msg"; echo 0 > "$tmp/msgrc"; echo "DM from Ann: hi" > 
   [ "$(cat "$tmp/mine.seen")" = ABC-12 ] && [ "$(run --messages-file)" = "$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root").messages/notices.jsonl" ] ||
   { echo "messages module failed: $(run | sed -n '/^Notices:/,$p')"; exit 1; }
 # --messages-forward LINE: the routing headers (mine, a DM's session name), a blank line, then the forward, one tag id.
-nj=$(run --messages-file); mkdir -p "${nj%/*}"; dmh=$(printf c1 | shasum | cut -c1-6)
+nj=$(run --messages-file); mkdir -p "${nj%/*}"; dmh=$(printf c1 | { if command -v sha1sum >/dev/null 2>&1; then sha1sum -b; elif command -v shasum >/dev/null 2>&1; then shasum -b; else openssl dgst -r -sha1; fi; } | cut -c1-6)
 printf '%s\n' '{"line":"DM from Ann: hi","chat":"DM","chatId":"c1","from":"Ann","time":"10:00","text":"look?"}' \
   '{"line":"chat: ping","chat":"Team","chatId":"c2","from":"Bo","time":"11:00","text":"ABC-12 broke","mine":["ABC-12"]}' \
   '{"line":"chat:  ping","chat":"Team","chatId":"c2","from":"Cy","time":"11:05","text":"still"}' > "$nj"
@@ -3451,7 +3452,7 @@ out=$(init "$a" --write) && [ "$(init "$a" --check | grep -v '^  interface ')" =
   [ "$(init "$a" | sed -n '1p;2p;3s/:.*//p;4s/:.*//p')" = "$(printf 'This folder is set up for coordination already (%s, acme-coordinator): nothing to propose.\nOptional, on request (session-status --init --write FLAG):\n  --review-brief\n  --retro-brief' "$a")" ] ||
   { echo "init (a) --write failed: $out / $(git -C "$a" status --short)"; exit 1; }
 (cd "$a" && HOME=$tmp CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" >/dev/null) || { echo "session-status after --init --write failed"; exit 1; }
-cl=$(shasum "$a/CLAUDE.local.md"); init "$a" --write >/dev/null; [ "$(shasum "$a/CLAUDE.local.md")" = "$cl" ] || { echo "init rewrote a file"; exit 1; }
+cl=$(sha256_of "$a/CLAUDE.local.md"); init "$a" --write >/dev/null; [ "$(sha256_of "$a/CLAUDE.local.md")" = "$cl" ] || { echo "init rewrote a file"; exit 1; }
 # the optional briefs, on request into the configured folder: the retro brief's merge regex is the host's merge command
 pa=$(pof "$a")
 out=$(init "$a" --write --review-brief --retro-brief) && [ "$out" = "$(printf 'Wrote:\n  %s/review-brief.md\n  %s/retro-brief.md\nNext: session-status --init --check (expect configured), then open_pane.' "$pa" "$pa")" ] &&
@@ -3971,7 +3972,7 @@ git -C "$s" worktree remove --force "$swt" && git -C "$s" branch -q -D "$sb"
 c=$(mkdir -p "$tmp/init/team" && cd "$tmp/init/team" && pwd -P); git clone -q "$s" "$c"
 printf '#!/bin/sh\n[ "$1" = urls ] && echo "team-urls"\n' > "$c/.claude/coordination/session-status-adapter"; chmod +x "$c/.claude/coordination/session-status-adapter"
 git -C "$c" add -f .claude/coordination/session-status-adapter && gc "$c" -m 'team adapter'
-sha=$(shasum -a 256 "$c/.claude/coordination/session-status-adapter" | cut -d' ' -f1)
+sha=$(sha256_of "$c/.claude/coordination/session-status-adapter")
 out=$(init "$c") && grep -F "     .claude/coordination/session-status-adapter (sha256 $sha)" <<<"$out" >/dev/null &&
   grep -F "To trust them as they are now: --trust=session-status-adapter@$sha (the committed adapter is then used, no local one written)" <<<"$out" >/dev/null &&
   grep -F "repo keys: the committed .claude/coordination/coordination.json" <<<"$out" >/dev/null || { echo "init (s2) proposal: $out"; exit 1; }
@@ -4126,7 +4127,7 @@ echo '# Team memory' > "$s/.claude/coordination/memory.md"; echo '# Team review'
 printf '#!/bin/sh\n[ "$1" = urls ] && echo team-urls\n' > "$s/.claude/coordination/session-status-adapter"; chmod +x "$s/.claude/coordination/session-status-adapter"
 git -C "$s" add -f -A && gc "$s" -m shared && git -C "$s" push -q "$o" main
 git clone -q "$o" "$tmp/tp/x" && git clone -q "$o" "$tmp/tp/y"; x=$(cd "$tmp/tp/x" && pwd -P) y=$(cd "$tmp/tp/y" && pwd -P)
-sha=$(shasum -a 256 "$x/.claude/coordination/session-status-adapter" | cut -d' ' -f1)
+sha=$(sha256_of "$x/.claude/coordination/session-status-adapter")
 cfg() { (cd "$1" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --config "$2" 2>/dev/null); }
 # both ask nothing about the repo; x delegates and trusts the adapter, y does neither
 init "$x" --write --delegate --trust=session-status-adapter@"$sha" >/dev/null && init "$y" --write --no-delegate >/dev/null ||
@@ -5014,7 +5015,7 @@ echo '{"fable": {"accounts": ["~/cfg"]}, "plan": {"advisor": {"scan": "fable", "
   { echo "--kind with a fable advisor"; exit 1; }
 echo '{"telemetry": "local", "plan": {"models": {"scan": "claude-fable-5-1/low", "review": "sonnet/high"}}}' > "$tmp/.config/session-orchestration/config.json"
 (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state bash -c '. "$0"; usage task escalate sonnet xhigh PROJ-9' "$here/../../lib.sh")
-[ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/')" = "{\"t\":T,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"sonnet\",\"effort\":\"xhigh\",\"sess\":\"$(printf PROJ-9 | shasum -a 256 | cut -c1-12)\"}" ] ||
+[ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/')" = "{\"t\":T,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"sonnet\",\"effort\":\"xhigh\",\"sess\":\"$(printf PROJ-9 | sha256_of | cut -c1-12)\"}" ] ||
   { echo "usage escalate line"; tail -1 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }
 n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
 (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state bash -c '. "$0"; usage build start opus loud; usage build start opus medium a b; usage build start opus medium "a b"; usage build start opus medium ""; usage build start /home/u medium
@@ -5202,7 +5203,7 @@ session "fix it" (abcd1234) ABC-7: decision not on the pane' ] && [ -z "$(sj '' 
 # In the sweep: the pane's asks store and the handoff file feed a Stale section; --stale prints its items alone;
 # --changes says an item once.
 mkdir -p "$tmp/.cache/session-status/asks" "$root/.claude"
-af=$tmp/.cache/session-status/asks/$(printf %s "$root" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16).json
+af=$tmp/.cache/session-status/asks/$(printf %s "$root" | sha256_of | cut -c1-16).json
 echo '{"pending": {"file": "pend.md"}}' > "$root/.claude/coordination.local.json"
 printf '# Pending\n\n- 2026-11-01 ABC-12: waits on ask 99\n' > "$root/pend.md"
 run --changes >/dev/null
@@ -5323,7 +5324,7 @@ out=$(ap --relay ABC-13 'merge acme/app#7 (ABC-13)' --quote - 2>&1 <<<'Approval 
   [ "$out" = 'Approved on the pane, granted to abc-fix: merge acme/app#7 (ABC-13). Run the same command again: your approval hook takes the grant (once).' ] ||
   { echo "--relay --quote -, a granted Yes: $out"; exit 1; }
 # A grant the hook took already (its used stamp, approved-action.sh): no go note, a new Yes is needed.
-u=$tmp/.cache/session-status/approved/$(printf '%s|grant|grant' "$g/act-x-1.json" | shasum -a 256 | cut -c1-32)
+u=$tmp/.cache/session-status/approved/$(printf '%s|grant|grant' "$g/act-x-1.json" | sha256_of | cut -c1-32)
 mkdir -p "${u%/*}" && : > "$u"
 rc=0; out=$(ap --relay ABC-13 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-13's pane grant (merge acme/app#7 (ABC-13)) was used once already"* ]] || { echo "--relay, a used grant: $rc $out"; exit 1; }
@@ -6411,7 +6412,7 @@ lx 'joined link alice (alice/cc-link-bob): open' 0 b --link join alice/cc-link-b
 out=$(lk a --link list) && [[ $out == "bob · person bob · alice/cc-link-bob · open until "*" · debug the plugin" ]] || { echo "--link list: $out"; exit 1; }
 # an ask, b to a: checked, sent, fetched into a's inbox as indented data under the warning, once
 printf 'Does --watch see PROJ-123?\n# not a heading\n' > "$tmp/q.md"
-out=$(lk b --link send alice --kind ask "$tmp/q.md" --check) && [[ $out == "send link message $tmp/q.md to alice (sha256 $(shasum -a 256 "$tmp/q.md" | cut -d' ' -f1))"$'\n'"another person's: ask on your pane first"* ]] ||
+out=$(lk b --link send alice --kind ask "$tmp/q.md" --check) && [[ $out == "send link message $tmp/q.md to alice (sha256 $(sha256_of "$tmp/q.md"))"$'\n'"another person's: ask on your pane first"* ]] ||
   { echo "--link send --check: $out"; exit 1; }
 lx 'sent to link alice: ask #0001' 0 b --link send alice --kind ask "$tmp/q.md"
 lx "link bob: ask #0001 (#1)" 0 a --link fetch

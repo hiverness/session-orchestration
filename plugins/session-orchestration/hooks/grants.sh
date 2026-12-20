@@ -4,6 +4,18 @@
 # for the action a gated command names, and by session-status, whose --set and --handover take one for a settings
 # change (features/agent-settings.md). Also app_hosted (at the end), shared by both.
 
+# sha256_of [FILE]: same as lib.sh sha256_of (hooks/approved-action.sh doesn't source lib.sh).
+sha256_of() {
+  local cmd out
+  if command -v sha256sum >/dev/null 2>&1; then cmd=(sha256sum -b)
+  elif command -v shasum >/dev/null 2>&1; then cmd=(shasum -a 256 -b)
+  elif command -v openssl >/dev/null 2>&1; then cmd=(openssl dgst -r -sha256)
+  else return 127; fi
+  if [ $# -gt 0 ]; then out=$("${cmd[@]}" < "$1") || return
+  else out=$("${cmd[@]}") || return; fi
+  printf '%s\n' "${out%%[[:space:]]*}"
+}
+
 # jq -n: pane_texts(SINCE) gives {t, at, id} for each pane answer a transcript holds from SINCE (epoch s) on: a row this
 # plugin's pane submitted (the engine sets that origin; no other plugin or session can), or its queued copy. A row of
 # held answers (register.tsx, one "Approval pane answer for " line each) gives one per line, its id the row's, `#N`
@@ -79,7 +91,8 @@ grant_find() {
 grant_take() {
   local s
   s=$(jq -j 'select(.row | type == "string" and . != "") | "\(.by)|\(.key)|\(.action)|\(.row)"' <<<"$1" 2>/dev/null) && [ -n "$s" ] || return 1
-  s=$(printf '%s' "$s" | shasum -a 256 | cut -c1-32)
+  s=$(printf '%s' "$s" | sha256_of) || return 1
+  s=${s:0:32}
   [[ $s =~ ^[0-9a-f]{32}$ ]] || return 1
   s=~/.cache/session-status/approved/grant-$s
   mkdir -p "${s%/*}" && mkdir "$s" 2>/dev/null && echo "$s"

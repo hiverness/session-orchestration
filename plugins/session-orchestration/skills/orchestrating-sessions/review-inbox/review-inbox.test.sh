@@ -4,6 +4,7 @@
 # Run: bash review-inbox.test.sh  (prints "ok" or the failure).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../../lib.sh"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/rows/findings"; now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 
@@ -135,12 +136,12 @@ gh_row ghbadreply '.replyTo = "555"'
 gh_row ghedcommit .; jq '.commit = "f123456789abcdef0123456789abcdef01234567"' "$tmp/rows/findings/ghedcommit.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/ghedcommit.json"
 gh_row ghedreply '.replyTo = 555'; jq '.replyTo = 556' "$tmp/rows/findings/ghedreply.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/ghedreply.json"
 # A row decided before commit and replyTo existed: hashed the old way (13 fields), it still verifies.
-row oldrow . raw; jq --arg h "$(jq -cj '["oldrow", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/rows/findings/oldrow.json" | shasum -a 256 | cut -d' ' -f1)" \
+row oldrow . raw; jq --arg h "$(jq -cj '["oldrow", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/rows/findings/oldrow.json" | sha256_of)" \
   '.decisionHash = $h' "$tmp/rows/findings/oldrow.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/oldrow.json"
 check oldrow verified
 # The same 13-field hash on a row with a commit: decided on a page published before this change.
 cp "$tmp/rows/findings/oldrow.json" "$tmp/oldpage.json"; jq --arg c "$C" '.commit = $c' "$tmp/oldpage.json" > "$tmp/rows/findings/oldpage.json"
-jq --arg h "$(jq -cj '["oldpage", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/oldpage.json" | shasum -a 256 | cut -d' ' -f1)" \
+jq --arg h "$(jq -cj '["oldpage", .project, .repo, .pr, .file, .line, .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]' "$tmp/oldpage.json" | sha256_of)" \
   '.decisionHash = $h' "$tmp/rows/findings/oldpage.json" > "$tmp/e" && mv "$tmp/e" "$tmp/rows/findings/oldpage.json"
 check oldpage "rejected: decided on an older inbox page that doesn't cover commit and replyTo: republish inbox.html, then decide it again"
 # A GitHub row whose prUrl isn't its own PR's, a row from another host with the default host github, and a thread

@@ -16,6 +16,7 @@
 # ponytail: the hash catches a row edited after the decision, not a forged one. A session writes the db as
 # the user, so it could write a whole fake decision; that is a rule (review-inbox.md), not a check.
 set -uo pipefail
+. "$(dirname "$0")/../../../lib.sh" || exit 1
 f=${1:-}; max_age_h=${MAX_AGE_H:-72}
 reject() { echo "rejected: $1"; exit 1; }
 [ -f "$f" ] || reject "no row file"
@@ -36,9 +37,9 @@ r=$(jq -r --arg id "$id" --argjson maxage "$((max_age_h * 3600))" '
 [ "$r" = ok ] || reject "$r"
 # Numbers through floor: jq keeps a stored 7.0 as written, JSON.stringify prints 7 (pr and line are integers).
 base='[$id, .project, .repo, (.pr | floor), .file, (.line | if type == "number" then floor else . end), .lineType, .fileType, .status, .final, .note, .decidedBy, .decidedAt, .deciderIsOwner]'
-hash() { jq -cj --arg id "$id" "$1" "$f" | shasum -a 256 | cut -d' ' -f1; }
+hash() { jq -cj --arg id "$id" "$1" "$f" | sha256_of; }
 have=$(jq -r '.decisionHash // ""' "$f")
-[ "$have" = "$(hash "$base + (if (.commit // .replyTo) != null then [.commit, (.replyTo | if type == \"number\" then floor else . end)] else [] end)")" ] || {
+[ "${#have}" = 64 ] && [ "$have" = "$(hash "$base + (if (.commit // .replyTo) != null then [.commit, (.replyTo | if type == \"number\" then floor else . end)] else [] end)")" ] || {
   # A page published before commit and replyTo were hashed: the decision is real but doesn't cover them.
   jq -e '(.commit // .replyTo) != null' "$f" >/dev/null && [ "$have" = "$(hash "$base")" ] &&
     reject "decided on an older inbox page that doesn't cover commit and replyTo: republish inbox.html, then decide it again"

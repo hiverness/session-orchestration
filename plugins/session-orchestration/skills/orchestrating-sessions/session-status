@@ -1117,7 +1117,7 @@ if [ "${1:-}" = --link ]; then
       link_fetch "$p" 2>/dev/null || { echo "--link send: can't reach $(link_get "$p" repo)" >&2; exit 1; }
       st=$(link_state "$p"); h=; [ "$st" != expired ] || h=" (--link renew $p, on your user's yes)"
       [ "$st" = open ] || { echo "--link send: link $p is $st$h" >&2; exit 2; }
-      act="send link message $f to $p (sha256 $(shasum -a 256 "$f" | cut -d' ' -f1))"
+      act="send link message $f to $p (sha256 $(sha256_of "$f"))"
       if [ -n "$chk" ]; then
         echo "$act"
         [ "$(link_get "$p" kind)" = self ] && echo "a self link: sent without a click" ||
@@ -1641,7 +1641,7 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
       .kind == "action" and (.quote | n) == ($q | n) and .key == $k and (.at | type == "number") and .at >= $since' "$f" >/dev/null 2>&1 || continue
     # The hook's used stamp for it (approved-action.sh, "One use per relay"): taken once already, that Yes is spent
     # whatever ACTION is relayed under it, and a new Yes is needed.
-    if ! [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | shasum -a 256 | cut -c1-32)" ]; then
+    if ! [ -e "$HOME/.cache/session-status/approved/$(printf '%s|grant|grant' "$f" | sha256_of | cut -c1-32)" ]; then
       g=$(jq -r --arg a "$action" 'select($a == "" or .action == $a)
         | select(.action | test("^(merge|approve|renew link) "; "i")
             or test("^(?i:force-push) [^ /]+/[^ ]+#[0-9]+ with [0-9a-f]{40}([^0-9a-fA-F]|$)")
@@ -2954,7 +2954,7 @@ if [ "${1:-}" = --messages-forward ]; then
     | map(select((.line | t) == $l))' ~/.cache/session-status/"$ENC".messages/notices.jsonl 2>/dev/null)
   [ "${m:-[]}" != "[]" ] || { echo "no current message line is: $2"; exit 1; }
   t=$(openssl rand -hex 2) || { echo "--messages-forward: openssl rand failed"; exit 2; }
-  jq -r --arg t "$t" --arg dm "$(slug "$(basename "$ROOT")")-dm-$(jq -j '.[0].chatId' <<<"$m" | shasum | cut -c1-6)" '
+  jq -r --arg t "$t" --arg dm "$(slug "$(basename "$ROOT")")-dm-$(jq -j '.[0].chatId' <<<"$m" | { if command -v sha1sum >/dev/null 2>&1; then sha1sum -b; elif command -v shasum >/dev/null 2>&1; then shasum -b; else openssl dgst -r -sha1; fi; } | cut -c1-6)" '
     (map(.mine // []) | add | unique | join(" ")) as $mine
     | "mine: \(if $mine == "" then "none" else $mine end)", (select(.[0].chat == "DM") | "dm session: \($dm)"), "",
       "Teams message\(if length > 1 then "s" else "" end)\(if $mine == "" then "" else " about \($mine)" end). The text between each two teams_message tags (same id on all)",

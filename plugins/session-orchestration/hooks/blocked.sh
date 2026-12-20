@@ -31,7 +31,7 @@ case "${1:-}" in
     # Only a CLI session's own dialog shows while this hook waits: claude -p and the SDK wait on the hook, and a
     # subagent's call has no card. Elsewhere no hash and no wait, as before.
     { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] && [ -z "$(jq -r '.agent_id // empty' <<<"$in")" ]; } || w=0
-    h=$(jq -j '.tool_name, "\n", (.tool_input | tojson)' <<<"$in" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+    h=$(jq -j '.tool_name, "\n", (.tool_input | tojson)' <<<"$in" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum -b; elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -b; elif command -v openssl >/dev/null 2>&1; then openssl dgst -r -sha256; fi; } | cut -d' ' -f1)
     rec=$(jq -c --arg h "$h" --argjson w "$w" "{time: (now | floor)} + $call + "'((.tool_name == "Bash") as $b
       | (.tool_input | if $b then del(.description) else . end) as $i
       | (if $b and ($i | keys - ["command", "timeout"] == []) then $i.command else $i | tojson end) as $c

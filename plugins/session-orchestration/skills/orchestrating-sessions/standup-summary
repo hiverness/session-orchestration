@@ -9,6 +9,7 @@
 # while a session works. Exit 1 with the reason on stdout when the model call fails (or takes over 90s).
 # SESSION_STATUS_SUMMARY_MODEL picks another model; standup-summary.test.sh runs it against a stub claude.
 set -uo pipefail
+. "$(dirname "$0")/../../lib.sh" || exit 1
 
 PROMPT="You write a developer's daily standup update from their activity data, following the template at the end:
 its wording and order, in the first person. Each <…> placeholder says what goes in its place: fill it from the data.
@@ -47,7 +48,7 @@ summarize() {
   # The model, prompt and template count too, so changing any writes it again.
   # Sorted: items come ordered by time, and two working sessions swap places between refreshes.
   fp=$( { echo "$model"; echo "$PROMPT"; jq -c '.template, .notes, .tasks, (.items[] | if .source == "session" then {kind, key, text: (.text | sub("\\(.*"; ""))} else . end)' <<<"$input" | LC_ALL=C sort -u
-    } | shasum -a 256 | cut -c1-16)
+    } | sha256_of | cut -c1-16)
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/session-orchestration/standup
   mkdir -p "$cache" || return 1
   if [ "$(head -1 "$cache/$day.txt" 2>/dev/null)" = "$fp" ]; then tail -n +2 "$cache/$day.txt"; return 0; fi

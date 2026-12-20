@@ -3,6 +3,7 @@
 # stubbed, so nothing opens), and a person's own modules, and committed ones trusted by hash. Prints "ok" or the failures.
 set -u
 P=$(cd "$(dirname "$0")/.." && pwd)
+. "$P/hooks/grants.sh"
 SS=$P/skills/orchestrating-sessions/session-status
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/proj/.claude" "$T/home/.claude-work"
@@ -73,7 +74,7 @@ check "a name that isn't one: plain" 0 "is not valid" --config terminal
 rm -rf .claude/coordination.local "$XDG_CONFIG_HOME/session-orchestration"
 mkdir -p .claude/coordination/terminals
 echo 'open_view() { echo team; }; open_split() { echo team; }' > .claude/coordination/terminals/wezterm.sh
-sha=$(shasum -a 256 .claude/coordination/terminals/wezterm.sh | cut -d' ' -f1)
+sha=$(sha256_of .claude/coordination/terminals/wezterm.sh)
 cfg '{"terminal":"wezterm"}'
 check "committed, not trusted: skipped, warned" 0 "terminals/wezterm.sh is not trusted yet: run setup to review it" --config terminal
 check "committed, not trusted: the next tier opens" 2 "a b" --open split /tmp -- a b
