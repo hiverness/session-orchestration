@@ -2979,11 +2979,14 @@ if [ "${1:-}" = --dismiss ]; then
 fi
 # killtree PID: PID and everything below it (a notices source's CLI or triage two levels down), leaves first. One ps
 # snapshot and no bash subshell: once a reader closed stdout (`| head`), bash 3.2's $(…) hands back the unsent output,
-# which a $(pgrep -P) recursion took for pids, forever.
+# which a $(pgrep -P) recursion took for pids, forever. Falls back to `ps -e` when `ps -A -o` isn't supported
+# (Git Bash / MSYS / Cygwin, whose `ps -e` prints `[status] PID PPID ...` after a header).
 killtree() {
-  ps -A -o pid= -o ppid= | awk -v r="$1" '{ c[$2] = c[$2] " " $1 } END { q[n = 1] = r
-    for (i = 1; i <= n; i++) { k = split(c[q[i]], x, " "); for (j = 1; j <= k; j++) q[++n] = x[j] }
-    for (i = n; i >= 1; i--) print q[i] }' | xargs kill 2>/dev/null || true   # a pid gone since the snapshot isn't a fault
+  { ps -A -o pid= -o ppid= 2>/dev/null || ps -e 2>/dev/null; } | awk -v r="$1" '
+    { sub(/^[A-Z][ \t]+/, ""); if ($1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) c[$2] = c[$2] " " $1 }
+    END { q[n = 1] = r; seen[r] = 1
+      for (i = 1; i <= n; i++) { k = split(c[q[i]], x, " "); for (j = 1; j <= k; j++) if (!seen[x[j]]++) q[++n] = x[j] }
+      for (i = n; i >= 1; i--) print q[i] }' | xargs kill 2>/dev/null || true   # a pid gone since the snapshot isn't a fault
 }
 TMP=$(mktemp -d); NPID=; trap 'r=$?; [ -z "$NPID" ] || killtree "$NPID"; rm -rf "$TMP"; exit_fault $r' EXIT
 
