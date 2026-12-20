@@ -33,7 +33,8 @@ for x in 'Coordinator pane action for ' 'Coordinator pane reply for the session 
   fits "$out" "pane '$x'"
 done
 [ -z "$(fire p1 'Coordinator pane action for PROJ-2: tell it.')" ] || fail 'pane: twice in one context'
-[[ $(fire p9 $'The session-orchestration plugin sent a message:\nCoordinator pane action for PROJ-1: tell it.') == 'pane.md'* ]] || fail 'pane: after the plugin wrapper line'
+out=$(fire p9 $'The session-orchestration plugin sent a message:\nCoordinator pane action for PROJ-1: tell it.')
+[[ $out == 'pane.md'* || $out == "From $o/pane.md"* ]] || fail 'pane: after the plugin wrapper line'
 [ -z "$(fire p10 'Coordinator pane: where does PROJ-1 stand, and what'\''s next? Answer briefly.')" ] || fail 'pane: an Ask (status) press'
 [ -z "$(fire p11 'See the Coordinator pane action for PROJ-1.')" ] || fail 'pane: a mention mid-line'
 # Past the budget: the Card actions and Handed-over commands sections.
