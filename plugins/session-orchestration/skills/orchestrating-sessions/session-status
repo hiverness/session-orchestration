@@ -2153,9 +2153,34 @@ cold_check() {
 # inbox and ends the nap, so the next poll reports it. A fetch that fails is tried at the next one, never a failed poll.
 # shortcut: a fixed 120 s poll (SESSION_STATUS_LINK_POLL_S in tests); make it a config key if someone needs another.
 LINK_POLL_S=${SESSION_STATUS_LINK_POLL_S:-120} link_next=0
+# superseded: `"NAME" (ID8)` of the caller's live successor, a session other than it named NAME-next or recorded in
+# NAME.next (a Desktop one); NAME is the caller's name less -next or -prev-K, and a renamed NAME-prev-K's is whoever
+# holds NAME. From the session files (a jq per file, as live_bg), and only once a name in them ends in -next or
+# -prev-K or a NAME.next is kept, since every watcher tick runs it.
+superseded() {
+  local id=${CLAUDE_CODE_SESSION_ID:-} d f s p nm rows me n
+  [ -n "$id" ] || return 1
+  [ -n "$(compgen -G "$HO_DIR/*.next"; while IFS=$'\t' read -r d _; do grep -lsE -e '-next"' -e '-prev-[0-9]+"' "$d"/sessions/*.json; done < <(list_accounts))" ] ||
+    return 1
+  rows=$(while IFS=$'\t' read -r d _; do for f in "$d"/sessions/*.json; do
+      jq -r 'select(.sessionId != null and .pid != null) | [.sessionId, .pid, .name // "unnamed"] | @tsv' "$f" 2>/dev/null; done
+    done < <(list_accounts) | while IFS=$'\t' read -r s p nm; do kill -0 "$p" 2>/dev/null && printf '%s\t%s\n' "$s" "$nm"; done)
+  me=$(awk -F'\t' -v i="$id" '$1 == i { print $2; exit }' <<<"$rows"); [ -n "$me" ] || return 1; n=$(ho_base "$me")
+  awk -F'\t' -v i="$id" -v n="$n" -v me="$me" -v r="$(ho_next "$n")" '$1 != i && ($2 == n "-next" || $1 == r || ($2 == n && me ~ /-prev-[0-9]+$/)) {
+    printf "\"%s\" (%s)\n", $2, substr($1, 1, 8); f = 1; exit } END { exit !f }' <<<"$rows"
+}
+# quiet_if_superseded (issue 667): once a successor runs, the old coordinator's watcher wakes it no more and acts on
+# nothing (no forwards, starts or stops), or both coordinators act on the same event; it sleeps until stopped, since
+# any exit wakes its session (issue 368). The old one stops it when its --await ready wakes it.
+quiet_if_superseded() {
+  local s; s=$(superseded) || return 0
+  echo "quiet: $s succeeds you, so this watcher wakes you no more. Act on nothing; forward each message to the inbox; --await ready wakes you."
+  [ -z "$AWAKE_PID" ] || kill "$AWAKE_PID" 2>/dev/null; AWAKE_PID=
+  while :; do sleep 3600; done
+}
 nap() {
   local left=$1 tick=${SESSION_STATUS_TICK_S:-60} s out b
-  while [ "$left" -gt 0 ]; do s=$((left < tick ? left : tick)); sleep "$s"; left=$((left - s)); idle_check
+  while [ "$left" -gt 0 ]; do s=$((left < tick ? left : tick)); sleep "$s"; left=$((left - s)); quiet_if_superseded; idle_check
     # scheduled starts (--launch --at | --after-reset) and limit resumes (limit_check, queued by --due itself): due ones
     # start now, and a start's result is the wake. Only its stdout: a warning on stderr with nothing due would end the
     # watcher at every tick.
