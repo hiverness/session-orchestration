@@ -2,11 +2,12 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { bashOutcome, HANDED_TTL, handedId, handedProblem, onYouOf, ownRelay, parseHanded, ranText, relayBlock, retryText, runConsent, runTail, sameCommand, USER_NO } from './register'
+import { bashOutcome, HANDED_DONE_DIR, HANDED_TTL, handedBlocked, handedId, handedProblem, nowSteps, onYouOf, orderHanded, ownRelay, parseHanded, parseHandedDone, ranText, relayBlock, retryText, runConsent, runTail, sameCommand, USER_NO } from './register'
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
 const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const DIR = '/h/.cache/session-status/commands'
+const DONE = `/h/${HANDED_DONE_DIR}`
 const CLAIMS = '/h/.cache/session-status/handed-claims/'
 const ok = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 
@@ -116,8 +117,8 @@ test('a command the pane has as an action (a sign-in button) is refused, pointin
   expect(wrote).toHaveLength(1)
 })
 
-// The pane open, with these command files in DIR; records Bash calls, removals and prompts.
-async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResult, claims = '') {
+// The pane open, with these command files in DIR (and optional completed records in DONE); records Bash calls, removals and prompts.
+async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResult, claims = '', doneFiles?: object[]) {
   mock.clock(on, { now: 10_000 })
   mock.env(on, { HOME: '/h' })
   on('session.id', async () => ({ value: 'sess-c' }))
@@ -127,14 +128,24 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
     return { value: undefined }
   })
   on('process.run', async (_, e) => {
-    if (e.argv[2] === 'rm -f "$@"') rm.push(String(e.argv[4]))
+    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String))
     const out = e.argv.includes('--root') ? '/w\n' : e.argv.includes('--agents') ? 'sess-9\tplugin-x\tworking\tclaude\t1\t/repo\tbackground\n' : ''
     return { value: { ...ok, stdout: out } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
-  on('fs.exists', async (_, e) => ({ value: e.path === DIR || files.some(f => e.path === `${DIR}/${(f as { id?: string }).id}.json`) }))
-  on('fs.list', async () => ({ value: files.map((f, i) => ({ name: `${(f as { id?: string }).id ?? i}.json`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
-  on('fs.read', async (_, e) => ({ value: e.path.startsWith(CLAIMS) ? claims : JSON.stringify(files.find(f => e.path.endsWith(`/${(f as { id?: string }).id}.json`)) ?? {}) }))
+  on('fs.exists', async (_, e) => ({
+    value: e.path === DIR || files.some(f => e.path === `${DIR}/${(f as { id?: string }).id}.json`) ||
+      (doneFiles !== undefined && (e.path === DONE || doneFiles.some(f => e.path === `${DONE}/${(f as { id?: string }).id}.json`))),
+  }))
+  on('fs.list', async (_, e) => ({
+    value: (e.path === DONE ? (doneFiles ?? []) : files)
+      .map((f, i) => ({ name: `${(f as { id?: string }).id ?? i}.json`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
+  on('fs.read', async (_, e) => ({
+    value: e.path.startsWith(CLAIMS) ? claims
+      : e.path.startsWith(`${DONE}/`) ? JSON.stringify((doneFiles ?? []).find(f => e.path.endsWith(`/${(f as { id?: string }).id}.json`)) ?? {})
+      : JSON.stringify(files.find(f => e.path.endsWith(`/${(f as { id?: string }).id}.json`)) ?? {}),
+  }))
   on('tool.call', { tool: 'Bash' }, async (_, e) => {
     calls.push({ command: e.command, consent: (e as { consent?: string }).consent })
     return bash()
@@ -237,5 +248,138 @@ test('the coordinator withdraws a command its pane lists once it is done another
   expect(String((await call('PROJ-5', 'make land-7')).result)).toContain('Withdrawn from the pane (handed over by sess-5)')
   expect(rm).toContain(`${DIR}/${h.id}.json`)
   expect(await ui.find({ type: 'Text', text: '! make land-7' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('after validation, ordering, handedBlocked and nowSteps', async () => {
+  expect(handedProblem('PROJ-1', 'step2', 'Runs step 2', 'step1')).toBeUndefined()
+  const badAfter = ['', '   ', 123, 'a\nb', 'a\u200bb', 'x'.repeat(2001), 'step2'] as const
+  expect(badAfter.map(a => handedProblem('PROJ-1', 'step2', 'Runs step 2', a) !== undefined)).toEqual(badAfter.map(() => true))
+  const s1 = { id: '1'.repeat(16), key: 'PROJ-1', session: 's1', cwd: '/w', account: '', command: 'npm run release', what: 'Releases', at: 20 }
+  const s2 = { id: '2'.repeat(16), key: 'PROJ-1', session: 's1', cwd: '/w', account: '', command: 'install-agent', what: 'Installs', at: 10, after: s1.command }
+  const s3 = { id: '3'.repeat(16), key: 'PROJ-1', session: 's1', cwd: '/w', account: '', command: 'verify-agent', what: 'Verifies', at: 5, after: s2.id }
+  expect(parseHanded(JSON.stringify(s2))).toEqual(s2)
+  expect(parseHanded(JSON.stringify({ ...s2, after: s2.id }))).toBeUndefined()
+  expect(parseHanded(JSON.stringify({ ...s2, after: '' }))).toBeUndefined()
+  const d1 = { id: s1.id, key: 'PROJ-1', command: s1.command, at: 30 }
+  expect(parseHandedDone(JSON.stringify(d1))).toEqual(d1)
+  expect(parseHandedDone(JSON.stringify({ ...d1, id: 'bad' }))).toBeUndefined()
+  // Predecessor renders before dependent even when dependent has an earlier `at`; cycles terminate safely.
+  expect(orderHanded([s3, s2, s1]).map(x => x.id)).toEqual([s1.id, s2.id, s3.id])
+  const cycA = { ...s1, id: 'a'.repeat(16), after: 'b'.repeat(16) }
+  const cycB = { ...s2, id: 'b'.repeat(16), after: 'a'.repeat(16) }
+  expect(orderHanded([cycA, cycB]).map(x => x.id).sort()).toEqual([cycA.id, cycB.id])
+  // Blocked while pending, blocked when missing (never succeeded), blocked when only another key succeeded; allowed once same key succeeded.
+  expect(handedBlocked(s1, [s1, s2], [])).toBeUndefined()
+  expect(handedBlocked(s2, [s1, s2], [])).toBe(s1.command)
+  expect(handedBlocked(s2, [s1, s2], [d1])).toBe(s1.command) // re-handed predecessor still pending blocks even if an older done exists
+  expect(handedBlocked(s2, [s2], [])).toBe(s1.command) // dismissed or never handed: still blocked
+  expect(handedBlocked(s2, [s2], [{ ...d1, key: 'OTHER-1' }])).toBe(s1.command) // different key does not unlock
+  expect(handedBlocked(s2, [s2], [d1])).toBeUndefined()
+  expect(handedBlocked(s3, [s2, s3], [d1])).toBe(s2.command) // id-based after resolves to pending command's text
+  // Now: excludes blocked commands until their predecessor succeeds.
+  expect(nowSteps([], [s1, s2], [], [], [], [])).toEqual(['Run "Releases" (PROJ-1)'])
+  expect(nowSteps([], [s2], [], [], [], [d1])).toEqual(['Run "Installs" (PROJ-1)'])
+})
+
+test('hand_command stores after, refuses self-reference, and clears stale done on re-hand', async ($, on) => {
+  mock.clock(on, { now: 5000 })
+  mock.env(on, { HOME: '/h' })
+  on('session.id', async () => ({ value: 'sess-1' }))
+  on('session.cwd', async () => ({ value: '/w' }))
+  const id1 = await handedId('sess-1', 'npm run release')
+  const id2 = await handedId('sess-1', 'install-agent')
+  const wrote: { path: string; text: string }[] = []
+  const rm: string[] = []
+  on('fs.exists', async (_, e) => ({ value: e.path === DONE }))
+  on('fs.list', async (_, e) => ({ value: e.path === DONE ? [{ name: `${id1}.json`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }] : [] }))
+  on('fs.read', async (_, e) => ({ value: e.path === `${DONE}/${id1}.json` ? JSON.stringify({ id: id1, key: 'PROJ-1', command: 'npm run release', at: 1000 }) : '' }))
+  on('fs.write', async (_, e) => {
+    wrote.push({ path: e.path, text: e.text })
+    return { value: undefined }
+  })
+  on('process.run', async (_, e) => {
+    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String))
+    return { value: ok }
+  })
+  const selfCmd = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'install-agent', what: 'Installs', after: 'install-agent' })
+  expect(selfCmd.deny).toContain('itself')
+  const selfId = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'install-agent', what: 'Installs', after: id2 })
+  expect(selfId.deny).toContain('itself')
+  // Re-handing step 1 clears its previous done file so dependents wait again.
+  const r1 = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'npm run release', what: 'Releases' })
+  expect(r1.deny).toBeUndefined()
+  expect(rm).toEqual([`${DONE}/${id1}.json`])
+  const r2 = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'install-agent', what: 'Installs', after: 'npm run release' })
+  expect(String(r2.result)).toContain('Run stays disabled until "npm run release" succeeds under PROJ-1')
+  expect(JSON.parse(wrote[1]?.text ?? '')).toMatchObject({ id: id2, key: 'PROJ-1', command: 'install-agent', after: 'npm run release' })
+})
+
+test('dependent command disables Run until its predecessor under the same key succeeds (failed Run keeps it disabled)', async ($, on) => {
+  const s1 = { id: 'a'.repeat(16), key: 'app-install', session: 'sess-1', cwd: '/w', account: '', command: 'npm run release', what: 'Builds and publishes', at: 9000 }
+  const s2 = { id: 'b'.repeat(16), key: 'app-install', session: 'sess-1', cwd: '/w', account: '', command: 'launchctl load agent.plist', what: 'Installs LaunchAgent', at: 9001, after: s1.command }
+  let failFirst = true
+  const { ui, calls, wrote } = await pane($, on, [s1, s2], () => {
+    if (failFirst) {
+      failFirst = false
+      return { isError: true, text: 'build failed', result: { stdout: '', stderr: 'build failed', interrupted: false } }
+    }
+    return { result: { stdout: 'done', stderr: '', interrupted: false }, text: 'done' }
+  })
+  // Before step 1 runs: step 1 has Run, step 2 has no Run button and shows what it waits on.
+  expect(await ui.find({ type: 'Button', key: `hrun-${s1.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'after: npm run release' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Run (waiting)' })).toBeDefined()
+  // Step 1 fails: step 2 stays disabled.
+  await ui.press({ key: `hrun-${s1.id}` })
+  expect(calls.map(c => c.command)).toEqual(['npm run release'])
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeUndefined()
+  // Step 1 succeeds: done record written, step 2's Run button unlocks and runs.
+  await ui.press({ key: `hrun-${s1.id}` })
+  expect(wrote.some(w => w.startsWith(`${DONE}/${s1.id}.json\t`))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Run (waiting)' })).toBeUndefined()
+  await ui.press({ key: `hrun-${s2.id}` })
+  expect(calls.map(c => c.command)).toEqual(['npm run release', 'npm run release', 'launchctl load agent.plist'])
+  await ui.unmount()
+})
+
+test('other-key success and Dismiss never unlock a dependent; withdraw (done another way) unlocks it', async ($, on) => {
+  const other = { id: '1'.repeat(16), key: 'OTHER-1', session: 'sess-1', cwd: '/w', account: '', command: 'npm run release', what: 'Other release', at: 9000 }
+  const s1 = { id: '2'.repeat(16), key: 'PROJ-1', session: 'sess-1', cwd: '/w', account: '', command: 'npm run release', what: 'Step 1', at: 9001 }
+  const s2 = { id: '3'.repeat(16), key: 'PROJ-1', session: 'sess-1', cwd: '/w', account: '', command: 'install-agent', what: 'Step 2', at: 9002, after: s1.id }
+  const w1 = { id: '4'.repeat(16), key: 'PROJ-2', session: 'sess-2', cwd: '/w', account: '', command: 'make release', what: 'Release', at: 9003 }
+  const w2 = { id: '5'.repeat(16), key: 'PROJ-2', session: 'sess-2', cwd: '/w', account: '', command: 'make deploy', what: 'Deploy', at: 9004, after: w1.command }
+  const { ui, calls } = await pane($, on, [other, s1, s2, w1, w2], () => ({ result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }))
+  // Id-based after displays predecessor's command text.
+  expect(await ui.find({ type: 'Text', text: 'after: npm run release' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeUndefined()
+  // Same command succeeding under a different key does not unlock PROJ-1's step 2.
+  await ui.press({ key: `hrun-${other.id}` })
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeUndefined()
+  // Dismissing step 1 without running it does not unlock step 2.
+  await ui.press({ key: `hdrop-${s1.id}` })
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeUndefined()
+  // Withdrawing a predecessor (coordinator verified it succeeded via `!` or retry) unlocks its dependent.
+  expect(await ui.find({ type: 'Button', key: `hrun-${w2.id}` })).toBeUndefined()
+  await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-2', command: 'make release', withdraw: true })
+  expect(await ui.find({ type: 'Button', key: `hrun-${w2.id}` })).toBeDefined()
+  await ui.press({ key: `hrun-${w2.id}` })
+  expect(calls.map(c => c.command)).toEqual(['npm run release', 'make deploy'])
+  await ui.unmount()
+})
+
+test('a fresh pane unlocks a dependent from persisted handed-done and drops expired done records', async ($, on) => {
+  const s2 = { id: '6'.repeat(16), key: 'PROJ-1', session: 'sess-1', cwd: '/w', account: '', command: 'install-agent', what: 'Installs', at: 9001, after: 'npm run release' }
+  const staleDep = { id: '7'.repeat(16), key: 'PROJ-2', session: 'sess-1', cwd: '/w', account: '', command: 'deploy', what: 'Deploys', at: 9001, after: 'build' }
+  const freshDone = { id: '8'.repeat(16), key: 'PROJ-1', command: 'npm run release', at: 9500 }
+  const expiredDone = { id: '9'.repeat(16), key: 'PROJ-2', command: 'build', at: 10_000 - HANDED_TTL - 1 }
+  const { ui, rm, calls } = await pane($, on, [s2, staleDep], () => ({ result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }), '', [freshDone, expiredDone])
+  expect(await ui.find({ type: 'Button', key: `hrun-${s2.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${staleDep.id}` })).toBeUndefined()
+  expect(rm).toContain(`${DONE}/${expiredDone.id}.json`)
+  await ui.press({ key: `hrun-${s2.id}` })
+  expect(calls.map(c => c.command)).toEqual(['install-agent'])
   await ui.unmount()
 })

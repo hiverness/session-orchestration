@@ -20,7 +20,7 @@ import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
 import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
-import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskKind, Board, Handed, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
+import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskKind, Board, Handed, HandedDone, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
 
 const PANE = 'coordinator'
 // An ask stays until answered or cancelled; past OLD_MS it is drawn as old (check it still applies). Its answer
@@ -54,6 +54,7 @@ const ydText = atom({ plugin: 'session-orchestration', key: 'ydText' } as const,
 const ydSum = atom({ plugin: 'session-orchestration', key: 'ydSum' } as const, null)
 const ydList = atom({ plugin: 'session-orchestration', key: 'ydList' } as const, false)
 const handed = atom({ plugin: 'session-orchestration', key: 'handed' } as const, [])
+const handedDone = atom({ plugin: 'session-orchestration', key: 'handedDone' } as const, [])
 const handedResult = atom({ plugin: 'session-orchestration', key: 'handedResult' } as const, null)
 const perms = atom({ plugin: 'session-orchestration', key: 'perms' } as const, [])
 const terminal = atom({ plugin: 'session-orchestration', key: 'terminal' } as const, 'plain')
@@ -810,9 +811,10 @@ export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<ty
 }
 // The Now line (#517): up to 3 next steps for the user, most pressing first. A waiting session or task whose key has
 // an ask queued counts as that ask (onYouOf), so the line agrees with the header.
-export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?: string }[], decisions: { label: string }[], tasks: { key: string; fact: string }[]) {
+export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?: string }[], decisions: { label: string }[], tasks: { key: string; fact: string }[], done: HandedDone[] = []) {
   const asked = (k?: string) => !!k && list.some(a => a.key === k)
-  return [...list.map(a => `Answer ask #${a.id} (${a.key})`), ...hs.map(h => `Run "${h.what}" (${h.key})`),
+  const runnable = hs.filter(h => !handedBlocked(h, hs, done))
+  return [...list.map(a => `Answer ask #${a.id} (${a.key})`), ...runnable.map(h => `Run "${h.what}" (${h.key})`),
     ...waits.filter(w => !asked(w.key)).map(w => `Reply to "${w.name}"`), ...decisions.map(p => `Decide: ${p.label}`),
     ...tasks.filter(t => !asked(t.key) && !waits.some(w => w.key === t.key)).map(t => `${t.key}: ${t.fact}`)].slice(0, 3)
 }
@@ -1507,6 +1509,7 @@ const HAND_SCHEMA = {
     key: { type: 'string', description: 'Your task key, e.g. PROJ-123 (no ticket: your 3-5 word task name joined by -)' },
     command: { type: 'string', maxLength: COMMAND_MAX, description: 'The command, one line, exactly as the user would type it after `!`, e.g. make release' },
     what: { type: 'string', maxLength: 200, description: 'One line on what it does and why you can\'t run it, e.g. "Pushes main and publishes the release"' },
+    after: { type: 'string', maxLength: COMMAND_MAX, description: 'Optional: the id or exact command of an earlier handed command under the same key that must succeed before the pane lets Run run this one' },
     withdraw: { type: 'boolean', description: 'true: take back the command handed over with this key and command (what may be left out) once its action is done any other way (you did it on a relayed approval, the user ran it with `!`, it happened by another route), so the pane stops offering it; what as handed. A session withdraws its own; the coordinator, its pane open, any its pane lists, once it has checked the outcome' },
   },
   required: ['key', 'command', 'what'],
@@ -1829,11 +1832,14 @@ function refreshActivity($: EngineInterface) {
 export const HANDED_DIR = '.cache/session-status/commands'
 // Per project root: the handed ids its panes listed (loadHanded).
 const HANDED_CLAIMS_DIR = '.cache/session-status/handed-claims'
+// Succeeded (or withdrawn as done) handed commands, one file each under $HOME, kept for HANDED_TTL for `after` ordering.
+export const HANDED_DONE_DIR = '.cache/session-status/handed-done'
 export const HANDED_TTL = 3 * 86_400_000 // ponytail: a command older than 3 days is stale; its session can hand it again
 // Unset, or no environment to read (a test that mocks none), reads as ''. $.env.get takes a literal name.
 const accountOf = async ($: EngineInterface) => (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)) ?? ''
 const homePath = async ($: EngineInterface, rel: string) => `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/${rel}`
 const handedDir = ($: EngineInterface) => homePath($, HANDED_DIR)
+const handedDoneDir = ($: EngineInterface) => homePath($, HANDED_DONE_DIR)
 // Permission prompts (hooks/blocked.sh): its records, and the grants an Allow this call press writes, the only writer.
 export const BLOCKED_DIR = '.cache/session-status/blocked'
 export const GRANTS_DIR = '.cache/session-status/grants'
@@ -1965,7 +1971,7 @@ export function weeklyLine(limits: SessionRateLimit[], kind = 'seven_day'): stri
 }
 // What's wrong with a hand_command call, or undefined. One line, no control or bidi character: the pane shows it
 // whole and Run runs exactly what it shows.
-export function handedProblem(key: unknown, command: unknown, what: unknown): string | undefined {
+export function handedProblem(key: unknown, command: unknown, what: unknown, after?: unknown): string | undefined {
   if (typeof key !== 'string' || !/^\S{1,64}$/.test(key)) return 'key is the task key (or a 3-5 word name joined by -), no spaces'
   if (typeof command !== 'string' || !command.trim()) return 'command is the command the user would run after `!`'
   if (typeof what !== 'string' || !what.trim()) return 'what says in one line what the command does'
@@ -1974,6 +1980,12 @@ export function handedProblem(key: unknown, command: unknown, what: unknown): st
   if (/^\s*(cd|pushd)(\s|$)/.test(command)) return "command runs in the coordinator's folder already: drop the cd and use absolute paths"
   if (what.length > 200) return 'what is at most 200 characters'
   if (interactive(command)) return 'an interactive command (claude attach, a bare or resumed claude, an editor, pager or tmux) would hang Run inside a tool call: hand the user the `! ` line in your report instead'
+  if (after !== undefined) {
+    if (typeof after !== 'string' || !after.trim()) return 'after is the id or exact command of an earlier handed command under the same key'
+    if (clean(after) !== after || /[\t\n\u061c\u200b-\u200f\u2028\u2029\ufeff]/.test(after)) return 'after is one line, with no control, bidi or zero-width characters'
+    if (after.length > COMMAND_MAX) return `after is at most ${COMMAND_MAX} characters`
+    if (after === command) return 'after cannot name this command itself'
+  }
 }
 // A full-screen or interactive program: Run makes a Bash tool call, which has no terminal for it.
 // shortcut: the common TUIs by name only, add one when a handed command hangs Run.
@@ -1992,10 +2004,55 @@ export function parseHanded(text: string): Handed | undefined {
   } catch {
     return
   }
-  const { id, key, session, cwd, account, command, what, at } = o ?? {}
+  const { id, key, session, cwd, account, command, what, at, after } = o ?? {}
   if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || typeof session !== 'string' || typeof cwd !== 'string' ||
-      typeof account !== 'string' || typeof at !== 'number' || handedProblem(key, command, what)) return
-  return { id, key: String(key), session, cwd, account, command: String(command), what: String(what), at }
+      typeof account !== 'string' || typeof at !== 'number' || handedProblem(key, command, what, after) ||
+      (after !== undefined && after === id)) return
+  return {
+    id, key: String(key), session, cwd, account, command: String(command), what: String(what), at,
+    ...(typeof after === 'string' ? { after } : {}),
+  }
+}
+export function parseHandedDone(text: string): HandedDone | undefined {
+  let o: Record<string, unknown>
+  try {
+    o = JSON.parse(text)
+  } catch {
+    return
+  }
+  const { id, key, command, at } = o ?? {}
+  if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || typeof key !== 'string' || !/^\S{1,64}$/.test(key) ||
+      typeof command !== 'string' || !command.trim() || typeof at !== 'number') return
+  return { id, key, command, at }
+}
+export const matchesAfter = (p: { id: string; command: string }, after: string) => p.id === after || p.command === after
+// A command's unmet predecessor under the same key, or undefined when it can run: blocked while a matching command is
+// still pending under the same key, or until one under the same key has succeeded (Run exited 0, or withdrawn as done).
+export function handedBlocked(h: Handed, hs: Handed[], done: HandedDone[]): string | undefined {
+  const after = h.after
+  if (!after) return
+  const pending = hs.find(p => p.id !== h.id && p.key === h.key && matchesAfter(p, after))
+  if (pending) return pending.command
+  if (done.some(d => d.key === h.key && matchesAfter(d, after))) return
+  return after
+}
+// Orders commands so predecessors under the same key render above their dependents (ties by `at`; cycles stay in `at` order).
+export function orderHanded(items: Handed[]): Handed[] {
+  const byAt = [...items].sort((a, b) => a.at - b.at)
+  const out: Handed[] = []
+  const seen = new Set<string>()
+  const visiting = new Set<string>()
+  const visit = (h: Handed) => {
+    if (seen.has(h.id) || visiting.has(h.id)) return
+    visiting.add(h.id)
+    const after = h.after
+    if (after) for (const p of byAt) if (p.id !== h.id && p.key === h.key && matchesAfter(p, after)) visit(p)
+    visiting.delete(h.id)
+    seen.add(h.id)
+    out.push(h)
+  }
+  for (const h of byAt) visit(h)
+  return out
 }
 // The first 16 hex digits of a text's sha256.
 export const hex16 = async (text: string) =>
@@ -2068,19 +2125,48 @@ async function loadHanded($: EngineInterface) {
     }
     return h && f.name === `${h.id}.json` ? h : undefined
   }))
-  const found = read_
-    .filter((h): h is Handed => !!h && mine(h) && h.at > (droppedHanded.get(h.id) ?? -1))
-    .sort((a, b) => a.at - b.at)
+  const found = orderHanded(read_.filter((h): h is Handed => !!h && mine(h) && h.at > (droppedHanded.get(h.id) ?? -1)))
   // Ours by this sweep's sessions, kept; ids whose file is gone, dropped.
   const ids = new Set(read_.flatMap(h => (h ? [h.id] : [])))
   const keep = [...new Set([...claimed, ...(b ? found.filter(h => here.has(h.session)).map(h => h.id) : [])])].filter(id => ids.has(id))
   if (claimsFile && claimsRead !== null && keep.join('\n') !== [...claimed].join('\n')) await $.fs.write(claimsFile, keep.join('\n')).catch(() => undefined)
+  const doneDir = await handedDoneDir($)
+  const doneExists = await $.fs.exists(doneDir).catch(() => false)
+  const doneListed = doneExists ? await $.fs.list(doneDir).then(l => l.filter(f => f.kind === 'file' && f.name.endsWith('.json')), () => null) : null
+  const doneDisk = doneListed ? (await Promise.all(doneListed.map(async f => {
+    const d = parseHandedDone(String(await $.fs.read(`${doneDir}/${f.name}`).catch(() => '')))
+    if (d && now - d.at > HANDED_TTL) {
+      await runBash($, ['-c', 'rm -f "$@"', '_', `${doneDir}/${f.name}`]).catch(() => undefined)
+      return
+    }
+    return d && f.name === `${d.id}.json` ? d : undefined
+  }))).filter((d): d is HandedDone => !!d) : null
+  const liveIds = new Set(found.map(h => h.id))
+  await update($, handedDone, cur => (doneDisk ?? cur.filter(d => now - d.at <= HANDED_TTL)).filter(d => !liveIds.has(d.id)))
   await update($, handed, cur => found.map(h => {
     const was = cur.find(c => c.id === h.id && c.command === h.command)
     return { ...h, ...(was?.running ? { running: true as const } : {}), ...(was?.outcome ? { outcome: was.outcome } : {}) }
   }))
   if (!found.length) await update($, handedResult, () => null) // the last Run's line shows until the next read
   await syncStatus($)
+}
+async function markHandedDone($: EngineInterface, h: Handed) {
+  const d: HandedDone = { id: h.id, key: h.key, command: h.command, at: await $.clock.now() }
+  await $.fs.write(`${await handedDoneDir($)}/${d.id}.json`, JSON.stringify(d)).catch(() => undefined)
+  if (timer) await update($, handedDone, cur => [...cur.filter(x => x.id !== d.id), d])
+}
+async function clearHandedDone($: EngineInterface, h: Pick<Handed, 'id' | 'key' | 'command'>) {
+  const dir = await handedDoneDir($)
+  if (await $.fs.exists(dir).catch(() => false)) {
+    const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && f.name.endsWith('.json'))
+    const stale = (await Promise.all(files.map(async f => {
+      const p = `${dir}/${f.name}`
+      const d = parseHandedDone(String(await $.fs.read(p).catch(() => '')))
+      return d && (d.id === h.id || (d.key === h.key && d.command === h.command)) ? p : undefined
+    }))).filter((p): p is string => !!p)
+    if (stale.length) await runBash($, ['-c', 'rm -f "$@"', '_', ...stale]).catch(() => undefined)
+  }
+  if (timer) await update($, handedDone, cur => cur.filter(d => d.id !== h.id && !(d.key === h.key && d.command === h.command)))
 }
 async function dropHanded($: EngineInterface, h: Handed) {
   droppedHanded.set(h.id, h.at)
@@ -2102,6 +2188,14 @@ export function runTail(text: string, stderr: string, ok: boolean) {
 // nothing is done twice. Refused by anything but the user's own No (a mod's own call can't show a permission prompt):
 // the coordinator is asked to make the call itself, where the prompt shows.
 async function runHanded($: EngineInterface, h: Handed) {
+  if (h.after) {
+    const wait = handedBlocked(h, await read($, handed), await read($, handedDone))
+    if (wait) {
+      const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
+      await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: `not run: waiting on ${wait}`, at }))
+      return
+    }
+  }
   let free = false
   await update($, handed, l => l.map((x): Handed => {
     if (x.id !== h.id || x.running) return x
@@ -2124,7 +2218,10 @@ async function runHanded($: EngineInterface, h: Handed) {
   }
   const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
   await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok, line, at }))
-  if (ok) await dropHanded($, h)
+  if (ok) {
+    await markHandedDone($, h)
+    await dropHanded($, h)
+  }
   else await update($, handed, l => l.map(({ running, ...x }): Handed => (x.id === h.id ? { ...x, outcome: line || 'failed' } : { ...x, ...(running ? { running } : {}) })))
   await $.prompt.submit({ text: retry ? retryText(h, line) : ranText(h, ok, line, block) })
 }
@@ -2735,7 +2832,7 @@ export const register: Register = on => {
 
   // A session's `!` command for the user, into HANDED_DIR for the coordinator pane (any session, any account).
   on('tool.call', { tool: 'mcp__session-orchestration__hand_command' }, async ($, e) => {
-    const { key, command, what, withdraw } = e
+    const { key, command, what, after, withdraw } = e
     const session = await $.session.id()
     if (withdraw === true) {
       // Only this session's own file: the id is its session and the command.
@@ -2743,6 +2840,7 @@ export const register: Register = on => {
       const file = `${await handedDir($)}/${id}.json`
       const h = await $.fs.read(file).then(parseHanded, () => undefined)
       if (h && h.session === session && h.key === key) {
+        await markHandedDone($, h)
         if (timer) await dropHanded($, h)
         else await runBash($, ['-c', 'rm -f "$@"', '_', file])
         return { result: `Withdrawn (id ${id}): the pane no longer offers it.` }
@@ -2753,20 +2851,28 @@ export const register: Register = on => {
       const dir = await handedDir($)
       const now = (await Promise.all(listed.map(x => $.fs.read(`${dir}/${x.id}.json`).then(parseHanded, () => undefined))))
         .filter((x): x is Handed => !!x && x.key === key && x.command === command)
-      for (const x of now) await dropHanded($, x)
+      for (const x of now) {
+        await markHandedDone($, x)
+        await dropHanded($, x)
+      }
       if (now.length) return { result: `Withdrawn from the pane (handed over by ${now.map(x => x.session.slice(0, 8)).join(', ')}): tell ${now.length > 1 ? 'those sessions' : 'that session'} it is done.` }
       return { result: `Nothing to withdraw: you have no handed command "${String(command)}" under ${String(key)}${timer ? ', and the pane lists none' : ''}.` }
     }
-    const bad = handedProblem(key, command, what)
+    const bad = handedProblem(key, command, what, after)
     if (bad) return { deny: `hand_command: ${bad}.` }
     const act = await paneActionFor($, String(command)).catch(() => undefined)
     if (act) return { deny: `hand_command: this is the pane's "${act.label}" action${act.hotkey ? ` (key ${act.hotkey})` : ''}, shown whenever it is needed. Don't hand it over or ask: say in your report that it waits on that button, and carry on with what doesn't need it.` }
+    const id = await handedId(session, String(command))
+    if (typeof after === 'string' && after === id) return { deny: 'hand_command: after cannot name this command itself.' }
     const h: Handed = {
-      id: await handedId(session, String(command)), key: String(key), session, cwd: await $.session.cwd(),
+      id, key: String(key), session, cwd: await $.session.cwd(),
       account: await accountOf($), command: String(command), what: String(what), at: await $.clock.now(),
+      ...(typeof after === 'string' ? { after } : {}),
     }
+    await clearHandedDone($, h)
     await $.fs.write(`${await handedDir($)}/${h.id}.json`, JSON.stringify(h))
-    return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}). Also give them \`! ${h.command}\` in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
+    const afterNote = h.after ? ` Run stays disabled until "${h.after}" succeeds under ${h.key}.` : ''
+    return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}).${afterNote} Also give them \`! ${h.command}\` in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
   })
 
   // Each account's 7-day and 5-hour reading, for session-status's weekly use and warning (lib.sh weekly_use) and the
@@ -3086,6 +3192,7 @@ export const register: Register = on => {
     const ydS = await read($, ydSum)
     const ydRaw = await read($, ydList)
     const hs = await read($, handed)
+    const hDone = await read($, handedDone)
     const ranLast = await read($, handedResult)
     const perms_ = await read($, perms)
     const answers_ = await read($, answers)
@@ -3678,7 +3785,7 @@ export const register: Register = on => {
       (st?.tasks ?? []).filter(t => groupOfT.get(t) === 'Needs action').flatMap(t => {
         const f = factsOf(t).find(x => x.onYou)
         return f ? [{ key: t.key, fact: f.text }] : []
-      }))
+      }), hDone)
     const rem = reminders(pend, localDay(now))
     // A fold (foldOf): one row for the items, their copied commands joined, each item's text in its card.
     const foldRow = (title: string, fold: string[], accent: Color) => {
@@ -4090,20 +4197,26 @@ export const register: Register = on => {
             {[...hs.reduce((m, c) => m.set(c.key, [...(m.get(c.key) ?? []), c]), new Map<string, Handed[]>())].map(([key, items]) => (
               <Box key={`hgrp-${key}`} flexDirection="column">
                 <Text bold>{key}</Text>
-                {items.map(c => (
-                  <Box key={`h-${c.id}`} flexDirection="column" paddingLeft={2}>
-                    <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {ago(now - c.at)}</Text></Text>
-                    <Text wrap="wrap" color="claude">! {c.command}</Text>
-                    {c.account !== myAccount && <Text dimColor wrap="wrap">handed over under {c.account || 'the default account'}; it runs under this session's</Text>}
-                    {c.cwd !== (acts?.root ?? c.cwd) && <Text dimColor wrap="wrap">handed over from {c.cwd}; it runs in {acts?.root}</Text>}
-                    {c.outcome && <Text color="error" wrap="wrap">last run: {c.outcome}</Text>}
-                    <Box columnGap={2}>
-                      <Button key={`hrun-${c.id}`} label={c.running ? 'Running…' : 'Run'} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />
-                      <Button key={`hcopy-${c.id}`} plain label="Copy" onPress={p => (logPress($, 'Copy handed'), copy(c.command)(p))} />
-                      <Button key={`hdrop-${c.id}`} plain dimColor label="Dismiss" onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
+                {items.map(c => {
+                  const wait = handedBlocked(c, hs, hDone)
+                  return (
+                    <Box key={`h-${c.id}`} flexDirection="column" paddingLeft={2}>
+                      <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {ago(now - c.at)}</Text></Text>
+                      <Text wrap="wrap" color="claude">! {c.command}</Text>
+                      {wait && <Text dimColor wrap="wrap">after: {wait}</Text>}
+                      {c.account !== myAccount && <Text dimColor wrap="wrap">handed over under {c.account || 'the default account'}; it runs under this session's</Text>}
+                      {c.cwd !== (acts?.root ?? c.cwd) && <Text dimColor wrap="wrap">handed over from {c.cwd}; it runs in {acts?.root}</Text>}
+                      {c.outcome && <Text color="error" wrap="wrap">last run: {c.outcome}</Text>}
+                      <Box columnGap={2}>
+                        {wait
+                          ? <Text dimColor>Run (waiting)</Text>
+                          : <Button key={`hrun-${c.id}`} label={c.running ? 'Running…' : 'Run'} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />}
+                        <Button key={`hcopy-${c.id}`} plain label="Copy" onPress={p => (logPress($, 'Copy handed'), copy(c.command)(p))} />
+                        <Button key={`hdrop-${c.id}`} plain dimColor label="Dismiss" onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
+                      </Box>
                     </Box>
-                  </Box>
-                ))}
+                  )
+                })}
               </Box>
             ))}
             {ranLast && (
