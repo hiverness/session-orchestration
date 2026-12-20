@@ -1,5 +1,6 @@
 name: release
-# Numbers what a push to main changed: release.sh adds the release commit `<plugin> <version>: <text>` and pushes it.
+# Numbers what a push to main changed: release.sh adds the release commit `<plugin> <version>: <text>`, tags each
+# released plugin `<plugin>--v<version>`, and pushes them atomically.
 # Runs one at a time; release.sh reads what's pending from main itself, so a run that GitHub drops from the queue
 # (it keeps one pending) is covered by the next, and the run on the release commit's own push finds nothing.
 on:

@@ -193,7 +193,8 @@ claude plugin install session-orchestration@session-orchestration
 Updating an install from before project-memory split off: `claude plugin install project-memory@session-orchestration`
 too if `session-status --init --check` says it isn't installed (until then, background sessions have no guards).
 
-To update:
+To update (auto-update is off by default for third-party marketplaces — enable it in `/plugin` → **Marketplaces** →
+`session-orchestration`, or run):
 
 ```
 claude plugin marketplace update session-orchestration

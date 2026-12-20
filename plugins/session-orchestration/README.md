@@ -44,9 +44,11 @@ Your host's doc in [interfaces/](interfaces/README.md) gives the commands. Insta
 [project-memory](../project-memory/README.md) too (a dependency); for memory, `/graduate` and the background guards
 without a coordinator, install only `project-memory@session-orchestration`.
 
-Releases carry no tags: each change lands on `main` as a commit titled
-`session-orchestration <version>: <what changed>`, so the commit list is the changelog and `version` in
-`plugins/session-orchestration/.claude-plugin/plugin.json` on `main` is the newest.
+Third-party marketplaces do not auto-update by default: enable auto-update in your host's marketplace settings or
+update by hand (your host doc's Install and update gives the commands).
+
+Each change lands on `main` as a commit titled `session-orchestration <version>: <what changed>` with a
+`session-orchestration--v<version>` tag. Weekly user-facing summaries live in [CHANGELOG.md](../../CHANGELOG.md).
 
 A running session keeps the hooks and tools it started with until its plugins reload: ask the coordinator to reload
 (it calls `reload_plugins`, and messages a worker to do the same). Where the reload fails or can't run in that

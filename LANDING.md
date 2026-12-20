@@ -4,10 +4,12 @@ Read this before your first commit on a plugin change, and before you install or
 
 1. `version` lives only in `plugins/<plugin>/.claude-plugin/plugin.json`, and a branch leaves it alone: the release
    workflow (`.github/workflows/release.yml`, running `.github/release.sh`) numbers each plugin from main's version
-   when the change lands, one push at a time, so two branches never claim the same number. Commit as
+   when the change lands, one push at a time, so two branches never claim the same number, and tags each released
+   plugin `<plugin>--v<version>` (pushed atomically with the release commit). Commit as
    `<plugin>: <what changed, in plain words>`; the release commit becomes `<plugin> <version>: <that text>`: the next
    minor, or the next patch when every commit of the change carries a `Release: patch` trailer
-   (`git commit --trailer 'Release: patch'`). A plugin's docs ship with its code, so they carry no "from the release
+   (`git commit --trailer 'Release: patch'`). Weekly user-facing summaries of those per-merge releases go in
+   `CHANGELOG.md`. A plugin's docs ship with its code, so they carry no "from the release
    after <feature>" note (`docs-lint.py` refuses one outside migrations.md, whose From column says it that way, never
    with a version that doesn't exist yet). A branch that bumped `version` in its last commit keeps that number.
    A change to what setup writes, or to where a project's files live, ships its migration: see "Adding a migration" in

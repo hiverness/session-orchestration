@@ -13,6 +13,18 @@ claude plugin marketplace add hiverness/session-orchestration
 claude plugin install session-orchestration@session-orchestration   # or project-memory@session-orchestration alone
 ```
 
+Background auto-update is off by default for third-party marketplaces in Claude Code. Turn it on in `/plugin` →
+**Marketplaces** → `session-orchestration`, or update by hand:
+
+```
+claude plugin marketplace update session-orchestration
+claude plugin update session-orchestration@session-orchestration
+claude plugin update project-memory@session-orchestration
+```
+
+Each merged change bumps the plugin's `version` and tags `<plugin>--v<version>`. Weekly user-facing release notes live
+in [CHANGELOG.md](CHANGELOG.md).
+
 ## Contributing
 
 `CLAUDE.md` has the release steps. Checks, all run by CI (`.github/workflows/test.yml`):
