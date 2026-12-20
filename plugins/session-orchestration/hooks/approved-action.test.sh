@@ -6,6 +6,7 @@
 # else it refuses. TEST_JOBS at a time (default the CPU count, 1 = one after another).
 set -euo pipefail; unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME   # the person-wide config, usage log, caches: never the real ones
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/grants.sh"
 if [ -z "${TEST_SECTION:-}" ]; then
   all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0")
   # The whole suite is CI's (minutes of every core): locally, name the sections your change touches, or TEST_ALL=1.
@@ -28,7 +29,7 @@ cid=99999999-2222-3333-4444-555555555555
 home=$tmp/home; proj=$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
 mkdir -p "$proj" "$tmp/bin"
 now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z) old=2020-01-01T00:00:00.000Z
-printf 'Looks good to me.\n' > "$tmp/body.txt"; sha=$(shasum -a 256 "$tmp/body.txt" | cut -d' ' -f1)
+printf 'Looks good to me.\n' > "$tmp/body.txt"; sha=$(sha256_of "$tmp/body.txt")
 printf 'Ship it.\n' > "$tmp/other.txt"
 cp "$tmp/body.txt" "$tmp/x-review-pr-20-comment.md"
 
@@ -558,7 +559,7 @@ r=$(SO_SCRUB_SECS=15 run "$fbc --body-file $tmp/fb-clean.txt")
 [ "$r" = pass ] || { echo "FAIL (a retry reads the list the timed-out scrub cached): $r"; exit 1; }
 mv "$tmp/claude.fast" "$tmp/bin/claude"
 # A hit goes the relay way: the user's relayed yes passes a false positive.
-hsha=$(shasum -a 256 "$tmp/fb-hit.txt" | cut -d' ' -f1)
+hsha=$(sha256_of "$tmp/fb-hit.txt")
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"
 relay "yes, open the PROJ-32 PR" "create pr on $fbrepo from $tmp/fb-hit.txt (sha256 $hsha) --title \"Fix relay\" for PROJ-32" >> "$w"
 check "$fbc --body-file $tmp/fb-hit.txt" allow "feedback.send auto, a hit with a relayed approval"
@@ -591,7 +592,7 @@ typed "Work on fb-relay: Apply plugin feedback: $tmp/c-moved.md. Follow feedback
 export GH_STUB="neworg/${fbrepo#*/}"; check "$fbc --body-file $tmp/fb-clean.txt" pass "issue first: a case sent under the repo's new owner"
 export GH_STUB="other/${fbrepo#*/}"; check "$fbc --body-file $tmp/fb-clean.txt" deny "issue first: another owner gh doesn't resolve the repo to"
 unset GH_STUB
-nsha=$(shasum -a 256 "$tmp/fb-clean.txt" | cut -d' ' -f1)
+nsha=$(sha256_of "$tmp/fb-clean.txt")
 typed "yes, open the PROJ-33 PR" "$now" >> "$proj/$cid.jsonl"
 relay "yes, open the PROJ-33 PR" "create pr on $fbrepo from $tmp/fb-clean.txt (sha256 $nsha) --title \"Fix relay\" for PROJ-33" >> "$w"
 check "$fbc --body-file $tmp/fb-clean.txt" allow "issue first: no issue, with a relayed approval"
@@ -997,7 +998,7 @@ fi
 if section misc; then
 repo
 # A Teams attachment goes into the action with its sha256.
-osha=$(shasum -a 256 "$tmp/other.txt" | cut -d' ' -f1)
+osha=$(sha256_of "$tmp/other.txt")
 typed "yes, send the PROJ-24 message" "$now" >> "$proj/$cid.jsonl"
 relay "yes, send the PROJ-24 message" "send teams message $tmp/body.txt to 19:att@thread.v2 --attachments $tmp/other.txt (sha256 $osha) (sha256 $sha) for PROJ-24" >> "$w"
 check "msgraph message send 19:att@thread.v2 --body-file $tmp/body.txt --attachments other.txt" deny "a relative attachment"
@@ -1043,6 +1044,36 @@ check "brew list --versions rtk gh jq bun 2>&1" pass "gh after rtk in an argumen
 check "brew list rtk gh pr merge 99" deny "gated words after an argument rtk: not a call, but fails closed"
 check "rtk gh pr merge 99 -R acme/app" deny "rtk gh, a gated call"
 check "gh api repos/a/b/releases/latest --jq '.a+\" \"+.b' 2>&1; gh api repos/c/d" pass "two read-only gh api calls in a ;-chain"
+# No shasum on PATH (Git Bash on Windows): sha256_of uses sha256sum, then shasum, then openssl.
+nosh=$tmp/nosh; mkdir -p "$nosh" "$tmp/empty"
+for t in awk bash basename cat cut date dirname env find git grep head jq kill mkdir mktemp mv perl printf ps rm sed sh sleep sort stat tail tr uname wc xargs; do
+  p=$(type -P "$t" 2>/dev/null) && ln -s "$p" "$nosh/$t" || :
+done
+if p=$(command -v sha256sum 2>/dev/null); then ln -s "$p" "$nosh/sha256sum"
+else printf '#!/bin/sh\nexec %s -a 256 "$@"\n' "$(command -v shasum)" > "$nosh/sha256sum" && chmod +x "$nosh/sha256sum"; fi
+[ "$(PATH=$nosh sha256_of "$tmp/body.txt")" = "$sha" ] && [ "$(printf 'Looks good to me.\n' | PATH=$nosh sha256_of)" = "$sha" ] ||
+  { echo "FAIL: sha256_of with sha256sum only"; exit 1; }
+if p=$(command -v openssl 2>/dev/null); then
+  mkdir -p "$tmp/ossl"; ln -s "$p" "$tmp/ossl/openssl"
+  [ "$(PATH=$tmp/ossl sha256_of "$tmp/body.txt")" = "$sha" ] && [ "$(printf 'Looks good to me.\n' | PATH=$tmp/ossl sha256_of)" = "$sha" ] ||
+    { echo "FAIL: sha256_of with openssl only"; exit 1; }
+fi
+! PATH=$tmp/empty sha256_of "$tmp/body.txt" 2>/dev/null || { echo "FAIL: sha256_of with no hash tool"; exit 1; }
+typed "yes, open the PROJ-34 issue" "$now" >> "$proj/$cid.jsonl"
+ic="gh issue create -R acme/app --title Bug --body-file $tmp/body.txt"
+r=$(jq -nc --arg c "$ic" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
+  (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$nosh bash "$here/approved-action.sh"))
+[[ $(jq -r '.hookSpecificOutput.permissionDecision' <<<"$r") = deny && $(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$r") == *"(sha256 $sha)"* ]] ||
+  { echo "FAIL: approved-action without shasum (deny): $r"; exit 1; }
+relay "yes, open the PROJ-34 issue" "create issue on acme/app from $tmp/body.txt (sha256 $sha) --title Bug for PROJ-34" >> "$w"
+r=$(jq -nc --arg c "$ic" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
+  (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$nosh bash "$here/approved-action.sh"))
+[ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$r")" = allow ] ||
+  { echo "FAIL: approved-action without shasum (allow): $r"; exit 1; }
+r=$(jq -nc --arg c "$ic" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp}' |
+  (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$nosh bash "$here/approved-action.sh"))
+[ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$r")" = deny ] ||
+  { echo "FAIL: approved-action without shasum (used once): $r"; exit 1; }
 check "gh pr view 1 -R acme/app; gh pr merge 99 -R acme/app" deny "a gated call after a read in a ;-chain"
 fi
 
@@ -1762,7 +1793,7 @@ check "gh pr merge 60 -R acme/app --rebase" allow "a pane grant backed by its co
 reason=$(run_reason "gh pr merge 60 -R acme/app --rebase")
 [[ $reason == *"used once already"* ]] || { echo "FAIL (a pane grant, used once): $reason"; exit 1; }
 # its used stamp is the one session-status --relay checks: keyed by the grant file alone
-[ -e "$home/.cache/session-status/approved/$(printf '%s|grant|grant' "$gd/act-a-1.json" | shasum -a 256 | cut -c1-32)" ] ||
+[ -e "$home/.cache/session-status/approved/$(printf '%s|grant|grant' "$gd/act-a-1.json" | sha256_of | cut -c1-32)" ] ||
   { echo "FAIL (a pane grant's used stamp, keyed by its file)"; exit 1; }
 # A hand-written relay quoting that used grant's Yes (verifiable in the coordinator's transcript) is spent too.
 gq="Approval pane answer for app-fix: Yes. Asked: Go? Action: merge acme/app#60 (app-fix)"
@@ -1771,7 +1802,7 @@ check "gh pr merge 60 -R acme/app --rebase" deny "a relay quoting a used pane gr
 # A grant used under the old stamp key (its action and JSON): still used once.
 grant act-o-1.json app-fix "merge acme/app#63 (app-fix)"
 o=$(jq -c '{grant: 1, name: .session, quote, action, key, by}' "$gd/act-o-1.json")
-: > "$home/.cache/session-status/approved/$(printf '%s|%s|%s' "$gd/act-o-1.json" "merge acme/app#63" "$o" | shasum -a 256 | cut -c1-32)"
+: > "$home/.cache/session-status/approved/$(printf '%s|%s|%s' "$gd/act-o-1.json" "merge acme/app#63" "$o" | sha256_of | cut -c1-32)"
 check "gh pr merge 63 -R acme/app --rebase" deny "a pane grant used under the old stamp key"
 reason=$(run_reason "gh pr merge 63 -R acme/app --rebase")
 [[ $reason == *"used once already"* ]] || { echo "FAIL (a pane grant used under the old stamp key): $reason"; exit 1; }

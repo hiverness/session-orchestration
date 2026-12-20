@@ -4,6 +4,7 @@
 # Run: bash retro.test.sh  (prints "ok" or the failed check).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../hooks/grants.sh"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 home=$tmp/home; a=$home/.claude/projects/-x-proj b=$home/.claude-other/projects/-x-other
 mkdir -p "$a" "$b" "$home/.claude-work" "$tmp/bin"
@@ -289,7 +290,7 @@ grep -q $'^post\tapp#31\tpppppppp' <<<"$out" && grep -q ' post=3 ' <<<"$out" || 
 # A start line's kind decides: a task named for a review feature posts nothing; a review start named plainly posts.
 us=$tmp/ustate/session-orchestration; mkdir -p "$us"
 printf '{"t":1791800000,"k":"start","what":"%s","model":"opus","effort":"high","sess":"%s"}\n' \
-  task "$(printf %s fb-review-word | shasum -a 256 | cut -c1-12)" review "$(printf %s scan-2 | shasum -a 256 | cut -c1-12)" > "$us/usage.jsonl"
+  task "$(printf %s fb-review-word | sha256_of | cut -c1-12)" review "$(printf %s scan-2 | sha256_of | cut -c1-12)" > "$us/usage.jsonl"
 for x in q:fb-review-word:40 r:scan-2:41; do IFS=: read -r c n p <<<"$x"
   printf '%s\n' "{\"type\":\"agent-name\",\"agentName\":\"$n\"}" \
     '{"type":"user","timestamp":"2026-10-12T12:40:00.000Z","message":{"content":"Session task: PROJ-3"}}' \
@@ -453,7 +454,7 @@ echo '{"t":1791822700,"k":"escalate","what":"chunk","model":"opus","effort":"hig
 # kinds: start lines joined by sha256(name)[:12]. kind-worker (17:00, build) ran in dddddd01 (a nudge, a done reply
 # the gate refused) and its successor dddddd02 (done at 17:30); dddddd00, an older session of that name, isn't it.
 # kind-scan ran on haiku: $1 for 1M input where opus would be $5. A start without sess stays unjoined.
-h() { printf %s "$1" | shasum -a 256 | cut -c1-12; }
+h() { printf %s "$1" | sha256_of | cut -c1-12; }
 cat > "$a/dddddd00-1111.jsonl" <<'EOF'
 {"type":"agent-name","agentName":"kind-worker"}
 {"type":"user","timestamp":"2026-10-12T16:00:00.000Z","message":{"content":"Work on kind-worker: old"}}

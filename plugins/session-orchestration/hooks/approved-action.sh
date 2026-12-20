@@ -234,7 +234,8 @@ if [[ $raw =~ $kpre ]]; then
     [ -z "${BASH_REMATCH[6]}" ] || pass
     [ "$(cd "${cwd:-.}" 2>/dev/null && "$here/../skills/orchestrating-sessions/session-status" --link kind "$peer" 2>/dev/null)" != self ] || pass
     [ -f "$file" ] || decide deny "Blocked: no file $file."
-    action="send link message $file to $peer (sha256 $(shasum -a 256 "$file" | cut -d' ' -f1))"
+    lsha=$(sha256_of "$file"); [ "${#lsha}" = 64 ] || exit 1
+    action="send link message $file to $peer (sha256 $lsha)"
     how="ask your user on your pane: ask_approval with key link-$peer, body_file $file, the question naming exactly \"$action\" (session-status --link send … --check prints it) and a first option starting Yes; on their Yes, run the same command again"
   elif [[ $raw =~ $rone ]]; then
     peer=${BASH_REMATCH[3]}
@@ -252,7 +253,7 @@ if [[ $raw =~ $kpre ]]; then
     | select($t[$i + 9:] | contains($a))
     | .id' "$tp" 2>/dev/null | tail -1)
   [ -n "$row" ] || attended "Blocked: $action needs your user's Yes on your pane first (a link to another person's coordinator): $how."
-  used=~/.cache/session-status/approved/$(printf 'link|%s|%s|%s' "$tp" "$action" "$row" | shasum -a 256 | cut -c1-32)
+  used=~/.cache/session-status/approved/$(printf 'link|%s|%s|%s' "$tp" "$action" "$row" | sha256_of | cut -c1-32)
   [ ! -e "$used" ] || attended "Blocked: that Yes was used already; $how."
   mkdir -p "${used%/*}" && : > "$used" || exit 1
   decide allow "Your user's Yes on the pane for: $action"
@@ -789,7 +790,8 @@ while [ "$i" -lt "${#toks[@]}" ]; do
             if [ "$f" = --attachments ] && [ -z "$att" ]; then
               case "$x" in /*) ;; *) decide deny "Blocked: give each attachment as an absolute path, so the approval can name its sha256." ;; esac
               [ -f "$x" ] || decide deny "Blocked: no such attachment: $x"
-              x="$x (sha256 $(shasum -a 256 "$x" | cut -d' ' -f1))"
+              asha=$(sha256_of "$x"); [ "${#asha}" = 64 ] || exit 1
+              x="$x (sha256 $asha)"
             fi
             v="$v $x"; shift; done; msx+=("$v") ;;
         -*) msx+=("$1") ;;
@@ -1132,7 +1134,7 @@ Reword it and run it again. Only if every line is a false positive (a commit SHA
     fi
   fi
   [ "$kind" != create ] || [ -z "$prc" ] || [ -n "$hit" ] || pass
-  sha=$(shasum -a 256 "$bodyfile" | cut -d' ' -f1); [ "${#sha}" = 64 ] || exit 1
+  sha=$(sha256_of "$bodyfile"); [ "${#sha}" = 64 ] || exit 1
   if [ "$kind" = review ]; then action="post $mode review $bodyfile on $what (sha256 $sha)"
   elif [ "$kind" = send ]; then action="$mv $bodyfile to $what (sha256 $sha)"
   elif [ "$kind" = create ]; then
@@ -1321,7 +1323,7 @@ while IFS= read -r r; do
     # that Yes is spent, as session-status --relay says. Quotes compared as verify-approval.sh reads them.
     rq=$(jq -r .quote <<<"$r") gu=
     for g in ~/.cache/session-status/grants/act-*.json; do
-      [ -f "$g" ] && [ -e ~/.cache/session-status/approved/"$(printf '%s|grant|grant' "$g" | shasum -a 256 | cut -c1-32)" ] &&
+      [ -f "$g" ] && [ -e ~/.cache/session-status/approved/"$(printf '%s|grant|grant' "$g" | sha256_of | cut -c1-32)" ] &&
         jq -e --arg q "$rq" '
           def n: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub("[‘’]"; "'"'"'") | gsub("^\\s+|\\s+$"; "");
           .kind == "action" and (.quote | type == "string") and (.quote | n) == ($q | n)' "$g" >/dev/null 2>&1 &&
@@ -1360,10 +1362,10 @@ while IFS= read -r r; do
   ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" != 1 ] || ua=grant uj=grant
   [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
   ut=$(jq -r .tp <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ] || { copy_root "$ut"; ut=$croot; }
-  used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | shasum -a 256 | cut -c1-32)
+  used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | sha256_of | cut -c1-32)
   # an action grant used before its stamp was keyed by its file (0.235.0 and older: its action and JSON) stays used
   if [ "$ua" = grant ] && [ ! -e "$used" ]; then
-    o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$action" "$(jq -c "del(.tp)" <<<"$r")" | shasum -a 256 | cut -c1-32)
+    o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$action" "$(jq -c "del(.tp)" <<<"$r")" | sha256_of | cut -c1-32)
     [ ! -e "$o" ] || used=$o
   fi
   case "$v" in
@@ -1389,7 +1391,7 @@ ${v%%$'\n'*}"; } ||
                # `git patch-id --stable` and add baseRefName if a session is ever seen reshaping commits or retargeting.
                [ -z "$pr" ] || { pd=$(gh pr diff "$target" -R "$repo" 2>/dev/null) && [ -n "$pd" ] &&
                  ! grep -qE '^(Binary files .* differ|GIT binary patch)$' <<<"$pd" &&
-                 pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/'; } | shasum -a 256 | cut -d' ' -f1) || pd=; }
+                 pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/'; } | sha256_of) || pd=; }
                uh= ud=; [ ! -e "$used" ] || read -r uh ud < "$used" || :
                [ ! -e "$used" ] || jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '$h != "" and .state == "OPEN" and .autoMergeRequest == null
                    and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 ||

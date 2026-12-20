@@ -112,7 +112,18 @@ shared_dir() {
   coord_file coordination
 }
 
-sha256_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
+# sha256_of [FILE]: 64-hex sha256 of FILE (or stdin when omitted), raw bytes. Uses sha256sum (Linux, Git Bash on
+# Windows, macOS 15+) before shasum (missing on Git Bash PATH), then openssl. Kept identical in hooks/grants.sh.
+sha256_of() {
+  local cmd out
+  if command -v sha256sum >/dev/null 2>&1; then cmd=(sha256sum -b)
+  elif command -v shasum >/dev/null 2>&1; then cmd=(shasum -a 256 -b)
+  elif command -v openssl >/dev/null 2>&1; then cmd=(openssl dgst -r -sha256)
+  else return 127; fi
+  if [ $# -gt 0 ]; then out=$("${cmd[@]}" < "$1") || return
+  else out=$("${cmd[@]}") || return; fi
+  printf '%s\n' "${out%%[[:space:]]*}"
+}
 
 # trusted REL: the committed .claude/coordination/REL (shared_dir), when its sha256 is the one the person recorded
 # under trusted (setup records it once they've read the file). A new or changed file fails with a warning; no file
