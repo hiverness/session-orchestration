@@ -35,6 +35,11 @@ claude plugin marketplace add hiverness/session-orchestration
 claude plugin install project-memory@session-orchestration
 ```
 
+Third-party marketplaces do not auto-update by default: turn on auto-update in `/plugin` → **Marketplaces** →
+`session-orchestration`, or run `claude plugin marketplace update session-orchestration` and
+`claude plugin update project-memory@session-orchestration`. Weekly release notes live in
+[CHANGELOG.md](../../CHANGELOG.md).
+
 Then ask a session to "set up project memory": it proposes a folder and topics, writes them on your yes, and adds the
 `Project memory:` line to your `CLAUDE.md`.
 
