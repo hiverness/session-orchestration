@@ -430,6 +430,24 @@ below=; for _ in $(seq 100); do below=$(pgrep -P "$tree" | xargs -n1 pgrep -P ||
 killtree "$tree"; wait "$tree" 2>/dev/null || true
 [ -n "$below" ] && ! kill -0 "$tree" 2>/dev/null && ! ps -p "$(echo $below | tr ' ' ,)" >/dev/null ||
   { echo "killtree left part of a live tree"; exit 1; }
+# Git Bash/MSYS/Cygwin ps rejects -A and -o, and prints `[status] PID PPID ...` on `ps -e` after a header: killtree
+# falls back quietly and still kills the whole tree.
+real_ps=$(command -v ps)
+mkdir -p "$tmp/msys"
+cat > "$tmp/msys/ps" <<EOF
+#!/bin/sh
+[ "\$1" = -e ] || { echo "ps: unknown option -- \${1#-}" >&2; exit 1; }
+echo "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND"
+"$real_ps" -A -o pid= -o ppid= | awk 'NR % 2 == 0 { printf "I %7d %7d %7d %10d ? 1000 00:00:00 sh\n", \$1, \$2, \$1, \$1; next }
+  { printf "  %7d %7d %7d %10d ? 1000 00:00:00 sh\n", \$1, \$2, \$1, \$1 }'
+EOF
+chmod +x "$tmp/msys/ps"
+bash -c 'sleep 300 & bash -c "sleep 300 & wait" & wait' & tree=$!
+below=; for _ in $(seq 100); do below=$(pgrep -P "$tree" | xargs -n1 pgrep -P || true); [ -z "$below" ] || break; sleep 0.1; done
+[ -n "$below" ] || { echo "the msys killtree test's process tree never came up"; exit 1; }
+err=$(PATH=$tmp/msys:$PATH killtree "$tree" 2>&1); wait "$tree" 2>/dev/null || true
+[ -z "$err" ] && ! kill -0 "$tree" 2>/dev/null && ! ps -p "$(echo $below | tr ' ' ,)" >/dev/null ||
+  { echo "msys killtree fallback failed: err=$err"; exit 1; }
 # The plugin-feedback footer: on a coordinator's board once a day, never a worker's, the --changes child's or the pane's.
 mkdir -p "$tmp/state/session-orchestration/feedback/bugfixes"
 printf '# t\n- seen: 2026-01-01\n- status: open\n' > "$tmp/state/session-orchestration/feedback/bugfixes/t.md"
