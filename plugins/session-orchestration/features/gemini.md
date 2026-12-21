@@ -85,12 +85,38 @@ agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
   `pr`, `issue`, `release`, `workflow`, `run`, `label` and `repo` writes, and `gh api -X`/`--method` with `POST`,
   `PATCH`, `PUT` or `DELETE` (`gh api` reads still run); a build kind pushes and lands, so it doesn't.
 
+**A role the coordinator app runs** (over `agy acp`: [app.md](../interfaces/app.md), Permission prompts and trust) has
+none of this: no hook, canary, transcript or relay, which belong to `agy-run`'s runs. agy asks the app before each
+command, and the app calls the gate itself, once per command, with agy's tool call on stdin:
+`hooks/agy-gate.sh --host NAME WORKTREE KIND` (WORKTREE absolute; KIND any kind `session-status --kind` takes). It
+prints one line, `{"decision": "allow"|"ask"|"deny", "reason": "…"}`, exit 0:
+
+- `ask`: a reserved action, its reason naming it for the user's Approve. No relay or grant is read or spent, so it asks
+  even where a Claude session passes on one, and for a force-push of the role's own branch. A PR or issue on the
+  plugin's own public repo asks too, whatever `approvals.pr_create` says: the gate can't tell a role that applies
+  plugin feedback, whose text a Claude session has scrubbed.
+- `deny`: one of the deny rules above for KIND (`agy acp` takes no `--settings`, so the gate applies them, from
+  `agy-run deny KIND`), a command the gate can't read, or anything it can't decide: bad input, an unknown kind, a failing
+  `approved-action.sh`.
+- `allow`: the gate has nothing against it.
+
+The app treats another exit code, other output or no answer in time as a question for the user.
+
 Not covered, unlike a Claude worker:
 
 - **No classifier.** Anything the gate doesn't name runs: a push to the default branch (the branch's ruleset is what
   refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
-- **Read-only is prefix-deep.** An interpreter (`python3 -c`, `node -e`) or a gh api write flag after the path
-  (`gh api repos/o/r/issues -X POST`) gets past a read-only run's write rules.
+- **Deny rules are prefix-deep.** An interpreter (`python3 -c`, `node -e`) or a gh api write flag after the path
+  (`gh api repos/o/r/issues -X POST`) gets past a read-only run's write rules. `--host` reads the whole command, so
+  agy's own misses inside `cd x && …`, quotes, `sh -c` or a pipe into a shell are caught there. What gets past it too:
+  - a word the shell builds (`$c`, `$'\x63url'`, `{curl,x}`, `alias c=curl`), and a script file's contents;
+  - a shell's text that comes from another command or a file: `bash -c "$(cat <<E …)"`, `base64 -d f | sh`,
+    `echo curl y | xargs`;
+  - a wrapper it doesn't know: `strace`, `fd -x`, `ssh-agent`;
+  - on a read-only kind, git's indirect pushes (`git rebase -x`, `submodule foreach`, `bisect run`, an alias,
+    `send-pack`, `subtree push`), `gh api` with `-XPOST` or another flag before `-X`, and gh writes with no rule
+    (`gh secret set`, `gh gist create`, `gh label delete`, `gh run delete`, …); the gate itself asks for most
+    `gh api` writes.
 - **Its own files.** The gate sees `run_command` only; agy's file tools, or a shell append the gate doesn't name, can
   write anywhere the user can, so a worker could append to its own transcript or edit `hooks.json`.
 - **A relay needs its coordinator live.** It comes by a shell command, not a session message, so verify-approval.sh finds no

@@ -7,6 +7,7 @@
 #   agy-run list ROOT         one line per run of ROOT's (running, or ended in the last 3 days), for the sweep
 #   agy-run limits [--out]    the AI Pro limit lines (Gemini and Claude groups) from the last reading (--out: used up only)
 #   agy-run usage [GROUP]     a live reading of both agy groups ("WINDOW<TAB>PERCENT<TAB>RESETS" for GROUP, default agy); exit 1 when agy can't run
+#   agy-run deny KIND         KIND's deny rules, as agy's settings JSON (hooks/agy-gate.sh --host applies them); exit 1 on no kind
 #   agy-run running | forget NAME   the names of the runs going now | drop an ended run's record (NAME restarts on Claude)
 # A run has the user's own git, gh and network, as a Claude worker has: it commits, pushes, opens its PR and lands it.
 # The gate is approved-action.sh, run as agy's PreToolUse hook (hooks/agy-gate.sh, from the hooks.json entry gate_hook
@@ -27,10 +28,10 @@ DENY='{"permissions":{"deny":["command(curl)","command(wget)","command(ssh)"]}}'
 # A read-only kind's run (scan, research: deny_of) also may not push or write through gh, by the same prefix rules
 # (probe P0 held them, with gh reads still working). A prefix rule can't stop an interpreter (python3 -c, node -e) or a
 # gh api write whose method comes after its path; approved-action.sh still refuses gh api writes (features/gemini.md).
-RO_DENY=$(jq -c '.permissions.deny += (["git push", "gh pr comment", "gh pr create", "gh pr merge", "gh pr edit", "gh pr close",
-  "gh pr reopen", "gh pr ready", "gh pr review", "gh issue comment", "gh issue create", "gh issue edit", "gh issue close",
-  "gh issue reopen", "gh issue delete", "gh release create", "gh release edit", "gh release delete", "gh release upload",
-  "gh workflow run", "gh run rerun", "gh run cancel", "gh label create", "gh repo create", "gh repo delete", "gh repo edit"]
+RO_DENY=$(jq -c '.permissions.deny += (["git push", "gh pr comment", "gh pr create", "gh pr new", "gh pr merge", "gh pr edit", "gh pr close",
+  "gh pr reopen", "gh pr ready", "gh pr review", "gh issue comment", "gh issue create", "gh issue new", "gh issue edit", "gh issue close",
+  "gh issue reopen", "gh issue delete", "gh release create", "gh release new", "gh release edit", "gh release delete", "gh release upload",
+  "gh workflow run", "gh run rerun", "gh run cancel", "gh label create", "gh repo create", "gh repo new", "gh repo delete", "gh repo edit"]
   + ([["-X ", "--method ", "--method="], ["POST", "PATCH", "PUT", "DELETE"]] | [combinations | "gh api " + add])
   | map("command(\(.))"))' <<<"$DENY")
 deny_of() { case ${1%%:*} in scan|research) echo "$RO_DENY" ;; *) echo "$DENY" ;; esac; }
@@ -257,6 +258,11 @@ forget)    # NAME starts as a Claude session now: its ended run's record goes, s
   [ $# = 2 ] || die "usage: agy-run forget NAME"
   alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped,transcript.jsonl} ;;
 
+deny)      # any kind session-status --kind takes, with its :S|M|L
+  [ $# = 2 ] && [[ $2 =~ ^(design|build|mechanical|review|release|scan|coordinator|retro|research)(:[SML])?$ ]] || die "usage: agy-run deny KIND"
+  [ -n "$RO_DENY" ] || die "no deny rules (jq failed)"
+  deny_of "$2" ;;
+
 usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live reading of both groups into usage/
   [ -x "$AGY" ] || die "no agy (the Antigravity CLI)"
   "$AGY" login --status >/dev/null 2>&1 || die "agy isn't signed in"
@@ -267,5 +273,5 @@ limits)
   limits_of agy "${2:-}"
   limits_of agy-claude "${2:-}" ;;
 
-*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out] | usage" ;;
+*) die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF | send NAME TEXT | stop NAME | list ROOT | limits [--out] | deny KIND | usage" ;;
 esac

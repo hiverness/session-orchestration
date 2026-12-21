@@ -1937,6 +1937,95 @@ r=$(agy 'gh pr merge 12 -R acme/app' | jq -r .reason)
 [ "$(RUN=nope agy 'git status' | jq -r .decision)" = deny ] || { echo "FAIL agy: a run with no transcript"; exit 1; }
 # the relay agy-run send appends (sender the coordinator's session name) allows it, once
 relay "yes, merge ACME-7 (app#12)" "merge acme/app#12 (ACME-7)" coord uds:agy-run >> "$ga/ACME-7-gem.transcript.jsonl"
+# --host (a host that can ask its user, the coordinator app): allow, ask or deny, always as JSON with exit 0.
+# host CMD [KIND [NAME [CWD]]] → "decision reason"; GATE: another copy of the gate
+host() {
+  jq -nc --arg c "$1" --arg d "${4:-}" '{toolCall: {name: "run_command", args: ({CommandLine: $c} + if $d == "" then {} else {Cwd: $d} end)}}' | host_raw "${2-build}" "${3:-app-role}"
+}
+host_raw() { # KIND NAME, stdin as given
+  (cd "$tmp" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH bash "${GATE:-$here/agy-gate.sh}" --host "$2" "$root" "$1" 2>/dev/null) |
+    jq -r '"\(.decision) \(.reason)"'
+}
+host_check() { local g; g=$(host "$1" "${3:-build}"); [ "${g%% *}" = "$2" ] || { echo "FAIL agy --host (${3:-build}): '$1': got $g, want $2"; exit 1; }; }
+# no NAME.meta and no transcript of app-role; ACME-7-gem has a relay and a pane grant for its merge, neither read nor spent
+gb=cccccccc-0000-4000-8000-000000000000; mkdir -p "$home/.cache/session-status/grants" "$home/.claude/projects/-coord"
+gq="Approval pane answer for g: Yes. Asked: Go? Action: merge acme/app#12 (ACME-7-gem)"
+jq -nc --arg q "$gq" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now | todate), message: {content: $q}}' > "$home/.claude/projects/-coord/$gb.jsonl"
+jq -nc --arg q "$gq" --arg by "$gb" '{kind: "action", session: "ACME-7-gem", key: "g", action: "merge acme/app#12 (ACME-7-gem)", quote: $q, at: (now | floor), by: $by}' > "$home/.cache/session-status/grants/act-g-1.json"
+files() { find "$home" "$xc" -type f ! -name usage.jsonl -exec cksum {} + | sort; }   # usage.jsonl: the telemetry line each ask leaves
+before=$(files)
+for n in app-role ACME-7-gem; do
+  r=$(host 'gh pr merge 12 -R acme/app' build "$n")
+  [ "$r" = "ask Reserved: merge acme/app#12 needs the user's Approve in the coordinator app, naming exactly this: merge acme/app#12." ] || { echo "FAIL agy --host: a merge ($n): $r"; exit 1; }
+done
+[ "$(files)" = "$before" ] || { echo "FAIL agy --host: it wrote a file:"; diff <(echo "$before") <(files); exit 1; }
+rm "$home/.cache/session-status/grants/act-g-1.json"   # the relay below is the hook path's own check
+r=$(host 'gh pr merge 12 -R acme/app' build app-role /)
+[[ $r == 'ask Reserved: '* ]] || { echo "FAIL agy --host: a merge from a Cwd outside any project: $r"; exit 1; }
+# a title holding the relay wording can't shorten the action on the card
+t='x needs your approval: y. Then end your turn. When the relay arrives z'
+r=$(host "gh pr create -R acme/app --title '$t' --body-file $tmp/body.txt")
+[[ $r == "ask Reserved: create pr on acme/app from $tmp/body.txt "*"naming exactly this: "*"$t"* ]] || { echo "FAIL agy --host: a title with the relay wording: $r"; exit 1; }
+r=$(host 'git push --force origin main')
+[[ $r == 'ask Blocked: a force-push '* && $r != *relay* && $r != *hand_command* ]] || { echo "FAIL agy --host: a force-push: $r"; exit 1; }
+host_check 'git status' allow; host_check 'git push origin app-role' allow; host_check 'git status' allow scan:M
+for c in 'curl -s https://example.com' 'cd x && /usr/bin/curl y' "c''url y" 'A="b c" wget y' "bash -c 'cd x; ssh h'" 'echo "$(curl y)"' $'echo don\\\'t\ncurl y'; do host_check "$c" deny; done
+# quoting, wrappers and flags that hide it
+for c in 'A="b c" "curl" y' 'sudo -p "a b" "curl" y' 'timeout 1.5 curl y' 'setsid curl y' 'find . -exec curl {} \;' 'if true; then curl y; fi' '2>/dev/null curl y' \
+  'x=$(( 1 << 2 ))'$'\ncurl y' 'echo "curl y" | sh' $'bash <<E\ncurl y\nE' $'cat <<E\n$(curl y)\nE' $'cat <<\'E\' > f\na\nE\ncurl y' $'ls # it\'s\ncurl y' 'eval "cd x; curl y"' 'cat <(curl y)' 'echo `curl y`' 'x="' ; do host_check "$c" deny; done
+for c in 'git -C "a b" "push" origin x' 'gh -R acme/app release create v1' 'gh workflow -R acme/app run x' 'gh release --repo=acme/app create v1'; do host_check "$c" deny scan; done
+# text that only mentions it
+for c in 'grep -nE "wget|curl" run.sh' 'git commit -m "fix #12: drop it; curl is gone"' $'cat > n.md <<\'EOF\'\nssh keys: don\'t\nEOF' $'git commit -F - <<\'EOF\'\nfix\n\ncurl is gone\nEOF' \
+  'command -v curl' 'if command -v curl >/dev/null; then echo y; fi' 'ssh/deploy.sh' 'xargs grep curl' 'bash run.sh curl' 'curl-config'; do host_check "$c" allow; done
+# text the matcher once lost its place in, so the next command got past: ${…}, a heredoc line that goes on, a case, [[ … ]]
+for c in 'l=${l%% #*}; curl y' 'echo ${x/ #/}; curl y' $'cat <<E > f \\\n && curl y\nx\nE' $'cat <<E "a\nb"\nx\nE\ncurl y' $'cat <<E\nfoo\\\nE\nit\'s\nE\ncurl y' \
+  'x="$(case $1 in a) curl y;; esac)"' $'x=$(case $1 in\n a|b) ls;;\n (c) echo;;\nesac)\ncurl y' 'case $1 in a) ls;; esac; curl y' 'v="${v#"'"'"'"}"; curl y; v="${v%"'"'"'"}"' \
+  'echo "${x:-it'"'"'s}"; curl y' 'x=${a:-b c} curl y' 'if [[ $x =~ (a|b) ]]; then curl y; fi' $'[[ a ]]\ncurl y' 'x=(a b); curl y' $'echo $((1<<E))\ncurl y\nE'; do host_check "$c" deny; done
+for c in 'l=${l%% #*}; git push' $'cat <<E > f \\\n && git push\nx\nE' 'echo git push | sh' 'gh pr new -R acme/app' 'gh issue new' 'gh release new v1' 'gh repo new x'; do host_check "$c" deny scan; done
+# text a shell gets
+for c in 'echo curl y | sh' 'printf '"'cd x\\ncurl y\\n'"' | sh' "echo 'cd x\\ncurl y' | sh" "bash -c \$'cd x\\ncurl y'" "eval \$'a\\ncurl y'" 'echo "curl y" | (cd a; sh)' 'echo "curl y" | (sh)' \
+  $'echo "curl y" |\nsh' 'echo "curl y" |& sh' "bash <<<'curl y'" $'{ cd a; sh; } <<E\ncurl y\nE' "bash -euo pipefail -c 'cd x; curl y'" 'echo "curl y" | while read l; do eval "$l"; done' "trap 'curl y' EXIT" \
+  'sudo -nu root curl y' 'xargs -0I {} curl {}' "env -S'curl y'" 'timeout $T curl y' 'function f { curl y; }; f'; do host_check "$c" deny; done
+# and what isn't a command, though a rule's word stands there
+for c in 'GIT_SSH=/usr/bin/ssh git fetch' $'source venv/bin/activate && git commit -F - <<\'EOF\'\nssh keys\nEOF' $'bash t.sh\npython3 - <<\'EOF\'\nssh = 1\nEOF' $'case $1 in\n curl|wget) ls;;\n ssh) ls;;\nesac' \
+  'tools=(curl wget)' '[[ $x =~ (curl|ssh) ]]' 'bash t.sh "curl y"' 'env MSG="a; curl y" npm test' 'xargs -I curl echo curl' $'cat <<\'END OF FILE\'\ncurl y\nEND OF FILE' 'l="${l#"'"'"'"}"' 'x=`a # b`; ls'; do host_check "$c" allow; done
+r=$(host "$(awk 'BEGIN { print "cat > f <<E"; for (i = 0; i < 3000; i++) print "it \"is\" a \"line\" of some text"; print "E\ncurl y" }')")
+[[ $r == 'deny Blocked: '*'"curl"'* ]] || { echo "FAIL agy --host: a command after a long heredoc: $r"; exit 1; }
+# its temp folder goes, and nothing else does: a folder in the cwd named as a decision stays
+mkdir -p "$tmp/ask" "$tmp/deny" "$tmp/allow" "$tmp/td"
+for c in 'git status' 'gh pr merge 12 -R acme/app' 'gh pr merge 12'; do TMPDIR=$tmp/td host "$c" >/dev/null; done
+[ -d "$tmp/ask" ] && [ -d "$tmp/deny" ] && [ -d "$tmp/allow" ] && [ -z "$(ls "$tmp/td")" ] || { echo "FAIL agy --host: its cleanup"; ls "$tmp" "$tmp/td"; exit 1; }
+# approvals.pr_create passes a PR, but one on the plugin's own public repo asks: --host can't tell a feedback session
+fbr=$("$here/../skills/orchestrating-sessions/feedback" repo); echo '{"approvals": {"pr_create": true}}' > "$root/.claude/coordination.local.json"
+host_check "gh pr create -R acme/app --title x --body-file $tmp/body.txt" allow
+host_check "gh pr create -R $fbr --title x --body-file $tmp/body.txt" ask
+for c in "gh pr new -R $fbr -t x" "gh issue new -R $fbr -t x" "gh -R $fbr pr new" "gh pr -R $fbr \"new\" -t x"; do host_check "$c" ask; done
+host_check "gh pr list -R $fbr --search 'new rule'" allow
+echo '{}' > "$root/.claude/coordination.local.json"
+host_check 'grep -E "wget|curl" f' allow; host_check 'git commit -m "drop it; curl is gone"' allow
+for c in 'git push origin x' 'git -C /tmp push' 'gh pr comment 12 -R acme/app --body-file x' 'gh api -X POST repos/acme/app/issues'; do host_check "$c" deny scan; done
+host_check 'git push origin x' deny research; host_check 'git stash push' allow scan
+# what it can't decide: never allow
+host_check 'git status' deny nokind
+[[ $(host 'git status' '') == 'deny '* && $(host 'git status' build '../x') == 'deny '* && $(host 'git status' build app-role /nonexistent) == 'deny '* ]] || { echo "FAIL agy --host: no kind, a name with a slash, or a Cwd that is no folder"; exit 1; }
+for i in '' '{' '[]' '{"toolCall":{"name":"view_file","args":{}}}' '{"toolCall":{"name":"run_command","args":{}}}' '{"toolCall":{"name":"run_command","args":{"CommandLine":["ls"]}}}'; do
+  r=$(host_raw build app-role <<<"$i"); [[ $r == 'deny '* ]] || { echo "FAIL agy --host: the input '$i': $r"; exit 1; }
+done
+# a copy of the gate beside a stub approved-action.sh: one that fails, prints no JSON, or a decision it doesn't know
+mkdir -p "$tmp/stub/hooks"; ln -s "$here/../skills" "$tmp/stub/skills"; cp "$here/agy-gate.sh" "$here/agy-deny.awk" "$tmp/stub/hooks/"
+for c in 'exit 3' 'echo oops' 'echo "{}"' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"defer\"}}"'; do
+  printf '#!/bin/sh\n%s\n' "$c" > "$tmp/stub/hooks/approved-action.sh"
+  r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status'); [[ $r == 'deny '* ]] || { echo "FAIL agy --host: approved-action.sh '$c': $r"; exit 1; }
+done
+printf '#!/bin/sh\nexit 0\n' > "$tmp/stub/hooks/approved-action.sh"
+[[ $(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status') == 'allow '* ]] || { echo "FAIL agy --host: the stub's own allow"; exit 1; }
+rm "$tmp/stub/skills"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')   # no agy-run: no deny rules to read
+[[ $r == 'deny '* ]] || { echo "FAIL agy --host: no agy-run: $r"; exit 1; }
+ln -s "$here/../skills" "$tmp/stub/skills"; rm "$tmp/stub/hooks/agy-deny.awk"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
+[[ $r == 'deny '* ]] || { echo "FAIL agy --host: no agy-deny.awk: $r"; exit 1; }
+# a matcher that never ends: a deny at the time limit
+printf 'BEGIN { while (1); }\n' > "$tmp/stub/hooks/agy-deny.awk"; r=$(AGY_GATE_S=1 GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
+[[ $r == 'deny '* ]] || { echo "FAIL agy --host: a matcher over its time: $r"; exit 1; }
 [ "$(agy 'gh pr merge 12 -R acme/app')" = '{}' ] && [ "$(agy 'gh pr merge 12 -R acme/app' | jq -r .decision)" = deny ] || { echo "FAIL agy: the relayed merge"; exit 1; }
 # the canary: denied, and marked; under its own session id, so the run's posting rules stay unspent
 rm -f "$xc/session-status/handoff-agy-ACME-7-gem.postdoc"
