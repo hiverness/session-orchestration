@@ -889,6 +889,15 @@ echo '{"type":"user","timestamp":"2026-10-12T13:00:00.000Z","message":{"content"
 out=$(cd "$here" && python3 -c 'import sys, retro; print(retro.stat(sys.argv[1])["task"])' "$tmp/rr.jsonl")
 [ "$out" = retro-plugin ] || fail "a retro run's task key" "$out"
 
+# list rates by model id: 1M each of input, output, cache read, 1h cache write
+out=$(cd "$here" && env -u RATES python3 -c '
+import retro
+for m, usd in (("opus-5-6", 32.2), ("opus-5-5", 32.2), ("opus-5", 40.5), ("sonnet-5-6", 16.1), ("sonnet-5-5", 16.1), ("sonnet-5", 16.2), ("sonnet-4-6", 24.3)):
+    got = retro.usd(10**6, 10**6, 10**6, 10**6, "claude-" + m)
+    assert round(got, 3) == usd, (m, got)
+print("ok")' 2>&1)
+[ "$out" = ok ] || fail "rates by model id" "$out"
+
 # spend's command readers: suite runs (full or by section), gh calls, handovers, rate limits
 out=$(cd "$here" && python3 -c '
 import retro
