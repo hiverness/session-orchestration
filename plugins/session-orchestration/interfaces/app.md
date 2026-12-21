@@ -139,6 +139,9 @@ again resumes the ones that were live.
   classifier's asks and the approval hook's asks (its reason says which reserved action). `AskUserQuestion` shows
   there as a question card that returns the user's answers (project-memory's no-question-box hook lets it through
   in an app session only). It waits with no deadline. The pane's Allow this call has nothing here.
+- A Gemini role (agy over `agy acp`) has no `PreToolUse` hook: agy asks the app before each command, and the app calls
+  `hooks/agy-gate.sh --host` and allows, asks the user or denies by its answer ([gemini.md](../features/gemini.md),
+  Approvals). agy's hook, its canary and the relay are only for a run `agy-run` starts outside the app.
 - The page's Approve takes a cookie only the user's browser holds (the token the app prints once), so a session
   can't approve its own call over localhost.
 - Trust: as claude-cli.md, per folder.
