@@ -22,6 +22,8 @@ Accounts says which dirs those are), and prefixes the commands that reach anothe
 account's prefix. `verify-approval.sh` checks the relay against the coordinator's transcript first and, without that
 proof, looks the coordinator up in each of those accounts' listing, so a relayed
 approval verifies from a worker under another account. The list comes from `features/accounts.sh`.
+A feature approval's checks (`session-status --feature`) also read the accounts beside yours that keep
+transcripts of their own (your host doc's Accounts); any other config dir is an unknown account to them.
 
 ## Coordinating across accounts
 

@@ -99,6 +99,16 @@ grantf() { local at=${2:-$(date +%s)} q; q=$(ptext "$1"); mkdir -p "$gdir"; [[ $
   jq -n --arg a "$1" --arg q "$q" --arg k "settings-${BASH_REMATCH[0]}" --arg s "${3:-$CID}" --arg by "$CID" --argjson at "$at" \
     '{kind: "action", session: $s, key: $k, action: $a, quote: $q, at: $at, by: $by}' > "$gdir/act-1-$at.json"; }
 nogrants() { rm -rf "$gdir" "$udir"; mkdir -p "$gdir" "$udir"; : > "$proj/$CID.jsonl"; }
+# Feature grants (feature, approvals): fquote KEY OPTION SLICES COVERS ROOT UNTIL, a feature ask's answer as the pane
+# submits it (register.tsx answerText: its Feature tail, SLICES and COVERS comma-separated); featf KEY SLICES COVERS
+# [ROOT [AT [DAYS [ROW]]]], the grant its Yes writes (register.tsx writeGrant), by CID, AT now and DAYS 7 by default, and
+# (ROW not 0) its pane row in CID's transcript (FBY: another coordinator's).
+fquote() { printf 'Approval pane answer for %s: %s. Asked: Approve %s as a feature? Feature: %s of %s in %s until %sZ' "$1" "$2" "$1" \
+  "${4//,/, }" "${3//,/, }" "$5" "$(jq -nr --argjson u "$6" '$u | todate | .[:16]')"; }
+featf() { local at=${5:-$(date +%s)} r=${4:-$root} u q; u=$(( (at + ${6:-7} * 86400) / 60 * 60 )); q=$(fquote "$1" Yes "$2" "$3" "$r" "$u"); mkdir -p "$gdir"
+  jq -n --arg k "$1" --arg s "$2" --arg c "$3" --arg r "$r" --argjson at "$at" --argjson u "$u" --arg q "$q" --arg by "${FBY:-$CID}" \
+    '{kind: "feature", key: $k, root: $r, slices: ($s | split(",")), covers: ($c | split(",")), until: $u, quote: $q, at: $at, by: $by}' > "$gdir/feat-1-$at.json"
+  [ "${7:-}" = 0 ] || paneyes "${FBY:-$CID}" "$q"; }
 # An adapter whose tasks row ($tmp/prs: its PRs) and notices ($tmp/notices, exit $tmp/rc) the test sets; $tmp/fail
 # fails tasks, $tmp/stale marks the PRs stale, $tmp/fix adds a fix line.
 notices_adapter() { cat > "$root/.claude/session-status-adapter" <<EOF
@@ -5294,6 +5304,164 @@ rm "$tmp/bin/gh" "$tmp/gh.log"; [ ! -e "$tmp/gh.saved" ] || mv "$tmp/gh.saved" "
 rm -r "$af" "$root/pend.md" "$root/.claude/coordination.local.json"; run --changes >/dev/null
 fi
 
+if section feature; then
+# --feature KEY --covers ACTION NAME and --withdraw (relaying.md, Feature approvals): a feature Yes's grant, backed by its
+# pane row in CID's transcript, covers its listed slices here.
+m1=f1f1f1f1-2222-3333-4444-555555555555 m2=f2f2f2f2-2222-3333-4444-555555555555
+fe() { local rc=0; run --feature "$@" > "$tmp/fe" 2>&1 || rc=$?; echo "$rc"; }
+nogrants; featf F F-m1,F-m2 start,land,release
+[ "$(fe F --covers start F-m1)" = 0 ] && [[ $(<"$tmp/fe") == 'covered: start of F-m1 by F'"'"'s feature approval (start, land, release, 7d left)' ]] ||
+  { echo "--covers, a listed slice not started yet: $(<"$tmp/fe")"; exit 1; }
+# A slice running under its name from its start; one renamed into a listed name (first agent-name another) isn't.
+printf '#!/bin/sh\necho %s\n' "'[$(sess "$m1" F-m1 idle 4242),$(sess "$m2" F-m2 idle 4243)]'" > "$tmp/bin/claude"
+printf '%s\n' '{"type":"agent-name","agentName":"F-m1"}' '{"type":"user","message":{"content":"Work on F-m1"}}' '{"type":"agent-name","agentName":"F-m1"}' > "$proj/$m1.jsonl"
+printf '%s\n' '{"type":"agent-name","agentName":"scratch"}' '{"type":"agent-name","agentName":"F-m2"}' > "$proj/$m2.jsonl"
+[ "$(fe F --covers land F-m1)" = 0 ] || { echo "--covers, a slice named at its start: $(<"$tmp/fe")"; exit 1; }
+[ "$(fe F --covers start F-m2)" = 1 ] && [[ $(<"$tmp/fe") == "F-m2 (f2f2f2f2) wasn't named F-m2 at its start"* ]] || { echo "--covers, a renamed session: $(<"$tmp/fe")"; exit 1; }
+printf '#!/bin/sh\necho []\n' > "$tmp/bin/claude"
+# An unlisted name, an action it doesn't cover, a usage error.
+[ "$(fe F --covers start F-m3)" = 1 ] && [[ $(<"$tmp/fe") == 'no live feature approval under F lists F-m3'* ]] || { echo "--covers, an unlisted slice: $(<"$tmp/fe")"; exit 1; }
+[ "$(fe F --covers merge F-m1)" = 2 ] && [ "$(fe F --covers)" = 2 ] && [ "$(fe F --withdraw x)" = 2 ] || { echo "--feature, usage: $(<"$tmp/fe")"; exit 1; }
+nogrants; featf F F-m1 start,land
+[ "$(fe F --covers release F-m1)" = 1 ] && [[ $(<"$tmp/fe") == "F's feature approval doesn't cover release" ]] || { echo "--covers, an action not covered: $(<"$tmp/fe")"; exit 1; }
+# land: only with a session of that name to land it; a listing that fails covers nothing.
+[ "$(fe F --covers land F-m1)" = 1 ] && [[ $(<"$tmp/fe") == 'no session F-m1 in an account'* ]] || { echo "--covers land, no such session: $(<"$tmp/fe")"; exit 1; }
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/claude"
+[ "$(fe F --covers start F-m1)" = 1 ] && [[ $(<"$tmp/fe") == "couldn't list every account's sessions"* ]] || { echo "--covers, a failed listing: $(<"$tmp/fe")"; exit 1; }
+printf '#!/bin/sh\necho []\n' > "$tmp/bin/claude"
+# Release: only once GitHub shows its PR, from branch NAME, merged since the Yes; its used stamp (any session can make
+# one) covers no release, and takes start and land away.
+git -C "$root" remote add origin git@github.com:acme/app.git
+printf '#!/bin/sh\necho "$*" > %s/gh.args\n[ ! -f %s/gh.fail ] || exit 1\ncat %s/merged\n' "$tmp" "$tmp" "$tmp" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+merged() { jq -nc --argjson at "$1" --argjson x "${2:-false}" '[{isCrossRepository: $x, mergedAt: ($at | todate)}]' > "$tmp/merged"; }
+echo '[]' > "$tmp/merged"
+nogrants; featf F F-m1,F-m2 start,land,release
+[ "$(fe F --covers release F-m1)" = 1 ] && [[ $(<"$tmp/fe") == "F-m1 hasn't landed"* ]] || { echo "--covers release, not landed: $(<"$tmp/fe")"; exit 1; }
+g=$(cat "$gdir"/feat-*.json); r=$(HOME=$tmp CLAUDE_CONFIG_DIR=$tmp/cfg feature_backed "$(jq -c --arg f x '. + {tp: $f}' <<<"$g")" "$(date +%s)")
+u=$(HOME=$tmp feature_used_path "$(jq -c --arg r "$r" '. + {row: $r}' <<<"$g")" F-m1); mkdir -p "$u"
+for a in start land release; do [ "$(fe F --covers $a F-m1)" = 1 ] || { echo "--covers $a, a forged used stamp: $(<"$tmp/fe")"; exit 1; }; done
+merged $(( $(date +%s) - 3600 )); [ "$(fe F --covers release F-m1)" = 1 ] || { echo "--covers release, merged before the Yes: $(<"$tmp/fe")"; exit 1; }
+merged $(( $(date +%s) + 60 )) true; [ "$(fe F --covers release F-m1)" = 1 ] || { echo "--covers release, a fork's PR: $(<"$tmp/fe")"; exit 1; }
+merged $(( $(date +%s) + 60 )); touch "$tmp/gh.fail"
+[ "$(fe F --covers release F-m1)" = 1 ] && [[ $(<"$tmp/fe") == "couldn't read from GitHub"* ]] || { echo "--covers release, gh failing: $(<"$tmp/fe")"; exit 1; }
+rm "$tmp/gh.fail"
+[ "$(fe F --covers release F-m1)" = 0 ] && [[ $(<"$tmp/gh.args") == 'pr list -R acme/app --state merged --head F-m1 --base '* ]] && [ "$(fe F --covers land F-m1)" = 1 ] && [[ $(<"$tmp/fe") == 'F-m1 landed under F'* ]] && [ "$(fe F --covers start F-m2)" = 0 ] ||
+  { echo "--covers after F-m1 landed: $(<"$tmp/fe")"; exit 1; }
+# Its branch by tasks.branch; from a nested project, the grant root's origin and settings, not the nested one's.
+cp "$root/.claude/coordination.local.json" "$tmp/clj" 2>/dev/null || :
+printf '#!/bin/sh\necho "$*" >> %s/gh.args\ncase "$*" in "pr list -R acme/app "*"--head feature/F-m1 --base trunk "*) cat %s/merged ;; *) echo "[]" ;; esac\n' "$tmp" "$tmp" > "$tmp/bin/gh"
+echo '{"tasks":{"branch":"feature/<key>"},"default_branch":"trunk"}' > "$root/.claude/coordination.local.json"
+[ "$(fe F --covers release F-m1)" = 0 ] || { echo "--covers release, tasks.branch: $(<"$tmp/fe"); $(<"$tmp/gh.args")"; exit 1; }
+# A tasks.branch without <key> is one branch for every slice: a PR from it lands none of them.
+echo '{"tasks":{"branch":"feature/F-m1"},"default_branch":"trunk"}' > "$root/.claude/coordination.local.json"
+[ "$(fe F --covers release F-m2)" = 1 ] && [[ $(<"$tmp/fe") == "F-m2 hasn't landed"* ]] || { echo "--covers release, a tasks.branch without <key>: $(<"$tmp/fe")"; exit 1; }
+echo '{"tasks":{"branch":"feature/<key>"},"default_branch":"trunk"}' > "$root/.claude/coordination.local.json"
+mkdir -p "$root/nest/.claude"; git -C "$root/nest" init -q; git -C "$root/nest" remote add origin git@github.com:acme/nested.git
+echo '{"default_branch":"dev"}' > "$root/nest/.claude/coordination.local.json"
+rc=0; (cd "$root/nest" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --feature F --covers release F-m1) > "$tmp/fe" 2>&1 || rc=$?
+[ $rc = 0 ] && ! grep -q -e nested -e 'base dev' "$tmp/gh.args" || { echo "--covers release, from a nested project: $(<"$tmp/fe"); $(<"$tmp/gh.args")"; exit 1; }
+rm -rf "$root/nest" "$root/.claude/coordination.local.json"; [ ! -f "$tmp/clj" ] || mv "$tmp/clj" "$root/.claude/coordination.local.json"
+# Another root (a same-named session in another project), past its until, over 14 days, no backing row.
+nogrants; featf F F-m1 start "$tmp/other"
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, another root: $(<"$tmp/fe")"; exit 1; }
+nogrants; featf F F-m1 start "$root-x"
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, a root that only prefixes this one: $(<"$tmp/fe")"; exit 1; }
+nogrants; featf F F-m1 start "" $(( $(date +%s) - 8 * 86400 ))
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, past its until: $(<"$tmp/fe")"; exit 1; }
+nogrants; featf F F-m1 start "" "" 15
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, 15 days: $(<"$tmp/fe")"; exit 1; }
+nogrants; featf F F-m1 start "" "" "" 0
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, no backing row: $(<"$tmp/fe")"; exit 1; }
+# A row from another origin (a session's own message) backs nothing.
+paneyes "$CID" "$(jq -r .quote "$gdir"/feat-*.json)" '{"kind":"human"}'
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, a human row: $(<"$tmp/fe")"; exit 1; }
+# A later No, and the pane's Withdraw, to a feature ask under the key void it; a later Yes to another feature ask too.
+for o in No Withdraw; do nogrants; featf F F-m1 start; g=$(cat "$gdir"/feat-*.json); sleep 1
+  paneyes "$CID" "$(fquote F "$o" F-m1 start "$root" "$(jq .until <<<"$g")")"
+  [ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers after a later $o: $(<"$tmp/fe")"; exit 1; }; done
+nogrants; featf F F-m1 start; sleep 1; paneyes "$CID" "$(fquote F Yes F-m1,F-m2 start "$root" "$(( $(date +%s) + 86400 ))")"
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers after a newer feature Yes: $(<"$tmp/fe")"; exit 1; }
+# After a handover the user answers on the successor's pane, in its transcript: a No, a Withdraw, a newer Yes, or typed
+# words to the same question void it with its file still there, in --covers and the listing; an answer for another
+# project's feature of the same key, or one from before the Yes, leaves it. S: a session of this project.
+S=5c5c5c5c-2222-3333-4444-555555555555
+fl() { CLAUDE_CODE_SESSION_ID=$CID run --approvals 2>&1; }
+for o in No Withdraw Yes typed other earlier; do nogrants; rm -f "$proj/$S.jsonl"
+  [ $o != earlier ] || { paneyes "$S" "$(fquote F No F-m1 start "$root" "$(date +%s)")"; sleep 1; }
+  featf F F-m1 start; un=$(jq .until "$gdir"/feat-*.json)
+  [ "$(fe F --covers start F-m1)" = 0 ] && [[ $(fl) == *'FEATURE F · '* ]] || { echo "--covers before the successor's $o: $(<"$tmp/fe")"; exit 1; }
+  jq -nc '{type: "user", message: {content: "You succeed \"p-coordinator\" (c0c0c0c0)."}}' >> "$proj/$S.jsonl"; want=1
+  case $o in
+    typed) paneyes "$S" 'Approval pane answer for F: hold off. Asked: Approve F as a feature?' ;;
+    other) paneyes "$S" "$(fquote F No F-m1 start "$tmp/other" "$un")"; want=0 ;;
+    earlier) want=0 ;;
+    Yes) paneyes "$S" "$(fquote F Yes F-m1,F-m2 start "$root" "$un")" ;;
+    *) paneyes "$S" "$(fquote F "$o" F-m1 start "$root" "$un")" ;;
+  esac
+  ls "$gdir"/feat-*.json >/dev/null; [ "$(fe F --covers start F-m1)" = $want ] || { echo "--covers after $o on the successor's pane: $(<"$tmp/fe")"; exit 1; }
+  if [ $want = 1 ]; then [[ $(fl) != *'FEATURE F'* ]]; else [[ $(fl) == *'FEATURE F · '* ]]; fi || { echo "--approvals after $o on the successor's pane: $(fl)"; exit 1; }
+done; rm "$proj/$S.jsonl"
+# Answers held together come as one row, one time: the last line stands.
+nogrants; featf F F-m1 start "" "" "" 0; q=$(jq -r .quote "$gdir"/feat-*.json); no=${q/: Yes./: No.}
+paneyes "$CID" "$no"$'\n'"$q"; [ "$(fe F --covers start F-m1)" = 0 ] || { echo "--covers, a No then the Yes in one row: $(<"$tmp/fe")"; exit 1; }
+: > "$proj/$CID.jsonl"; paneyes "$CID" "$q"$'\n'"$no"; [ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, the Yes then a No in one row: $(<"$tmp/fe")"; exit 1; }
+# A nested project's pane writes an ancestor's answers later, in any order: a No clicked after the Yes voids it from the
+# row above the Yes, and one clicked before it doesn't from the row below.
+up() { printf '%s\nCoordinator pane: the answer above was clicked at %s on up-coordinator'"'"'s pane, and counts from then.' "$1" "$(jq -nr --argjson t "$2" '$t | todate')"; }
+at=$(( $(date +%s) - 60 )); nogrants; featf F F-m1 start "" $at "" 0; q=$(jq -r .quote "$gdir"/feat-*.json); no=${q/: Yes./: No.}
+paneyes "$CID" "$(up "$no" $(( at + 30 )))"; paneyes "$CID" "$(up "$q" $at)"
+[ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, a later No on an ancestor's pane, its row above the Yes: $(<"$tmp/fe")"; exit 1; }
+: > "$proj/$CID.jsonl"; paneyes "$CID" "$(up "$q" $(( at + 30 )))"; paneyes "$CID" "$(up "$no" $at)"
+[ "$(fe F --covers start F-m1)" = 0 ] || { echo "--covers, an earlier No on an ancestor's pane, its row below the Yes: $(<"$tmp/fe")"; exit 1; }
+# A transcript that can't be read may hold a No: not covered (root reads any file). An account's projects folder too.
+nogrants; featf F F-m1 start; mkdir -p "$tmp/locked/projects"
+back() { HOME=$tmp GRANT_DIRS=$tmp/cfg$'\n'$tmp/locked feature_backed "$(cat "$gdir"/feat-*.json)" "$(date +%s)" >/dev/null; }
+back || { echo "feature_backed, a second account with no answers"; exit 1; }
+chmod 000 "$tmp/locked/projects"; [ "$(id -u)" = 0 ] || ! back || { echo "feature_backed, an account's unreadable projects folder"; exit 1; }
+chmod 700 "$tmp/locked/projects"; rm -r "$tmp/locked"
+nogrants; featf F F-m1 start; echo '{}' > "$proj/$S.jsonl"; chmod 000 "$proj/$S.jsonl"
+[ "$(id -u)" = 0 ] || [ "$(fe F --covers start F-m1)" = 1 ] || { echo "--covers, an unreadable transcript: $(<"$tmp/fe")"; exit 1; }
+rm -f "$proj/$S.jsonl"
+# A later answer under the key to an ask that isn't a feature ask leaves it.
+nogrants; featf F F-m1 start; sleep 1; paneyes "$CID" 'Approval pane answer for F: No. Asked: Use sqlite?'
+[ "$(fe F --covers start F-m1)" = 0 ] || { echo "--covers after a No to another ask: $(<"$tmp/fe")"; exit 1; }
+# --withdraw: its revoke stamp, its file gone; a copy of the file put back takes nothing.
+cp "$gdir"/feat-*.json "$tmp/feat.copy"
+[ "$(fe F --withdraw)" = 0 ] && [[ $(<"$tmp/fe") == "withdrawn: F's feature approval (start of F-m1)"$'\n'"Next: turn auto-merge off"* ]] &&
+  [ "$(ls "$gdir/revoked" | wc -l | tr -d ' ')" = 1 ] && ! ls "$gdir"/feat-*.json >/dev/null 2>&1 || { echo "--withdraw: $(<"$tmp/fe")"; exit 1; }
+cp "$tmp/feat.copy" "$gdir/feat-1-1.json"
+[ "$(fe F --covers start F-m1)" = 1 ] && [ "$(fe F --withdraw)" = 1 ] && [[ $(<"$tmp/fe") == "no live feature approval under F for $root" ]] || { echo "--covers after --withdraw: $(<"$tmp/fe")"; exit 1; }
+# Another project's grant under the same key stays.
+nogrants; featf F F-m1 start "$tmp/other"
+[ "$(fe F --withdraw)" = 1 ] && ls "$gdir"/feat-*.json >/dev/null && [ ! -e "$gdir/revoked" ] || { echo "--withdraw, another project's: $(<"$tmp/fe")"; exit 1; }
+# Accounts (features.accounts on): ~/.claude holds the coordinator's transcript, ~/.claude-work keeps its own, where slice
+# F-m1 runs: covered from either. Not covered: a session renamed into the name there, an unlisted name, a config dir
+# that isn't one of them (a session there, or a slice asking from there), and with the feature off.
+nogrants; featf F F-m1 land; accounts_claude; other=$tmp/elsewhere
+rm "$tmp/.claude-work/projects"; mkdir -p "$tmp/.claude" "$tmp/.claude-work/projects/x" "$other/projects/x"; ln -s "$tmp/cfg/projects" "$tmp/.claude/projects"
+fa() { local rc=0; (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$1 PATH=$tmp/bin:$PATH "$here/session-status" --feature F --covers land "$2") > "$tmp/fe" 2>&1 || rc=$?; echo "$rc"; }
+slice() { printf '{"type":"agent-name","agentName":"%s"}\n' "$2" F-m1 > "$1/projects/x/$m1.jsonl"; }
+rm -f "$proj/$m1.jsonl" "$proj/$m2.jsonl"; cp "$root/.claude/coordination.local.json" "$tmp/clj" 2>/dev/null || :
+echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
+setacct .claude-work "$(sess "$m1" F-m1 idle 4242)"; slice "$tmp/.claude-work" F-m1
+[ "$(fa "$tmp/.claude" F-m1)" = 0 ] || { echo "--covers, a slice under another account: $(<"$tmp/fe")"; exit 1; }
+[ "$(fa "$tmp/.claude-work" F-m1)" = 0 ] || { echo "--covers, asked by a slice under another account: $(<"$tmp/fe")"; exit 1; }
+[ "$(fa "$tmp/.claude-work" F-m9)" = 1 ] && [[ $(<"$tmp/fe") == 'no live feature approval under F lists F-m9'* ]] || { echo "--covers, an unlisted name under another account: $(<"$tmp/fe")"; exit 1; }
+slice "$tmp/.claude-work" scratch
+[ "$(fa "$tmp/.claude" F-m1)" = 1 ] && [[ $(<"$tmp/fe") == *"wasn't named F-m1 at its start"* ]] || { echo "--covers, renamed under another account: $(<"$tmp/fe")"; exit 1; }
+slice "$tmp/.claude-work" F-m1; echo '{"features":{"accounts":false}}' > "$root/.claude/coordination.local.json"
+[ "$(fa "$tmp/.claude-work" F-m1)" = 1 ] || { echo "--covers, another account with features.accounts off: $(<"$tmp/fe")"; exit 1; }
+echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
+rm "$tmp/agents-.claude-work.json" "$tmp/.claude-work/projects/x/$m1.jsonl"; setacct elsewhere "$(sess "$m1" F-m1 idle 4242)"; slice "$other" F-m1
+[ "$(fa "$tmp/.claude" F-m1)" = 1 ] && [[ $(<"$tmp/fe") == 'no session F-m1 in an account'* ]] && [ "$(fa "$other" F-m1)" = 1 ] && [[ $(<"$tmp/fe") == 'no live feature approval'* ]] ||
+  { echo "--covers, an unknown account: $(<"$tmp/fe")"; exit 1; }
+rm "$root/.claude/coordination.local.json"; [ ! -f "$tmp/clj" ] || mv "$tmp/clj" "$root/.claude/coordination.local.json"
+# The tail as the pane writes it (register.tsx featureTail): lists joined by ", ", the time in whole minutes.
+[ "$(fquote F Yes a,b start,land /r 0)" = 'Approval pane answer for F: Yes. Asked: Approve F as a feature? Feature: start, land of a, b in /r until 1970-01-01T00:00Z' ] &&
+  [ "$(jq -nr '{covers: ["start", "land"], slices: ["a", "b"], root: "/r", until: 0}'" | $feature_def tail")" = ' Feature: start, land of a, b in /r until 1970-01-01T00:00Z' ] ||
+  { echo "the Feature tail: $(fquote F Yes a,b start,land /r 0)"; exit 1; }
+fi
+
 if section approvals; then
 # --approvals and --relay: the pane answers in the coordinator's (cid) transcript and the one it succeeds (pre), and its
 # SendMessage relays of them. --relay's block verifies at the worker, the coordinator stopped since too.
@@ -5555,6 +5723,19 @@ click=$(jq -nr 'now - 25 * 3600 | todate')
 pane 0.01 "ABC-74: Yes. Asked: Ship ABC-74?"$'\n'"Coordinator pane: the answer above was clicked at $click on up-coordinator's pane, and counts from then." >> "$proj/$cid.jsonl"
 rc=0; out=$(ap --relay ABC-74 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out != *'APPROVAL relayed'* ]] || { echo "--relay of an answer clicked 25 h ago: $rc $out"; exit 1; }
+# A feature ask's Yes (its grant written): --relay prints the covered note, no block; --approvals and --start list it,
+# its landed slice marked. Withdrawn: no note, no line.
+FBY=$cid featf ABC-80 ABC-80-c1,ABC-80-c2 start,land,release
+out=$(ap --relay ABC-80 2>&1) && [ "$out" = "covered by feature approval ABC-80 (start, land, release of ABC-80-c1, ABC-80-c2, 7d left): no relay; each slice's hook takes its landing; check a start or release with session-status --feature ABC-80 --covers ACTION NAME" ] ||
+  { echo "--relay, a feature Yes: $out"; exit 1; }
+g=$(HOME=$tmp CLAUDE_CONFIG_DIR=$tmp/cfg feature_find ABC-80 "" "" "" "$(date +%s)") && mkdir -p "$(HOME=$tmp feature_used_path "$g" ABC-80-c1)" ||
+  { echo "feature_find: $g"; exit 1; }
+[[ $(ap --approvals) == *$'\nFEATURE ABC-80 · start, land, release · ABC-80-c1 ✓ ABC-80-c2 · 7d left' ]] || { echo "--approvals, a feature grant: $(ap --approvals)"; exit 1; }
+out=$(ap --start) || :; [[ $out == *$'\n## Feature approvals (start, land or release a listed slice once session-status --feature KEY --covers ACTION NAME exits 0; no relay)\nFEATURE ABC-80 · '* && $(sed -n '/^## Approvals still/,/^$/p' <<<"$out") != *ABC-80* ]] ||
+  { echo "--start, a feature grant: $out"; exit 1; }
+ap --feature ABC-80 --withdraw >/dev/null; rc=0; out=$(ap --relay ABC-80 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == "ABC-80's newest pane answer is to a feature ask and no live feature approval holds it"* ]] && [[ $(ap --approvals) != *FEATURE* ]] ||
+  { echo "--relay, a withdrawn feature Yes: $rc $out"; exit 1; }
 fi
 
 if section idle; then

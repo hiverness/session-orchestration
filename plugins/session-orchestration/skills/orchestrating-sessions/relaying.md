@@ -68,6 +68,33 @@ the session's name or its cwd's branch, within 24h, when the writing coordinator
 A later answer for the key leaves it, and one written by a background coordinator takes nothing. So the started task lands without a relay ([worker.md](worker.md#posting-and-merging)); a phone Yes writes no land
 grant, so such a landing needs a relay ([phone-inbox.md](phone-inbox.md)); past that, relay as before.
 
+### Feature approvals
+
+A feature ask (`feature: {slices, covers, days}`: the session names of the slices, any of `start`, `land`,
+`release`, 7 days by default, 14 at most) gets one Yes for a whole plan. Its answer ends ` Feature: <covers> of
+<slices> in <root> until <ISO>` (each list joined by `, `, the time as `2026-12-24T13:20Z`, whole minutes), and its Yes writes
+`grants/feat-<ask>-<at>.json`, `{kind: "feature", key, root, slices, covers, until, quote, at, by}`. Code checks it,
+not you (`grants.sh` `feature_*`): the writing coordinator's transcript holds the Yes it quotes, ending in the tail its
+fields rebuild; no session's transcript of the project (a successor coordinator's too) holds a later answer to a
+feature ask under the key and root (a No, a Withdraw, a Yes to a re-asked list, typed words to the same question); it isn't past
+`until`, and `grants/revoked/<first 32 hex of sha256("by|key|row")>` isn't there. A slice is covered when it is listed,
+was named so at its start (its transcript's first `agent-name` equals its last), and runs in `root` or below it,
+under any account the user has set up ([accounts.md](../../features/accounts.md)).
+- **Start** a listed slice with no start ask once `session-status --feature KEY --covers start NAME` exits 0.
+- **Land**: the slice's approval hook takes its own PR's `gh pr merge N -R OWNER/REPO --auto --rebase` once, and
+  makes `approved/<first 32 hex of sha256("by|key|NAME|row")>`.
+- **Release** a slice after it landed, when `--covers release NAME` exits 0: GitHub shows a PR from its branch (NAME, or
+  `tasks.branch` with NAME as its `<key>`) merged into the default branch of the root's `origin` since the Yes. So name a
+  slice's branch exactly that; only a pattern whose sole placeholder is `<key>` counts (setup's example,
+  `feature/PROJ-123-<desc>`, doesn't: use NAME). Without a github.com `origin`, a release keeps its own ask.
+- `--relay KEY` on its answer prints `covered by feature approval KEY (…): no relay; …` and no block: send nothing.
+
+It ends when every slice has landed, at `until`, or on a withdrawal: the pane's Withdraw, or, when the user types
+"withdraw the X approval", `session-status --feature KEY --withdraw` (the revoke stamp of each under KEY in this
+project; then run the command it prints on each slice's PR still open). `--approvals` and `--start` list the live ones:
+`FEATURE KEY · covers · slice ✓ slice · Nd left`. A new or changed slice is a new feature ask under the key: its Yes
+replaces the grant. It covers nothing else: posts, sends, creates, deletions and other PRs' merges keep their own asks.
+
 ## The relay block
 
 To pass on an approval the user gave, send the session this block, one action per block, the Quote verbatim:
