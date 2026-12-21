@@ -3,7 +3,8 @@
   "name": "session-orchestration",
   "description": "Coordinate parallel Claude Code sessions.",
   "owner": {
-    "name": "vargroozzz"
+    "name": "hiverness",
+    "url": "https://github.com/hiverness"
   },
   "plugins": [
     {
