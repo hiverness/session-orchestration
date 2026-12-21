@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { claimAndSubmit, editStore, hex16, nestedKey, nestedNote, parseNestedRoots, sendHeld, takeAnswered } from './register'
+import { HOLD_MS, claimAndSubmit, editStore, hex16, nestedKey, nestedNote, parseNestedRoots, sendHeld, takeAnswered } from './register'
 
 // Nested projects' asks (relaying.md, Nested projects' asks): listed on an ancestor coordinator's pane, answered there,
 // and taken by the nested project's own pane (takeAnswered).
@@ -106,6 +106,7 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
     { id: '3', key: 'fix-x', question: 'Merge PR 7?', options: ['Yes', 'No'], at: 0, session: 'hivemind-fix-x', action: 'gh pr merge 7' },
     { id: '4', key: 'start-y', question: 'Start y?', options: ['Yes', 'No'], at: 0, session: 'hivemind-y' }, // a start ask: stays there
     { id: '5', key: 'migrate-m10', question: 'Apply m10?', options: ['Yes', 'No'], at: 0, action: 'apply m10' }, // its coordinator's own
+    { id: '6', key: 'feat-z', question: 'Ship z?', options: ['Yes', 'No'], at: 0, feature: { slices: ['hivemind-z-c1'], covers: ['land'], days: 3 } }, // a feature ask: listed
   ]
   const files = new Map<string, string>([[nestedFile, JSON.stringify(asks)]])
   on('fs.read', async (_, e) => {
@@ -132,16 +133,18 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
   await clock.advance(0)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
-  expect((await ui.find({ type: 'Text', text: /APPROVE · hivemind-coordinator/ }))?.text).toBe(" ⚑ APPROVE · hivemind-coordinator 1  /w/hivemind")
+  expect((await ui.find({ type: 'Text', text: /APPROVE · hivemind-coordinator/ }))?.text).toBe(" ⚑ APPROVE · hivemind-coordinator 2  /w/hivemind")
   const pre = `ask-n-${await hex16('/w/hivemind')}-`
   expect(await ui.find({ type: 'Button', key: `${pre}4-0` })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: `${pre}5-0` })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: `${pre}6-0` })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Covers: land/ }))?.text).toMatch(/^Covers: land · Slices: hivemind-z-c1 · until /)
   await ui.press({ key: `${pre}3-0` })
-  await clock.advance(0)
-  // The last ask answered: it goes at once, and waits in that project's store for its own pane.
+  await clock.advance(HOLD_MS) // the feature ask still waits: the answer goes once the hold ends
+  // It goes, and waits in that project's store for its own pane.
   expect(submitted).toEqual([expect.stringMatching(/^Approval pane answer for hivemind-fix-x: Yes\. Asked: Merge PR 7\? Action: gh pr merge 7\nCoordinator pane: that answer went to hivemind-coordinator \(ask #3 of \/w\/hivemind\) as its own pane's answer; nothing for you to do\.$/)])
   const kept = JSON.parse(files.get(nestedFile) ?? '[]') as { id: string; answered?: unknown }[]
-  expect(kept.map(a => a.id)).toEqual(['3', '4', '5'])
+  expect(kept.map(a => a.id)).toEqual(['3', '4', '5', '6'])
   expect(kept[0]?.answered).toEqual({ by: OUTER, cwd: '/w', name: 'up-coordinator', option: 'Yes', at: expect.any(Number) })
   expect(await ui.find({ type: 'Button', key: `${pre}3-0` })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /waiting for hivemind-coordinator/ }))?.text).toBe('1 answer waiting for hivemind-coordinator')
@@ -291,6 +294,49 @@ test('takeAnswered: a merge-shaped ask with no action writes no land grant (as A
   await tick()
   expect(t.submits.length).toBe(1)
   expect(grantFiles(t.files)).toEqual([])
+})
+
+// A feature ask (asking.md, Feature asks): the ancestor's click names this project's root and its own click time in the
+// Feature tail, writes no grant there; this pane takes it and writes the feature grant itself (`by` this coordinator),
+// dated from the click, so the row the clicked-at line ages backs it.
+const FEATURE = { slices: ['up-c1', 'up-c2'], covers: ['start' as const, 'land' as const, 'release' as const], days: 7 }
+const FEAT_TAIL = ' Feature: start, land, release of up-c1, up-c2 in /w/up until 1970-01-08T00:08Z' // 500 s + 7 days, to the minute
+
+test('a click on a nested project\'s feature ask sends the Feature tail with that project\'s root, and writes no grant here', async () => {
+  const ask = { id: '4', key: 'feat', question: 'Ship it?', options: ['Yes', 'No'], at: 0, feature: FEATURE }
+  const files = new Map<string, string>([[NESTED_FILE, JSON.stringify([ask])]])
+  const { $, submits } = hand(files, { now: 500_000 })
+  const n = { root: ROOT, name: 'up-coordinator' }
+  const edit = (f: Parameters<typeof editStore>[2]) => editStore($, NESTED_FILE, f)
+  const c = await claimAndSubmit($, ask, 'Yes', 'x', { grant: false, edit, key: nestedKey(n.name, ask.key), root: n.root, note: nestedNote(n, ask), id: 'nabc-4', route: { by: OUTER, cwd: '/w', name: 'w-coordinator' } })
+  void sendHeld($)
+  expect(await c!.sent).toBeUndefined()
+  expect(submits[0]?.split('\n')[0]).toBe(`Approval pane answer for up-feat: Yes. Asked: Ship it?${FEAT_TAIL}`)
+  expect(grantFiles(files)).toEqual([])
+})
+
+test('takeAnswered: a feature ask\'s answer from an ancestor\'s pane is taken here, and this pane writes the feature grant from the click', async () => {
+  const files = new Map<string, string>()
+  const verified: string[] = []
+  const own = [{ id: '4', key: 'feat', question: 'Ship it?', options: ['Yes', 'No'], at: 0, feature: FEATURE, answered: ANSWERED }]
+  const h = hand(files, {
+    own, now: 600_000,
+    run: (argv, init) => {
+      if (argv.includes('--nested-roots')) return init.cwd === '/w' ? `${ROOT}\tup-coordinator` : ''
+      if (!argv[1]?.endsWith('/verify-approval.sh')) return undefined
+      verified.push(init.stdin ?? '')
+      return init.stdin === `Approval pane answer for up-feat: Yes. Asked: Ship it?${FEAT_TAIL}` ? 'verified\nrow: r1#0' : 'rejected: no pane answer matches'
+    },
+  })
+  await takeAnswered(h.$)
+  await sendHeld(h.$)
+  await tick()
+  const quote = `Approval pane answer for feat: Yes. Asked: Ship it?${FEAT_TAIL}`
+  expect(verified.length).toBe(1)
+  expect(h.submits).toEqual([`${quote}\nCoordinator pane: the answer above was clicked at 1970-01-01T00:08:20Z on w-coordinator's pane, and counts from then.`])
+  const [grant] = grantFiles(files)
+  expect(grant).toMatch(/\/feat-4-500\.json$/)
+  expect(JSON.parse(files.get(grant ?? '') ?? '{}')).toEqual({ kind: 'feature', key: 'feat', root: ROOT, slices: FEATURE.slices, covers: FEATURE.covers, until: 605_280, quote, at: 500, by: OUTER })
 })
 
 test('takeAnswered: a check that couldn\'t run leaves the answer for the next minute', async () => {

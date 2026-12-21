@@ -12,9 +12,22 @@ adapter or a `.claude/coordination.local.json`, else the git top. It also sets w
 one subfolder of a set-up project needs its own setup in that subfolder first (the outer root's coordinator still
 sees it). The pane shows the queued approvals ([asking.md](asking.md)), the status output grouped by what each
 task needs, and the adapter's `pending` text (the handoff file). After the approvals, a box per nested project whose
-person set `approvals.from_ancestor` (` ⚑ APPROVE · NAME N ` and its root) lists its asks with an action (`all`: most others
+person set `approvals.from_ancestor` (` ⚑ APPROVE · NAME N ` and its root) lists its asks with an action or a feature (`all`: most others
 too), always open, with no Cancel or In your own words…; a click's answer goes to that project's own pane, and the box
 counts those not taken yet ([relaying.md](relaying.md), Nested projects' asks).
+
+## Feature approvals
+
+A feature ask's card shows `Covers: … · Slices: … · until DATE`, drawn from its `feature` fields
+([asking.md](asking.md)). Once its Yes is granted, the pane of the project whose root the grant names, and the
+ancestor's pane that lists that project, show one line per live grant above the approvals:
+`✓ FEATURE KEY · start, land, release · c1 ✓ c2 · 5d left  [Withdraw]` (a slice's name less `KEY-`; ✓: it landed).
+A grant past its days, withdrawn, or with every slice landed has no line.
+
+**Withdraw** writes the revoke stamp (`grants/revoked/`, keyed on the pane row that backs the grant), deletes the
+grant file and submits `Approval pane answer for KEY: Withdraw. Asked: … Feature: …` with a line saying what to do. On
+it, turn auto-merge off on the slices' open PRs (`gh pr merge N -R OWNER/REPO --disable-auto`) and tell their
+sessions not to land; on an ancestor's pane, tell the nested project's coordinator.
 
 ## Project actions
 

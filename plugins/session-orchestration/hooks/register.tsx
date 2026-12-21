@@ -20,7 +20,7 @@ import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
 import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
-import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskKind, Board, Handed, HandedDone, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
+import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskFeature, AskKind, Board, FeatureCover, FeatureGrant, Handed, HandedDone, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
 
 const PANE = 'coordinator'
 // An ask stays until answered or cancelled; past OLD_MS it is drawn as old (check it still applies). Its answer
@@ -64,6 +64,7 @@ const snoozed = atom({ plugin: 'session-orchestration', key: 'snoozed' } as cons
 const laterOpen = atom({ plugin: 'session-orchestration', key: 'laterOpen' } as const, null)
 const heldAnswers = atom({ plugin: 'session-orchestration', key: 'heldAnswers' } as const, 0)
 const nested = atom({ plugin: 'session-orchestration', key: 'nested' } as const, [])
+const features = atom({ plugin: 'session-orchestration', key: 'features' } as const, [])
 const uiLang = atom({ plugin: 'session-orchestration', key: 'uiLang' } as const, 'en')
 const details = atom({ plugin: 'session-orchestration', key: 'details' } as const, false)
 
@@ -133,8 +134,31 @@ export async function readBody($: EngineInterface, path: string): Promise<AskBod
 // the ask's own options (words typed in may limit it: the coordinator relays what they approve); a start ask's
 // (session, no action) ends `Starts: <session>`, which binds its land grant to that session. Keep in sync
 // with relaying.md and worker.md.
-export const answerText = (a: Ask, option: string) =>
-  `Approval pane answer for ${a.key}: ${oneLine(option)}. Asked: ${oneLine(a.question)}${!a.options.includes(option) ? '' : a.action ? ` Action: ${oneLine(a.action)}` : a.session ? ` Starts: ${a.session}` : ''}`
+// A feature ask's (`feat`: the root of the project that runs its slices, and the click's time, ms) ends with its
+// Feature tail (featureTail), which its grant's backing check rebuilds from the grant's fields.
+export const answerText = (a: Ask, option: string, feat?: { root: string; at: number }) =>
+  `Approval pane answer for ${a.key}: ${oneLine(option)}. Asked: ${oneLine(a.question)}${!a.options.includes(option) ? '' : a.action ? ` Action: ${oneLine(a.action)}` : a.session ? ` Starts: ${a.session}` : a.feature && feat ? featureTail(a.feature, feat.root, featureUntil(feat.at, a.feature.days)) : ''}`
+// Feature approvals (asking.md, Feature asks): one Yes covers `covers` of each listed slice, for `days` (1-14) from the
+// click. Its grant's `until` (epoch s) is the click plus `days`, cut to the minute, as the answer line names it.
+export const FEATURE_COVERS: FeatureCover[] = ['start', 'land', 'release']
+export const FEATURE_MAX_SLICES = 12
+export const FEATURE_MAX_DAYS = 14
+export const FEATURE_DAYS = 7
+const isCover = (v: unknown): v is FeatureCover => FEATURE_COVERS.some(c => c === v)
+const SLICE = /^[A-Za-z0-9._-]{1,128}$/
+export function isFeature(v: unknown): v is AskFeature {
+  if (!v || typeof v !== 'object') return false
+  const f: Record<string, unknown> = { ...v }
+  return Array.isArray(f.slices) && f.slices.length >= 1 && f.slices.length <= FEATURE_MAX_SLICES &&
+    f.slices.every(x => typeof x === 'string' && SLICE.test(x)) && new Set(f.slices).size === f.slices.length &&
+    Array.isArray(f.covers) && f.covers.length >= 1 && f.covers.every(isCover) && new Set(f.covers).size === f.covers.length &&
+    typeof f.days === 'number' && Number.isInteger(f.days) && f.days >= 1 && f.days <= FEATURE_MAX_DAYS
+}
+export const featureUntil = (atMs: number, days: number) => Math.floor((atMs + days * 86_400_000) / 60_000) * 60
+// ` Feature: start, land, release of a-m1, a-m2 in /root until 2026-12-24T13:20Z`, fields in their order (ask_approval
+// puts covers in FEATURE_COVERS' order).
+export const featureTail = (f: Pick<AskFeature, 'slices' | 'covers'>, root: string, until: number) =>
+  ` Feature: ${f.covers.join(', ')} of ${f.slices.join(', ')} in ${root} until ${new Date(until * 1000).toISOString().slice(0, 16)}Z`
 // The asks an "Approve all merges" press answers (this project's, and each nested project's on its own list), each with its yes: the whole question is the hook's merge action
 // (`merge app#271`, a `(KEY)` and `?` allowed), exactly one option starts "Yes", and nothing more needs reading
 // (no details), nor rechecking (OLD, stale). Anything else waits for its own click.
@@ -142,7 +166,7 @@ const mergeAsk = (a: Ask) => /^merge \S+#\d+( \([^()]*\))?\??$/i.test(oneLine(a.
 export const bulkMerges = (list: Ask[], now: number, stale: Map<string, string>): [Ask, string][] =>
   list.flatMap((a): [Ask, string][] => {
     const yes = a.options.filter(o => /^yes\b/i.test(o.trim()))
-    const ok = mergeAsk(a) && yes.length === 1 && !a.details &&
+    const ok = mergeAsk(a) && yes.length === 1 && !a.details && a.feature === undefined &&
       !isOld(a, now) && !stale.has(a.id) && a.sending === undefined
     return ok && yes[0] ? [[a, yes[0]]] : []
   })
@@ -1023,7 +1047,7 @@ async function noteAnswered($: EngineInterface, key: string, at: number, now: nu
 // grant with it. Voids cover the short and the full key, and this project's own answers void its full key too: a later
 // answer on either pane stands. Delivered, it stays in its store with `answered` (`route` and the option and click
 // time), for the nested project's own pane to take (takeAnswered).
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string; route?: Omit<AskAnswered, 'option' | 'at'> } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; root?: string; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string; route?: Omit<AskAnswered, 'option' | 'at'> } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
   // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
@@ -1033,7 +1057,8 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   const same = (x: Ask) => x.id === a.id && x.key === a.key && x.question === a.question && x.at === a.at &&
     (x.details ?? null) === (a.details ?? null) && (x.target ?? null) === (a.target ?? null) &&
     x.options.length === a.options.length && x.options.every((o, i) => o === a.options[i]) &&
-    (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null)
+    (x.action ?? null) === (a.action ?? null) && (x.session ?? null) === (a.session ?? null) &&
+    JSON.stringify(x.feature ?? null) === JSON.stringify(a.feature ?? null)
   const store = opts.edit ?? ((f: (l: Ask[]) => Ask[]) => setAsks($, f))
   let claimed = false
   await store(l => {
@@ -1048,13 +1073,17 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   const ak = opts.key ? { ...a, key: opts.key } : a
   const own = opts.edit ? { ...ak, id: opts.id ?? `n${a.id}` } : ak
   const edit = opts.edit
+  // A feature ask's tail names the root that runs its slices (`root`: a nested one's) and ends `days` from the click.
+  const featRoot = a.feature ? opts.root ?? await projectRoot($).catch(() => undefined) : undefined
+  const feat = featRoot ? { root: featRoot, at: opts.answeredAt ?? now } : undefined
   let grant: Awaited<ReturnType<typeof writeGrant>> | undefined
   const gate = (async () => {
     const why = opts.checked ? undefined : await answerElsewhere($)
     if (why) return why
     const root = edit ? undefined : await projectRoot($).catch(() => undefined)
-    await voidGrants($, ak, option, edit ? [a.key] : root ? [nestedKey(coordinatorName(root), a.key)] : [])
-    if (opts.grant) grant = await writeGrant($, own, option)
+    await voidGrants($, ak, option, edit ? [a.key] : root ? [nestedKey(coordinatorName(root), a.key)] : [], feat?.root)
+    if (opts.grant) grant = await writeGrant($, own, option, feat)
+    if (grant && a.feature) void loadFeatures($).catch(() => undefined)
     return undefined
   })()
   const still = edit && (async () => {
@@ -1065,7 +1094,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
     })
     return there
   })
-  const hold = holdAnswer($, answerText(ak, option) + (opts.note ? `\n${opts.note}` : ''), own, gate, still || undefined)
+  const hold = holdAnswer($, answerText(ak, option, feat) + (opts.note ? `\n${opts.note}` : ''), own, gate, still || undefined)
   await syncStatus($)
   // The claim makes it the key's latest answer, held or not: the phone sweep judges against that time.
   if (edit ? opts.rootId : phoneOn) await noteAnswered($, a.key, opts.answeredAt ?? now, now, opts.rootId)
@@ -1144,6 +1173,7 @@ function isAsk(v: unknown): v is Ask {
   const b: Record<string, unknown> | undefined = a.body && typeof a.body === 'object' ? { ...a.body } : undefined
   return isStr(a.id) && isStr(a.key) && /^\S+$/.test(a.key) && isStr(a.question) && typeof a.at === 'number' &&
     Array.isArray(a.options) && a.options.length >= 2 && a.options.every(isStr) && opt(a.details) && opt(a.target) && opt(a.action) && (a.session === undefined || isSessionRef(a.session)) && (a.still_applies === undefined || isPrRef(a.still_applies)) &&
+    (a.feature === undefined || (isFeature(a.feature) && a.action === undefined && a.session === undefined)) &&
     (a.kind === undefined || isKind(a.kind)) && (a.seen === undefined || a.seen === true) && (a.sending === undefined || typeof a.sending === 'number') &&
     (a.body === undefined || (!!b && isStr(b.path) && isStr(b.text) && typeof b.sha256 === 'string' && /^[0-9a-f]{64}$/.test(b.sha256) && typeof b.cut === 'number'))
 }
@@ -1234,7 +1264,7 @@ export async function loadAsks($: EngineInterface, setUp?: boolean) {
 // Nested projects' asks (relaying.md, Nested projects' asks): a project below this one whose person set
 // approvals.from_ancestor has its asks listed on this pane too, read from its own store. Set true: only those with an
 // action, and no migrate-/settings- ask (its coordinator's own session acts on those; a start ask has no action). Set
-// "all" (`all`): every ask but migrate-/settings-/link- ones. A click here records the answer in this session (with
+// "all" (`all`): every ask but migrate-/settings-/link- ones. A feature ask lists under either. A click here records the answer in this session (with
 // nestedNote) and on the ask (`answered`); that project's own pane verifies it and takes it as its own (takeAnswered).
 type NestedRoot = { root: string; name: string; all?: true }
 type Nested = NestedRoot & { hex: string; file: string; asks: Ask[]; waiting: number }
@@ -1258,7 +1288,7 @@ export const nestedNote = (n: { root: string; name: string }, a: Ask) =>
 // link- too: approved-action.sh takes a link's Yes only from the pane of the session that runs --link (it has no action,
 // so `true` never lists it). An answered one waits for its own pane (counted in `waiting`, not listed).
 const nestedListed = (a: Ask, all?: boolean) =>
-  a.sending === undefined && a.answered === undefined && (all || !!a.action) && !/^(migrate|settings|link)-/.test(a.key)
+  a.sending === undefined && a.answered === undefined && (all || !!a.action || !!a.feature) && !/^(migrate|settings|link)-/.test(a.key)
 const nestedWaiting = (l: Ask[]) => l.filter(a => a.sending === undefined && a.answered !== undefined).length
 // Reads each nested project's store; the atom changes only when what it lists does (no redraw each minute). A stuck
 // send (this pane's session died in the hold) lists again, as in this project's store; only a claim writes it.
@@ -1354,7 +1384,7 @@ async function answeredCheck($: EngineInterface, r: string, a: Ask, w: AskAnswer
   const key = nestedKey(coordinatorName(r), a.key)
   // No relay was sent, so the ancestor's session must still be running under that name (verify-approval.sh check 2).
   const v = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/verify-approval.sh`, w.by, w.cwd, w.name, key], {
-    cwd: r, stdin: answerText({ ...a, key }, w.option), timeoutMs: 60_000,
+    cwd: r, stdin: answerText({ ...a, key }, w.option, { root: r, at: w.at }), timeoutMs: 60_000,
     env: { NOT_BEFORE: String(Math.floor(w.at / 1000)), MAX_AGE_H: '24', ROW_ID: '1' },
   }).catch(() => undefined)
   const out = v?.stdout ?? ''
@@ -1371,7 +1401,7 @@ const NO_ROUTE = 'This pane has no project root, so that project\'s pane couldn\
 const nestedOpts = async ($: EngineInterface, n: Nested, a: Ask, key: string) => {
   const r = await projectRoot($)
   return {
-    edit: (f: (l: Ask[]) => Ask[]) => editStore($, n.file, f), key, note: nestedNote(n, a), id: `n${n.hex}-${a.id}`, rootId: n.hex,
+    edit: (f: (l: Ask[]) => Ask[]) => editStore($, n.file, f), key, root: n.root, note: nestedNote(n, a), id: `n${n.hex}-${a.id}`, rootId: n.hex,
     ...(r ? { route: { by: await $.session.id(), cwd: await $.session.cwd(), name: coordinatorName(r) } } : {}),
   }
 }
@@ -1487,6 +1517,16 @@ const ASK_SCHEMA = {
     body_file: { type: 'string', description: 'Optional absolute path of a comment body file, prepared before asking. The pane reads it now and shows its text (as markdown) and sha256; the question must name this sha256; any other sha256 it names must be that of a file it names by absolute path (a Teams send\'s attachment).' },
     action: { type: 'string', description: 'Optional, one line: the exact Action a relay of the yes carries (asking.md), e.g. "merge acme/app#45 (PROJ-123)" or "post comment /abs/body.md on acme/app#45 (sha256 X)". The answer prompt ends with "Action: <it>" and session-status --relay KEY, with no ACTION, takes it from there, so nobody retypes it. A post, or a close with a comment, needs body_file (draft the body first).' },
     session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (relaying.md, Grants): its approval hook takes the grant once, within 24h, so session-status --relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, starting.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
+    feature: {
+      type: 'object',
+      description: `Optional, a feature ask (asking.md, Feature asks), with no action, session or body_file: one Yes covers each listed slice for \`covers\`: start (started with no start ask), land (it lands its own PR with gh pr merge N --auto --rebase), release (the release its landing triggers). The pane draws the scope from these fields; the Yes writes a feature grant that lasts until every slice lands, \`days\` pass, or the user withdraws it. A changed or new slice is a new feature ask under the same key (its Yes replaces the grant). Put one line per slice in details (what it does, its done-when).`,
+      properties: {
+        slices: { type: 'array', minItems: 1, maxItems: FEATURE_MAX_SLICES, items: { type: 'string' }, description: 'The session names the slices run under (KEY-c1, KEY-c2…): letters, digits, ".", "_" and "-"' },
+        covers: { type: 'array', minItems: 1, items: { type: 'string', enum: FEATURE_COVERS }, description: 'What the Yes covers of each slice, usually all three' },
+        days: { type: 'integer', minimum: 1, maximum: FEATURE_MAX_DAYS, description: `How many days it lasts, ${FEATURE_DAYS} when left out` },
+      },
+      required: ['slices', 'covers'],
+    },
     still_applies: { type: 'string', description: 'Optional GitHub PR, OWNER/REPO#N (e.g. "acme/app#45"): the ask applies while that PR is open. Every full session-status run (the pane\'s refresh, Start, the sweep, --stale) looks it up (10 s cap) and its Stale section flags the ask once the PR is merged or closed, so an old ask is rechecked by machine, not by hand. For a PR no board row shows: a row\'s PR named in the question is flagged already.' },
   },
   required: ['key', 'question', 'options'],
@@ -1774,7 +1814,7 @@ function refresh($: EngineInterface) {
       runStatus($, [], { timeoutMs: 420_000 }), runStatus($, ['--pending']), runStatus($, ['--urls']), loadActions($),
       runStatus($, ['--config', 'terminal']), runStatus($, ['--config', 'ui.language']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
       loadPerms($).catch(() => undefined),
-      runStatus($, ['--nested-roots']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).catch(() => undefined),
+      runStatus($, ['--nested-roots']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).then(() => loadFeatures($)).catch(() => undefined),
       // An absolute path or nothing: a failed run's text isn't a folder.
       runStatus($, ['--answers']).then(async d => {
         answersDir = d.startsWith('/') && !d.includes('\n') ? nativePath(d, await onWindows($)) : ''
@@ -1850,13 +1890,19 @@ export const GRANTS_DIR = '.cache/session-status/grants'
 // `by`: this coordinator's session id, whose transcript the hook reads for the answer (a grant no answer backs takes nothing).
 // An ask with session and no action is a start ask: its Yes writes a land grant instead (land-*.json, kind land), which
 // that session's hook takes once for `gh pr merge N --auto --rebase` on its own branch; voidGrants leaves it.
-async function writeGrant($: EngineInterface, a: Ask, option: string) {
-  if (!a.session || !a.options.includes(option) || !/^yes\b/i.test(option.trim())) return undefined
+// A feature ask's Yes (`feat`: its root and click time, as its answer line names them) writes a feature grant,
+// feat-*.json, {kind: "feature", key, root, slices, covers, until, quote, at, by} (asking.md, Feature asks), `at` the
+// click (a nested ancestor's click: the row that backs it is aged from then); without a root it writes none.
+async function writeGrant($: EngineInterface, a: Ask, option: string, feat?: { root: string; at: number }) {
+  if (!(a.session || a.feature) || !a.options.includes(option) || !/^yes\b/i.test(option.trim())) return undefined
+  if (a.feature && !feat) return undefined
   const by = await $.session.id().catch(() => '')
   if (!by) return undefined
-  const at = Math.floor((await $.clock.now()) / 1000)
-  const f = `${await homePath($, GRANTS_DIR)}/${a.action ? 'act' : 'land'}-${a.id.replace(/[^A-Za-z0-9_-]/g, '')}-${at}.json`
-  const grant = a.action
+  const at = Math.floor((feat?.at ?? await $.clock.now()) / 1000)
+  const f = `${await homePath($, GRANTS_DIR)}/${a.feature ? 'feat' : a.action ? 'act' : 'land'}-${a.id.replace(/[^A-Za-z0-9_-]/g, '')}-${at}.json`
+  const grant = a.feature && feat
+    ? { kind: 'feature', key: a.key, root: feat.root, slices: a.feature.slices, covers: a.feature.covers, until: featureUntil(feat.at, a.feature.days), quote: answerText(a, option, feat), at, by }
+    : a.action
     ? { kind: 'action', session: a.session, key: a.key, action: oneLine(a.action), quote: answerText(a, option), at, by }
     : { kind: 'land', session: a.session, key: a.key, quote: answerText(a, option), at, by }
   return $.fs.write(f, JSON.stringify(grant)).then(() => f, () => undefined)
@@ -1870,16 +1916,19 @@ const dropGrant = async ($: EngineInterface, f: string | undefined) => {
 // each other's grants (approved-action.sh grant_backed reads them the same way). A No voids them all: a reworded
 // re-ask of the same merge is "another action" too, and the user's latest No must stand.
 // `also`: other keys the same ask goes by (a nested ask's short and full key), voided alike.
-async function voidGrants($: EngineInterface, a: Ask, option: string, also: string[] = []) {
+// Feature grants (feat-*) go only on an answer to a feature ask under the key: a No voids it, a newer Yes replaces it.
+async function voidGrants($: EngineInterface, a: Ask, option: string, also: string[] = [], featRoot?: string) {
   const keys = new Set([a.key, ...also])
   const dir = await homePath($, GRANTS_DIR)
   const files = (await $.fs.exists(dir).catch(() => false))
-    ? (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && /^act-.*\.json$/.test(f.name)) : []
+    ? (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && (/^act-.*\.json$/.test(f.name) || (!!a.feature && /^feat-.*\.json$/.test(f.name)))) : []
   const other = a.action && a.options.includes(option) && /^yes\b/i.test(option.trim()) ? oneLine(a.action) : undefined
   const voids = (text: string) => {
     try {
-      const g = JSON.parse(text) as { key?: unknown, action?: unknown }
-      return typeof g.key === 'string' && keys.has(g.key) && (other === undefined || g.action === other)
+      const g = JSON.parse(text) as { kind?: unknown, key?: unknown, action?: unknown, root?: unknown }
+      // A feature grant is its root's: another project's feature of the same key stays.
+      return typeof g.key === 'string' && keys.has(g.key) &&
+        (g.kind === 'feature' ? g.root === featRoot : other === undefined || g.action === other)
     } catch { return false }
   }
   const ours = (await Promise.all(files.map(async f => {
@@ -1887,6 +1936,85 @@ async function voidGrants($: EngineInterface, a: Ask, option: string, also: stri
     return voids(String(await $.fs.read(p).catch(() => ''))) ? p : undefined
   }))).filter((p): p is string => !!p)
   if (ours.length) await runBash($, ['-c', 'rm -f "$@"', '_', ...ours]).catch(() => undefined)
+}
+
+// Live feature grants (pane.md, Feature approvals): the feat-*.json whose root is this project's or a nested one's, not
+// past `until`, not withdrawn (revoke stamp) and with a slice still to land, one line each with Withdraw. The stamps
+// key on the pane row that backs the grant (grants.sh pane_texts' id, the first row from `at` on holding its quote):
+// revoked/<sha256("by|key|row") first 32 hex> in the grants folder, and a slice's landing
+// ~/.cache/session-status/approved/<sha256("by|key|slice|row") first 32 hex>, as the hook writes it.
+export const APPROVED_DIR = '.cache/session-status/approved'
+export const sha32 = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
+    .slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('')
+export function parseFeatureGrant(file: string, text: string): FeatureGrant | undefined {
+  try {
+    const g: Record<string, unknown> = { ...(JSON.parse(text) as object) }
+    const { key, root, slices, covers, until, quote, at, by } = g
+    if (g.kind !== 'feature' || typeof key !== 'string' || typeof root !== 'string' || !root.startsWith('/') ||
+        !isFeature({ slices, covers, days: 1 }) || typeof until !== 'number' || typeof quote !== 'string' ||
+        typeof at !== 'number' || typeof by !== 'string' || !UUID.test(by) || !Array.isArray(slices) || !Array.isArray(covers)) return undefined
+    return { file, key, root, slices: slices.filter(isStr), covers: covers.filter(isCover), until, quote, at, by, landed: [] }
+  } catch { return undefined }
+}
+const featureRows = new Map<string, string>() // a grant file's backing row, once found (it never changes)
+async function featureRow($: EngineInterface, g: FeatureGrant) {
+  const had = featureRows.get(g.file)
+  if (had) return had
+  const r = await runBash($, ['-c', `. "$0"; for bt in "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do [ -f "$bt" ] && break; done
+[ -f "$bt" ] || exit 1
+grep -F "Approval pane answer for $2: " "$bt" | jq -nr --arg q "$3" --argjson since "$4" "$pane_def"'[pane_texts($since) | select(.t == $q)] | first | .id // empty'`,
+  `${$.plugin.root}/hooks/grants.sh`, g.by, g.key, g.quote, String(g.at)], { timeoutMs: 30_000 }).catch(() => undefined)
+  const row = r?.exitCode === 0 ? r.stdout.trim() : ''
+  if (row && !row.includes('\n')) featureRows.set(g.file, row)
+  return featureRows.get(g.file)
+}
+const revokedPath = async ($: EngineInterface, g: FeatureGrant, row: string) => `${await homePath($, GRANTS_DIR)}/revoked/${await sha32(`${g.by}|${g.key}|${row}`)}`
+export async function loadFeatures($: EngineInterface) {
+  const r = await projectRoot($).catch(() => undefined)
+  const roots = new Set([...(r ? [r] : []), ...(nestedRoots ?? []).map(n => n.root)])
+  const dir = await homePath($, GRANTS_DIR)
+  const now = Math.floor((await $.clock.now()) / 1000)
+  const files = roots.size && (await $.fs.exists(dir).catch(() => false))
+    ? (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && /^feat-.*\.json$/.test(f.name)) : []
+  const live = (await Promise.all(files.map(async (f): Promise<FeatureGrant | undefined> => {
+    const p = `${dir}/${f.name}`
+    const g = parseFeatureGrant(p, String(await $.fs.read(p).catch(() => '')))
+    if (!g || !roots.has(g.root) || g.until <= now) return undefined
+    const row = await featureRow($, g)
+    if (!row) return g // not found yet (the answer still held): shown, nothing landed
+    if (await $.fs.exists(await revokedPath($, g, row)).catch(() => false)) return undefined
+    const approved = await homePath($, APPROVED_DIR)
+    const landed = (await Promise.all(g.slices.map(async s => ((await $.fs.exists(`${approved}/${await sha32(`${g.by}|${g.key}|${s}|${row}`)}`).catch(() => false)) ? s : '')))).filter(Boolean)
+    return landed.length === g.slices.length ? undefined : { ...g, landed, row }
+  }))).filter((g): g is FeatureGrant => !!g).sort((a, b) => a.at - b.at)
+  const text = JSON.stringify(live)
+  await update($, features, l => (JSON.stringify(l) === text ? l : live))
+}
+// The Withdraw press's prompt: the Yes line it ends, its option made "Withdraw" (the coordinator and the backing check
+// read it as the user's withdrawal under the key), then what to do; a nested project's goes to its coordinator.
+export function withdrawText(g: Pick<FeatureGrant, 'key' | 'quote' | 'root'>, nestedName?: string) {
+  // On the ancestor's pane the line names the nested ask's full key, as its answers there do.
+  const pre = `Approval pane answer for ${nestedName ? nestedKey(nestedName, g.key) : g.key}: `
+  const i = g.quote.indexOf('. Asked: ')
+  const line = g.quote.startsWith('Approval pane answer for ') && i >= 0 ? `${pre}Withdraw${g.quote.slice(i)}` : `${pre}Withdraw.`
+  return `${line}\nCoordinator pane: the user withdrew feature approval ${g.key}${nestedName ? ` of ${nestedName} (${g.root}): tell ${nestedName} to turn` : ': turn'} auto-merge off on its slices' open PRs (gh pr merge N -R OWNER/REPO --disable-auto) and tell their sessions to stop before landing.`
+}
+// Withdraw: the revoke stamp (its row found), the file gone, the prompt sent. A stamp it couldn't write is said: the
+// Withdraw line in the writer's transcript still voids it there.
+export async function withdrawFeature($: EngineInterface, g: FeatureGrant, nestedName?: string) {
+  logPress($, 'Withdraw feature')
+  // The Yes may still be held: sent first, so its row is in the transcript to stamp.
+  await sendHeld($)
+  const row = g.row ?? await featureRow($, g)
+  const stamped = !!row && (await runBash($, ['-c', 'mkdir -p "${1%/*}" && : > "$1"', '_', await revokedPath($, g, row)]).then(x => x.exitCode === 0, () => false))
+  await dropGrant($, g.file)
+  featureRows.delete(g.file)
+  await update($, features, l => l.filter(x => x.file !== g.file))
+  // asUser, as an answer is: the hook reads the user's rows for it.
+  const r = await $.prompt.submit({ text: withdrawText(g, nestedName), asUser: true }).catch((e: unknown) => ({ drop: e instanceof Error ? e.message : String(e) }))
+  if (!stamped) $.ui.toast(`Feature approval ${g.key}: its file is gone, but no revoke stamp was written (its pane row wasn't found).`)
+  if (r.drop !== undefined) $.ui.toast(`Feature approval ${g.key} is withdrawn, but the coordinator wasn't told (${r.drop}): tell it to turn auto-merge off on the slices' PRs.`)
 }
 // A blocked record that offers the button: a hash, the end of its wait and the call it shows; else undefined. A call
 // holding a character clean() draws invisibly or rewrites (CR, zero-width, line separators) gets no button.
@@ -2594,7 +2722,7 @@ async function open($: EngineInterface) {
     $.clock.every(60_000, () => void refreshActivity($))
     $.clock.every(60_000, () => void forwardOutbox($).catch(() => undefined))
     // Another coordinator's asks and answers (a handover's overlap) reach this pane within a minute.
-    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => takeAnswered($)).then(() => loadNested($)).then(() => warmNameCheck($)).catch(() => undefined))
+    $.clock.every(60_000, () => void loadAsks($).then(() => notifyWaiting($)).then(() => takeAnswered($)).then(() => loadNested($)).then(() => loadFeatures($)).then(() => warmNameCheck($)).catch(() => undefined))
     // Later's put-off rows: their own timer, as gh may be slow (sweepSnoozes runs one at a time).
     $.clock.every(60_000, () => void sweepSnoozes($).catch(() => undefined))
     void sweepSnoozes($).catch(() => undefined)
@@ -3017,6 +3145,23 @@ export const register: Register = on => {
     }
     const { details, target, body_file, kind, still_applies, action, session } = e
     const opt = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined)
+    // covers in FEATURE_COVERS' order (an unknown one kept, to fail isFeature), so the answer line and grant name them alike.
+    const raw: unknown = e.feature
+    const feature = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (({ slices, covers, days }: Record<string, unknown>) => ({
+          slices, days: days ?? FEATURE_DAYS,
+          covers: Array.isArray(covers) ? [...FEATURE_COVERS.filter(c => covers.includes(c)), ...covers.filter(c => !isCover(c))] : covers,
+        }))({ ...raw })
+      : raw
+    if (feature !== undefined && !isFeature(feature)) {
+      return { deny: `ask_approval: feature is {slices: 1-${FEATURE_MAX_SLICES} distinct session names (letters, digits, ".", "_", "-"), covers: distinct of ${FEATURE_COVERS.join(', ')}, days: 1-${FEATURE_MAX_DAYS} (default ${FEATURE_DAYS})}.` }
+    }
+    if (feature !== undefined && (action !== undefined || session !== undefined || body_file !== undefined)) {
+      return { deny: 'ask_approval: a feature ask has no action, session or body_file: its Yes covers the listed slices (asking.md, Feature asks).' }
+    }
+    if (feature !== undefined && !(await projectRoot($).catch(() => undefined))) {
+      return { deny: 'ask_approval: a feature ask needs a project root (its grant names it): queue it from the project that runs the slices.' }
+    }
     if (action !== undefined && (typeof action !== 'string' || !action.trim() || /\n/.test(action) || clean(action) !== action)) {
       return { deny: 'ask_approval: action is one non-empty line, with no control or bidi characters.' }
     }
@@ -3098,6 +3243,7 @@ export const register: Register = on => {
       ...(typeof still_applies === 'string' ? { still_applies: still_applies.trim() } : {}),
       ...(typeof action === 'string' ? { action: action.trim() } : {}),
       ...(isSessionRef(session) ? { session } : {}),
+      ...(isFeature(feature) ? { feature } : {}),
     }, a => a.key === key && a.question === question, at)
     const opened = await open($)
     await syncStatus($)
@@ -3199,6 +3345,7 @@ export const register: Register = on => {
     const nHeld = await read($, heldAnswers)
     // Each nested store's file is named by its root's hex16: its asks' keys and ids are prefixed with it.
     const nestedAsks = (await read($, nested)).map(n => ({ ...n, pre: `n-${n.hex}-` }))
+    const feats = await read($, features)
     const off =await read($, snoozed)
     const later = await read($, laterOpen)
     paneLang = await read($, uiLang)
@@ -3946,6 +4093,8 @@ export const register: Register = on => {
               {a.target && <Text wrap="wrap"><Text dimColor>target </Text>{a.target}</Text>}
               {a.action && <Text wrap="wrap"><Text dimColor>action </Text>{a.action}</Text>}
               {a.session && <Text wrap="wrap"><Text dimColor>{a.action ? 'Runs in: ' : 'Starts, may land its PR: '}</Text>{a.session}</Text>}
+              {/* A feature ask's scope, drawn from its fields, not its question (which could undersell it). */}
+              {a.feature && <Text wrap="wrap"><Text dimColor>Covers: </Text>{a.feature.covers.join(', ')}<Text dimColor> · Slices: </Text>{a.feature.slices.join(', ')}<Text dimColor> · until </Text>{new Date(featureUntil(now, a.feature.days) * 1000).toISOString().slice(0, 10)} ({a.feature.days} days from the Yes, or until every slice lands or you withdraw it)</Text>}
               {a.body && <Text dimColor wrap="wrap">body {clean(a.body.path)} · sha256 {a.body.sha256}</Text>}
               {a.body && (
                 <Box flexDirection="column" borderStyle="single" borderColor="inactive" paddingX={1}>
@@ -4140,6 +4289,26 @@ export const register: Register = on => {
           </Box>
         )}
 
+        {feats.length > 0 && (
+          // Live feature approvals (pane.md, Feature approvals): what each covers, which slices landed, the days left.
+          <Box key="features" flexDirection="column" marginTop={1} paddingX={1}>
+            {feats.map(g => {
+              const id = g.file.split('/').pop() ?? g.file
+              const left = g.until - Math.floor(now / 1000)
+              const nestedName = nestedAsks.find(n => n.root === g.root)?.name
+              return (
+                <Box key={`feat-${id}`} columnGap={1}>
+                  <Text wrap="truncate-end">
+                    <Text color="success" bold>✓ FEATURE</Text> {g.key}{nestedName ? ` (${nestedName})` : ''}<Text dimColor> · {g.covers.join(', ')} · </Text>
+                    {g.slices.map((s, i) => <Text key={s} color={g.landed.includes(s) ? 'success' : undefined}>{i ? ' ' : ''}{s.startsWith(`${g.key}-`) ? s.slice(g.key.length + 1) : s}{g.landed.includes(s) ? ' ✓' : ''}</Text>)}
+                    <Text dimColor> · {left >= 86_400 ? `${Math.floor(left / 86_400)}d` : `${Math.max(1, Math.ceil(left / 3600))}h`} left</Text>
+                  </Text>
+                  <Button key={`feat-${id}-withdraw`} plain label="Withdraw" onPress={() => withdrawFeature($, g, nestedName)} />
+                </Box>
+              )
+            })}
+          </Box>
+        )}
         {nHeld > 0 && (
           <Box key="held" marginTop={1} paddingX={1}>
             <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} batched, sent together {HOLD_MS / 1000} s after the last answer </Text>
