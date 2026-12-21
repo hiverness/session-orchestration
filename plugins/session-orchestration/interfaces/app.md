@@ -2,9 +2,9 @@
 
 > **Start**: the coordinator app hosts roles: the project's coordinator (the plugin's, `<project>-coordinator`) and
 > one worker per task. The coordinator starts, messages and stops workers with the app's own tools (`start_session`,
-> `send`, `stop`, `list_sessions`, `ask_user`), never `--launch`, `SendMessage` or `--stop`: a `send` reaches a role
+> `send`, `stop`, `list_sessions`), never `--launch`, `SendMessage` or `--stop`: a `send` reaches a role
 > wherever it runs, and the app moves it in when it runs elsewhere. A worker reports with `reply`, as anywhere. There
-> is no pane: the coordinator asks with the app's `ask_user`, a worker in plain text; a reserved action the approval
+> is no pane: the coordinator asks with AskUserQuestion (its options show as buttons, plus Other for free text), a worker in plain text; a reserved action the approval
 > hook asks about waits for the user's click in the app's Decisions column, with no relay. A session the app moved in
 > is an app session from then on: the same rules hold for it.
 > **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`
@@ -40,7 +40,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 
 - **Module**: the plugin's tools load (`reply`, `name_session`, `hand_command` …: the SDK session lists all nine
   and the `session-orchestration` server as connected); the pane doesn't show: the app has no place for it, so
-  `ask_approval` and `open_pane` reach no one. The coordinator asks with the app's `ask_user`; a worker in plain text.
+  `ask_approval` and `open_pane` reach no one. The coordinator asks with AskUserQuestion (options as buttons, plus Other for free text); a worker in plain text.
 - **Hooks**: as claude-cli.md: the SDK runs the CLI, so every plugin hook fires (checked: a `SessionStart` hook's
   output is in an SDK session's transcript).
 - **Background sessions**: the app starts each task as its own session (App sessions), not `claude --bg`. A role that
@@ -86,7 +86,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones |
 | Watch a session | Its conversation in the app's page |
 | Rename yourself | None here: the app names each session by its role |
-| Ask the user | The coordinator: the app's `ask_user` (a card in the Decisions column). A worker: plain text in its report |
+| Ask the user | The coordinator: AskUserQuestion (options as buttons, plus Other for free text). A worker: plain text in its report |
 | Hand the user a command | A `! <command>` line in chat; `hand_command` writes it where no pane reads it |
 | Reload | None here: a new session (a handover) has the new version |
 | Run in the background | As claude-cli.md |
