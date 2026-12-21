@@ -139,9 +139,9 @@ const SETTINGS_ACTION = /^(set [0-9a-f]{8} to |clear the live override of |hand 
 // Whether the mirror sends an ask (room in the document aside), and so whether a phone answer can take it. Left out:
 // a comment post (its text is read, with its sha256, in the pane only); an action over MAX_ACTION (a long action is
 // read in the pane); an OLD ask or one the status flags stale (`stale`: their ids), which the pane marks and the phone
-// can't; a settings ask.
+// can't; a settings ask; a feature ask (its grant is the pane's click only).
 const mirrorsAsk = (a: Ask, now: number, stale: ReadonlySet<string>) =>
-  a.body === undefined && !(a.action !== undefined && (a.action.length > MAX_ACTION || SETTINGS_ACTION.test(a.action))) &&
+  a.body === undefined && a.feature === undefined && !(a.action !== undefined && (a.action.length > MAX_ACTION || SETTINGS_ACTION.test(a.action))) &&
   !SETTINGS_KEY.test(a.key) && !isOld(a, now) && !stale.has(a.id)
 
 export const mirrorDoc = (project: string, asks: Ask[], activity: string, now: number, stale: ReadonlySet<string> = new Set()):

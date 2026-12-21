@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureUntil, isFeature, withdrawText, parseFeatureGrant, sha32 } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -935,6 +935,95 @@ test('a Yes click on an ask with action and session writes its grant before the 
   expect([...grants.keys()]).toEqual([`${dir}/act-1-1000.json`, `${dir}/land-8-1000.json`, `${dir}/act-10-1000.json`, `${dir}/act-11-1000.json`])
   await click('PROJ-9', 'ask-12-1', { session: 'PROJ-9-fix' })
   expect([...grants.keys()]).toEqual([`${dir}/act-1-1000.json`, `${dir}/land-8-1000.json`])
+})
+
+test('feature asks: the answer line\'s Feature tail, the until cut to the minute, the Withdraw line, a grant file read back', () => {
+  const a = { id: '1', key: 'K', question: 'Q?', options: ['Yes', 'No'], at: 0, feature: { slices: ['K-c1', 'K-c2'], covers: ['start' as const, 'land' as const], days: 7 } }
+  expect(featureUntil(1_000_000, 7)).toBe(605_760)
+  expect(answerText(a, 'Yes', { root: '/w/p', at: 1_000_000 })).toBe('Approval pane answer for K: Yes. Asked: Q? Feature: start, land of K-c1, K-c2 in /w/p until 1970-01-08T00:16Z')
+  expect(answerText(a, 'yes but only c1', { root: '/w/p', at: 0 })).toBe('Approval pane answer for K: yes but only c1. Asked: Q?') // typed words: no tail
+  expect(answerText(a, 'Yes')).toBe('Approval pane answer for K: Yes. Asked: Q?') // no root: no tail
+  expect(isFeature({ slices: ['a'], covers: ['release'], days: 14 })).toBe(true)
+  for (const bad of [{ slices: [], covers: ['start'], days: 7 }, { slices: ['a b'], covers: ['start'], days: 7 }, { slices: ['a', 'a'], covers: ['start'], days: 7 },
+    { slices: Array.from({ length: 13 }, (_, i) => `s${i}`), covers: ['start'], days: 7 }, { slices: ['a'], covers: ['deploy'], days: 7 },
+    { slices: ['a'], covers: [], days: 7 }, { slices: ['a'], covers: ['start'], days: 15 }, { slices: ['a'], covers: ['start'], days: 1.5 }]) expect(isFeature(bad)).toBe(false)
+  const quote = answerText(a, 'Yes', { root: '/w/p', at: 1_000_000 })
+  expect(withdrawText({ key: 'K', quote, root: '/w/p' }).split('\n')[0]).toBe('Approval pane answer for K: Withdraw. Asked: Q? Feature: start, land of K-c1, K-c2 in /w/p until 1970-01-08T00:16Z')
+  expect(withdrawText({ key: 'k1', quote, root: '/w/c' }, 'c-coordinator').split('\n')[0]).toMatch(/^Approval pane answer for c-k1: Withdraw\. Asked: Q\?/)
+  expect(withdrawText({ key: 'K', quote, root: '/w/c' }, 'c-coordinator')).toMatch(/\nCoordinator pane: the user withdrew feature approval K of c-coordinator \(\/w\/c\): tell c-coordinator to turn auto-merge off/)
+  const by = 'c0ffee00-1111-4222-8333-444455556666'
+  const g = { kind: 'feature', key: 'K', root: '/w/p', slices: ['K-c1'], covers: ['land'], until: 9, quote, at: 1, by }
+  expect(parseFeatureGrant('/f', JSON.stringify(g))).toEqual({ file: '/f', key: 'K', root: '/w/p', slices: ['K-c1'], covers: ['land'], until: 9, quote, at: 1, by, landed: [] })
+  for (const bad of [{ ...g, kind: 'land' }, { ...g, by: 'x' }, { ...g, root: 'rel' }, { ...g, covers: ['x'] }, { ...g, until: '9' }]) expect(parseFeatureGrant('/f', JSON.stringify(bad))).toBeUndefined()
+})
+
+test('a feature ask: the card draws its scope from the fields; its Yes writes feat-*.json with the Feature tail, the pane line shows it with Withdraw; Withdraw stamps, deletes and submits; a No voids', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  mock.env(on, { HOME: '/h' })
+  const by = 'c0ffee00-1111-4222-8333-444455556666'
+  on('session.id', async () => ({ value: by }))
+  const G = '/h/.cache/session-status/grants'
+  const files = new Map<string, string>()
+  const submits: string[] = []
+  on('prompt.submit', async (_, e) => { submits.push(e.text); return { text: e.text } })
+  on('process.run', async (_, e) => {
+    const out = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv.includes('rm -f "$@"')) e.argv.slice(e.argv.indexOf('_') + 1).forEach(p => files.delete(p))
+    if (e.argv.includes('mkdir -p "${1%/*}" && : > "$1"')) files.set(e.argv.at(-1) ?? '', '')
+    // grants.sh's row lookup: the Yes row once it was submitted
+    if (e.argv.some(x => x.endsWith('/hooks/grants.sh'))) return out(submits.includes(e.argv.at(-2) ?? '') ? 'row-1\n' : '')
+    return out(e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? 'free other' : '')
+  })
+  on('fs.write', async (_, e) => { files.set(e.path, e.text); return { value: undefined } })
+  on('fs.exists', async (_, e) => ({ value: files.has(e.path) || [...files.keys()].some(p => p.startsWith(`${e.path}/`)) }))
+  on('fs.list', async (_, e) => ({ value: [...files.keys()].filter(p => p.startsWith(`${e.path}/`) && !p.slice(e.path.length + 1).includes('/')).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
+  on('fs.read', async (_, e) => {
+    const t = files.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const feature = { slices: ['proj-feat-c1', 'proj-feat-c2'], covers: ['release', 'start', 'land'] }
+  const ask = (extra = {}) => $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'proj-feat', question: 'Approve the feat feature?', options: ['Yes, approve the feature', 'No'], feature, ...extra })
+  expect((await ask({ action: 'merge acme/app#2' })).deny).toMatch(/a feature ask has no action, session or body_file/)
+  expect((await ask({ session: 'proj-feat-c1' })).deny).toMatch(/a feature ask has no action/)
+  expect((await ask({ feature: { ...feature, days: 15 } })).deny).toMatch(/feature is \{slices/)
+  expect((await ask({ feature: { ...feature, covers: ['deploy'] } })).deny).toMatch(/feature is \{slices/)
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  expect((await ask()).result).toMatch(/^Queued proj-feat \(id 1\)/)
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  expect((await ui.find({ type: 'Text', text: /^Covers: / }))?.text).toBe('Covers: start, land, release · Slices: proj-feat-c1, proj-feat-c2 · until 1970-01-08 (7 days from the Yes, or until every slice lands or you withdraw it)')
+  await ui.press({ key: 'ask-1-0' })
+  await clock.settle()
+  await ui.unmount()
+  const quote = 'Approval pane answer for proj-feat: Yes, approve the feature. Asked: Approve the feat feature? Feature: start, land, release of proj-feat-c1, proj-feat-c2 in /w/proj until 1970-01-08T00:16Z'
+  expect(submits).toEqual([quote])
+  const file = `${G}/feat-1-1000.json`
+  expect(JSON.parse(files.get(file) ?? '{}')).toEqual({ kind: 'feature', key: 'proj-feat', root: '/w/proj', slices: feature.slices, covers: ['start', 'land', 'release'], until: 605_760, quote, at: 1000, by })
+  // c1 landed (the hook's used stamp, keyed on the backing row): the line marks it; the days left count from now.
+  files.set(`/h/.cache/session-status/approved/${await sha32(`${by}|proj-feat|proj-feat-c1|row-1`)}`, '')
+  await clock.advance(60_000)
+  await clock.settle()
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  expect((await ui.find({ type: 'Text', text: /✓ FEATURE/ }))?.text).toBe('✓ FEATURE proj-feat · start, land, release · c1 ✓ c2 · 6d left')
+  await ui.press({ key: 'feat-feat-1-1000.json-withdraw' })
+  await clock.settle()
+  expect(files.has(file)).toBe(false)
+  expect(files.has(`${G}/revoked/${await sha32(`${by}|proj-feat|row-1`)}`)).toBe(true)
+  expect(submits.at(-1)).toBe(`${quote.replace('Yes, approve the feature.', 'Withdraw.')}\nCoordinator pane: the user withdrew feature approval proj-feat: turn auto-merge off on its slices' open PRs (gh pr merge N -R OWNER/REPO --disable-auto) and tell their sessions to stop before landing.`)
+  expect(await ui.find({ type: 'Text', text: /✓ FEATURE/ })).toBeUndefined()
+  await ui.unmount()
+  // A newer feature Yes replaces the grant; a No to a feature ask under the key voids it, its line with the tail too.
+  for (const [id, button] of [['2', 'ask-2-0'], ['3', 'ask-3-0'], ['4', 'ask-4-1']] as const) {
+    expect((await ask({ question: `Approve the feat feature (${id})?` })).result).toMatch(new RegExp(`^Queued proj-feat \\(id ${id}\\)`))
+    ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+    await ui.press({ key: button })
+    await clock.settle()
+    await ui.unmount()
+    const feats = [...files.keys()].filter(p => p.startsWith(`${G}/feat-`))
+    expect(feats).toEqual(id === '4' ? [] : [expect.stringMatching(new RegExp(`/feat-${id}-\\d+\\.json$`))])
+  }
+  expect(submits.at(-1)).toMatch(/^Approval pane answer for proj-feat: No\. Asked: Approve the feat feature \(4\)\? Feature: start, land, release of proj-feat-c1, proj-feat-c2 in \/w\/proj until /)
 })
 
 const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | wt dirty:0 unpushed:0 | sess:— | Race to settle

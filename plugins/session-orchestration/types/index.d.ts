@@ -20,7 +20,14 @@ export type Ask = {
   answered?: AskAnswered
   // Why the last such answer was put back (it didn't verify, or wasn't taken within 24 hours), drawn on both panes.
   bounced?: string
+  // A feature ask (asking.md, Feature asks): the slices (session names) one Yes covers, what it covers of each, for how
+  // many days. Its Yes writes a feature grant (feat-*.json) the slices' hooks and session-status --feature read.
+  feature?: AskFeature
 }
+export type FeatureCover = 'start' | 'land' | 'release'
+export type AskFeature = { slices: string[]; covers: FeatureCover[]; days: number }
+// A feature grant as the pane reads it back for its live line: the file, its fields, and the slices that landed.
+export type FeatureGrant = { file: string; key: string; root: string; slices: string[]; covers: FeatureCover[]; until: number; quote: string; at: number; by: string; landed: string[]; row?: string }
 export type AskAnswered = { option: string; by: string; cwd: string; name: string; at: number }
 // The project state the pane shows: the status command's output, the adapter's `pending` and `urls` text, and
 // the sessions the sweep saw (session-status --agents).
@@ -138,6 +145,8 @@ declare module 'claude-code' {
       // root, coordinator name, whether it set "all", hex16 of the root, asks store file and the asks this pane lists
       // (register.tsx nestedListed), and how many answered here wait for that project's own pane to take (Ask.answered).
       nested: { root: string; name: string; all?: true; hex: string; file: string; asks: Ask[]; waiting: number }[]
+      // The live feature grants for this project and its nested ones (register.tsx loadFeatures), read each minute.
+      features: FeatureGrant[]
       // The phone inbox: its page, paired devices, and the last mirror's outcome.
       phone: PhoneView
       // The Waiting on you rows put off (Later), mirrored from $.store each minute; the row whose Later choices show.

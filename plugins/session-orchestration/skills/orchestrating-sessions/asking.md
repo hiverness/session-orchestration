@@ -6,7 +6,7 @@ it. The answer, and relaying it to a session: [relaying.md](relaying.md).
 When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`, the default), decide and
 give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
-A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action (`all`: every ask
+A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action or a feature (`all`: every ask
 but `migrate-`, `settings-` and `link-` ones) listed on the outer coordinator's pane too. An answer clicked there
 reaches you as your own pane's answer, once your pane has checked it against that coordinator's transcript (relaying.md, Nested
 projects' asks).
@@ -65,6 +65,20 @@ projects' asks).
   `kind` for a review finding; in plain text, its text). The Action is that line verbatim plus the task key in
   parentheses (`merge app#271 (PROJ-5164)`), never the CLI command; give it as the ask's `action`, with `session`
   ([Grants](relaying.md#grants)). Its yes is relayed whole ([relaying.md](relaying.md#relaying)).
+- **Feature asks: one Yes for a whole feature.** Queue one when the user approves a planned feature's slices as a
+  whole, and **at once when they type "approve everything for X"** (typed words grant nothing: quote them in `details`
+  and let the click grant it). The project that runs the slices queues it, under the feature's key, with
+  `feature: {slices, covers, days}` and no `action`, `session` or `body_file`: `slices` are the session names you
+  will start them under (plan chunks `KEY-cN`, up to 12), `covers` is `start`, `land` and `release` (start it with no
+  start ask; land its own PR with `gh pr merge N -R OWNER/REPO --auto --rebase`; the release that landing triggers),
+  `days` 7 unless the user names another (14 at most). Put one line per slice in `details`: what it does and its
+  done-when. The pane draws the scope from those fields, and a Yes click writes the feature grant (`feat-*.json`) that
+  lasts until every slice lands, the days pass, or the user withdraws it; the answer line ends ` Feature: <covers> of
+  <slices> in <root> until <ISO>`. A phone tap can't answer one (it isn't mirrored). **A new or changed slice (a
+  rewritten done-when) is a new feature ask under the same key**: its Yes replaces the grant, and a No voids it. A
+  nested project's feature ask shows on the ancestor's pane too (`approvals.from_ancestor` true lists it); its click is
+  taken and granted by your pane. The live grant's line and its Withdraw, and what you do on a `Withdraw` answer:
+  [pane.md](pane.md#feature-approvals).
 - **Resuming after a restart is one ask for the whole list**, not one per session: when `--start` lists sessions
   that ended while the background service was off, ask once (key `resume-after-restart`, each session named in the
   question; "Yes, resume all N" recommended, "No, leave them") and on a yes run its `--resume-ended` line
