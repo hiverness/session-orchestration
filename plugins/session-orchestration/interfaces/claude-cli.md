@@ -138,7 +138,8 @@ The CLI's side of [features/accounts.md](../features/accounts.md):
 - An account is a `CLAUDE_CONFIG_DIR`, with its own background daemon and `claude agents` list; the accounts asked are
   `~/.claude` and every `~/.claude-*` whose `projects/` is the same directory as yours. A command that reaches another
   account's session starts with its prefix: `CLAUDE_CONFIG_DIR=DIR claude`, or `env -u CLAUDE_CONFIG_DIR claude` for
-  `~/.claude`.
+  `~/.claude`. A feature approval's checks ask those with a `projects/` of their own too, when yours is `~/.claude` or
+  a `~/.claude-*`.
 - `claude --bg` and `--resume` run from your Bash tool inherit your `CLAUDE_CONFIG_DIR`: don't set or unset it.
   "Workspace not trusted": Permission prompts and trust, above.
 - `retro.py` reads `$CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*`, whether or not it shares `projects/`.

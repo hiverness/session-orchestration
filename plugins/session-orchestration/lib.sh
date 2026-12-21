@@ -1256,10 +1256,11 @@ load_terminal() {
 # needs send_message and coordinator_log there.
 
 # list_accounts: "CONFIG_DIR<TAB>command prefix" per Claude account whose sessions are asked. The current one only;
-# with features.accounts on, every config dir sharing its transcript store (features/accounts.sh replaces this).
+# with features.accounts on, every config dir sharing its transcript store (features/accounts.sh replaces this;
+# --separate: those with a store of their own too).
 list_accounts() {
   if [ "$(config features.accounts 2>/dev/null)" = true ]; then
-    load_module features accounts list_accounts 2>/dev/null && { list_accounts; return; }
+    load_module features accounts list_accounts 2>/dev/null && { list_accounts "$@"; return; }
   fi
   local d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   printf '%s\tclaude\n' "${d%/}"

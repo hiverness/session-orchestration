@@ -102,6 +102,130 @@ grant_take() {
 grant_done() { rm -f "$1"; }
 grant_undo() { rmdir "$1" 2>/dev/null; }
 
+# Feature grants (relaying.md, Feature approvals): a Yes to a feature ask writes grants/feat-<ask>-<at>.json, {kind:
+# "feature", key, root, slices, covers, until, quote, at, by}: covers (start, land, release) for each listed slice, the
+# session named so at its start, in root, until `until` (at most 14 days after the click), each slice's landing once.
+# The quote ends with the Feature tail (register.tsx featureTail; until is whole minutes), rebuilt here from the grant's own fields:
+feature_def='def tail: " Feature: \(.covers | join(", ")) of \(.slices | join(", ")) in \(.root) until \(.until | todate | .[:16])Z";'
+
+# feature_all NOW: the well-formed feature grants live at NOW, unchecked against the pane (feature_backed), one JSON line
+# each, {feature: 1, key, root, slices, covers, until, at, quote, by, tp} (tp: its file).
+feature_all() {
+  local g l
+  for g in ~/.cache/session-status/grants/feat-*.json; do
+    [ -f "$g" ] || continue
+    l=$(jq -c --argjson now "$1" --arg f "$g" '
+      select(.kind == "feature" and ([.key, .root, .quote, .by] | all(type == "string")) and ([.at, .until] | all(type == "number"))
+        and (.slices | type == "array" and length > 0 and length <= 12 and all(type == "string" and test("^[A-Za-z0-9._-]+$")))
+        and (.covers | type == "array" and length > 0 and all(IN("start", "land", "release")))
+        and (.root | startswith("/")) and .at <= $now + 5 and $now < .until and .until > .at and .until - .at <= 14 * 86400)
+      | {feature: 1, key, root, slices, covers, until, at, quote, by, tp: $f}' "$g" 2>/dev/null) || continue
+    [ -z "$l" ] || [[ $l == *$'\n'* ]] || printf '%s\n' "$l"
+  done
+}
+
+# grant_dirs: the config dirs (accounts) whose transcripts a feature grant's checks read, one per line: GRANT_DIRS, which
+# the caller sets to the accounts the user set up (list_accounts --separate); unset, the current one only.
+grant_dirs() { printf '%s\n' "${GRANT_DIRS:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}"; }
+# grant_transcript SID: SID's transcript in one of them.
+grant_transcript() {
+  local d t
+  while IFS= read -r d; do
+    for t in "$d"/projects/*/"$1".jsonl; do [ ! -f "$t" ] || { printf '%s\n' "$t"; return 0; }; done
+  done <<<"$(grant_dirs)"   # no pipe: this loop may return early
+  return 1
+}
+
+# named_at_start SID NAME: SID's transcript names it NAME first and last (no /rename or name_session into NAME).
+named_at_start() {
+  local t
+  t=$(grant_transcript "$1") && grep -F 'agent-name' "$t" 2>/dev/null |
+    jq -se --arg n "$2" '[.[] | select(.type == "agent-name") | .agentName] | length > 0 and first == $n and last == $n' >/dev/null 2>&1
+}
+
+# feature_lines ME SID CWD NOW: the feature grants (feature_all) session SID, named ME, in CWD may take: ME listed, SID
+# named ME at its start (SID empty: no session yet, a start's check), CWD the grant's root or inside it.
+feature_lines() {
+  [ -n "$1" ] && { [ -z "$2" ] || named_at_start "$2" "$1"; } || return 0
+  feature_all "$4" | jq -c --arg me "$1" --arg cwd "$3" 'select((.slices | index([$me])) and (.root as $r | $cwd == $r or ($cwd | startswith($r + "/"))))'
+}
+
+# feature_backed GRANT NOW: GRANT (a feature_all line) is the user's: `by`'s transcript holds its quote, a Yes ending with
+# the tail its fields rebuild, clicked from `at` to `until`; no later answer voids it (feature_voided); no revoke stamp
+# (feature_revoked). Prints the id of the row that backs it: the first with the quote, as the pane picks it
+# (register.tsx featureRow), since the stamps' names hold it.
+feature_backed() {
+  local by bt r
+  by=$(jq -r '.by // ""' <<<"$1")
+  [[ $by =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && bt=$(grant_transcript "$by") || return 1
+  r=$(grep -F "Approval pane answer for $(jq -r .key <<<"$1"): " "$bt" 2>/dev/null |
+    jq -nr --argjson g "$1" --argjson since "$(jq '.at | floor' <<<"$1")" "$pane_def$feature_def"'
+      ("Approval pane answer for \($g.key): ") as $p
+      | [pane_texts($since) | select(.t == $g.quote)] | first // empty
+      | select(.at <= $g.until and (.t | startswith($p) and endswith($g | tail)) and (.t[($p | length):] | test("^yes\\b"; "i")))
+      | "\(.at) \(.id)"' 2>/dev/null) && [ -n "$r" ] || return 1
+  ! feature_voided "$1" "${r%% *}" "$bt" "$2" && ! feature_revoked "$(jq -c --arg r "${r#* }" '. + {row: $r}' <<<"$1")" || return 1
+  echo "${r#* }"
+}
+# feature_voided GRANT AT BT NOW: a pane answer from AT on (the backing row's time) voids GRANT, in any session's
+# transcript in the folder of `by`'s (BT) or of the grant's root, under any account (grant_dirs): after a handover the
+# user answers on the successor's pane. What voids it: an answer to a feature ask under its key and root (a No, a
+# Withdraw, another Yes), or typed words to the same question (the pane adds no tail to those). Unreadable: voided.
+# shortcut: typed words to a reworded re-ask read like any other ask's answer, so only the pane's deleting the file voids
+# it then; a mark on that answer line (register.tsx answerText) would close it.
+feature_voided() {
+  local c d f p seen= files=
+  p="Approval pane answer for $(jq -r .key <<<"$1"): "
+  while IFS= read -r c; do
+    for d in "$c" "$c/projects"; do [ ! -d "$d" ] || [ -x "$d" ] || return 0; done
+    for d in "$c/projects/$(basename "$(dirname "$3")")" "$c/projects/$(jq -r '.root | gsub("[^A-Za-z0-9]"; "-")' <<<"$1")"; do
+      [ -d "$d" ] || continue
+      d=$(cd "$d" 2>/dev/null && pwd -P) || return 0
+      [[ $seen != *"|$d|"* ]] || continue
+      seen+="|$d|"
+      # only files written since AT, in the C locale: a project's folder holds hundreds of MB
+      files+=$(LC_ALL=C find "$d" -maxdepth 1 -name '*.jsonl' -mmin "-$(( ($4 - $2) / 60 + 2 ))" -exec sh -c '
+        p=$1; shift; for f; do [ -r "$f" ] || exit 2; done; grep -lF -- "$p" "$@"; [ $? -le 1 ]' sh "$p" {} + 2>/dev/null)$'\n' || return 0
+    done
+  done <<<"$(grant_dirs)"   # no pipe: this loop may return early
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # in a file with the Yes itself, only what was clicked after it: by click time (a nested project's pane writes an
+    # ancestor's answers later, in any order), then in file order (answers held together share one row, so one time)
+    [ "$(grep -F -- "$p" "$f" 2>/dev/null | jq -n --argjson g "$1" --argjson since "$2" --arg p "$p" "$pane_def$feature_def"'
+      ($g.quote | rtrimstr($g | tail) | capture("^.*?(?<q>\\. Asked: .*)$").q) as $q
+      | [pane_texts($since)] | sort_by(.at) | map(.t) | .[(rindex([$g.quote]) // -1) + 1:]
+      | any(.[]; startswith($p)
+          and (endswith($q) or (test(" Asked: .* Feature: [^\n]* until [0-9TZ:-]+$") and contains(" in \($g.root) until "))))' 2>/dev/null)" = false ] || return 0
+  done <<<"$files"
+  return 1
+}
+
+# feature_hash GRANT [SLICE]: the first 32 hex of sha256("by|key|row") (its revoke stamp), or of "by|key|SLICE|row" (that
+# slice's used stamp: it landed), GRANT carrying the backing row's id as `row` (feature_find).
+feature_hash() {
+  local s
+  s=$(jq -j --arg s "${2:-}" 'select(.row | type == "string" and . != "") | [.by, .key] + (if $s == "" then [] else [$s] end) + [.row] | join("|")' <<<"$1" 2>/dev/null) &&
+    [ -n "$s" ] && s=$(printf '%s' "$s" | sha256_of) && [[ ${s:0:32} =~ ^[0-9a-f]{32}$ ]] && echo "${s:0:32}"
+}
+# feature_revoked GRANT: withdrawn (the pane's Withdraw, session-status --feature KEY --withdraw): ~/.cache/session-status/grants/revoked/<hash> is there.
+feature_revoked() { local h; h=$(feature_hash "$1") && [ -e ~/.cache/session-status/grants/revoked/"$h" ]; }
+# feature_used_path GRANT SLICE: SLICE's used stamp, ~/.cache/session-status/approved/<hash> (the approval hook makes it
+# at the slice's landing; the pane reads it): its landing is taken. It only takes rights away: any session can make one,
+# so a release is covered by the slice's merged PR (session-status slice_merged), never by this.
+feature_used_path() { local h; h=$(feature_hash "$1" "$2") && echo ~/.cache/session-status/approved/"$h"; }
+
+# feature_find KEY ME SID CWD NOW: the backed, unwithdrawn feature grants under KEY that ME may take (feature_lines),
+# each with `row`, one line each; exit 1 when there is none. ME empty: all of them, wherever they are (a listing).
+feature_find() {
+  local l r n=0
+  while IFS= read -r l; do
+    jq -e --arg k "$1" '.key == $k or $k == ""' <<<"$l" >/dev/null 2>&1 && r=$(feature_backed "$l" "$5") || continue
+    jq -c --arg r "$r" '. + {row: $r}' <<<"$l"; n=1
+  done < <(if [ -n "$2" ]; then feature_lines "$2" "$3" "$4" "$5"; else feature_all "$5"; fi)
+  [ "$n" = 1 ]
+}
+
 # app_hosted: the caller runs in a session the coordinator app hosts: SO_HOST=app, and the CLI running the caller (its
 # first ancestor that isn't a shell or timeout) is a child of SO_APP_PID, the app's own node process. A claude a session starts
 # from its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so it isn't.

@@ -75,7 +75,9 @@ follow-up for a task that already has a session goes to that session in any mode
   start it under, and no `action`: a Yes click then grants that session the landing of its own PR, so its merge needs
   no relay ([relaying.md](relaying.md#grants)); its brief says it was started on the pane's Yes. Say in chat only
   that they're queued, then stop and wait. A yes starts that session; a no or an amendment changes it. Never start
-  one the user hasn't approved.
+  one the user hasn't approved. A slice a live feature approval lists needs no start ask: start it once
+  `session-status --feature KEY --covers start NAME` exits 0, and its brief says "started under feature approval KEY:
+  land your own PR with `gh pr merge N -R OWNER/REPO --auto --rebase`" ([relaying.md](relaying.md#feature-approvals)).
 - **Start at once** (`at_once`, "start without asking", "just go"): start each as you'd have proposed it, then tell
   the user in one line per session.
 

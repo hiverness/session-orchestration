@@ -28,7 +28,10 @@ Sub-coordinators). Under a sub, the sub does everything below and you only start
    Write one brief per chunk, `<replies>/PROJ-123-cN.md`, from `--plan FILE --brief N`, plus a shared
    `PROJ-123-chunk-rules.md` (paths, setup, interface, checks, landing by fast-forward). Keep plans in the replies folder.
 3. **Start** what `--plan FILE --next` prints; a chunk it lists again died or handed off: start it, or take its
-   handoff. With `plan.enabled: false` run the task without a plan.
+   handoff. With `plan.enabled: false` run the task without a plan. For several chunks to start, land and release on
+   one Yes, queue one feature ask listing their names (`KEY-cN`) with each row's done-when in `details`; then start a
+   chunk with no start ask once `session-status --feature KEY --covers start KEY-cN` exits 0
+   ([relaying.md](relaying.md#feature-approvals)). A changed done-when or a new chunk is a new feature ask.
 4. **Models** by kind ([choosing-model-effort](../choosing-model-effort/SKILL.md)), from `plan.models` (`default` in the table); `fable` only under an account config `fable.accounts` lists. A row's Model/effort cell may also be a comma list of 2 to 4 models (`gemini-4-neon/high, opus/medium`, never for `release`): `--plan FILE --next` picks per runnable row from the pool with room (printing each row's reason on stderr, reading agy once), and `--plan FILE --done N` logs the model it picked.
 5. **Handoffs** (in the coordinator app the app does them: [app.md](../../interfaces/app.md), Handover). A chunk or task session at its context mark hands itself over (`session-status --handover --self`:
    its successor keeps its name, it is stopped once idle) and sends nothing; its row shows `superseded by`. Don't tell

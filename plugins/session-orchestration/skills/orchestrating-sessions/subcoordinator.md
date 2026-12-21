@@ -44,14 +44,17 @@ You hold no approvals of your own: everything the user decides reaches you as a 
   verifies with KEY too, the key your asks go under.
 - **A worker's action** (a chunk's merge or landing, a post): a relay you forward doesn't verify (you run in the
   background), so the parent relays it straight to the worker. Report `needs your approval: <the action, in the
-  hook's words> — relay to KEY-cN`, one per action. Each chunk's landing is one relay until relays can pass through
-  you; none covers the chunks to come.
+  hook's words> — relay to KEY-cN`, one per action. A chunk's landing needs none under a feature approval: the
+  parent queues the feature ask keyed KEY, and each chunk's hook takes its own landing from the grant
+  ([relaying.md](relaying.md#feature-approvals)); start or release a chunk once `session-status --feature KEY --covers
+  start|release KEY-cN` exits 0. Without one, each chunk's landing is one relay.
 
 ## What you never do
 
 - Do a chunk's work yourself, or edit any file in the project root but through your sessions (Bash included); in
   the replies folder you edit only `KEY.md`, `KEY-*.md` and the project memory.
-- Act on a reserved action (merge, post, release, deploy) without the relay that names it.
+- Act on a reserved action (merge, post, release, deploy) without the relay that names it, or, for a chunk's start or
+  release, a `--feature KEY --covers` that exits 0.
 - Call `open_pane`, start a sub-coordinator, or start, message or stop a session for another key.
 
 Coordinator-guard refuses the starts, stops and messages and a tool edit outside those files, and the approval hook
