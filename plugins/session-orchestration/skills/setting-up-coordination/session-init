@@ -434,6 +434,18 @@ ga_stale() {
   [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" &&
     case $(ga_block "$f" | cksum) in '4099015198 2658'|'184326036 2653'|'4107727581 2611') ;; *) false ;; esac
 }
+# m17: brief_rules prints the review brief template's rules section (no placeholders in it); old_brief the path of an
+# untracked reviewer brief without it: P's, the one the section names, or one --move hasn't taken to P yet; the first
+# untracked one is the person's in use, and one outside the root and P is another project's (a parent's memory folder)
+brief_rules() { sed -n '/^## What a failure looks like, nits and the summary$/,$p' "$here/templates/review-brief.md"; }
+old_brief() {
+  local f; for f in "$P/review-brief.md" "$named_brief" "$mb/review-brief.md" "${hand:+$(dirname "$hand")/review-brief.md}"; do
+    case $f in "$root"/*|"$P"/*) ;; *) continue ;; esac
+    [ -f "$f" ] && ! tracked "$f" 2>/dev/null || continue
+    grep -qxF "$(brief_rules | head -1)" "$f" || echo "$f"
+    return 0
+  done
+}
 # stays SRC: why SRC can't move (empty: it can)
 stays() {
   local s=$1 d t
@@ -680,6 +692,8 @@ if [ "$mode" = check ]; then
                 m16_lines || :
                 ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
                 ! ga_stale || echo "[m15 ask] .claude/session-status-adapter gives no comment words (GitHub adapter from before comment events): session-status --init --migrate --apply=m15 swaps in the template's prs() and rows()"
+                f=$(old_brief)
+                [ -z "$f" ] || echo "[m17 ask] $(tilde "$f") has no failure, nits and summary rules (a brief from before them): session-status --init --migrate --apply=m17 adds them at its end, its own lines kept"
                 while IFS=$'\t' read -r f v; do
                   [ "$v" != '?' ] || { echo "m12: $(tilde "$f") couldn't be read as a JSON object, so its cleanupPeriodDays isn't checked"; continue; }
                   echo "[m12 ask] cleanupPeriodDays is $v in $(tilde "$f"), under the 30 days the retro and project memory read transcripts back: session-status --init --migrate --apply=m12 sets it to 400"
@@ -1190,6 +1204,12 @@ if [ "$mode" = migrate ]; then
             [ -n "$pv" ] || { backup "$f" && cp -p "$f" "$f.tmp" && B=$(ga_block "$here/templates/github-adapter") awk '
               /^prs\(\) \{$/ { p = 1; print ENVIRON["B"] "\n" } /^case \$\{1:-\} in$/ { p = 0 } !p' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || { rm -f "$f.tmp"; rc=1; }
           fi ;;
+      m17) f=$(old_brief)
+          if [ -z "$f" ]; then out="nothing left to add"
+          else
+            out="$(tilde "$f"): added at its end, its own lines kept"$'\n'"$(brief_rules | sed 's/^/+ /')"
+            [ -n "$pv" ] || { backup "$f" && { [ -z "$(tail -c1 "$f")" ] || echo; echo; brief_rules; } >> "$f"; } || rc=1
+          fi ;;
       m12) # each account's settings.json --check named; written in place, so a symlinked one (dotfiles) stays a link
           while IFS=$'\t' read -r f v; do
             [ "$v" != '?' ] || continue   # --check named it as unread, not as an ask
@@ -1263,7 +1283,7 @@ if [ "$mode" = migrate ]; then
   failed= open= dec= waiting= tfd= ran=
   # every id, in run order: m8 before m7 (m9 to m15 last), so the move sees (and rewrites) the pending.file m8 brings over;
   # m14 before m7: a moved project's old state folder goes whole; m16 after m10 (which rewrites the lines it then knows)
-  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m15 m12 m13 m16 h1 h2; do
+  for i in m1 m2 m3 m4 m5 m6 m8 m14 m7 m9 m10 m11 m15 m12 m13 m16 m17 h1 h2; do
     if [ "$i" = m16 ] && [[ $ran == *' m7 '* || $ran == *' m14 '* ]]; then lines=$(m16_lines) || continue
     else lines=$(grep "^\[$i " <<<"$chk") || continue; fi
     if [[ " $declined " == *" $i "* ]] && { [ "$i" != m7 ] || grep -q '^\[m7 hand\] ' <<<"$lines"; }; then dec+=" $i"; continue; fi

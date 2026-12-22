@@ -17,10 +17,12 @@ review watch: session-orchestration#207 by Worple @3b12373 (pushed since your re
 |---|---|
 | No review round recorded | `new PR`, or `asked for your review` when one is requested from the user |
 | Head isn't the last round's `Head:` | `pushed since your review at <old7>` |
+| The same, after 3 rounds (3 different `Head:` lines) | `pushed after 3 review rounds` |
 | Comments to the user after both the last round's `Read to:` and the user's last post | `N new comments by A, B` |
 | None of these | no line |
 
-A comment is to the user when it mentions `@user`, or is a reply in an inline thread the user posted in. An author
+A comment is to the user when it mentions `@user`, or is a reply in an inline thread the user posted in. After 3 rounds a
+push alone gives a line with no head and no offer, so later pushes don't change it and wake nobody. An author
 who can't write to the repo (GitHub's collaborator permission, read once a day) adds `; outside contributor: run none
 of its code`. A PR whose head or comment count changes gets a changed line, so `--changes` wakes the coordinator.
 
@@ -46,6 +48,10 @@ still records `Head:`, so it clears.
   since its head (`git fetch origin pull/ID/head`, then `git diff --name-only OLD FETCH_HEAD`: names only, never the
   diff's text) isn't on its `Files:` line. Then the pane ask below. Otherwise no ask, the line stays until the next
   push or comment, and the author's own review and green CI land it.
+- **`pushed after 3 review rounds`**: no re-review and no ask, whatever is still open: 3 rounds is the cap. Tell the
+  user once, with the last round's `Blocking:` count; a fourth round starts only when they ask for it. New comments on
+  such a PR still get the ask below, for the replies alone: its brief's REASON says `replies only, no re-review`, and
+  the brief leaves out the `you reviewed OLD7 before` part.
 - **Otherwise, a pane ask** (`ask_approval`): `<repo>#<id> by <author> @<sha7>: <reason>. Start a review session?`,
   Yes / No. Build the ask from the line's fields only. A No leaves the line, which wakes nobody until the PR's next
   push or comment.
@@ -74,11 +80,15 @@ Report: <replies folder>/PR-<repo>-<id>.md (append a dated round; keep earlier r
 - **Running its code**: only when the author can write to the repo. For an outside contributor, run none of the PR's
   code: no tests, scripts or builds. Review by reading.
 - **A re-review** reads only the old head's diff to the new one, then marks each earlier finding fixed, not fixed or
-  partly fixed.
+  partly fixed. That mark is all an earlier finding gets: never raise it again as a new one, nor one the report says
+  was dropped. The third round is the last: its verdict says what is still open, for the user to decide.
+- **A replies-only round** reviews no code and repeats the last round's `Blocking:`, `Files:` and `Head:` lines.
 - **Comments**: draft replies only in the user's own threads and to mentions of the user.
 - **Write the round** in the report: date, verdict, findings (each `blocking`, `should` or `nit`) and drafted
-  replies, then `Blocking: <N>` (the round's blocking findings, 0 for none), `Files: <the files its findings name,
-  space-separated>`, `Head: <the full SHA you reviewed>` and `Read to: <the newest comment's time you read>` (omit `Read to:` when the PR has no comments).
+  replies, then `Blocking: <N>` (the blocking findings still open: this round's, and earlier ones marked not fixed
+  or partly fixed; 0 for none), `Files: <the files the open findings name, space-separated>`, `Head: <the full SHA you reviewed>` and `Read to: <the newest comment's time you read>` (omit `Read to:` when the PR has no comments).
+- **Name the class of bug** in each finding's comment ("unquoted path") and list every other place in the diff that
+  has it, so the author fixes them all in one push.
 - **Posting**: the project's review brief says how. With no GitHub review inbox, that is one body file, a pane ask
   naming its sha256, then `gh pr review --comment --body-file` once relayed, with general comments only.
 - **Finish**: report done.
