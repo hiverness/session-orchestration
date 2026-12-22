@@ -2121,7 +2121,7 @@ for i in '' '{' '[]' '{"toolCall":{"name":"view_file","args":{}}}' '{"toolCall":
   r=$(host_raw build app-role <<<"$i"); [[ $r == 'deny '* ]] || { echo "FAIL agy --host: the input '$i': $r"; exit 1; }
 done
 # a copy of the gate beside a stub approved-action.sh: one that fails, prints no JSON, or a decision it doesn't know
-mkdir -p "$tmp/stub/hooks"; ln -s "$here/../skills" "$tmp/stub/skills"; cp "$here/agy-gate.sh" "$here/agy-deny.awk" "$tmp/stub/hooks/"
+mkdir -p "$tmp/stub/hooks"; ln -s "$here/../skills" "$tmp/stub/skills"; cp "$here/agy-gate.sh" "$here/agy-deny.awk" "$here/agy-reach.sh" "$tmp/stub/hooks/"
 for c in 'exit 3' 'echo oops' 'echo "{}"' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"defer\"}}"'; do
   printf '#!/bin/sh\n%s\n' "$c" > "$tmp/stub/hooks/approved-action.sh"
   r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status'); [[ $r == 'deny '* ]] || { echo "FAIL agy --host: approved-action.sh '$c': $r"; exit 1; }
@@ -2130,8 +2130,23 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/stub/hooks/approved-action.sh"
 [[ $(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status') == 'allow '* ]] || { echo "FAIL agy --host: the stub's own allow"; exit 1; }
 rm "$tmp/stub/skills"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')   # no agy-run: no deny rules to read
 [[ $r == 'deny '* ]] || { echo "FAIL agy --host: no agy-run: $r"; exit 1; }
-ln -s "$here/../skills" "$tmp/stub/skills"; rm "$tmp/stub/hooks/agy-deny.awk"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
+ln -s "$here/../skills" "$tmp/stub/skills"; mv "$tmp/stub/hooks/agy-reach.sh" "$tmp/reach.sh"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
+[[ $r == 'deny '* ]] || { echo "FAIL agy --host: no agy-reach.sh: $r"; exit 1; }
+mv "$tmp/reach.sh" "$tmp/stub/hooks/agy-reach.sh"; rm "$tmp/stub/hooks/agy-deny.awk"; r=$(GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
 [[ $r == 'deny '* ]] || { echo "FAIL agy --host: no agy-deny.awk: $r"; exit 1; }
+# the gate's temp folder outlives its children: one that runs the EXIT trap (bash 3.2 can't tell: no BASHPID), and timed's
+# watchdog killed as it starts
+cat > "$tmp/trap.sh" <<'E'
+set -u   # as the gate: it ends a watchdog killed before its sleep has a pid
+t=$(sed -n "s/^ *trap '\(.*rm -rf \"\$hd\"\)' EXIT\$/\1/p" "$1"); f=$(sed -n '/^timed() {/,/^}/p' "$1"); hd=$2
+[ -n "$t" ] && [ -n "$f" ] || { echo "no trap or timed found"; exit; }
+eval "$f"; mkdir "$hd"; trap "$t" EXIT
+[ -z "${BASHPID:-}" ] || (eval "$t"); [ -d "$hd" ] || { echo "a child removed it"; exit; }
+for ((i = 1; i <= 200; i++)); do : & timed $! 5; wait; [ -d "$hd" ] || { echo "gone after $i"; exit; }; done
+echo kept
+E
+r=$(bash "$tmp/trap.sh" "${GATE:-$here/agy-gate.sh}" "$tmp/hd" 2>/dev/null)
+[ "$r" = kept ] && [ ! -d "$tmp/hd" ] || { echo "FAIL agy --host: the temp folder: $r"; exit 1; }
 # a matcher that never ends: a deny at the time limit
 printf 'BEGIN { while (1); }\n' > "$tmp/stub/hooks/agy-deny.awk"; r=$(AGY_GATE_S=1 GATE=$tmp/stub/hooks/agy-gate.sh host 'git status')
 [[ $r == 'deny '* ]] || { echo "FAIL agy --host: a matcher over its time: $r"; exit 1; }
@@ -2154,5 +2169,77 @@ s0=$SECONDS
 out=$(cd "$tmp" && jq -nc '{toolCall: {name: "run_command", args: {CommandLine: "gh pr merge 12 -R acme/app"}}, cwd: "'"$root"'"}' |
   HOME=$home XDG_CACHE_HOME=$xc PATH=$tmp/bin:$PATH SO_AGY_RUN=ACME-7-gem AGY_GATE_S=2 bash -c 'h=$(mktemp -d); cp "$1/agy-gate.sh" "$h/"; printf "#!/bin/sh\nsleep 30\n" > "$h/approved-action.sh"; bash "$h/agy-gate.sh"' _ "$here")
 [[ $(jq -r .decision <<<"$out") = deny && $(jq -r .reason <<<"$out") == *'took over 2 s'* ]] && [ $(( SECONDS - s0 )) -lt 15 ] || { echo "FAIL agy: the watchdog: $out ($(( SECONDS - s0 )) s)"; exit 1; }
+fi
+if section agyreach; then
+# agy-gate.sh --host: a push that reaches the default branch and a deletion outside the role's worktree ask (agy-reach.sh)
+rt=$(cd "$tmp" && pwd -P)/reach; wt=$rt/wt; mkdir -p "$rt/home" "$rt/other/d" "$wt"
+gw() { git -C "$wt" -c user.name=t -c user.email=t@example.com "$@" >/dev/null 2>&1; }
+gw init; gw symbolic-ref HEAD refs/heads/main; gw commit --allow-empty -m a; gw branch task; gw remote add origin https://example.com/acme/app.git
+mkdir -p "$wt/sub/d" "$wt/pk/a"; ln -s "$rt/other" "$wt/link"; ln -s "$rt/other" "$wt/pk/l"; ln -s sub "$wt/in"
+# reach_check WANT CMD… : each command's decision, six at a time (they only read); the misses in one FAIL
+reach_check() {
+  local want=$1 c n=0; shift; rm -f "$rt"/miss.*
+  for c in "$@"; do
+    n=$((n + 1)); reach_one "$want" "$c" > "$rt/miss.$n" & [ $((n % 6)) != 0 ] || wait
+  done
+  wait
+  [ "$(ls "$rt"/miss.* | wc -l)" -eq $# ] && [ -z "$(cat "$rt"/miss.*)" ] || { echo "FAIL agy --host reach:"; cat "$rt"/miss.*; [ -n "${REACH_ALL:-}" ] || exit 1; }   # REACH_ALL=1: go on
+}
+reach_one() {
+  local g
+  g=$(cd "$tmp" && jq -nc --arg c "$2" '{toolCall: {name: "run_command", args: {CommandLine: $c}}}' |
+    HOME=$rt/home CLAUDE_CONFIG_DIR=$rt/home/.claude XDG_CACHE_HOME=$rt/xc PATH=$tmp/bin:$PATH bash "${GATE:-$here/agy-gate.sh}" --host app-role "$wt" build 2>/dev/null | jq -r '"\(.decision) \(.reason)"') || :
+  [ "${g%% *}" = "$1" ] || printf "  '%s': got %s, want %s\n" "$2" "$g" "$1"
+}
+# on main: a push that names no branch
+reach_check ask 'git push' 'git push origin' 'git push -u origin HEAD' 'git push origin @' 'cd sub && git push' "bash -c 'git push'"
+reach_check allow 'git push origin task' 'git checkout -b new && git push -u origin HEAD' 'git switch -c new && git push -u origin new'
+gw checkout task
+reach_check ask 'git push origin main' 'git push origin HEAD:main' 'git push origin +main' 'git push origin HEAD:refs/heads/main' 'git push origin task main' \
+  'git push --all' 'git push --branches origin' 'git push --mirror' 'git push origin :' "git push origin 'refs/heads/*'" 'git push origin HEAD:master' \
+  'git push -f origin task' 'git push --force origin task' 'git push --force-with-lease origin task' 'git push -uf origin task' 'git push origin +task' \
+  'git push origin :main' 'git push origin --delete task' 'git push -d origin old' 'git push --prune origin' 'git push -o ci.skip origin main' 'git push --repo x origin main' \
+  'npm test && git push origin main' "bash -c 'git push origin main'" 'env A=1 git push origin main' 'git --no-pager -C sub push origin main' 'git send-pack origin main' \
+  'git checkout main && git merge task && git push' 'git switch main; git push' 'git branch -m main && git push' 'git -c push.default=matching push' 'git config push.default matching && git push'
+reach_check allow 'git push' 'git push origin' 'git push origin task' 'git push -u origin HEAD' 'git push origin HEAD:task' 'git push origin main:task' 'git push origin task 2>&1 | tail -3' \
+  'git commit -m "push origin main" && git push' 'cd sub && git push' 'git push --progress origin task' 'git config --get remote.origin.url && git push' 'echo git push origin main' 'git fetch origin main'
+reach_check deny 'git push origin "$b"' 'git push origin $(git branch --show-current)' 'echo main | xargs git push origin' 'git push origin {task,main}' 'git push origin @{-1}' 'git -c alias.p=push p origin main'
+# main checked out first: in a subshell, a shell's text, by rebase, and other spellings
+reach_check ask '(git checkout main && git merge task); git push' 'x=$(git checkout main) && git push' 'git rebase task main && git push' "bash -c 'git checkout main' && git push" "eval 'git switch main'; git push" \
+  'git checkout -Bmain && git push' 'git switch --create=main && git push' 'git checkout main -- && git push' 'git checkout -b n && git checkout - && git checkout main && git push' 'git config Push.default matching && git push'
+reach_check deny 'git checkout @{-1} && git push' 'echo main | xargs env git push origin'
+reach_check allow 'git rebase origin/main && git push' 'git rebase --onto main x && git push' 'git checkout main -- f && git push' 'git -c user.name="$N" commit -m x'
+# the repo's own config: a default branch of another name, push.default, an alias, a push refspec
+gw update-ref refs/remotes/origin/trunk HEAD; gw symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+gw config alias.pu 'push origin'; gw config alias.sh '!git push origin main'; gw config alias.lg "log --pretty=format:'%h %s'"; gw config alias.one two; gw config alias.two 'push origin main'
+reach_check ask 'git push origin HEAD:trunk' 'git pu main' 'git one'; reach_check deny 'git sh'; reach_check allow 'git lg' 'git pu task'
+gw config push.default matching; reach_check ask 'git push'; reach_check allow 'git push origin task'
+gw config push.default upstream; gw config branch.task.remote origin; gw config branch.task.merge refs/heads/main; reach_check ask 'git push' 'git push origin task'
+gw config --unset push.default; reach_check allow 'git push'
+gw config remote.origin.push refs/heads/task:refs/heads/main; reach_check ask 'git push' 'git push origin task'; gw config --unset remote.origin.push
+# deletions outside the worktree
+reach_check ask 'rm -rf ../other' "rm -rf $rt/other" 'rm -rf ~/x' 'rm -rf $HOME/x' 'rm -rf sub/../../other' 'rm -rf link/d' 'rm -rf link/' 'rm -rf in/../../other' 'rm -rf pk/*/d' 'rm -rf pk/*/' \
+  "rm -rf $wt" 'rm -rf -- ../other' '\rm -rf ../other' '/bin/rm ../x' 'rmdir ../other/d' 'unlink ../x' 'sudo rm -rf /x' 'mv ../other/d .' 'rsync -a --delete sub/ ../other/' \
+  'cd .. && rm -rf other' 'cd ..; rm -rf other' 'cd link && rm -rf d' 'pushd .. && rm -rf other' '(cd ..; rm -rf other)' "bash -c 'cd ..; rm -rf other'" 'x && cd sub; rm -rf ../d' 'env -C .. rm -rf other' \
+  'cd in && cd .. && rm -rf ../other' 'cd sub && cd - && rm -rf ../d' 'rm -rf sub && rm -rf ../other' 'if true; then rm -rf ../other; fi' 'echo "$(rm -rf ../other)"' \
+  'find .. -name x -delete' "find $rt/other -delete" 'find link/ -delete' 'find .. -name x -exec rm -rf {} +' 'find . ../other -name x -exec rm {} \;' 'find . -name x -exec rm ../y \;' \
+  'git -C ../other clean -fdx' 'cd .. && git clean -fd' 'git -C ../other reset --hard' 'git -C ../other checkout -- .' 'git -C .. -C other rm x' 'git -C link clean -fd' 'git --work-tree=../other clean -fd' \
+  'git --git-dir ../other/.git branch -D x' 'GIT_WORK_TREE=../other git clean -fd' 'git -C ../other stash clear' 'git worktree remove ../other' 'git worktree remove --force other' \
+  'git -C ../other stash' 'git -C ../other stash pop' 'git -C ../other rebase --abort' 'cd -P link && cd .. && rm -rf other' 'cd -P link/.. && rm -rf other' "eval 'cd ..'; rm -rf other" \
+  'env -C .. nice rm -rf other' $'cd sub\nls\ncd ..\nrm -rf ../other' 'cd sub | ls; rm -rf ../other' $'if x; then\ncd sub\nfi\nrm -rf ../d' 'x || cd sub; rm -rf ../d' 'cd nosuch; rm -rf ../d'
+reach_check deny 'rm -rf "$x"' 'rm -rf "$(cat f)"' 'rm -rf ${x}/y' 'find . -name x | xargs rm' 'find "$d" -delete' 'find -L . -delete' 'cd "$d" && rm -rf x' 'find .. -name x | xargs sudo rm -rf' 'find .. -name x | xargs nice rm' 'find .. -name x | xargs -I% sh -c "rm -rf %"' "find .. -name x -exec sh -c 'rm -rf {}' \\;" "parallel 'rm -rf' ::: ../x" 'rm -rf {a,../b}' 'git -C "$d" clean -fd' 'find . -exec sh -c '"'rm \"\$1\"' _ {} \\;"
+reach_check deny 'fd x ../other -X rm' 'fd x ../other -x rm -rf {}' 'fd -Hx rm' 'fd x .. -xrm' 'fd x .. --exec-batch rm' 'fd x .. --exec=rm' "fd x .. -x sh -c 'rm {}'" 'fdfind x .. -x git -C {} clean -fd' \
+  'fd x .. -x echo {} \; -x rm {}' "fd x .. -X echo ';' -X rm" 'fd .git .. -x git -C {//} clean -fdx' 'fd x .. -x git -C {.} reset --hard' 'fd x .. -x find {} -delete' 'ls .. | xargs -I{} find {} -delete' 'ls .. | xargs -I% find % -type f -delete' \
+  'find .. -maxdepth 1 -exec find {} -delete \;' 'ls .. | xargs -I{} git -C {} clean -fd' 'parallel git -C {//} clean -fd ::: ../x/.git'
+reach_check ask 'find .. -exec find sub \; -delete' 'find .. -exec find sub \; -exec rm {} \;'
+reach_check allow 'fd x ../other' 'fd -ex . ../other' 'fd x .. -X grep rm' 'fd rm ..' 'fd -- -x rm' 'fd x .. -x grep -x rm' 'fd x .. -x git -C {//} status' 'find . -exec find {} -name x \;' 'ls .. | xargs -I{} git -C {} log'
+reach_check allow 'rm -rf sub/d' "rm -rf $wt/sub/d" 'rm -rf $PWD/sub' 'rm -rf ./sub/../pk/a' 'rm -rf in/d' 'rm link' 'rm -f *.tmp' 'rm -rf {dist,build}' 'rm -rf sub/*/x' 'rmdir sub/d' 'mv sub/d sub/e' 'mv sub ../y' \
+  'cd sub && rm -rf ../pk/a' 'cd sub; rm -rf d' $'cd sub\nls\ncd ..\nrm -rf pk/a' $'cd sub/d\nrm -rf ../e' "bash -c 'cd ..; ls'; rm -rf sub" "cd $wt && rm -rf sub" '(cd ..; ls); rm -rf sub' 'x=$(cd ..; pwd); rm -rf sub' 'cd .. && ls && cd - && ls' "cd ../other && ls && rm -rf $wt/sub" \
+  'find . -name x -delete' 'find sub -type f -exec rm {} +' 'find .. -name x' 'find /tmp -exec grep x {} +' 'rsync -a sub/ ../other/' \
+  'git clean -fdx' 'git -C sub clean -fd' 'git reset --hard' 'git checkout -- .' 'git branch -D x' 'git stash drop' 'git rm x' 'git -C ../other status' 'git -C ../other log' 'git -C ../other clean -nd' 'git worktree add ../new' \
+  'echo rm -rf ../other' 'git commit -m "rm -rf ../other"' $'cat > n.md <<\'E\'\nrm -rf /x\nE' 'grep -rn "rm -rf" ..' 'rm -rf sub 2>/dev/null >../log'
+# many folders: an answer in time
+c=; for n in 1 2 3 4 5 6 7 8; do c="$c"$'cd nosuch'$n$'\nls\ncd ..\n'; done
+AGY_GATE_S=60 reach_check ask "$c"'rm -rf x'   # (a loaded laptop needs over the default 15 s)
 fi
 echo ok

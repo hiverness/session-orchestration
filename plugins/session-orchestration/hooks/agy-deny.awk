@@ -6,24 +6,35 @@
 # a <<< before a shell that reads its stdin) is read as commands too. A rule matches a command's first words, past
 # wrappers (env, sudo, xargs, timeout, find -exec …), git's and gh's own flags between them, any case (macOS finds
 # CURL), a path before the first.
+# After `ok` come records, one a line, fields after a \037, for agy-reach.sh: what this command deletes and pushes, and
+# where. D PATH… (deletes these), G WORD… (git's arguments), C DIR P FIRST (cd; `-`: back; P: with -P; FIRST: a plain cd in
+# no if, loop or function), c DIR (may run there), A (&&), E OP (another operator or a line's end, `n`), ( and ) (a
+# subshell), Q (text a shell gets: it may run in any folder seen; V: this shell, by eval). A `$` in a field: not readable.
 # shortcut: a word the shell builds (a variable, $'\x63url', {curl,x}), an interpreter (python3 -c), a script file and
 # the rest of features/gemini.md's list get past, as past agy's own prefix rules; read those if a role is ever seen
 # doing it.
 { L[++nl] = $0 }
 END {
-  SQ = "\047"; BQ = "\140"
+  SQ = "\047"; BQ = "\140"; US = "\037"
   nr = split(rules, R, ";"); if (!nr) { print "lost"; exit }
   if (!lex(L, nl, 0)) { print "lost"; exit }
   # QT: text a shell reads, found on the way; MODE 1: a heredoc body, where only $(…) and `…` run
   for (qi = 1; qi <= qn; qi++) {
     if (qi > 500) { print "lost"; exit }
-    split("", T); m = split(QT[qi], T, "\n")
+    split("", T); m = split(QT[qi], T, "\n"); rec(QE[qi] ? "V" : "Q")
     # (an unclosed quote in it is no command a shell runs, or prose in a heredoc)
     lex(T, m, QM[qi])
   }
   print (HIT != "" ? "deny " substr(HIT, 1, 200) : LOST ? "lost" : "ok")
+  if (HIT == "" && !LOST) for (qi = 1; qi <= nrec; qi++) print REC[qi]
 }
-function queue(t, mode) { QT[++qn] = t; QM[qn] = mode }
+function rec(s) { REC[++nrec] = s }
+function fld(w) { gsub(/[\n\r\037]/, "$", w); return US w }
+# HOLD: what find -exec, xargs or parallel puts a path in the text for
+function queue(t, mode,   p, s) {
+  if (HOLD != "") { while (p = index(t, HOLD)) { s = s substr(t, 1, p - 1) "$"; t = substr(t, p + length(HOLD)) } t = s t }
+  QT[++qn] = t; QM[qn] = mode; QE[qn] = EV
+}
 function add(s) { cur[lv] = cur[lv] s; has[lv] = 1 }
 # endword: the word being read is done: a word of the command, a redirection's target (dropped) or a <<<'s text
 function endword(   w) {
@@ -46,15 +57,16 @@ function endcmd() {
 }
 # a level: K "(" a $(…) or <(…), "`" a `…`, "{" a ${…} (inq: in double quotes), "a" an array or a glob's (…)
 function push(k) {
+  if (k == "(" || k == BQ) rec("(")
   lv++; kind[lv] = k; N[lv] = 0; cur[lv] = ""; has[lv] = 0; skip[lv] = 0; dq[lv] = 0; depth[lv] = 0
   pat[lv] = 0; br[lv] = 0; ar[lv] = 0; inq[lv] = k == "{" && (dq[lv - 1] || inq[lv - 1])
 }
-function pop() { if (kind[lv] != "{") endcmd(); if (br[lv]) LOST = 1; lv--; add("$") }
+function pop() { if (kind[lv] != "{") endcmd(); if (br[lv]) LOST = 1; if (kind[lv] == "(" || kind[lv] == BQ) rec(")"); lv--; add("$") }
 function brace(s) { if (s ~ /^([ \t|]|$)/) LOST = 1; push("{"); return s }   # (${ cmd; }: bash 5.3 runs it)
 # lex LINES M MODE: 0 when the text ends inside a quote, a ${…} or a $(…)
 function lex(A, m, mode,   i, s, p, c, d, r, h, body, j, b, found, cont) {
   KEY = "^(then|do|else|elif|if|while|until|!|[{])$"
-  lv = 0; push(""); hn = 0; SH = 0; RD = 0; alln = 0; dq[lv] = mode; sq = 0
+  lv = 0; push(""); hn = 0; SH = 0; RD = 0; alln = 0; dq[lv] = mode; sq = 0; cdep = 0
   for (i = 1; i <= m; i++) {
     s = A[i]; cont = 0
     while (1) {
@@ -96,7 +108,7 @@ function lex(A, m, mode,   i, s, p, c, d, r, h, body, j, b, found, cont) {
         else add(c)
         continue
       }
-      if (!match(s, "[ \t\"\\\\$;&|()<>#" SQ BQ "]")) { if (s != "") add(s); endword(); if (!br[lv]) endcmd(); break }
+      if (!match(s, "[ \t\"\\\\$;&|()<>#" SQ BQ "]")) { if (s != "") add(s); endword(); if (!br[lv]) { endcmd(); rec("E" US "n") } break }
       p = RSTART; if (p > 1) add(substr(s, 1, p - 1))
       c = substr(s, p, 1); d = substr(s, p + 1, 1); r = substr(s, p + 1)
       if (c == "\\") { if (r == "") { cont = 1; break } if (d == BQ && inbq()) LOST = 1; add(d); s = substr(r, 2) }
@@ -117,12 +129,12 @@ function lex(A, m, mode,   i, s, p, c, d, r, h, body, j, b, found, cont) {
         if (cur[lv] == "=") { push("("); continue }   # zsh's =(…) runs it
         if (has[lv] && (cur[lv] ~ /=$/ || (cur[lv] != "!" || !first(N[lv] + 1)) && cur[lv] ~ /[!?*+@]$/)) { push("a"); continue }
         endcmd(); if (pat[lv]) continue
-        depth[lv]++; if (d == "(") ar[lv] = 1
+        depth[lv]++; rec("("); if (d == "(") ar[lv] = 1
       }
       else if (c == ")") {
         endcmd(); s = r
         if (pat[lv]) pat[lv] = 0
-        else if (depth[lv]) { if (!--depth[lv] && kind[lv] != "(") ar[lv] = 0 }
+        else if (depth[lv]) { rec(")"); if (!--depth[lv] && kind[lv] != "(") ar[lv] = 0 }
         else if (kind[lv] == "(" || kind[lv] == "a") pop()
       }
       else if (c == "<" || c == ">") {
@@ -143,6 +155,7 @@ function lex(A, m, mode,   i, s, p, c, d, r, h, body, j, b, found, cont) {
       else if (c == "&" && d == ">") { endword(); s = r }
       else {   # ; & |
         endcmd(); s = r
+        if (c == "&" && d == "&") { s = substr(r, 2); rec("A") } else rec("E" US c)
         if (c == ";" && d ~ /[;&]/ && sub(/^[;&|]+/, "", s)) pat[lv] = 1
       }
     }
@@ -191,8 +204,14 @@ function shell(v, j, n, k,   w, code, in_) {
   reads()
 }
 # check V: the simple command W[V, 1..N[V]]
-function check(v,   n, j, w, k, prev, wrap, t, op) {
+function check(v) { HOLD = FX ? "{}" : ""; EV = 0; check_(v); HOLD = ""; EV = 0 }
+function check_(v,   n, j, w, k, prev, wrap, t, op, wraps, h) {
   n = N[v]
+  # cdep: how many if, loop, case or { are open
+  for (j = 1; j <= n && W[v, j] ~ KEY; j++) if (W[v, j] ~ /^(if|while|until|[{])$/) cdep++
+  if (j <= n && W[v, j] ~ /^(for|select|case)$/) cdep++
+  if (W[v, 1] ~ /^(fi|done|esac|[}])$/ && cdep) cdep--
+  for (j = 1; j <= n; j++) if (W[v, j] ~ /^GIT_(DIR|WORK_TREE)=/) { t = W[v, j]; sub(/^[^=]*=/, "", t); rec("c" fld(t)) }
   for (j = 1; j <= n; j++) {
     w = W[v, j]; k = base(w); prev = j > 1 ? W[v, j - 1] : ""
     # a string the wrapper runs, whatever word it looks like (a plain one is read below)
@@ -203,6 +222,7 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/) continue
     if (wrap ~ /^(env|sudo|doas|xargs)$/ && prev ~ /^-[uI]$/) continue   # a user, a name or a placeholder
     if (rule(v, j, n)) return
+    reach(v, j, n, k, wraps " ")
     if (w ~ KEY) continue
     if (w == "function") { j++; continue }
     if (w == "case" && (wrap == "" || wrap == "time")) { if (W[v, j + 2] != "in" || j + 2 > n) LOST = 1; pat[v] = 1
@@ -211,7 +231,7 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
     }
     if (k ~ /^(ba|z|da|k|a|c|tc|fi|rba|mk)?sh$/ || k == "su") { shell(v, j, n, k); if (k != "su") return }
     if (k == "read") RD = 1
-    if (k == "eval") { if (W[v, j + 1] == "--") j++; if (j < n) { t = join(v, j + 1, n); queue(t, 0); if (RD && t ~ /[$]/) reads() } return }
+    if (k == "eval") { if (W[v, j + 1] == "--") j++; if (j < n) { t = join(v, j + 1, n); EV = 1; queue(t, 0); if (RD && t ~ /[$]/) reads() } return }
     if (k == "trap") { if (W[v, j + 1] == "--") j++; if (j < n) queue(W[v, j + 1], 0); return }
     if (!op && k ~ /^(source|[.])$/) { if (W[v, j + 1] ~ /^(-|[$]|\/dev\/(stdin|fd\/0))$/ && j < n) reads(); return }
     if (k ~ /^(echo|print|printf)$/) {   # (kept for a shell that reads it: reads)
@@ -219,12 +239,34 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
       for (t = 0; t <= (k == "printf") && j + t <= n; t++) { w = join(v, j + t, n); gsub(/\\n/, "\n", w); gsub(/\\t/, " ", w); ALLT[++alln] = w }
       return
     }
-    if (k ~ /^g?find$/) { for (t = j + 1; t < n; t++) if (W[v, t] ~ /^-(exec|ok)(dir)?$/) sub_check(v, t + 1, n); return }
+    if (k ~ /^g?find$/) {
+      roots(v, j, n); FD = 0
+      for (t = j + 1; t <= n; t++) if (W[v, t] == "-delete") FD = 1
+      if (FD) { t = "D"; for (w = 1; w <= nroot; w++) t = t fld(ROOT[w]); rec(t) }
+      h = HOLD   # (a find in its -exec sets its own roots and HOLD)
+      for (t = j + 1; t < n; t++) if (W[v, t] ~ /^-(exec|ok)(dir)?$/) { HOLD = h; roots(v, j, n); FX = 1; sub_check(v, t + 1, n); FX = 0 }
+      return
+    }
+    if (k ~ /^fd(find)?$/) {   # what its -x or -X runs gets the paths it finds, as from xargs
+      holders(v, j, n)
+      for (t = j + 1; t <= n && W[v, t] != "--"; t++) {
+        w = W[v, t]; if (!sub(/^(--exec(-batch)?(=|$)|-[HIusgiFalpLq01]*[xX])/, "", w)) continue
+        if (w != "") W[v, t--] = w   # (-xrm, --exec=rm)
+        W[v, t] = "xargs"; nroot = 0; FX = 1; sub_check(v, t, n); FX = 0
+        while (t < n && W[v, t] != ";") t++   # (another -x may follow)
+      }
+      return
+    }
     if (k == "command" && j < n && W[v, j + 1] ~ /^-[a-zA-Z]*[vV]/) return
     if (k ~ /^(g?time|coproc|env|command|builtin|rtk|sudo|doas|exec|nohup|nice|ionice|g?timeout|xargs|parallel|watch|caffeinate|setsid|g?stdbuf|arch|chroot|su|script|busybox|flock)$/) {
-      wrap = k; op = k ~ /^(g?timeout|chroot|script|flock)$/   # op: its first plain word is its own (a duration, a file)
+      wrap = k; wraps = wraps " " k; op = k ~ /^(g?timeout|chroot|script|flock)$/   # op: its first plain word is its own (a duration, a file)
       if (k == "watch") { for (t = j + 1; t <= n; t++) if (W[v, t] ~ /[ \t\n;&|]/) queue(W[v, t], 0) }
-      if (k == "parallel") { for (t = j + 1; t <= n && W[v, t] != ":::"; t++) if (W[v, t] ~ /[ \t]/) queue(W[v, t], 0) }
+      if (k == "parallel") { for (t = j + 1; t <= n && W[v, t] != ":::"; t++) if (W[v, t] ~ /[ \t]/) queue(W[v, t] " $", 0) }
+      if (k == "parallel") { HOLD = "{}"; holders(v, j, n) }
+      if (k == "xargs") for (t = j + 1; t <= n; t++) if (W[v, t] ~ /^-[A-Za-z0-9]*[IJ]/) {
+        HOLD = W[v, t]; sub(/^-[A-Za-z0-9]*[IJ]/, "", HOLD); if (HOLD == "") HOLD = W[v, t + 1]
+        break
+      }
       continue
     }
     if (wrap == "") return
@@ -237,6 +279,62 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
     if (wrap == "coproc" && j < n && W[v, j + 1] == "{") continue
     return
   }
+}
+# held: a path that find -exec, fd, xargs or parallel puts in the word; holders: fd's and parallel's {//}, {.} … as {}
+function held(w) { return HOLD != "" && index(w, HOLD) }
+function holders(v, j, n) { while (++j <= n) gsub(/[{](\/\/|\/|[.]|\/[.])[}]/, "{}", W[v, j]) }
+# roots: what find walks, as the paths of what is in it (-L follows links out of it: not readable)
+function roots(v, j, n,   t, x, l) {
+  nroot = 0
+  for (t = j + 1; t <= n && W[v, t] ~ /^-([HLPEXdsx]+|O[0-9]*|f)$/; t++) if (W[v, t] ~ /L/) l = 1
+  for (; t <= n && W[v, t] !~ /^[-(!]/; t++) { if (held(W[v, t])) l = 1; ROOT[++nroot] = W[v, t] "/*" }
+  if (!nroot) ROOT[++nroot] = "./*"
+  for (; t <= n; t++) if (W[v, t] == "-follow") l = 1
+  if (l) ROOT[1] = "$"
+}
+# del: a deleted path as a field; find's {} is each thing in its roots
+function del(w,   t, x, s) {
+  if (!FX || !index(w, "{}")) return fld(w)
+  for (t = 1; t <= nroot; t++) { x = ROOT[t]; s = s fld(w == "{}" ? x : "$") }
+  return s
+}
+# reach: the record of a cd, a deletion or a git command, its name the word J
+function reach(v, j, n, k, wraps,   t, w, x, s, dd, last, dir) {
+  x = wraps ~ / (xargs|parallel) / ? US "$" : ""   # its other arguments come from stdin
+  if (k !~ /^(cd|chdir|pushd|popd|git|g?(rm|rmdir|unlink|shred|truncate|mv)|srm|trash|rmtrash|rsync)$/) return
+  if (wraps ~ / (env|sudo) /) for (t = 1; t < j; t++) {   # the folder it runs the command in
+    w = W[v, t]
+    if (w ~ /^(-[CD]|--chdir)$/) rec("c" fld(W[v, t + 1]))
+    else if (sub(/^(-[CD]|--chdir=)/, "", w)) rec("c" fld(w))
+  }
+  if (k ~ /^(cd|chdir|pushd|popd)$/) {
+    w = k ~ /^p/ ? "-" : "~"
+    for (t = j + 1; t <= n; t++) if (W[v, t] !~ /^[-+]./) { w = W[v, t]; break } else if (W[v, t] ~ /^-[a-zA-Z]*P/) dir = 1
+    rec("C" fld(w) US (dir ? "P" : "") US (j == 1 && !cdep ? "1" : "")); return
+  }
+  if (k == "git") {
+    s = "G"
+    for (t = j + 1; t <= n; t++) s = s fld(held(W[v, t]) ? "$" : W[v, t])
+    rec(s x); return
+  }
+  s = "D" x; last = n
+  if (k == "rsync") {
+    for (t = j + 1; t <= n; t++) if (W[v, t] ~ /^--(del|remove-source)/) dd = 1
+    if (!dd) return
+    for (t = j + 1; t <= n; t++) if (W[v, t] !~ /^-/) s = s fld(W[v, t] ~ /:/ ? "/" W[v, t] : W[v, t] "/*")   # (a host: not here)
+    rec(s); return
+  }
+  if (k ~ /mv$/) {   # it takes its sources away
+    for (t = j + 1; t <= n; t++) if (W[v, t] ~ /^(-[A-Za-z]*t|--target-directory)/) dir = 1
+    if (!dir) last = n - 1
+  }
+  for (t = j + 1; t <= last; t++) {
+    w = W[v, t]
+    if (!dd && w == "--") dd = 1
+    else if (!dd && w ~ /^-./) { if (dir && w ~ /^(-[A-Za-z]*t|--target-directory)$/) t++ }
+    else s = s del(w)
+  }
+  if (s != "D") rec(s)
 }
 # sub_check: the command find runs, as one of its own
 function sub_check(v, a, n,   i, u) {

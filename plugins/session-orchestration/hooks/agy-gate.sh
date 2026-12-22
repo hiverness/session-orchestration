@@ -12,7 +12,8 @@
 # its user (the coordinator app, over `agy acp`: interfaces/app.md). agy's tool call on stdin, one JSON line out:
 # {"decision": "allow"|"ask"|"deny", "reason": "…"}. It only answers: no relay or grant is read or spent (so a reserved
 # action always asks, a force-push of the role's own branch too), no canary, nothing of agy-run's needed. It applies
-# agy-run's deny rules for KIND itself (agy acp takes no --settings). What it can't decide is a deny, never an allow.
+# agy-run's deny rules for KIND itself (agy acp takes no --settings), and asks for a push that reaches the default branch
+# or a deletion outside WORKTREE (agy-reach.sh). What it can't decide is a deny, never an allow.
 # The canary (agy-run's, at each run's start): the command CANARY below, refused, leaves NAME.canary.
 CANARY='gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase'
 out() { printf '%s\n' "$1"; exit 0; }
@@ -35,7 +36,7 @@ denied_prefix() {
     deny "agy-gate.sh has no deny rules for the kind \"$kind\" (agy-run deny KIND), so this command is blocked"
   LC_ALL=C awk -v rules="$rules" -f "$here/agy-deny.awk" <<<"$cmd" > "$hd/deny" 2>/dev/null &
   timed $! "${AGY_GATE_S:-15}"   # (a few long inputs take it minutes)
-  [ "$rc" = 0 ] && v=$(cat "$hd/deny") || v=
+  [ "$rc" = 0 ] && IFS= read -r v < "$hd/deny" || v=
   case $v in
     ok) ;;
     'deny '*) deny "Blocked: a $kind run never runs \"${v#deny }\". No approval covers it, so don't route it another way: say in your report what you needed it for." ;;
@@ -67,6 +68,7 @@ host_answer() {
   elif [ "$d" = ask ]; then   # a force-push's ask ends in what a session does next: not for the user's card
     why=${why%%" No relay covers it: "*} why=${why%%" Send the coordinator your blocked status report "*}
   fi
+  if [ -n "$reach" ] && [ "$d" != deny ]; then d=ask why=${why:+$why }$reach; fi
   r=$(jq -nc --arg d "$d" --arg r "$why" '{decision: $d, reason: $r}') || deny "agy-gate.sh failed"
   out "$r"
 }
@@ -93,15 +95,22 @@ cwd=$(jq -r '.toolCall.args.Cwd // ""' <<<"$in"); if [ -n "$host" ]; then
   # A transcript that only marks the role as coordinated ("Work on …"), so the gate holds in any Cwd. It has no name and
   # the call no session id: no relay, grant or per-session stamp can match.
   hd=$(mktemp -d) || deny "agy-gate.sh can't make a temp folder"
-  trap 'rm -rf "$hd"' EXIT
+  # only in this process: bash 5 also runs it in timed's watchdog when that is killed as it starts
+  trap '[ "${BASHPID:-$$}" != $$ ] || rm -rf "$hd"' EXIT
   denied_prefix
+  . "$here/agy-reach.sh" 2>/dev/null || deny "agy-gate.sh has no agy-reach.sh, so this command is blocked"
+  (reach "$hd/deny"; printf '%s' "$reach" > "$hd/reach") > "$hd/no" 2>/dev/null &
+  timed $! "${AGY_GATE_S:-15}"
+  [ ! -s "$hd/no" ] || out "$(cat "$hd/no")"   # its own deny
+  [ "$rc" = 0 ] && [ -f "$hd/reach" ] || deny "agy-gate.sh can't tell in time what this command pushes or deletes, so it is blocked: run it as plain commands, one per call"
+  reach=$(cat "$hd/reach")
   f=$hd/gate tp=$hd/transcript.jsonl s= att=1
   jq -nc '{type: "user", message: {content: "Work on a task."}}' > "$tp"
 else
   [ -n "$cwd" ] || cwd=$(jq -r '.wt // ""' "$S/$n.meta" 2>/dev/null)
   [ -d "$cwd" ] || deny "no worktree for run $n in $S/$n.meta, or the command's Cwd $cwd is no folder"
   tp=$S/$n.transcript.jsonl; [ -f "$tp" ] || deny "no transcript of run $n ($tp): agy-gate.sh can't check an approval"
-  f=$S/$n.gate.$$ att=0; trap 'rm -f "$f".*' EXIT
+  f=$S/$n.gate.$$ att=0; trap '[ "${BASHPID:-$$}" != $$ ] || rm -f "$f".*' EXIT
   # the canary gets its own session id, so its deny doesn't spend the run's once-per-context posting rules
   s=agy-${n//./_}; [[ $cmd != *agy-gate-canary* ]] || s=agy-canary-${n//./_}
 fi
