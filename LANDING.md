@@ -22,10 +22,18 @@ Read this before your first commit on a plugin change, and before you install or
    a new worktree first),
    `claude plugin validate plugins/<plugin>` and `./scrub-check.sh` (no personal or company names: examples use
    `PROJ-123`, paths `/home/u/…`), `./docs-lint.py` on a docs change (a rule in one doc only, flags the scripts have,
-   links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`), and only the shell suites
+   links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`). Before the PR, only the shell suites
    in the folder of each file you changed, every `*.test.sh` there (`session-status.test.sh` and `approved-action.test.sh`: only the
    sections your change touches, `.claude/rules/shell-tests.md`; `agy-run.test.sh` only when `agy-run` or the agy gate
    changed: it starts real workers on the AI Pro quota). The full suite is CI's (`test.yml`, macOS and Ubuntu), not a local step.
+   Once the change is complete and in one commit, start those suites in the background, then run the `/code-review`
+   you owe the PR while they run: the suites take most of a small task's time. Start none a second time for this, and
+   add no parallel runs: the slow suites wait for the 3 test slots, the others run one after another in a single
+   command. The review itself runs no suite: say so in its arguments. Edit nothing until the suites end, since they
+   read the files live; then fix what they and the review found, and run again the checks and suites each fix touches.
+   Push and open the PR only once the review is done and the suites pass on the final code. A suite you expect to fail
+   (an unfinished fix, a new check you haven't seen pass) comes first: get it passing, then start the review. Handing
+   off before the suites end: name each one not yet passed, for the successor to run again.
 
 3. Land it through a PR: push the branch, open the PR and, once the task is approved, `gh pr merge <N> -R OWNER/REPO --auto --rebase`
    (`mergeStateStatus` already `CLEAN`: `gh pr merge <N> -R OWNER/REPO --rebase`, no `--auto`, which gh refuses there;
