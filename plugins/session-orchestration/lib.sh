@@ -470,7 +470,7 @@ detect_host() {
 #   retro.account       a Claude config dir (~ expanded) a scheduled run starts under (person only)
 #                                                                       default the current one
 #   retro.sections      JSON list of section names (units context waste spend feedback coordinator memory protocol features
-#                       sizing), printed one per line (person only)     default empty: every section of the scope
+#                       sizing app), printed one per line (person only) default empty: every section of the scope but app
 #   retro.groups        JSON {"project"|"plugin": {GROUP: [section names]}}: a retro run's section groups, printed as
 #                       compact JSON (person only)          default empty: retro.py's GROUPS (retro.py sections --groups)
 #   terminal            plain | ghostty | your own module's name (find_module terminals NAME): where the pane's
@@ -880,10 +880,10 @@ config() {
         { echo "warning: retro.scope=$v runs only from feedback.repo_dir's root ($pr): project" >&2; echo project; return 0; } ;; esac ;;
     retro.schedule) [[ $v =~ ^(mon|tue|wed|thu|fri|sat|sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && ok=1 ;;
     retro.account) [[ $v == '~'/* ]] && v=$HOME/${v#'~/'}; [[ $v == /* ]] && [ -d "$v" ] && ok=1 ;;   # absolute: the launcher runs from elsewhere
-    retro.sections) local l; l=$(jq -r 'if type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing")) then .[] else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
+    retro.sections) local l; l=$(jq -r 'if type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing", "app")) then .[] else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     retro.groups) local l; l=$(jq -c 'if type == "object" and length > 0 and all(to_entries[]; (.key | IN("project", "plugin"))
         and (.value | type == "object" and length > 0 and all(to_entries[]; (.key | test("^[a-z0-9_-]+$")) and .key != "writer"
-          and (.value | type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing"))))))
+          and (.value | type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing", "app"))))))
       then . else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     features.review_inbox) case $v in false) ok=1 ;;
       true) case $(config host 2>/dev/null) in github|bitbucket|forgejo) ok=1 ;; esac; [ -n "$ok" ] ||
