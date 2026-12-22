@@ -112,7 +112,9 @@ Not covered, unlike a Claude worker:
   - a word the shell builds (`$c`, `$'\x63url'`, `{curl,x}`, `alias c=curl`), and a script file's contents;
   - a shell's text that comes from another command or a file: `bash -c "$(cat <<E …)"`, `base64 -d f | sh`,
     `echo curl y | xargs`;
-  - a wrapper it doesn't know: `strace`, `fd -x`, `ssh-agent`;
+  - a wrapper it doesn't know (`strace`, `fd -x`, `ssh-agent`), or a rare flag of one it knows (`sudo -s "…"`);
+  - a rare shell form: `echo curl y > >(sh)`, `bash <(echo curl y)`;
+  - on the plugin's own repo, a quoted flag value before gh's verb (`gh pr -t "a b" new`);
   - on a read-only kind, git's indirect pushes (`git rebase -x`, `submodule foreach`, `bisect run`, an alias,
     `send-pack`, `subtree push`), `gh api` with `-XPOST` or another flag before `-X`, and gh writes with no rule
     (`gh secret set`, `gh gist create`, `gh label delete`, `gh run delete`, …); the gate itself asks for most
