@@ -5706,7 +5706,7 @@ jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '{due: 1000, 
 limit "$p"; jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '{due: 1000, name: "resume:stuck:ssssssss", kind: "resume", send: $id, session: "stuck", reset: $r, file: $f, text: "T"}' > "$e.launches"
 rm "$tmp/cfg/sessions/19.json"
 [ -z "$(due)" ] && [ ! -s "$e.launches" ] && [ ! -s "$e.outbox" ] || { echo "a stopped session got the limit resume: $(cat "$e.outbox")"; exit 1; }
-# A cold cache: the caller (l), its transcript idle past SESSION_STATUS_COLD_S at COLD_CTX or more (its last reply's
+# A cold cache: the caller (l), its last reply older than SESSION_STATUS_COLD_S at COLD_CTX or more (that reply's
 # usage) on the 1h cache, its session file idle or shell, wakes with Cache: (keep warm) and stamps reply-due's .note.
 # On the 5m cache, under COLD_CTX, with handoff.at.coordinator 0, with the caller busy (mid-turn), idle less than
 # COLD_S or past the 1h TTL, or past COLD_MAX_S, nothing: a held report left in the inbox ends those watches at the
@@ -5715,8 +5715,11 @@ rm "$tmp/cfg/sessions/19.json"
 mkdir -p "$tmp/replies"; echo "Replies folder: \`$tmp/replies\`" > "$root/CLAUDE.local.md"
 held1() { printf '\n## 1 · unread · 01-01 00:00 · from w · held\nPROJ-1 · done\n' > "$tmp/replies/coordinator-inbox.md"; }
 ago() { touch -t "$(date -d "-$1 minutes" +%Y%m%d%H%M.%S 2>/dev/null || date -v-"$1"M +%Y%m%d%H%M.%S)" "$proj/$(uid l).jsonl"; }
-# reply TTL: a reply at 120K context whose cache write is on the TTL cache, 20 minutes ago
-reply() { printf '{"type":"assistant","timestamp":"2026-01-01T10:00:09Z","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$1" >> "$proj/$(uid l).jsonl"; ago 20; }
+iso() { date -u -d "-$1 minutes" +%Y-%m-%dT%H:%M:%S.123Z 2>/dev/null || date -u -v-"$1"M +%Y-%m-%dT%H:%M:%S.123Z; }
+# reply TTL [MIN]: a reply at 120K context whose cache write is on the TTL cache, MIN (20) minutes ago
+reply() { printf '{"type":"assistant","timestamp":"%s","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":117000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_%s_input_tokens":3000}},"content":[{"type":"text","text":"Done."}]}}\n' "$(iso "${2:-20}")" "$1" >> "$proj/$(uid l).jsonl"; ago "${2:-20}"; }
+# row MIN JSON: a row written MIN minutes ago (the file's mtime)
+row() { echo "$2" >> "$proj/$(uid l).jsonl"; ago "$1"; }
 cold() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_S=900 SESSION_STATUS_COLD_CTX=${1:-} run --watch --every 30; }
 cf=$tmp/.cache/session-status/$(uid l).cold nf=$tmp/.cache/session-status/handoff-$(uid l).note
 quiet() { held1; rm -f "$cf"; run --changes >/dev/null; out=$(cold "${2:-}") && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ ! -e "$cf" ] || { echo "cold cache, $1: $out"; exit 1; }; }
@@ -5724,19 +5727,36 @@ st() { jq -c --arg s "$1" '.status = $s' "$tmp/cfg/sessions/12.json" > "$tmp/s12
 reply 5m; quiet 'the 5m cache'
 # the caller reads shell while its watcher (a background shell) runs: the state it is always in at this check
 reply 1h; st shell; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K context. Re-arm the watcher and end the turn, nothing else'* ]] && [ -e "$nf" ] || { echo "cold cache: $out"; exit 1; }
-# again after the wake's turn (the transcript moved within 5 minutes of the last wake): the idle counts from before it,
+# again after the wake's turn (a reply within 5 minutes after the last wake): the idle counts from before it,
 # and past SESSION_STATUS_COLD_MAX_S (6 h) it stops
-read -r _ m0 < "$cf"   # m0: the transcript's mtime, as the wake read it
+read -r _ m0 < "$cf"   # m0: the last reply's time, as the wake read it
 echo "$(( m0 - 60 )) $(( m0 - 3600 ))" > "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 8'[0-9]'m at 120K'* ]] || { echo "cold cache, repeat: $out"; exit 1; }
 echo "$(( m0 - 60 )) $(( m0 - 21600 ))" > "$cf"; held1; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ "$(cat "$cf")" = "$(( m0 - 60 )) $(( m0 - 21600 ))" ] || { echo "cold cache, past COLD_MAX_S: $out"; exit 1; }
-# a wake longer ago than 5 minutes before the last change: a new idle, counted from that change; with a held report
+# a wake longer ago than 5 minutes before the last reply: a new idle, counted from that reply; with a held report
 # waiting, the wake is the reports (no Cache: line, no .note stamp)
 echo "$(( m0 - 400 )) $(( m0 - 21600 ))" > "$cf"; held1; rm -f "$nf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Held messages'* && $out != *Cache:* ]] && [ ! -e "$nf" ] && [ "$(cut -d' ' -f2 "$cf")" = "$m0" ] || { echo "cold cache, new idle with a report: $out"; exit 1; }
 quiet 'under COLD_CTX' 200000
 echo '{"handoff": {"at": {"coordinator": 0}}}' > "$root/.claude/coordination.local.json"; quiet 'handoff.at.coordinator 0'
 rm "$root/.claude/coordination.local.json"; st busy; quiet 'the caller busy'
-st idle; ago 61; quiet 'past the TTL (a late tick)'
-touch "$proj/$(uid l).jsonl"; quiet 'idle less than COLD_S'
+st idle; reply 1h 61; quiet 'past the TTL (a late tick)'
+# the reply's clock, not the file's: an untimed bookkeeping row written since neither brings a wake past the TTL nor
+# puts one off, and an error row (no usage) is no reply
+row 20 '{"type":"cost-state"}'; quiet 'past the TTL, a bookkeeping row since'
+# warm WHAT: a wake is due, its idle start 20 minutes ago (the held report ends the watch either way: no hang)
+warm() { held1; rm -f "$cf"; run --changes >/dev/null; out=$(cold) && [ -e "$cf" ] && [ $(( ($(date +%s) - $(cut -d' ' -f2 "$cf")) / 600 )) = 2 ] || { echo "cold cache, $1: $out $(cat "$cf" 2>&1)"; exit 1; }; }
+reply 1h; row 0 '{"type":"cost-state"}'; warm 'a bookkeeping row since the reply'
+row 0 '{"type":"assistant","timestamp":"'"$(iso 0)"'","isApiErrorMessage":true,"message":{"usage":{"input_tokens":0},"content":[]}}'; warm 'an error row since the reply'
+# a turn cut off before its reply, once the last reply's hour is over: from its prompt, a peer session's too. A slash
+# command, an interrupt, a compact summary or a prompt an API error answered (first here: it resets the rest) is none
+say() { row 0 '{"type":"user","timestamp":"'"$(iso 20)"'",'"$1"'}'; }
+reply 1h 100; say '"message":{"content":"go on"}'; row 0 '{"type":"assistant","timestamp":"'"$(iso 20)"'","isApiErrorMessage":true,"message":{"usage":{"input_tokens":0},"content":[]}}'
+say '"message":{"content":"<command-name>/reload-plugins</command-name>"}'
+say '"message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}'
+say '"isCompactSummary":true,"message":{"content":"a summary"}'
+quiet 'a failed prompt, a slash command, an interrupt and a compact summary past the TTL'
+say '"message":{"content":"go on"}'; row 0 '{"type":"cost-state"}'; warm 'a turn cut off before its reply'
+reply 1h 65; say '"isMeta":true,"origin":{"kind":"peer"},"message":{"content":"a report"}'; warm "a peer's turn cut off, under an hour after the reply"
+reply 1h 0; quiet 'idle less than COLD_S'
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi

@@ -2105,12 +2105,12 @@ idle_check() {
   kept=$(printf '%s\n' "${out[@]}" | react); [ -n "$kept" ] || return 0
   usage wake wake "$(grep -c . <<<"$kept")"; echo "$kept"; wake_extras; exit 0
 }
-# cold_check (the coordinator's own watcher): its caller, idle COLD_S since its transcript last changed with a context
+# cold_check (the coordinator's own watcher): its caller, idle COLD_S since its last reply (cold_read) with a context
 # of COLD_CTX or more (its last reply's usage), is woken while its prompt cache (1h TTL) is still warm, to re-arm and
 # end the turn: that turn reads the cache (refreshing its TTL) for a few cents, where its next turn past the TTL would
-# write the whole context again ($0.5-1 at 60-130K). The turn it wakes writes the transcript, so it fires once per
+# write the whole context again ($0.5-1 at 60-130K). The turn it wakes writes a reply, so it fires once per
 # COLD_S of quiet; one jq per transcript change. Each wake keeps the idle start in ~/.cache/session-status/ID.cold (a
-# transcript last changed within 5 minutes of the last wake moved only by that wake's turn), and past COLD_MAX_S idle
+# last reply within 5 minutes after the last wake is that wake's turn), and past COLD_MAX_S idle
 # it stops: overnight the cache may go cold. COLD_CTX 0 (handoff.at.coordinator 0): off. Only on the 1h cache (a 1h
 # cache write in the tail: on the 5m one the cache is long cold by then), and only while the caller's live session file
 # reads idle or shell (idle with a background shell running: this watcher, so always shell here), not mid-turn on a
@@ -2120,7 +2120,7 @@ idle_check() {
 COLD_S=${SESSION_STATUS_COLD_S:-3300}; case $COLD_S in ''|*[!0-9]*) COLD_S=3300 ;; esac
 COLD_CTX=${SESSION_STATUS_COLD_CTX:-40000}; case $COLD_CTX in ''|*[!0-9]*) COLD_CTX=40000 ;; esac
 COLD_MAX_S=${SESSION_STATUS_COLD_MAX_S:-21600}; case $COLD_MAX_S in ''|*[!0-9]*) COLD_MAX_S=21600 ;; esac
-cold_tp= cold_m=
+cold_tp= cold_m= cold_ctx=0 cold_at=0 cold_prompt=0
 # cold_idle: a live session file of any account has the caller's id and status idle or shell (a jq per file, as live_bg)
 cold_idle() {
   local dir f pid
@@ -2131,20 +2131,40 @@ cold_idle() {
     done
   done < <(list_accounts); return 1
 }
+# cold_read: the transcript's tail as "CTX AT PROMPT": its last reply's context (0 off the 1h cache), when that reply
+# came, and when the last prompt did (a person's, a peer session's or a task notification; 0 when an API error answered
+# it: that wrote no cache). Never the file's mtime: Claude Code adds untimed bookkeeping rows (cost-state, last-prompt)
+# to an idle transcript. An error row has no usage, so it is no reply.
+cold_read() {
+  tail -c 262144 "$cold_tp" | jq -Rrn 'def epoch: (. // "") | sub("\\.[0-9]+Z$"; "Z") | (fromdate? // 0);
+    [inputs | fromjson? | objects | select(.isSidechain | not)] as $rows
+    | [$rows[] | select(.type == "assistant") | .timestamp as $t | .message.usage // empty | . + {t: ($t | epoch)}] as $u
+    | [$u[] | . as $r | ((.iterations | if type == "array" then map(select(.type? == "message")) | last else null end) // .)
+      | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) | select(. > 0)
+      | {n: ., t: $r.t}] | last // {n: 0, t: 0}
+    | (reduce $rows[] as $r (0; if $r.isApiErrorMessage then 0
+        elif $r.type == "user" and ($r.isCompactSummary | not) and (($r.isMeta | not) or ($r.origin.kind? | . == "peer" or . == "auto-continuation"))
+          and ($r.message.content | if type == "string" then startswith("<command-") or startswith("<local-command-") | not
+            else all(.[]?; .type? != "tool_result" and (.text? // "" | startswith("[Request interrupted") | not)) end)
+        then $r.timestamp | epoch else . end)) as $prompt
+    | (if any($u[]; (.cache_creation.ephemeral_1h_input_tokens? // 0) > 0) then .n else 0 end) as $ctx
+    | "\($ctx) \(.t) \($prompt)"' 2>/dev/null
+}
 cold_check() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "$COLD_CTX" -gt 0 ] || return 0
   [ -n "$cold_tp" ] || cold_tp=$(ho_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$cold_tp" ] || return 0
-  local m age ctx; m=$(mtime "$cold_tp" 2>/dev/null) || return 0; age=$(( $(date +%s) - m ))
+  local m now age ctx at; m=$(mtime "$cold_tp" 2>/dev/null) || return 0; now=$(date +%s)
+  [ "$m" = "$cold_m" ] || { read -r cold_ctx cold_at cold_prompt < <(cold_read) || { cold_ctx=0 cold_at=0 cold_prompt=0; }
+    cold_m=$(( m < now ? m : 0 )); }   # changed this very second: a reply may still follow in it, so read again
+  ctx=$cold_ctx at=$cold_at
+  # a prompt since with no reply (its turn was cut off): past the reply's hour, its request is what wrote the cache last
+  [ $(( now - at )) -lt 3600 ] || [ "$cold_prompt" -le "$at" ] || at=$cold_prompt
+  age=$(( now - at ))
   # past the TTL (a late tick: the Mac slept) the cache is cold already and a wake would pay the write it exists to avoid
-  [ "$age" -ge "$COLD_S" ] && [ "$age" -lt 3600 ] && [ "$m" != "$cold_m" ] || return 0; cold_m=$m
-  ctx=$(tail -c 262144 "$cold_tp" | jq -Rrn '[inputs | fromjson? | select(.type == "assistant" and (.isSidechain | not))
-    | .message.usage // empty] as $u | if any($u[]; (.cache_creation.ephemeral_1h_input_tokens? // 0) > 0) | not then 0
-    else [$u[] | ((.iterations | if type == "array" then map(select(.type? == "message")) | last else null end) // .)
-    | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) | select(. > 0)] | last // 0 end' 2>/dev/null)
-  [ "${ctx:-0}" -ge "$COLD_CTX" ] && cold_idle || return 0
-  local f=~/.cache/session-status/$CLAUDE_CODE_SESSION_ID.cold now ping= since=; now=$(date +%s)
+  [ "$age" -ge "$COLD_S" ] && [ "$age" -lt 3600 ] && [ "$ctx" -ge "$COLD_CTX" ] && cold_idle || return 0
+  local f=~/.cache/session-status/$CLAUDE_CODE_SESSION_ID.cold ping= since=
   [ ! -f "$f" ] || read -r ping since < "$f" || :
-  [[ $ping =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && [ "$m" -ge "$ping" ] && [ $(( m - ping )) -le 300 ] || since=$m
+  [[ $ping =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && [ "$at" -ge "$ping" ] && [ $(( at - ping )) -le 300 ] || since=$at
   [ $(( now - since )) -lt "$COLD_MAX_S" ] || return 0
   mkdir -p "${f%/*}"; echo "$now $since" > "$f"
   local x; x=$(wake_extras); usage wake wake 1
