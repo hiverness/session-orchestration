@@ -12,7 +12,7 @@ printf '#!/bin/sh\n[ -z "${OSA_NONE:-}" ] || { echo none; exit; }\nshift 2; prin
 printf '#!/bin/sh\n' > "$T/proj/.claude/session-status-adapter"
 chmod +x "$T/bin/"* "$T/proj/.claude/session-status-adapter"
 cd "$T/proj" || exit 1
-export HOME=$T/home XDG_CONFIG_HOME=$T/xdg PATH=$T/bin:$PATH
+export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config PATH=$T/bin:$PATH
 fails=0
 # check NAME WANT_RC WANT_OUT ARGS…: stdout and stderr together, the exit code after them.
 check() {
@@ -62,11 +62,13 @@ check "syntax error: skipped, file and line named" 2 "wezterm.sh skipped: line 1
 rm .claude/coordination.local/terminals/wezterm.sh
 echo 'open_view() { echo xdg; }; open_split() { echo xdg; }' > "$XDG_CONFIG_HOME/session-orchestration/terminals/wezterm.sh"
 check "person module" 0 xdg --open split /tmp -- a b
+echo 'open_view() { if; }' > "$XDG_CONFIG_HOME/session-orchestration/terminals/wezterm.sh"
+check "its syntax error: the path under ~" 2 "warning: ~/.config/session-orchestration/terminals/wezterm.sh skipped: line 1" --open view T /tmp -- a b
 echo 'open_view() { echo local; }; open_split() { echo local; }' > .claude/coordination.local/terminals/wezterm.sh
 check "project-local wins over the person's" 0 local --open split /tmp -- a b
 echo 'open_view() { echo mine; }; open_split() { echo mine; }' > "$XDG_CONFIG_HOME/session-orchestration/terminals/ghostty.sh"
 cfg '{"terminal":"ghostty"}'
-check "shadowing the plugin's: noted" 0 "note: ghostty: using" --open view T /tmp -- a b
+check "shadowing the plugin's: noted" 0 "note: ghostty: using ~/.config/session-orchestration/terminals/ghostty.sh" --open view T /tmp -- a b
 cfg '{"terminal":"../x"}'
 check "a name that isn't one: plain" 0 "is not valid" --config terminal
 

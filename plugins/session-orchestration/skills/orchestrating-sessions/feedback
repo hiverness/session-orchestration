@@ -60,13 +60,8 @@ TODAY=$(date +%F)
 LABEL=todo
 
 die() { echo "$*" >&2; exit 2; }
-# ghc ARGS…: gh, killed after FEEDBACK_GH_S seconds (10; exit 142), so a slow GitHub can't hold up session-status --start
-# (a forked child sent TERM: gh is Go, whose runtime ignores the SIGALRM an `alarm; exec gh` would send it)
-ghc() {
-  perl -e '$t = shift; defined($p = fork) or exit 127; $p or exec(@ARGV) or exit 127;
-    $SIG{ALRM} = sub { kill TERM => $p; waitpid $p, 0; exit 142 }; alarm $t; waitpid $p, 0;
-    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${FEEDBACK_GH_S:-10}" gh "$@"
-}
+# ghc ARGS…: gh, killed after FEEDBACK_GH_S seconds (10; exit 124), so a slow GitHub can't hold up session-status --start
+ghc() { capped "${FEEDBACK_GH_S:-10}" gh "$@"; }
 # project-memory's cases keeps both stores; resolved only by the subcommands that use it.
 cases() {
   [ -n "${CASES:-}" ] || CASES=$(pm_dir)/skills/project-memory/cases || exit 2
@@ -163,7 +158,7 @@ sync)
     [ "$why" = 'gh failed: signed in?' ] || { failed=$((failed + 1)); continue; }
     if [ "$kind" = pull ]; then s=$(ghc pr view "$n" -R "$r" --json state -q .state 2>/dev/null)
     else s=$(ghc issue view "$n" -R "$r" --json state,stateReason -q '"\(.state) \(.stateReason)"' 2>/dev/null); fi ||
-      { [ $? != 142 ] || why="gh timed out after ${FEEDBACK_GH_S:-10} s"; failed=$((failed + 1)); continue; }
+      { [ $? != 124 ] || why="gh timed out after ${FEEDBACK_GH_S:-10} s"; failed=$((failed + 1)); continue; }
     case $s in MERGED) w=merged ;; "CLOSED COMPLETED") w=closed ;; CLOSED*) w= ;; *) continue ;; esac
     u=https://github.com/$r/$kind/$n
     # The status keeps the URL: feedback issues and the approval hook find a case by it.

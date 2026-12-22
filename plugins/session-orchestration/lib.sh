@@ -1249,8 +1249,8 @@ find_module() {
 load_module() {
   local kind=$1 name=$2 f err miss; shift 2
   f=$(find_module "$kind" "$name") || { echo "warning: $kind/$name.sh found nowhere: not loaded" >&2; return 1; }
-  err=$(bash -n "$f" 2>&1) || { echo "warning: ${f/#$HOME/~} skipped: $(head -1 <<<"${err#"$f": }")" >&2; return 1; }
-  [ "$f" = "$LIB_DIR/$kind/$name.sh" ] || [ ! -e "$LIB_DIR/$kind/$name.sh" ] || echo "note: $name: using ${f/#$HOME/~}" >&2
+  err=$(bash -n "$f" 2>&1) || { echo "warning: $(tilde "$f") skipped: $(head -1 <<<"${err#"$f": }")" >&2; return 1; }
+  [ "$f" = "$LIB_DIR/$kind/$name.sh" ] || [ ! -e "$LIB_DIR/$kind/$name.sh" ] || echo "note: $name: using $(tilde "$f")" >&2
   miss=$(unset -f "$@"; . "$f" >/dev/null 2>&1; for fn; do declare -F "$fn" >/dev/null || printf '%s ' "$fn"; done)
   . "$f" >/dev/null || true # its status is its last top-level line's; the probe above checked the functions
   [ -z "$miss" ] || { echo "warning: $kind/$name.sh: no ${miss% }, using the default" >&2; return 1; }
@@ -1288,8 +1288,9 @@ no_cli() {
 }
 
 # capped SECS CMD [ARG…]: CMD, killed with everything it started (its process group) after SECS: exit 124 and
-# `timed out after SECSs` on stderr. Not `perl -e 'alarm'` alone: that kills CMD but a child it left (an adapter's gh)
-# keeps $(…)'s pipe open, so the caller waits on anyway. A signal to the caller's group (Ctrl-C) ends CMD's group too.
+# `timed out after SECSs` on stderr. Not `perl -e 'alarm N; exec'`: gh is Go, whose runtime ignores SIGALRM, and a child
+# CMD left (an adapter's gh) keeps $(…)'s pipe open, so the caller waits on anyway. A signal to the caller's
+# group (Ctrl-C) ends CMD's group too.
 capped() {
   perl -e 'my $s = shift; my $p = fork; defined $p or exit 125; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
     sub end { kill "TERM", -$p; sleep 1; kill "KILL", -$p }
