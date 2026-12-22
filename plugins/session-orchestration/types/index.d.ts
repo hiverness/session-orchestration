@@ -68,9 +68,8 @@ export type SectionState = 'open' | 'line' | 'hidden'
 // `reset` the 5-hour limit resets, `time`) and the time (ms): when it was put off, or for reset and time when it returns.
 export type Snooze = { id: string; key?: string; until: string; at: number }
 
-// A card's Peek or Diff view: the row it shows under (its base id), which, and session-status's text
-// (--peek or --diff); loading while that runs; patch: the Diff shows the patch, not only the stat.
-export type Peek = { row: string; kind: 'peek' | 'diff'; text: string; loading?: true; patch?: true }
+// A card's Peek view: the row it shows under (its base id) and session-status --peek's text; loading while that runs.
+export type Peek = { row: string; text: string; loading?: true }
 
 // The phone inbox as the pane shows it: the page's url, the devices paired and those asking to pair (their code to
 // approve, when they asked), the last sweep's line, and the last error.
@@ -82,9 +81,8 @@ export type PhoneView = {
 }
 
 // refreshing: a sweep is running;
-// selected: the item whose actions show; dismissed: notices hidden for this session; rowsBusy: task keys
-// whose row is being refreshed; actions, actionResult, actionBusy: project actions, the last run's outcome, the
-// label of the one running.
+// selected: the item whose actions show; dismissed: notices hidden for this session;
+// actions, actionResult, actionBusy: project actions, the last run's outcome, the label of the one running.
 declare module 'claude-code' {
   interface PluginState {
     'session-orchestration': {
@@ -93,7 +91,7 @@ declare module 'claude-code' {
       paneSections: Record<string, SectionState>; showHidden: boolean
       // The seen store (on-you section slug → item ids seen); null until this pane reads it.
       seenItems: Record<string, string[]> | null
-      selected: string | null; dismissed: string[]; rowsBusy: string[]
+      selected: string | null; dismissed: string[]
       actions: Actions | null; actionResult: ActionResult | null; actionBusy: string | null
       // session-status --activity's text: what each live session is doing (refreshed every minute).
       activity: string
@@ -109,7 +107,7 @@ declare module 'claude-code' {
       reloading: boolean
       // Approval groups (`group-KEY`) and asks (`ask-ID`) whose open state the user flipped from its default.
       asksOpen: string[]
-      // The open card's Peek or Diff view, one at a time.
+      // The open card's Peek view, one at a time.
       peek: Peek | null
       // The pane also lists live sessions of every other project (activity read with --all-projects).
       allProjects: boolean

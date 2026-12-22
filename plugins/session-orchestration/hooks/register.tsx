@@ -3,13 +3,12 @@
 // coordinator as its next turn instead of blocking one the way the question box does. verify-approval.sh
 // accepts that prompt (a user row with origin plugin session-orchestration) as the user's answer.
 // Tasks are grouped by what they wait on, as Claude Code Projects' Overview groups threads. Pressing any other
-// item opens it as a card with its actions: attach, links, refresh, dismiss, ask, and the fixes that apply.
+// item opens it as a card with its actions: attach, links, dismiss, ask, and the fixes that apply.
 // OTHER SESSIONS: live sessions that own no task. A working session, on a task row or there, says what it's doing
 // and for how long (session-status --activity, refreshed every minute), and is flagged when it has gone quiet.
 // ACTIONS: the project's own commands, from its .claude/coordinator-actions.json and its status `fix:` lines.
-// A session's card also has Peek (its recent turns, session-status --peek), Diff (its worktree against its base,
-// --diff; the patch one press further), and, with a terminal configured (config terminal, e.g. ghostty), Open
-// / Logs in split (session-status --open; when it opens nothing, the command copied). The header's "all projects"
+// A session's card also has Peek (its recent turns, session-status --peek) and, with a terminal configured (config
+// terminal, e.g. ghostty), Open (session-status --open; when it opens nothing, the command copied). The header's "all projects"
 // adds OTHER PROJECTS: the live sessions of every other project, every account session-status asks. Its "brief" swaps the board
 // for the daily brief since the last working day (session-status --yesterday --json): what moved, what waits on the
 // user, whom they wait on, what is new, what was worked on, a task's own list one press away; on top the standup,
@@ -35,7 +34,6 @@ const showHidden = atom({ plugin: 'session-orchestration', key: 'showHidden' } a
 const seenItems = atom({ plugin: 'session-orchestration', key: 'seenItems' } as const, null)
 const selected = atom({ plugin: 'session-orchestration', key: 'selected' } as const, null)
 const dismissed = atom({ plugin: 'session-orchestration', key: 'dismissed' } as const, [])
-const rowsBusy = atom({ plugin: 'session-orchestration', key: 'rowsBusy' } as const, [])
 const actions = atom({ plugin: 'session-orchestration', key: 'actions' } as const, null)
 const actionResult = atom({ plugin: 'session-orchestration', key: 'actionResult' } as const, null)
 const actionBusy = atom({ plugin: 'session-orchestration', key: 'actionBusy' } as const, null)
@@ -333,9 +331,9 @@ export const fixesOf = (all: Fact[]) => FIXES.filter(f => all.some(x => x.fix ==
 // Project actions. The pane's own hotkeys, which a project's can't take: refresh, the card actions, 1-9.
 // ponytail: the card actions' letters below are the act(...) calls' in the render hook; keep the two in step.
 export const BUILTIN_KEYS: Record<string, string> = {
-  r: 'Refresh', ...Object.fromEntries(FIXES.map(f => [f.hotkey, f.label])), a: 'Attach', u: 'Refresh (row)',
-  k: 'Ask', x: 'Dismiss', c: 'Copy command', z: 'Compact', p: 'Peek', d: 'Diff', w: 'All projects', e: 'Archive',
-  t: 'Attach in tab', l: 'Logs in split', y: 'Daily brief', b: 'Earlier day', n: 'Later day', s: 'Brief or list',
+  r: 'Refresh', ...Object.fromEntries(FIXES.map(f => [f.hotkey, f.label])), a: 'Attach',
+  k: 'Ask', x: 'Dismiss', c: 'Copy command', z: 'Compact', p: 'Peek', w: 'All projects', e: 'Archive',
+  t: 'Attach in tab', y: 'Daily brief', b: 'Earlier day', n: 'Later day', s: 'Brief or list',
   h: 'Allow this call', j: 'Up a rung', v: 'Down a rung', q: 'Reply',
 }
 // The labels double as usage names (logPress), so `t` keeps its old one there; the refusal names the button.
@@ -665,40 +663,6 @@ const localDay = (ms: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-// session-status --diff's text: its `DIR · vs BASE` line, the stat lines (with untracked `?? FILE`s), and each
-// file's hunks from its first `@@`, which is what Code's diff format reads (a binary or mode-only change has none).
-export function parseDiff(text: string) {
-  const [head = '', ...rest] = text.split('\n')
-  const body = rest.join('\n')
-  const at = body.search(/^diff --git /m)
-  const stat = (at < 0 ? body : body.slice(0, at)).split('\n').filter(l => l.trim())
-  const files = at < 0 ? [] : body.slice(at).split(/^(?=diff --git )/m).map(chunk => {
-    const h = chunk.search(/^@@/m)
-    return { name: /^diff --git a\/.* b\/(.*)$/m.exec(chunk)?.[1] ?? '?', hunks: h < 0 ? '' : chunk.slice(h).trimEnd() }
-  })
-  return { head, stat, files }
-}
-// All the patch one Diff draws; a file past it is named, not drawn, and a long one is cut at a hunk's start.
-export const PATCH_MAX = 40_000
-// The stat lines one Diff draws.
-export const STAT_MAX = 40
-export function patchFiles(files: ReturnType<typeof parseDiff>['files'], max = PATCH_MAX) {
-  let left = max
-  const shown: { name: string; hunks: string; cut: boolean }[] = []
-  const skipped: string[] = []
-  for (const f of files) {
-    const end = f.hunks.length <= left ? f.hunks.length : f.hunks.lastIndexOf('\n@@', left)
-    if (!f.hunks || end <= 0) {
-      if (f.hunks) skipped.push(f.name)
-      else shown.push({ ...f, cut: false })
-      continue
-    }
-    shown.push({ name: f.name, hunks: f.hunks.slice(0, end), cut: end < f.hunks.length })
-    left -= end
-  }
-  return { shown, skipped }
-}
-
 // ui.language uk: the pane's own labels (#495); one not listed stays English. Never what the pane submits
 // (answerText, fixText, replyText…: the coordinator and verify-approval read English) nor telemetry names.
 export const UK: Record<string, string> = {
@@ -715,12 +679,10 @@ export const UK: Record<string, string> = {
   'Now:': 'Зараз:', 'Reminders:': 'Нагадування:',
   // buttons
   Open: 'Відкрити', 'Open (copy command)': 'Відкрити (копіювати команду)', Reply: 'Відповісти', Archive: 'Архівувати',
-  Attach: 'Під’єднатися', Refresh: 'Оновити', Ask: 'Запитати', Peek: 'Глянути', 'Hide peek': 'Сховати', Diff: 'Зміни',
-  'Hide diff': 'Сховати зміни', Compact: 'Стиснути', Stop: 'Зупинити', 'Back now': 'Повернути',
+  Attach: 'Під’єднатися', Ask: 'Запитати', Peek: 'Глянути', 'Hide peek': 'Сховати', Compact: 'Стиснути', Stop: 'Зупинити', 'Back now': 'Повернути',
   'Resolve conflicts': 'Розв’язати конфлікти', 'Fix CI': 'Виправити CI', 'Address comments': 'Врахувати коментарі',
   'Allow this call': 'Дозволити цей виклик', 'Up a rung': 'Сильніша модель', 'Down a rung': 'Слабша модель',
   'Mark as read': 'Прочитано', Explain: 'Пояснити', Dismiss: 'Сховати', 'Copy command': 'Копіювати команду',
-  'Logs in split': 'Логи поруч',
   // chips: at most 10 (a solid chip's width, solidChip doesn't cut), 12 for the rest
   'needs you': 'чекає вас', '✗ conflict': '✗ конфлікт', '✗ ci failed': '✗ CI впав', changes: 'правки', 'sent back': 'повернуто',
   running: 'працює', 'in review': 'на рев’ю', approved: 'схвалено', merged: 'злито', unpushed: 'не надіслано', stale: 'застаріле',
@@ -2616,15 +2578,14 @@ async function runCompact($: EngineInterface, id: string, name: string) {
   }
 }
 
-// A card's Peek or Diff: a press opens it under that card (closing the other), a second press closes it. `args`:
-// the session id for --peek; the task key and/or session id for --diff, the first that resolves.
-async function togglePeek($: EngineInterface, row: string, kind: Peek['kind'], args: string[]) {
+// A card's Peek at session `id`: a press opens it under that card (closing another's), a second press closes it.
+async function togglePeek($: EngineInterface, row: string, id: string) {
   let opening = false
-  await update($, peek, p => ((opening = !(p?.row === row && p.kind === kind)) ? { row, kind, text: '', loading: true as const } : null))
+  await update($, peek, p => ((opening = p?.row !== row) ? { row, text: '', loading: true as const } : null))
   if (!opening) return
-  const text = await runStatus($, [kind === 'peek' ? '--peek' : '--diff', ...args])
+  const text = await runStatus($, ['--peek', id])
   // Still the one asked for: a press elsewhere meanwhile wins.
-  await update($, peek, p => (p?.row === row && p.kind === kind ? { row, kind, text } : p))
+  await update($, peek, p => (p?.row === row ? { row, text } : p))
 }
 // The brief tab's reading for the picked day (null: the last working day), session-status --yesterday --json:
 // slow (the tracker, the chats), so the last reading stays shown, marked loading, until the new one lands.
@@ -2659,33 +2620,27 @@ async function summarize($: EngineInterface, of: string) {
   }
   if (mine === sumSeq) await update($, ydSum, () => ({ of, text, ...(failed ? { failed } : {}) }))
 }
-// A card's Open (a tab titled "<name> attach", reused once open) or Logs in split (`claude logs` beside
-// the focused pane), as `session-status --open` arguments for the configured terminal. `command`: the card's
-// `PREFIX attach ID`; the prefix picks the account, `cur` (this process's CLAUDE_CONFIG_DIR) for plain `claude`.
-export function openArgs(view: 'attach' | 'logs', command: string, name: string, cwd: string, cur: string | undefined) {
+// A card's Open (a tab titled "<name> attach", reused once open), as `session-status --open` arguments for the
+// configured terminal. `command`: the card's `PREFIX attach ID`; the prefix picks the account, `cur` (this
+// process's CLAUDE_CONFIG_DIR) for plain `claude`.
+export function openArgs(command: string, name: string, cwd: string, cur: string | undefined) {
   const m = /^(.*?) attach (\S+)$/.exec(command)
   if (!m) return undefined
   const [, pre = '', id = ''] = m
   const account = pre === 'claude' ? cur : /^CLAUDE_CONFIG_DIR=(\S+) claude$/.exec(pre)?.[1] // env -u …: the default
-  return [
-    '--open', view === 'attach' ? 'view' : 'split',
-    ...(account ? ['--account', account] : []),
-    ...(view === 'attach' ? [`${name} attach`] : []),
-    cwd, '--', 'claude', view, id,
-  ]
+  return ['--open', 'view', ...(account ? ['--account', account] : []), `${name} attach`, cwd, '--', 'claude', 'attach', id]
 }
 // When the terminal opens nothing (exit 2: Ghostty not running) it copies the command instead.
 // The plugin is shared: a terminal is a convenience, never a dependency.
-async function openInTerminal($: EngineInterface, p: UiPressArgument, term: string, view: 'attach' | 'logs', command: string, name: string, cwd: string) {
-  const fallback = command.replace(/ attach (\S+)$/, ` ${view} $1`)
-  const args = openArgs(view, command, name, cwd, await $.env.get('CLAUDE_CONFIG_DIR'))
+async function openInTerminal($: EngineInterface, p: UiPressArgument, term: string, command: string, name: string, cwd: string) {
+  const args = openArgs(command, name, cwd, await $.env.get('CLAUDE_CONFIG_DIR'))
   const r = args && await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, ...args], { timeoutMs: 30_000 })
-  if (r?.exitCode === 0) return $.ui.toast(`${view === 'attach' ? 'Attached' : 'Logs of'} "${name}" in ${term}${r.stdout.startsWith('reused') ? ' (its open tab)' : ''}`)
+  if (r?.exitCode === 0) return $.ui.toast(`Attached "${name}" in ${term}${r.stdout.startsWith('reused') ? ' (its open tab)' : ''}`)
   if (r && r.exitCode !== 2) return $.ui.toast(`${term}: ${oneLine(r.stderr || r.stdout) || 'no output'} (exit ${r.exitCode})`)
-  const c = await $.ui.copy({ text: fallback, surface: p.surface })
+  const c = await $.ui.copy({ text: command, surface: p.surface })
   // Its stderr's last line says why (a module's warnings come before it).
   const why = !r ? 'no session id in its command' : r.stderr.trim().split('\n').at(-1) || `${term} opened nothing`
-  $.ui.toast(c.isCopied ? `${why}: copied ${fallback}` : `${why}, and couldn't copy (${c.reason}): ${fallback}`)
+  $.ui.toast(c.isCopied ? `${why}: copied ${command}` : `${why}, and couldn't copy (${c.reason}): ${command}`)
 }
 
 // The PR events the watcher couldn't deliver itself (a live session, of this account by id, of another by the `uds:`
@@ -3316,7 +3271,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Link, Markdown, Code } = $.ui.resolve(e)
+    const { Box, Text, Button, Link, Markdown } = $.ui.resolve(e)
     const now = await $.clock.now()
     const list = await liveAsks($)
     const b = await read($, board)
@@ -3326,7 +3281,6 @@ export const register: Register = on => {
     const seenConf = await read($, seenItems)
     const sel = await read($, selected)
     const hidden = await read($, dismissed)
-    const rowBusy = await read($, rowsBusy)
     const acts = await read($, actions)
     const lastRun = await read($, actionResult)
     const running = await read($, actionBusy)
@@ -3476,7 +3430,7 @@ export const register: Register = on => {
     }
 
     // Item actions.
-    // A Peek or Diff closes once its card does.
+    // A Peek closes once its card does.
     const select = (id: string) => async () => {
       let next: string | null = null
       await update($, selected, s => (next = s === id ? null : id))
@@ -3497,21 +3451,6 @@ export const register: Register = on => {
       if (!Object.values(SOURCE).includes(notice(text).label)) return
       const r = await runStatus($, ['--dismiss', text])
       if (r) $.ui.toast(`Hidden in this pane only: ${oneLine(r)}`)
-    }
-    const refreshRow = (key: string) => async () => {
-      let taken = false // checked and marked in one write: a second press before the redraw finds it busy
-      await update($, rowsBusy, l => ((taken = !l.includes(key)) ? [...l, key] : l))
-      if (!taken) return
-      try {
-        await inFlight // a sweep started before this would land after it with older rows
-        const out = await runStatus($, [key])
-        const line = out.split('\n').find(l => parseTask(l)?.key === key)
-        if (!line) return $.ui.toast(`${key}: no row from session-status${out ? `: ${oneLine(out).slice(0, 120)}` : ''}`)
-        await update($, board, cur => cur && { ...cur, status: cur.status.split('\n').map(l => (parseTask(l)?.key === key ? line : l)).join('\n') })
-        await syncStatus($)
-      } finally {
-        await update($, rowsBusy, l => l.filter(k => k !== key))
-      }
     }
     const act = (hotkey: string, label: string, onPress: (p: UiPressArgument) => unknown) =>
       <Button key={`act-${hotkey}`} plain hotkey={hotkey} label={L(label)} onPress={async p => {
@@ -3671,8 +3610,7 @@ export const register: Register = on => {
       const words = [...prog, ...all.filter((f, i) => f.text && !(i === 0 && f.chipSaysIt) && !(prog.length > 0 && f.text === 'session working'))]
       const prs = prsOf(t)
       const attach = live ? attachFor(b?.agents ?? '', t.sess.name) : undefined
-      // Its session's id (the activity's, else the attach command's 8): Peek reads it; Diff tries the
-      // task's worktree first, then that session's folder.
+      // Its session's id (the activity's, else the attach command's 8): Peek reads it.
       const sid = sa?.id ?? attach?.split(' ').at(-1)
       const g = attach && sessActs(attach, t.sess.name, sa)
       const about = all.map(f => f.text).filter(Boolean).join(', ')
@@ -3704,10 +3642,9 @@ export const register: Register = on => {
           ...(g ? g.rest : []),
           sid && act('q', 'Reply', reply(t.sess.name, sid)),
           sid && live && (sa || t.sess.state !== 'blocked') && canArchive(t.sess.state, sa) && act('e', 'Archive', stopNow(sid)),
-          act('u', rowBusy.includes(t.key) ? 'Refreshing…' : 'Refresh', refreshRow(t.key)),
           compactAct(sa),
           ...rungActs(sa),
-          ...viewActs(id, sid, [t.key, ...(sid ? [sid] : [])]),
+          sid && peekAct(id, sid),
           act('k', 'Ask', ask(`task ${t.key}${about ? ` (${about})` : ''}`)),
         ),
         ...peekView(id, c.color),
@@ -3761,7 +3698,7 @@ export const register: Register = on => {
             !unanswered && !!wa && canArchive('', wa) && act('e', 'Archive', stopNow(w.id)),
             unanswered ? act('s', 'Stop', stopNow(w.id)) : compactAct(wa, w.id),
             ...rungActs(wa),
-            ...viewActs(id, w.id, [...(key ? [key] : []), w.id]),
+            peekAct(id, w.id),
             // No hotkey: every free letter may be a project action's already.
             <Button key={`${id}-later`} plain label={L(sz ? 'Back now' : 'Later')} onPress={async () => {
               logPress($, sz ? 'Back now' : 'Later')
@@ -3799,7 +3736,7 @@ export const register: Register = on => {
             !o.superseded && canArchive(o.state, oa) && act('e', 'Archive', stopNow(o.id)),
             o.superseded ? act('s', 'Stop', stopNow(o.id)) : compactAct(oa, o.id),
             ...rungActs(oa),
-            ...viewActs(id, o.id, [o.id]),
+            peekAct(id, o.id),
             act('k', 'Ask', ask(`the session "${o.name}"`))),
           ...peekView(id, accent),
         ])
@@ -3984,52 +3921,22 @@ export const register: Register = on => {
     // A link in a session's text opens nothing from here: its target, to copy or open by hand.
     const linkPress = (l: { href: string }) => $.ui.toast(`Not opened from the pane: ${l.href}`)
 
-    // A card's Peek or Diff, under its buttons. Peek: the session's last turns as markdown (session-status
-    // --peek). Diff: the worktree's change against its base, the stat, then on ▸ Patch each file's hunks.
+    // A card's Peek, under its buttons: the session's last turns as markdown (session-status --peek).
     const peekView = (rowId: string, accent: Color): RenderElement[] => {
       if (pk?.row !== rowId) return []
-      const box = (...kids: (RenderElement | RenderElement[] | false)[]) =>
-        [<Box key={`peek-${rowId}`} flexDirection="column" borderStyle="single" borderColor={accent} paddingX={1}>{kids}</Box>]
-      if (pk.loading) return box(<Text dimColor>{pk.kind === 'peek' ? 'Reading its transcript…' : 'Reading its diff…'}</Text>)
-      const text = clean(pk.text)
-      if (pk.kind === 'peek') return box(md(`peekmd-${rowId}`, text.slice(-BODY_MAX) || '_nothing read_'))
-      const d = parseDiff(text)
-      // Not a diff (no folder found, not a repository, a failed run): its words, not an empty diff.
-      if (!d.head.includes(' · vs '))return box(<Text color="warning" wrap="wrap">{text || 'no output from session-status --diff'}</Text>)
-      const stat = d.stat.slice(0, STAT_MAX)
-      const hasPatch = d.files.some(f => f.hunks)
-      const { shown, skipped } = pk.patch ? patchFiles(d.files) : { shown: [], skipped: [] }
-      const togglePatch = () => update($, peek, p => (p?.row === rowId && p.kind === 'diff' ? { row: p.row, kind: p.kind, text: p.text, ...(p.patch ? {} : { patch: true as const }) } : p))
-      return box(
-        <Text dimColor wrap="truncate-end">{d.head}</Text>,
-        stat.length ? stat.map((l, i) => <Text key={`stat-${i}`} wrap="truncate-end">{l}</Text>) : <Text dimColor>no change</Text>,
-        d.stat.length > stat.length && <Text dimColor>… {d.stat.length - stat.length} more lines</Text>,
-        hasPatch && <Button key={`patch-${rowId}`} plain label={pk.patch ? '▾ Patch' : '▸ Patch'} onPress={togglePatch} />,
-        shown.flatMap(f => [
-          <Text key={`file-${f.name}`} bold>{f.name}</Text>,
-          f.hunks ? <Code key={`code-${f.name}`} source={f.hunks} format="diff" path={f.name} /> : <Text key={`bin-${f.name}`} dimColor>no text change (binary or mode)</Text>,
-          ...(f.cut ? [<Text key={`cut-${f.name}`} dimColor>… the rest of this file not drawn</Text>] : []),
-        ]),
-        skipped.length > 0 && <Text color="warning" wrap="wrap">{skipped.length} more file{skipped.length === 1 ? '' : 's'} not drawn ({skipped.join(', ')})</Text>,
-      )
+      return [<Box key={`peek-${rowId}`} flexDirection="column" borderStyle="single" borderColor={accent} paddingX={1}>
+        {pk.loading ? <Text dimColor>Reading its transcript…</Text> : md(`peekmd-${rowId}`, clean(pk.text).slice(-BODY_MAX) || '_nothing read_')}
+      </Box>]
     }
-    // A card's Peek (a session id) and Diff (`where`: a task key and/or session id, the first that session-status
-    // resolves to a folder).
-    const viewActs = (rowId: string, peekId: string | undefined, where: string[]) => {
-      const shows = (kind: Peek['kind']) => pk?.row === rowId && pk.kind === kind
-      return [
-        peekId && act('p', shows('peek') ? 'Hide peek' : 'Peek', () => togglePeek($, rowId, 'peek', [peekId])),
-        where.length > 0 && act('d', shows('diff') ? 'Hide diff' : 'Diff', () => togglePeek($, rowId, 'diff', where)),
-      ]
-    }
-    // A session's Attach (copies the command), and with a terminal configured Open and Logs in split
-    // (openInTerminal; not for an interactive session, which attach and logs can't reach). Waiting on the user (a
+    const peekAct = (rowId: string, id: string) =>
+      act('p', pk?.row === rowId ? 'Hide peek' : 'Peek', () => togglePeek($, rowId, id))
+    // A session's Attach (copies the command), and with a terminal configured Open
+    // (openInTerminal; not for an interactive session, which attach can't reach). Waiting on the user (a
     // prompt or question), the tab leads: `first`, which a task card puts before its fixes; `all` is first and rest.
     const sessActs = (command: string, name: string, a: Activity | undefined, waits = a?.status === 'waiting') => {
       const bg = a?.kind !== 'interactive' && term !== 'plain'
-      const tab = bg && act('t', 'Open', p => openInTerminal($, p, term, 'attach', command, name, a?.cwd ?? ''))
-      const rest = [act('a', bg ? 'Attach' : 'Open (copy command)', copy(command)), !waits && tab,
-        bg && act('l', 'Logs in split', p => openInTerminal($, p, term, 'logs', command, name, a?.cwd ?? ''))]
+      const tab = bg && act('t', 'Open', p => openInTerminal($, p, term, command, name, a?.cwd ?? ''))
+      const rest = [act('a', bg ? 'Attach' : 'Open (copy command)', copy(command)), !waits && tab]
       const first = waits && tab
       return { first, rest, all: [first, ...rest] }
     }
@@ -4053,7 +3960,7 @@ export const register: Register = on => {
         ...(a.last ? [detail(accent, '│', <Text dimColor wrap="wrap">{a.last}</Text>)] : []),
         ...(det ? [detail(accent, '│', <Text dimColor wrap="truncate-end">{a.cwd}</Text>),
           detail(accent, '│', <Text dimColor wrap="truncate-end">{command}</Text>)] : []),
-        bar(accent, ...sessActs(command, name, a).all, ...viewActs(id, a.id, [a.id]),
+        bar(accent, ...sessActs(command, name, a).all, peekAct(id, a.id),
           act('k', 'Ask', ask(`the session "${name}" in ${a.cwd || 'another project'}`))),
         ...peekView(id, accent),
       ])
@@ -4272,7 +4179,7 @@ export const register: Register = on => {
               await activityInFlight // a reading started before the press would land after this one
               await refreshActivity($)
             }} />
-            {/* No hotkey: g and i are all the letters project actions have left. */}
+            {/* No hotkey: d, g, i, l and u are all the letters project actions have left. */}
             <Button key="details" plain dimColor label={`${L('details')} ${det ? '●' : '○'}`} onPress={() => (logPress($, 'Details'), update($, details, v => !v))} />
             {yd
               ? <Button key="refresh" plain hotkey="r" dimColor label={ydRead?.loading ? '↻ …' : `↻ ${ydRead?.at ?? ''}`.trim()} onPress={() => (logPress($, 'Refresh'), loadYesterday($))} />

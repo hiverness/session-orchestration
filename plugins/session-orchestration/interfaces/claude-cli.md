@@ -88,7 +88,7 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'You succeed
   "NAME" (ID8).'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
   the project folder; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
-- The pane's Attach runs `claude attach ID`, Logs `claude logs ID`, each under the session's account.
+- The pane's Attach copies, and its Open runs, `claude attach ID` under the session's account. A session's log: `claude logs ID`.
 
 ## Resuming
 

@@ -1051,12 +1051,12 @@ const AGENTS = '61c8fb76-aaaa\tpr review proj-4679\tblocked\tCLAUDE_CONFIG_DIR=~
 const ROW_4679 = 'PROJ-4679  In Development app#236 OPEN +Ann  | no-wt | sess:"pr review proj-4679" idle | Decisive automap'
 const LEFTOVER = '\nLeftovers (task finished):\n  PROJ-4177 Done — session "old": claude stop 18a61163'
 
-function sweep(on: On, status = STATUS, sections = '{}', lang = 'en') {
+function sweep(on: On, status: string | (() => string) = STATUS, sections = '{}', lang = 'en') {
   const runs: string[][] = []
   on('process.run', async (_, e) => {
     runs.push(e.argv.slice(2))
     const arg = e.argv[2]
-    const stdout = arg === '--dismiss' ? '' : arg === '--stop' ? `stopped "probe" (${e.argv[3]})` : arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : arg === 'PROJ-4679' ? ROW_4679 : e.argv[3] === 'pane.sections' ? sections : e.argv[3] === 'ui.language' ? lang : status
+    const stdout = arg === '--dismiss' ? '' : arg === '--stop' ? `stopped "probe" (${e.argv[3]})` : arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : e.argv[3] === 'pane.sections' ? sections : e.argv[3] === 'ui.language' ? lang : typeof status === 'string' ? status : status()
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1167,9 +1167,10 @@ test('Pending leaves out the on-you entries shown above; each title or row press
   expect(used).toEqual(['refresh', 'card-pending', 'fold-pending', 'unfold-pending'])
 })
 
-test('a selected task shows its details and actions: attach, links, refresh, ask', async ($, on) => {
-  mock.clock(on)
-  const runs = sweep(on)
+test('a selected task shows its details and actions: attach, links, ask; its row refreshes by itself', async ($, on) => {
+  const clock = mock.clock(on)
+  let status = STATUS
+  sweep(on, () => status)
   const copied: string[] = []
   on('ui.copy', async (_, e) => {
     copied.push(e.text)
@@ -1200,12 +1201,14 @@ test('a selected task shows its details and actions: attach, links, refresh, ask
   expect(submitted[0]?.startsWith('Approval pane answer for ')).toBe(false)
   expect(origins).toEqual([{ kind: 'plugin', name: 'session-orchestration' }]) // the plugin's prompt, not asUser
 
-  await ui.press({ key: 'act-u' })
-  expect(runs.at(-1)).toEqual(['PROJ-4679'])
+  // The 10-minute sweep brings the row's new state, with no press.
+  status = STATUS.replace(/^PROJ-4679 .*$/m, ROW_4679).replace(/\nWaiting on you:\n.*\n/, '')
+  await clock.advance(600_000)
+  await clock.settle()
   expect((await ui.find({ type: 'Button', key: 'task-PROJ-4679' }))?.text).toBe('PROJ-4679 approved by Ann (In Development) Decisive automap')
   expect((await ui.find({ type: 'Button', key: 'task-PROJ-4157:lead' }))?.text).toBe(' '.repeat(15)) // other rows stay
   await ui.press({ key: 'task-PROJ-4679' }) // pressed again: deselected
-  expect(await ui.find({ type: 'Button', key: 'act-u' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'act-k' })).toBeUndefined()
   await ui.unmount()
 })
 
