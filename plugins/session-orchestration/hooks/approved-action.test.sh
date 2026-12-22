@@ -822,6 +822,70 @@ relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. A
 check "/x/session-status --land hotfix" allow "a : after the target ends it"
 fi
 
+if section wrapper; then
+repo
+# A project's own status wrapper (its adapter's status-names) meets the --land and --link gates as session-status does.
+# Another registered project's (a wrapper cds to its project, so it runs from anywhere) takes no approval given here.
+adapter() { mkdir -p "$1/.claude"; printf '#!/bin/sh\n%s\n' "$2" > "$1/.claude/session-status-adapter"; chmod +x "$1/.claude/session-status-adapter"; }
+adapter "$root" '[ "$1" = status-names ] && echo "p-status|(pp|qq)-board" || exit 2'
+adapter "$tmp/other" '[ "$1" = status-names ] && echo sdm-status || exit 2'
+adapter "$tmp/mute" 'echo grep; exit 2'   # not answered: what it prints is no name
+mkdir -p "$home/.local/state/session-orchestration"; reg=$home/.local/state/session-orchestration/coordinators.tsv
+printf '%s\t%s\t1\n' "$tmp/other" "$home/.claude" "$tmp/mute" "$home/.claude" "$tmp/gone" "$home/.claude" > "$reg"
+echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
+typed "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "$now" >> "$proj/$cid.jsonl"
+for n in 'bash /x/p-status' qq-board '~/bin/sdm-status'; do
+  check "$n --land main" deny "$n --land, no relay"
+  check "$n --land acme/app#45" deny "$n --land a PR, no relay"
+  check "$n --link send ann --kind ask $tmp/body.txt" deny "$n --link send, no pane Yes"
+  check "$n --link renew ann 30" deny "$n --link renew, no pane Yes"
+  check "$n --link send ann --kind ask $tmp/body.txt --check" pass "$n --link send --check sends nothing"
+  check "$n" pass "$n: a plain status"
+  check "$n --peek PROJ-1" pass "$n --peek"
+  check "$n --link list" pass "$n --link list"
+done
+for n in p-status sdm-status; do
+  for c in "$n --l\\and main" "'$n' '--land' main" "env X=1 $n --land main" "bash -c '$n --land main'" "cd /x && $n --land main" \
+    "$n \\"$'\n'" --land main" "\$'${n%tatus}\\x74atus' --land main" "\"/x/$n\" --link send ann --kind ask $tmp/body.txt"; do
+    check "$c" deny "a wrapper's gated call, written another way"
+  done
+done
+for n in p-status sdm-status session-status; do
+  check "$n \\"$'\n'" --link send ann --kind ask $tmp/body.txt" deny "$n --link send over two lines"
+  check "$n --l\\ink send ann --kind ask $tmp/body.txt" deny "$n --l\\ink send"
+done
+for n in p-status sdm-status; do
+  check "grep -n '$n --land main' worker.md" pass "a mention of a wrapper's --land"
+  check "git commit -m 'docs: $n --land main'" pass "a commit message naming a wrapper's --land"
+  check "grep '$n --link send' f" pass "a mention of a wrapper's --link send"
+  check "git commit -m 'docs: $n --link renew ann'" pass "a commit message naming a wrapper's --link renew"
+done
+check "my-sdm-status --land main" pass "another command whose name ends in a wrapper's"
+check "grep --land f" pass "a command no adapter names"
+for n in main acme/app#45; do
+  relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge $n (claude-plugins-x)" >> "$w"
+done
+check "sdm-status --land main" deny "another project's main, on a relay for this one's"
+check "/x/p-status --land main" allow "a wrapper's --land, relayed"
+check "/x/session-status --land main" deny "session-status --land on the relay a wrapper used"
+check "bash ~/bin/sdm-status --land acme/app#45" allow "another project's wrapper landing a PR named whole, relayed"
+lact="send link message $tmp/body.txt to ann (sha256 $sha)"
+jq -nc --arg ts "$now" --arg t "Approval pane answer for link-ann: Yes, send it. Asked: Send it? $lact" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts, uuid: "u1", message: {content: $t}}' >> "$w"
+check "sdm-status --link send ann --kind ask $tmp/body.txt" deny "another project's link ann, on a Yes for this one's"
+check "p-status --link send ann --kind ask $tmp/body.txt" allow "a wrapper's --link send on a pane Yes"
+# From a folder that isn't coordinated, another project's wrapper is still denied.
+(root=$tmp/plain w=$tmp/none; mkdir -p "$root"; check "sdm-status --land main" deny "a wrapper from an uncoordinated folder"
+  check "session-status --land main" pass "session-status there, as before")
+# Names that can't be read: any word before --land may be that project's wrapper; everything else runs as before.
+adapter "$tmp/other" 'echo "sdm-status("'
+check "sdm-status --land main" deny "a status-names that is no regex"
+[[ $(run_reason "sdm-status --land main") == *"$tmp/other"* ]] || { echo "FAIL: the denial doesn't name the project whose status-names is broken"; exit 1; }
+relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge dev (claude-plugins-x)" >> "$w"
+check "session-status --land dev" allow "session-status --land beside a broken status-names"
+check "docker run --link a b" pass "docker --link beside a broken status-names"
+check "grep -n -- '--link send' f" pass "a grep for --link send beside a broken status-names"
+fi
+
 if section reads; then
 repo
 # A read-only gh call in $(…) whose output only lands in an argument (a coordinator's PR-state check).
