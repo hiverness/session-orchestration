@@ -888,14 +888,30 @@ echo '{"type":"user","timestamp":"2026-10-12T13:00:00.000Z","message":{"content"
 {"type":"assistant","message":{"id":"m1","usage":{"input_tokens":5}}}' > "$tmp/rr.jsonl"
 out=$(cd "$here" && python3 -c 'import sys, retro; print(retro.stat(sys.argv[1])["task"])' "$tmp/rr.jsonl")
 [ "$out" = retro-plugin ] || fail "a retro run's task key" "$out"
+# a `Work on NAME:` brief is keyed by NAME; prose, a URL or a quoted brief is no name; a tracker key stays the key
+out=$(cd "$here" && python3 -c '
+import json, sys, retro
+for first, key in (("Work on proj-fix-thing: go", "proj-fix-thing"), ("Work on ABC-1-s2: continue. Supersedes: abcdef01", "ABC-1"), ("Work on fix-2-bugs: go", "fix-2-bugs"),
+                   ("Work on ABC-1: go", "ABC-1"), ("Work on ABC-1 now", "ABC-1"), ("Work on https://jira.example/browse/ABC-1", ""), ("Work on this: go", ""),
+                   ("Work on src/a-b.py:155 now", ""), ("Fix this brief:\nWork on proj-fix-thing: go", "")):
+    with open(sys.argv[1], "w") as f:
+        for o in ({"type": "user", "timestamp": "2026-10-12T13:00:00.000Z", "message": {"content": first}},
+                  {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 5}}}):
+            print(json.dumps(o), file=f)
+    got = retro.stat(sys.argv[1])["task"]
+    assert got == key, (first, got)
+print("ok")' "$tmp/rr.jsonl" 2>&1) || true   # set -e would exit before fail
+[ "$out" = ok ] || fail "a Work on NAME: brief's task key" "$out"
 
 # list rates by model id: 1M each of input, output, cache read, 1h cache write
 out=$(cd "$here" && env -u RATES python3 -c '
 import retro
-for m, usd in (("opus-5-6", 32.2), ("opus-5-5", 32.2), ("opus-5", 40.5), ("sonnet-5-6", 16.1), ("sonnet-5-5", 16.1), ("sonnet-5", 16.2), ("sonnet-4-6", 24.3)):
+for m, usd in (("opus-5-6", 32.2), ("opus-5-5", 32.2), ("opus-5", 40.5), ("sonnet-5-6", 16.1), ("sonnet-5-5", 16.1), ("sonnet-5", 16.2), ("sonnet-4-6", 24.3),
+               ("fable-5-2", 64.2), ("fable-5-1", 80.25), ("fable-5", 81), ("fable-5-20260601", 81), ("fable-5-1-20260901", 80.25), ("fable-5-2-20261201[1m]", 64.2),
+               ("mythos-5-2", 64.2), ("mythos-5-1", 80.25), ("mythos-5", 81)):
     got = retro.usd(10**6, 10**6, 10**6, 10**6, "claude-" + m)
     assert round(got, 3) == usd, (m, got)
-print("ok")' 2>&1)
+print("ok")' 2>&1) || true   # set -e would exit before fail
 [ "$out" = ok ] || fail "rates by model id" "$out"
 
 # spend's command readers: suite runs (full or by section), gh calls, handovers, rate limits
@@ -961,6 +977,7 @@ EOF
 out=$(retro spend 7 "$tmp/sp" 2>&1)
 grep -q '^1 handover calls (0 escalations, 1 coordinator --successor, 0 failed)' <<<"$out" ||
   fail "spend: a Desktop --successor is a handover, not a failure" "$(grep handover <<<"$out")"
+grep -q $'^-x-proj\tdddddd03\tkind-scan\t[^\t]*\tkind-scan\t' "$tmp/sp/spend-sess.tsv" || fail "spend: a Work on NAME: brief's task" "$(grep dddddd03 "$tmp/sp/spend-sess.tsv")"
 grep -q $'^-x-proj\tc0de0002\tboss\t.*\tc0de0001\t' "$tmp/sp/spend-sess.tsv" || fail "spend: You succeed is a Supersedes" "$(grep c0de0 "$tmp/sp/spend-sess.tsv")"
 # A failed --successor keeps its reason: the first line of its output, its path cut to the file (issue 459)
 cat > "$a/c0de000a-1111.jsonl" <<'EOF'
