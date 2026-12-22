@@ -2298,6 +2298,64 @@ nap() {
     fi
   done
 }
+# red_main (the project's own watcher, before each unconfirmed poll): a `Red main:` line per workflow job that failed in
+# the default branch's last two finished runs, once per streak, each with the open cases naming a suite that failed.
+# $ENC.red-main keeps WORKFLOW JOB RUN of each one reported: a green run of that workflow from RUN on (its rerun too)
+# ends the streak, even one that came and went between two polls; so does that job passing in a run another job keeps red.
+# The rows go to FILE.new: the caller adds them once it has printed the wake, so a watcher killed midway loses none.
+# Per workflow, since a push can run several. A cancelled or skipped run is no verdict, nor is one started by something
+# other than the branch itself (a comment, a PR). gh missing, failing or hung (capped): nothing printed or recorded, so
+# the next poll retries. origin's repo by name: in a fork gh would pick upstream.
+# shortcut: the root's own repo only; loop over the adapter's repos once a multi-repo project needs it.
+# shortcut: the last 100 runs of all workflows (one API page); list per workflow if a rare one's streak is missed.
+red_main() {
+  local f runs br repo wf green a au b bu name job ja jb cases s p t
+  command -v gh >/dev/null && repo=$(git -C "$ROOT" remote get-url origin 2>/dev/null) && [[ $repo =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] || return 0
+  repo=${BASH_REMATCH[2]%.git} f=$(fwd_file red-main) br=$(cd "$ROOT" && config default_branch 2>/dev/null)
+  mkdir -p "${f%/*}"; rm -f "$f.new"
+  runs=$(capped 10 gh run list -R "$repo" -b "$br" -L 100 --json databaseId,workflowDatabaseId,workflowName,event,conclusion,url </dev/null 2>/dev/null) || return 0
+  while IFS=$'\t' read -r wf green a au b bu name; do
+    ja=$(run_jobs "$a") jb=$(run_jobs "$b")
+    [ ! -s "$f" ] || { W=$wf awk -F'\t' 'NR == FNR { if ($1 == "success") ok[$2]; next } !($1 == ENVIRON["W"] && $2 in ok)' <(printf '%s\n' "$ja") "$f" > "$f.$$" && mv "$f.$$" "$f"; }
+    while IFS= read -r job; do
+      [ -n "$job" ] || continue
+      ! W=$wf J=$job awk -F'\t' -v g="$green" '$1 == ENVIRON["W"] && $2 == ENVIRON["J"] && $3 > g { r = 1 } END { exit !r }' "$f" 2>/dev/null || continue
+      printf '%s\t%s\t%s\n' "$wf" "$job" "$a" >> "$f.new"
+      echo "Red main: $name / $job failed in the last two finished runs on $br: $au $bu. Unless a session is on it, start its fix now, ahead of the feedback batch."
+      s=$(red_suites "$a" "$job"); [ -n "$s" ] || continue
+      cases=$(cd "$ROOT" && bash "$(dirname "$SELF")/feedback" list </dev/null 2>/dev/null)
+      while IFS=$'\t' read -r _ _ p t; do
+        # its title or `where:` line: a suite mentioned further down is evidence, not what the case is about
+        [ -f "$p" ] && awk 'NR == 1 || /^- where:/' "$p" | grep -F -- "$s" >/dev/null && echo "  open case: $t ($p)"
+      done <<<"$cases"
+    done < <(comm -12 <(red_jobs "$ja") <(red_jobs "$jb"))
+  done < <(jq -r '[.[] | select((.event | IN("push", "schedule", "workflow_dispatch")) and (.conclusion | IN("success", "failure", "timed_out")))]
+    | group_by(.workflowDatabaseId)[] | sort_by(-.databaseId) | select(length > 1 and all(.[:2][]; .conclusion != "success"))
+    | [.[0].workflowDatabaseId, ([.[] | select(.conclusion == "success") | .databaseId] | max // 0), .[0].databaseId, .[0].url,
+       .[1].databaseId, .[1].url, .[0].workflowName] | @tsv' <<<"$runs" 2>/dev/null)
+  return 0
+}
+# run_jobs RUN: CONCLUSION, NAME of each of its jobs (red_main's repo); red_jobs JOBS: the failed ones' names, sorted for comm
+run_jobs() { capped 10 gh run view "$1" -R "$repo" --json jobs --jq '.jobs[] | "\(.conclusion)\t\(.name)"' </dev/null 2>/dev/null; }
+red_jobs() { awk -F'\t' '$1 == "failure" || $1 == "timed_out" { print $2 }' <<<"$1" | sort -u; }
+# red_suites RUN JOB: the test files that failed in JOB, by its log: the file a failure line names, else the one whose
+# header (`== PATH`, or `PATH:` as bun prints) came last; and a `== PATH` suite that did not end on an ok or skip line
+# (a shell suite may fail with any text). Nothing when the log can't be read.
+red_suites() {
+  capped 30 gh run view "$1" -R "$repo" --log-failed </dev/null 2>/dev/null | J=$2 awk -F'\t' '
+    function shut() { if (sh && last !~ /(^|: )ok(:|$)/ && last !~ /^ok / && last !~ /^skip/) print cur; cur = last = ""; sh = 0 }
+    $1 != ENVIRON["J"] { next }
+    { l = $0; sub(/^[^\t]*\t[^\t]*\t[^ ]* ?/, "", l); sub(/\r$/, "", l) }
+    l ~ /^##\[error\]/ { shut(); next }
+    l ~ /^== / || l ~ /^[^ ]+[._-](test|spec)\.[a-z]+:$/ {
+      shut(); h = l; sub(/^== /, "", h); sub(/:$/, "", h); sub(/.*\//, "", h)
+      if (h ~ /^[^ ]+[._-](test|spec)\.[a-z]+$/) { cur = h; sh = l ~ /^== / }
+      next }
+    l !~ /^(\(pass\)|ok )/ && l ~ /^\(fail\)|^not ok|(^|[^A-Za-z])FAIL([^A-Za-z]|$)/ {
+      if (match(l, /[A-Za-z0-9_.-]+[._-](test|spec)\.[a-z]+/)) print substr(l, RSTART, RLENGTH); else if (cur != "") print cur }
+    l != "" { last = l }
+    END { shut() }' | sort -u
+}
 # keep_awake (the project's own watcher, at its start and each tick; config keep_awake): holds one `caffeinate -i -s`
 # while the rule holds and ends it when it doesn't. any: a live bg worker of the project not idle (busy, or waiting
 # on a background shell, a long turn too; not a coordinator, not the caller), or a scheduled start queued and not failed;
@@ -2375,7 +2433,8 @@ fi
 # and the last error. stderr passes through. Every sleep is a nap: idle_check runs each SESSION_STATUS_TICK_S (60).
 # Its committing run and idle_check give each line its type's reaction (react, config events.<type>): a batched one
 # rides along with the next wake (Batched events) or wakes it once the oldest is events.batch_s old. A change that is
-# all batched or dropped still costs the peek and its confirming run.
+# all batched or dropped still costs the peek and its confirming run. The project's own watcher also checks the default
+# branch's CI before each unconfirmed poll (red_main): its line is a wake at once, two finished runs being its confirmation.
 if [ "${1:-}" = --watch ]; then
   shift; every=1800; [ "${1:-}" = --every ] && { every=${2:-}; shift; shift; }
   case $every in ''|*[!0-9]*|0) echo "--every needs a positive number of seconds"; exit 2 ;; esac
@@ -2398,6 +2457,10 @@ if [ "${1:-}" = --watch ]; then
     [ -f "$HOLD_WAKE" ] || ! grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null || held_due=$(date +%s)
   fi
   while :; do
+    if [ -z "$seen" ] && [ -z "$IDLE_SCOPE" ]; then
+      out=$(red_main); [ -z "$out" ] || { usage wake wake "$(grep -c '^Red main:' <<<"$out")"; echo "$out"
+        b=$(fwd_file red-main); cat "$b.new" >> "$b"; rm -f "$b.new"; wake_extras; exit 0; }
+    fi
     if [ -n "$seen" ]; then out=$(SESSION_STATUS_FORWARD=1 "$SELF" --changes "$@"); else out=$(SESSION_STATUS_PEEK=1 "$SELF" --changes "$@"); fi; rc=$?
     if [ "$rc" != 0 ]; then
       # A change waiting to be confirmed keeps the short CONFIRM_S retry, so a blip doesn't delay it by SECS.

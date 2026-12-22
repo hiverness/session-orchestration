@@ -1101,6 +1101,87 @@ out=$(SESSION_STATUS_TICK_S=1 run --watch --every 5) && [ "$out" = "$(printf '%s
   { echo "batch_s wake: $out"; exit 1; }
 fi
 
+if section red-main; then
+# --watch's check of the default branch's CI (red_main): the stubbed gh logs its calls, lists $tmp/runs, gives run ID's
+# failed jobs from $tmp/jobs.ID and the failed log from $tmp/log; $tmp/ghmode fail or hang breaks it.
+notices_adapter; git -C "$root" remote add origin git@github.com:acme/app.git; br=$(. "$here/../../lib.sh"; git_default_branch "$root")
+cat > "$tmp/bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >> $tmp/ghcalls
+case "\$(cat $tmp/ghmode 2>/dev/null)" in fail) exit 1 ;; hang) sleep 60; exit 1 ;; esac
+case "\$*" in
+  "run list -R acme/app -b $br "*) cat $tmp/runs ;;
+  *--log-failed) cat $tmp/log ;;
+  "run view "*) cat $tmp/jobs.\$3 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"; : > "$tmp/ghcalls"
+# runs ID:CONCLUSION[:WORKFLOW[:EVENT]]…: what gh lists; a red one's failed job is a unless $tmp/jobs.ID says
+runs() { local r id c w e; for r; do IFS=: read -r id c w e <<<"$r"; [ -f "$tmp/jobs.$id" ] || printf 'failure\tshell (a)\nsuccess\tshell (b)\n' > "$tmp/jobs.$id"
+  jq -nc --argjson i "$id" --arg c "$c" --arg w "${w:-test}" --arg e "${e:-push}" \
+    '{databaseId: $i, workflowDatabaseId: ($w | length), workflowName: $w, event: $e, conclusion: $c, url: "https://ci/\($i)"}'; done | jq -s . > "$tmp/runs"; }
+n=0
+# watch: one watch, its output in $o, ended by a PR change if nothing else wakes it
+watch() { n=$((n + 1)); echo "app#$n OPEN | " > "$tmp/prs"; o=$(SESSION_STATUS_CONFIRM_S=1 run --watch --every 1 2>/dev/null); }
+quiet() { watch && [[ $o == *"app#$n OPEN"* && $o != *"Red main"* ]] || { echo "red-main, $1: $o"; exit 1; }; }
+wakes() { watch && [ "$(head -1 <<<"$o")" = "Red main: test / shell (a) failed in the last two finished runs on $br: https://ci/$2 https://ci/$3. Unless a session is on it, start its fix now, ahead of the feedback batch." ] &&
+  [ "$(grep -c '^Red main' <<<"$o")" = 1 ] || { echo "red-main, $1: $o"; exit 1; }; }
+run --changes >/dev/null
+fb=$tmp/state/session-orchestration/feedback/bugfixes; mkdir -p "$fb"
+fcase() { printf '# %s\n- where: %s\n- evidence: %s\n- seen: 2026-12-01\n- status: open\n' "$2" "$3" "$4" > "$fb/$1.md"; }
+fcase 2026-12-01-bad 'bad flakes' x/bad.test.sh -; fcase 2026-12-01-good 'good.test.sh flakes' x/good.test.sh -
+fcase 2026-12-01-said 'another thing' x/y 'seen beside bad.test.sh'; fcase 2026-12-01-bun 'phone.test.ts times out' - -
+l() { printf '%s\tUNKNOWN STEP\t2026-12-17T21:56:53.3897520Z %s\n' "$@"; }
+{ l 'shell (b)' '== x/good.test.sh'; l 'shell (b)' 'broken'
+  l 'shell (a)' '== x/good.test.sh'; l 'shell (a)' 'ok   good-case'; l 'shell (a)' '== x/bad.test.sh'; l 'shell (a)' 'the row is missing'
+  l 'shell (a)' '== x/last.test.sh'; l 'shell (a)' ok; l 'shell (a)' '##[error]Process completed with exit code 1.'; l 'shell (a)' 'Post job cleanup.'; } > "$tmp/log"
+
+# Nothing to report: a green main (one list call per unconfirmed poll, no view), one red run, two red in different jobs,
+# a run in progress, a red PR run from a branch of the same name.
+runs 11:success 10:success; quiet 'green main'
+[ "$(grep -c '^run list' "$tmp/ghcalls")" = 1 ] && ! grep -q '^run view' "$tmp/ghcalls" || { echo "red-main, calls on a green main: $(cat "$tmp/ghcalls")"; exit 1; }
+runs 12:failure 11:success; quiet 'one red run'
+other() { printf 'success\tshell (a)\nfailure\tshell (b)\n' > "$tmp/jobs.$1"; }
+other 13; runs 13:failure 12:failure 11:success; quiet 'different jobs'
+runs 14: 12:failure 11:success; quiet 'a run in progress'
+runs 14:failure:test:pull_request 12:failure 11:success; quiet 'a pull_request run'
+runs 14:failure:bot:issue_comment 13:failure:bot:issue_comment; quiet 'runs a comment started'
+# gh failing, hung (capped) or missing: the watcher goes on, and the streak is still reported afterwards.
+runs 15:failure 12:failure 11:success
+echo fail > "$tmp/ghmode"; quiet 'gh failing'
+echo hang > "$tmp/ghmode"; t0=$SECONDS; quiet 'gh hung'; [ $((SECONDS - t0)) -lt 50 ] || { echo "red-main: a hung gh held the watch $((SECONDS - t0))s"; exit 1; }
+rm "$tmp/ghmode"
+# Two red in one job: a wake with both links and the open case about the failed suite only; once per streak.
+wakes 'two red runs' 15 12; [ "$(sed 1d <<<"$o")" = "  open case: bad flakes ($fb/2026-12-01-bad.md)" ] || { echo "red-main, the open case: $o"; exit 1; }
+quiet 'the same streak'
+runs 16:failure 15:failure 12:failure 11:success; quiet 'a third red run'
+# a sub's watcher never asks gh
+: > "$tmp/ghcalls"; rm "$tmp/.cache/session-status/"*.red-main; run --changes ABC-12 >/dev/null; n=$((n + 1)); echo "app#$n OPEN | " > "$tmp/prs"
+out=$(SESSION_STATUS_CONFIRM_S=1 run --watch --every 1 ABC-12 2>/dev/null) && [[ $out != *"Red main"* ]] && ! grep -q '^run ' "$tmp/ghcalls" || { echo "red-main, a sub's watcher: $out"; exit 1; }
+wakes 'the streak again, unrecorded' 16 15
+# A green run ends the streak, one never seen by a poll and a rerun turned green too. Green runs of another workflow,
+# and a cancelled one, don't part two red ones.
+runs 19:failure 18:failure 17:success 16:failure; wakes 'after a green run' 19 18
+runs 21:failure 20:failure 19:success 18:failure; wakes 'after a rerun turned green' 21 20
+runs 26:success:release 25:failure 24:cancelled 23:success:release 22:failure 21:success; wakes 'other workflows and cancelled runs' 25 22
+# The job passing while another keeps the workflow red ends its streak too.
+other 26; runs 26:failure 25:failure; quiet 'the job passes, another fails'
+runs 28:failure 27:failure 26:failure 25:failure; wakes 'the job red again in a red workflow' 28 27
+# The branch is config default_branch's.
+cl=$root/.claude/coordination.local.json; echo '{"default_branch": "trunk"}' > "$cl"; : > "$tmp/ghcalls"; quiet 'another default branch'
+grep -q '^run list -R acme/app -b trunk ' "$tmp/ghcalls" || { echo "red-main, config default_branch: $(cat "$tmp/ghcalls")"; exit 1; }; rm "$cl"
+# A bun suite: its file is the header above the (fail) line, and a (pass) title that says fail is none.
+{ l 'shell (a)' 'hooks/good.test.ts:'; l 'shell (a)' '(pass) a FAIL is shown'; l 'shell (a)' 'hooks/phone.test.ts:'; l 'shell (a)' '(fail) no request [590.18ms]'
+  l 'shell (a)' 'hooks/z.test.ts:'; l 'shell (a)' '(pass) z'; l 'shell (a)' ' 1 fail'; } > "$tmp/log"
+fcase 2026-12-01-good 'good.test.ts flakes' - -; runs 31:failure 30:failure 29:success
+wakes 'a bun suite' 31 30; [ "$(sed 1d <<<"$o")" = "  open case: phone.test.ts times out ($fb/2026-12-01-bun.md)" ] || { echo "red-main, a bun suite's case: $o"; exit 1; }
+# gh not installed: a PATH of links to everything on it but gh
+runs 34:failure 33:failure 32:success; rm "$tmp/bin/gh"; mkdir "$tmp/nogh"
+(IFS=:; for d in $PATH; do ln -s "$d"/* "$tmp/nogh" 2>/dev/null || :; done); rm -f "$tmp/nogh/gh"
+path=$PATH; PATH=$tmp/nogh; quiet 'no gh'; PATH=$path
+fi
+
 if section triage; then
 # Under --watch a ci-failed or changes-requested event is first read by a read-only fork of its owner (claude -p
 # --fork-session; its last line's first word): real is sent with the reason, noise isn't (a Forwarded row says why), a

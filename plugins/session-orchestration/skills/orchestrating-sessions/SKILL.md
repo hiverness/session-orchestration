@@ -96,7 +96,9 @@ gives you: [memory-rules.md](memory-rules.md), Project memory.
 Arm the status command with `--watch`, as a background Bash command with a long `timeout` (e.g. `7200000`). It
 retries blips and ignores working↔idle flips itself: never wrap it in a loop or filter, nor `/loop` the status
 command (each tick re-sends your whole context). Report what changed, then re-arm it; one watcher at a time. Each
-section of a wake names what to do; `PR events`: [sessions.md](sessions.md), PR events. What wakes it and what it does
+section of a wake names what to do; `PR events`: [sessions.md](sessions.md), PR events; `Red main`: start its
+fix at once, ahead of the feedback batch (every PR and release runs into it), as `start.mode` lets you, unless a
+session (the one whose landing broke it) is on it already. What wakes it and what it does
 itself (held messages, scheduled starts, cleared leftovers): [status-reference.md](status-reference.md), `--watch`
 and `--changes`. A leftover it leaves stays the user's call: one ask per task covers its lines (the stop, then the removal).
 
