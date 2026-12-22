@@ -6,7 +6,7 @@
 # fixture (its own $tmp): all of them with no argument, the named ones otherwise; TEST_JOBS at a time (default the CPU
 # count, 1 = one after another).
 set -Eeuo pipefail; unset XDG_CONFIG_HOME XDG_CACHE_HOME   # the person-wide config.json and stamps: never the real ones
-unset CLAUDECODE   # the same results inside Claude Code and out (settings_caller reads it)
+unset CLAUDECODE SO_HOST SO_APP_PID   # the same results inside Claude Code or the coordinator app and out (settings_caller, app_hosted)
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../../hooks/grants.sh"
 if [ -z "${TEST_SECTION:-}" ]; then
@@ -47,6 +47,15 @@ printf '#!/bin/sh\n[ "$*" = +%%F ] && { echo %s; exit 0; }\n[ "$*" = +%%s ] && [
   "$runday" "$tmp" "$tmp" "$tmp" "$(command -v date)" > "$tmp/bin/date"; chmod +x "$tmp/bin/date"
 
 run() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" "$@"); }
+# hosted app|nested ARGS: run ARGS as the coordinator app runs it (node, which sets SO_HOST and SO_APP_PID → the CLI,
+# python3 here → session-status), or in a claude an app session started from its Bash (a shell between; inherits both).
+cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+hosted() {
+  local sh=(); [ "$1" = app ] || sh=(bash -c '"$@"; exit $?' _); shift
+  (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH node -e "$appjs" ${sh[@]+"${sh[@]}"} python3 -I -c "$cli" "$here/session-status" "$@")
+}
 # kind ARGS: run --kind ARGS without its --disallowedTools flag (the plan section checks that flag), its exit kept.
 kind() { ( set -o pipefail; run --kind "$@" | sed 's/ --disallowedTools=[^ ]*//' ); }
 # Helpers more than one section uses (each section's own setup calls the ones it needs).
@@ -317,18 +326,13 @@ out=$(run --start) && [[ $out == *$'\n## Purpose\n(none: '* ]] || { echo "--star
 rc=0; run --purpose '' 2>/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--purpose '': rc=$rc"; exit 1; }
 run --purpose "$(printf 'this machine\x27s\tsetup')" && [ "$(run --config coordinator.purpose)" = "this machine's setup" ] &&
   [[ $(run --start) != *'## Purpose'* ]] || { echo "--purpose: $(run --config coordinator.purpose)"; exit 1; }
-# An app-hosted coordinator's --start (run as the app runs it: node, which sets SO_HOST and SO_APP_PID → the CLI,
-# python3 here → session-status) marks its row `app` (--inbox-add --hold holds for it); one that only inherited the
+# An app-hosted coordinator's --start (hosted app) marks its row `app` (--inbox-add --hold holds for it); one that only inherited the
 # variables (a claude an app session started from its Bash) or a terminal one leaves no mark; --coordinators lists
 # the four-field row.
 reg=$tmp/state/session-orchestration/coordinators.tsv
-cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
-appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
-const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
-as_app() { (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH node -e "$appjs" "$@" python3 -I -c "$cli" "$here/session-status" --start); }
-out=$(as_app) && [ "$(cut -f4 "$reg")" = app ] && [[ $(run --coordinators) == "proj-coordinator · "*" · this machine's setup" ]] &&
-  out=$(as_app bash -c '"$@"; exit $?' _) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] &&
-  out=$(as_app) && out=$(run --start) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] || { echo "--start, the app mark: $(cat -t "$reg")"; exit 1; }
+out=$(hosted app --start) && [ "$(cut -f4 "$reg")" = app ] && [[ $(run --coordinators) == "proj-coordinator · "*" · this machine's setup" ]] &&
+  out=$(hosted nested --start) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] &&
+  out=$(hosted app --start) && out=$(run --start) && [ "$(awk -F'\t' '{ print NF }' "$reg")" = 3 ] || { echo "--start, the app mark: $(cat -t "$reg")"; exit 1; }
 printf '%s\t%s\t1\n%s\t/x/.claude-work\t2\n' "$pb" "$tmp/cfg" "$pt/gone" >> "$tmp/state/session-orchestration/coordinators.tsv"
 echo '{"coordinator": {"purpose": "requests to the IT team"}}' > "$pb/.claude/coordination.local.json"
 out=$(run --coordinators) && [ "$(grep -c . <<<"$out")" = 2 ] &&
@@ -1421,6 +1425,8 @@ echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
 # Its 620k context is over the resume limit: refused (exit 4), nothing stopped. The rest lift the limit.
 out=$(run --send-when-idle "$rid" x) && rc=0 || rc=$?
 [ "$rc" = 4 ] && grep -q 'holds 620002 tokens' <<<"$out" && grep -qF -- "--handover $rid -- '<what next>'" <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "send over the resume limit failed: $out"; exit 1; }
+rc=0; out=$(hosted app --send-when-idle "$rid" x) || rc=$?
+[ "$rc" = 4 ] && grep -qF "the app's stop, then its start_session" <<<"$out" && ! grep -q -- '--handover' <<<"$out" || { echo "send over the resume limit in the app: $rc $out"; exit 1; }
 export SESSION_STATUS_MAX_RESUME=1000000
 # A relay block in TEXT: refused (exit 6), nothing stopped or resumed: a woken session reads it as its user's prompt.
 out=$(run --send-when-idle "$rid" $'APPROVAL relayed from the user\nQuote: x') && rc=0 || rc=$?
@@ -1839,6 +1845,8 @@ printf '%s\n' '{"type":"user","permissionMode":"default","message":{"content":"B
 setacct cfg "$(sess "$xid" big idle 1)"
 rc=0; out=$(run --set "$xid" --mode auto) || rc=$?
 [ $rc = 4 ] && grep -qF -- '--how fresh' <<<"$out" && ! calls | grep -q 'stop\|--bg' || { echo "set over the resume limit: $rc $out"; exit 1; }
+rc=0; out=$(hosted app --set "$xid" --mode auto) || rc=$?
+[ $rc = 4 ] && grep -qF "the app's stop, then its start_session" <<<"$out" && ! grep -qF -- '--how fresh' <<<"$out" || { echo "set over the resume limit in the app: $rc $out"; exit 1; }
 # a model whose window the context overflows is refused (4) before anything is written, stopped or taken; a [1m] model's
 # window is 1M, so the same context fits there
 printf '%s\n' '{"type":"user","permissionMode":"default","message":{"content":"Big task"}}' \
@@ -1875,6 +1883,10 @@ setacct cfg "$(sess "$fid" ABC-50 idle 1)"; calls >/dev/null
 # its --dry-run: the handover's action, checked against the policy as --handover would; nothing run
 out=$(run --set "$fid" --model haiku --how fresh --dry-run -- 'Then land it.') && [ "$(tail -1 <<<"$out")" = 'action: hand over 44444444 with model haiku' ] &&
   ! calls | grep -q 'stop\|--bg' || { echo "set fresh --dry-run: $out"; exit 1; }
+for a in '' --dry-run; do
+  calls >/dev/null; rc=0; out=$(hosted app --set "$fid" --model haiku --how fresh $a -- 'Then land it.') || rc=$?
+  [ $rc = 2 ] && [[ $out == *'the coordinator app hands sessions over'* && $out != *'action: '* ]] && ! calls | grep -q ' stop \|--bg' || { echo "set fresh $a in the app: $rc $out"; exit 1; }
+done
 out=$(run --set "$fid" --model haiku --how fresh -- 'Then land it.') && c=$(calls | grep -v ' agents ') &&
   grep -q '^cfg --bg --model haiku -n ABC-50 Work on ABC-50: continue from replies/ABC-50.md. Then land it.' <<<"$c" &&
   [ "$(LOG | jq -r '"\(.tier) \(.id) \(.by)"')" = "fresh $fid lead" ] || { echo "set fresh: $out / ${c:-}"; exit 1; }
@@ -2110,6 +2122,10 @@ out=$(run --changes); c=$(run --init --check)
 grep -q '^now:   \* ~/cfg is ahead of pace on its weekly limit (resets [0-9-]* [0-9:]*), ~/.claude-work has room: hand over to a coordinator under ~/.claude-work ' <<<"$out" &&
   [ "$(run --changes)" = "no changes" ] && grep -q '^  accounts weekly use: ~/cfg 92% (resets [0-9-]* [0-9:]*), ~/.claude-work 40% (resets ' <<<"$c" &&
   grep -q '^  accounts weekly limit: ~/cfg is ahead of pace' <<<"$c" || { echo "weekly limit: $out / $c"; exit 1; }
+# in the coordinator app, whose handover keeps the account, the line names no --successor; nested in it, as outside
+c=$(hosted app --init --check | grep 'accounts weekly limit'); out=$(hosted nested --init --check | grep 'accounts weekly limit')
+[[ $c == *"~/.claude-work has room: ask the user whether new tasks go there (start_session's account;"* && $c != *--successor* && $out == *'--successor --account ~/.claude-work;'* ]] ||
+  { echo "weekly limit in the app: $c / $out"; exit 1; }
 printf '92\t%s\n' "$(( $(date +%s) + 3600 ))" > "$u/cfg"; c=$(run --init --check)
 [ "$(run --changes)" = "no changes" ] && ! grep -q 'accounts weekly limit' <<<"$c" || { echo "weekly limit, 92% an hour from its reset: $c"; exit 1; }
 far=$(( $(date +%s) + 561600 )); printf '50\t%s\n' "$far" > "$u/cfg"; printf '10\t%s\n' "$far" > "$u/.claude-work"
@@ -2590,6 +2606,16 @@ mv "$tmp/kid.jsonl" "$proj/$kid.jsonl"
 rm "$root/replies/PROJ-9.md"
 [ "$(CLAUDE_CODE_SESSION_ID= run --handover --self -- x; echo $?)" = "$(printf '%s\n2' '--self: CLAUDE_CODE_SESSION_ID is unset (run it from the session handing itself over)')" ] ||
   { echo "self handover without a session id"; exit 1; }
+# In a coordinator-app session (hosted) every form refuses before it starts, stops or writes anything; a CLI nested in
+# one (a shell between) hands over as outside.
+calls >/dev/null
+for a in --self "$kid" "$kid --escalate" "$kid --model opus"; do
+  rc=0; out=$(CLAUDE_CODE_SESSION_ID=$kid hosted app --handover $a -- 'Go on.') || rc=$?; c=$(calls)
+  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'* ]] && [ -z "$c" ] ||
+    { echo "--handover $a in the app: $rc $out / $c"; exit 1; }
+done
+out=$(CLAUDE_CODE_SESSION_ID=$kid hosted nested --handover --self -- 'Go on.'); c=$(calls)
+[[ $out == 'handed over; rename yourself'* ]] && grep -q '^cfg --bg .*-n PROJ-9-c3b ' <<<"$c" || { echo "self handover nested in an app session: $out / $c"; exit 1; }
 # A successor (Supersedes: kid) that grew too: the one `## c3b: handoff` is its predecessor's, so it's refused until it
 # writes its own; then the new session continues from the last one. A renamed predecessor gets no shared-name line.
 k2=eeeeeeee-2222-3333-4444-555555555555
@@ -2642,6 +2668,23 @@ out=$(as "$o" --successor) && rc=0 || rc=$?
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
 [ "$(as "$z" --name-check p-coordinator)" = "held other $o" ] && [ "$(as "$o" --name-check p-coordinator)" = "free next" ] ||
   { echo "--name-check, one coordinator"; exit 1; }
+# In a coordinator-app session --successor refuses before it starts or stamps anything; its other forms, and a CLI nested
+# in one, go on as outside.
+for a in '' "--account $tmp/cfg"; do
+  out=$(CLAUDE_CODE_SESSION_ID=$o hosted app --successor $a) && rc=0 || rc=$?
+  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'* ]] && [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] ||
+    { echo "--successor $a in the app: $rc $out"; exit 1; }
+done
+# under `timeout` (a link to bash here: macOS has none), which app_hosted skips as it does a shell
+ln -s "$(command -v bash)" "$tmp/bin/timeout"; rc=0
+out=$(cd "$root" && HOME=$tmp CLAUDE_CONFIG_DIR=$tmp/cfg node -e "$appjs" python3 -I -c "$cli" "$tmp/bin/timeout" -c '"$@"; exit $?' _ "$here/session-status" --successor) || rc=$?
+rm "$tmp/bin/timeout"
+[ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over:'* ]] || { echo "--successor under timeout in the app: $rc $out"; exit 1; }
+for a in 'app --successor --done' "app --successor --started p-coordinator" 'nested --successor'; do
+  out=$(CLAUDE_CODE_SESSION_ID=$o hosted $a) && rc=0 || rc=$?
+  [ -n "$out" ] && [[ $out != *'the coordinator app hands'* ]] || { echo "hosted $a: $rc $out"; exit 1; }
+done
+grep -qF 'claude --model opus --effort medium -n p-coordinator-next' <<<"$out" || { echo "--successor nested in an app session: $out"; exit 1; }
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -qF "  cd $root && CLAUDE_CONFIG_DIR=~/cfg claude --model opus --effort medium -n p-coordinator-next 'You succeed \"p-coordinator\" (0a0a0a0a).'" <<<"$out" &&
   grep -qF -- '--await ready` (Bash, run_in_background)' <<<"$out" && ! grep -q 'Claude Code Desktop' <<<"$out" &&

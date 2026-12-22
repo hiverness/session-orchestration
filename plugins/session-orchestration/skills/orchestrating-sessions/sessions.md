@@ -153,7 +153,8 @@ off.
 
 - **Change a running session's model, effort or mode with `--set`**
   ([agent-settings.md](../../features/agent-settings.md)), which keeps its context, not with a handover you start for
-  it. A session too big to keep (`--set` exits 4) is handed over instead: `--set --how fresh`, or the handover below.
+  it. A session too big to keep (`--set` exits 4) is handed over instead: `--set --how fresh`, or the handover below
+  (in the coordinator app both refuse: [app.md](../../interfaces/app.md), Handover).
 - **The same failure twice: step it up a rung, don't nudge again.** When a session reports the same failure after
   you've already sent it back with feedback once, step it up in place, which keeps its context: `session-status --set
   <id> --up --why '<what fails>'` (one rung: effort, then model; [agent-settings.md](../../features/agent-settings.md);

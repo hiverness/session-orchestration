@@ -257,7 +257,7 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 - Start no session (by any route: a background or headless start, `session-status --launch`, the host's start tools): the coordinator
   starts them, so say in your report what needs one (what, why, whether it only reads). A hook refuses the common
-  ways. Your own `session-status --handover --self` at the context mark is the exception.
+  ways. The exception: a handover command your context mark prints.
 - **Work on a key that isn't your task: refuse it.** If the message gives you work on KEY and your first prompt or
   your own earlier `Session task:` line names a different task (or "no ticket"), reply only `not my task: I'm <your
   task>; KEY's session is probably elsewhere` and do nothing else: no reading, no files, no marker. Take it on only
@@ -297,6 +297,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   reason. If the event is already fixed (an old build, a pushed fix), say so and do nothing else.
 
 ## Handing off at your context mark
+
+In the coordinator app the mark prints no command and `--handover` refuses: write the handoff and end your turn on the
+last line the mark gives; the app asks for it ([app.md](../../interfaces/app.md), Handover). Everywhere else:
 
 The context-watch hook's soft line says how (the handoff heading, the command): write the handoff, then hand yourself
 over with `session-status --handover --self -- '<next step>'`, coordinator or not. On a task that changes

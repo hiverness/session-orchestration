@@ -157,7 +157,7 @@ changes=${cm:+model $cm}
 [ -z "$ce" ] || changes="${changes:+$changes, }effort $ce"
 [ -z "$mode" ] || changes="${changes:+$changes, }mode $mode"
 nm=${model:-$om} ne=${effort:-$oe}
-if [ "$how" = fresh ]; then action="hand over ${id:0:8} with $changes"; else action="set ${id:0:8} to $changes"; fi
+if [ "$how" = fresh ]; then app_refuse; action="hand over ${id:0:8} with $changes"; else action="set ${id:0:8} to $changes"; fi
 
 # A new model whose window the context overflows (live or resume, and the dry run that stands for them): refused before
 # anything is written, stopped or taken. A fresh session starts empty, so it has no such limit.
@@ -225,13 +225,13 @@ if [ "$how" = resume ]; then
   fi
   max=${SESSION_STATUS_MAX_RESUME:-200000}
   [ "$ctx" -le "$max" ] ||
-    { echo "$who holds $ctx tokens of context, over $max: not resumed to change its settings. Hand its task to a fresh session: this --set with --how fresh -- '<what next>'$([ -n "$mode" ] || echo ', or --how live')"; exit 4; }
+    { echo "$who holds $ctx tokens of context, over $max: not resumed to change its settings. Hand its task to a fresh session: $(app_hosted && echo "$app_fresh" || echo "this --set with --how fresh -- '<what next>'")$([ -n "$mode" ] || echo ', or --how live')"; exit 4; }
   # Resumed with flags, it starts a copy under a new id (engine facts above): the copy gets its saved options, read
   # from its job state (undocumented: a changed shape fails closed before anything stops), each start option kept in
   # order but what the copy gets anew: the model, effort and mode (a skip-permissions flag would outrank the mode), its
   # name, and the resume's own flags.
   job_flags "$pre" "$id" >/dev/null ||
-    { echo "$who has no job state to carry its start options to a copy (Claude Code's jobs/${id:0:8}/state.json, read only): try --how fresh"; exit 1; }
+    { echo "$who has no job state to carry its start options to a copy (Claude Code's jobs/${id:0:8}/state.json, read only): try $(app_hosted && echo "$app_fresh" || echo "--how fresh")"; exit 1; }
   flags=() drop=
   while IFS= read -r -d '' a; do
     [ -z "$drop" ] || { drop=; continue; }

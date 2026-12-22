@@ -139,7 +139,8 @@ run before its reset (lib.sh `pace`; 100 on pace), and under 90 it is ahead of p
 another's live reading has room (90 or more; the first listed), `--init --check` adds `accounts weekly limit:`
 "`<yours>` is ahead of pace on its weekly limit (resets …), `<other>` has room: hand over to a coordinator under
 `<other>`", and `--watch` wakes you with it under `Weekly limit:`, once (again each time it comes back: near the cut
-your pace room rises while you idle). Then:
+your pace room rises while you idle). In the coordinator app a handover keeps the account, so the line says instead to
+ask the user whether new tasks go to `<other>` ([app.md](../interfaces/app.md), Accounts). Elsewhere:
 - Start no new task session by hand: it would run under your account (a pick under another account, above, is fine).
 - Write your handover (the coordinator skill's handover.md), saying the move is why, and hand over with
   `session-status --successor --account <other>`: it starts the next coordinator under that account and the handover

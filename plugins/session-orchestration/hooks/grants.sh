@@ -103,7 +103,7 @@ grant_done() { rm -f "$1"; }
 grant_undo() { rmdir "$1" 2>/dev/null; }
 
 # app_hosted: the caller runs in a session the coordinator app hosts: SO_HOST=app, and the CLI running the caller (its
-# first ancestor that isn't a shell) is a child of SO_APP_PID, the app's own node process. A claude a session starts
+# first ancestor that isn't a shell or timeout) is a child of SO_APP_PID, the app's own node process. A claude a session starts
 # from its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so it isn't.
 # approved-action.sh asks the user in the app for it; session-status --start marks the registry row `app` by it.
 # shortcut: a program a session writes (node spawning claude with both set) still passes; the upgrade is the app
@@ -113,7 +113,7 @@ app_hosted() {
   [ "${SO_HOST:-}" = app ] && [[ ${SO_APP_PID:-} =~ ^[0-9]+$ ]] || return 1
   # Node 24 on Linux names its main thread, so ps shows MainThread there
   c=$(ps -o comm= -p "$SO_APP_PID" 2>/dev/null) && [[ ${c##*/} =~ ^(node|MainThread)$ ]] || return 1
-  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash)$ ]]; do
+  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash|g?timeout)$ ]]; do
     p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
   done
   [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]

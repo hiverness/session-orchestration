@@ -61,7 +61,8 @@ finds the old session's task key, refuses while it is mid-turn or waiting on a p
 has no `<KEY>.md` (ask the old session for a status report first, or write one), stops it (checked), and starts
 a background session under its name from the project root, whose brief is `replies/<KEY>.md`, the what-next and a
 `Supersedes: <old-id>` line with the old transcript's path. It prints the new id. From then on status and the pane
-show the old one as `superseded by <new>`, never as the owner or a leftover.
+show the old one as `superseded by <new>`, never as the owner or a leftover. In the coordinator app it refuses: the
+app's `send` starts a fresh run for a role that size outside it ([app.md](../../interfaces/app.md), Moving into the app).
 
 **Standing rule from the user (2026-10-16):** a session replaced through `--handover` is stopped without asking: its
 state is in `replies/<KEY>.md`, and a stopped session can be resumed. Every other stop still needs the user's go,

@@ -100,7 +100,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 |-----------------------|------|
 | A session's first prompt | As claude-cli.md: `start-inject.sh` |
 | A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md: `section.sh` |
-| Each prompt, and each tool call | As claude-cli.md. The hook's context mark isn't app-aware yet: when it asks for `session-status --handover --self` before the app's own mark, don't run it; write the handoff into your report and wait for the app's (Handover) |
+| Each prompt, and each tool call | As claude-cli.md, but the context mark names no handover command: it says to write the handoff and wait for the app (Handover) |
 | Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`) |
 | Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `--launch` rule meets no call |
 | A permission prompt, a notice, a denial | Fired as in the CLI; `blocked.sh` records the call but never waits for a pane grant (it waits only where `CLAUDE_CODE_ENTRYPOINT` is `cli`; SDK sessions are `sdk-cli`, *inferred* from their transcripts' `entrypoint`). The prompt itself is the app's |
@@ -197,8 +197,15 @@ approves it in Decisions; never one the user declined. Don't call `ask_approval`
 
 The app hands over at its context mark (`HIVEMIND_HANDOVER_PCT`, default 60%): it asks the session for a handoff
 through its `handoff` tool, starts a fresh session under the same name and worktree with it, and keeps the old id. When
-asked for the handoff, write it as handover.md says for the handoff text, call the tool, and end your turn. Don't run
-`session-status --handover` or `--successor`.
+asked for the handoff, write it as handover.md says for the handoff text, call the tool, and end your turn.
+`session-status --handover` (`--self` or an id, so `--set --how fresh` too) and `--successor` refuse in an app session. To
+give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
+
+The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and end your turn; don't call the
+tool unasked. The app asks only when a turn ends past its own mark, so a worker stopped below it sits idle with the last
+line `waiting for the app's handoff`: the coordinator sends it `go on`, and it works on until the app asks. A worker's
+`handoff ready: KEY` with why (no progress, or a chunk past 2× its est) is the coordinator's to decide: `go on`, or
+`stop` and `start_session` on a higher model or effort. A coordinator, sub or not, coordinates on until the app asks.
 
 ### Moving the coordinator
 

@@ -19,7 +19,7 @@ restarted: read that file first and go on from its `## Handoff`.
 - **Keep your handoff in `<replies>/KEY-coordinator.md`**: reply's `report` writes its status report on top (key
   `KEY-coordinator`); below it a `## Handoff` shaped like a handoff file: who delegated KEY, the plan file, each live
   session and what it waits on, the relays you hold. Never write a report into `KEY.md`: that is the plan. At your
-  context mark you hand yourself over as a worker does (`session-status --handover --self`); your successor keeps the
+  context mark you hand yourself over as a worker does ([worker.md](worker.md#handing-off-at-your-context-mark)); your successor keeps the
   name and tells no one.
 - **Report to the parent** with reply, no `to` (it reaches the project's coordinator), and only for: done (the check
   that proves it, with reply's `done`), blocked on something only the parent or the user can resolve, or a decision
