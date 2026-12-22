@@ -12,7 +12,9 @@ turn a fix into a minor. So sessions fold a branch into one commit before review
 
 1. Run the checks first (LANDING.md step 2), so the commit you make is the one you tested.
 2. Find the base: `git fetch -q origin`, then `git merge-base HEAD origin/main` (or the commit the branch started
-   from, when it hasn't been rebased).
+   from, when it hasn't been rebased). Stacked on another local branch: use the sha of the parent commit your
+   branch sits on now, never that branch's name. Its session may rewrite it, and a soft reset to the
+   new tip folds that change in reverse into your commit.
 3. Keep a message you already wrote: `git log -1 --format=%B <sha> > "$CLAUDE_JOB_DIR/tmp/msg.txt"`; otherwise write
    one there: `<plugin>: <what changed, in plain words>` (`repo: …` for a branch outside `plugins/`).
 4. Fold: read `git status --short` and `git restore <path>` any tracked edit that isn't the branch's (a check's
