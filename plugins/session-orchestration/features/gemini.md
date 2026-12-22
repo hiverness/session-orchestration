@@ -94,18 +94,27 @@ prints one line, `{"decision": "allow"|"ask"|"deny", "reason": "…"}`, exit 0:
 - `ask`: a reserved action, its reason naming it for the user's Approve. No relay or grant is read or spent, so it asks
   even where a Claude session passes on one, and for a force-push of the role's own branch. A PR or issue on the
   plugin's own public repo asks too, whatever `approvals.pr_create` says: the gate can't tell a role that applies
-  plugin feedback, whose text a Claude session has scrubbed.
+  plugin feedback, whose text a Claude session has scrubbed. Two more rules ask (`hooks/agy-reach.sh`), for a host
+  whose `main` nothing else protects:
+  - **A push that reaches the default branch** (`main`, `master`, or what a remote's `HEAD` names here): by name, as
+    `HEAD:main`, bare or `HEAD` while on it (or after a checkout of it in the same command), all branches (`git push --all`),
+    through `push.default` or a push refspec. So does any forced push, and one that deletes a remote branch.
+  - **A deletion outside WORKTREE**, links and `..` followed: `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `mv` (its
+    source), `find -delete` or `-exec rm`, `rsync --delete`, `git worktree remove`, and git run elsewhere (`-C`,
+    `--work-tree`, after a `cd`) with `clean`, `rm`, `git reset --hard`, `checkout`, `restore`, `stash drop`, `branch -D`
+    and the like. WORKTREE itself counts as outside. A deletion inside it, and a plain push of another branch, pass.
 - `deny`: one of the deny rules above for KIND (`agy acp` takes no `--settings`, so the gate applies them, from
-  `agy-run deny KIND`), a command the gate can't read, or anything it can't decide: bad input, an unknown kind, a failing
-  `approved-action.sh`.
+  `agy-run deny KIND`), a command the gate can't read, a push or deletion whose branch or path only the shell knows
+  (`rm "$x"`, `… | xargs rm`, `fd … -x rm`, `git push origin $(…)`; its reason says to write it out), or anything else it can't
+  decide: bad input, an unknown kind, a failing `approved-action.sh`.
 - `allow`: the gate has nothing against it.
 
 The app treats another exit code, other output or no answer in time as a question for the user.
 
 Not covered, unlike a Claude worker:
 
-- **No classifier.** Anything the gate doesn't name runs: a push to the default branch (the branch's ruleset is what
-  refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
+- **No classifier.** Anything the gate doesn't name runs: a push to the default branch (`--host` asks; for an `agy-run`
+  run the branch's ruleset is what refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
 - **Deny rules are prefix-deep.** An interpreter (`python3 -c`, `node -e`) or a gh api write flag after the path
   (`gh api repos/o/r/issues -X POST`) gets past a read-only run's write rules. `--host` reads the whole command, so
   agy's own misses inside `cd x && …`, quotes, `sh -c` or a pipe into a shell are caught there. What gets past it too:
@@ -119,6 +128,12 @@ Not covered, unlike a Claude worker:
     `send-pack`, `subtree push`), `gh api` with `-XPOST` or another flag before `-X`, and gh writes with no rule
     (`gh secret set`, `gh gist create`, `gh label delete`, `gh run delete`, …); the gate itself asks for most
     `gh api` writes.
+- **`--host`'s push and deletion rules read text too.** What gets past them, besides the list above: a deletion by a
+  script, an interpreter, `git submodule foreach`, `rsync` without `--delete`, a tool the gate doesn't name (`bfs
+  -delete`, `zip -m`) or a `>` that empties a file; a function or loop that changes folder after the line that
+  deletes; a link made in the same command; local branches and stashes deleted from inside the worktree, though other
+  worktrees share them; a default branch that isn't `main` or `master` where no `refs/remotes/REMOTE/HEAD` names it
+  (`git remote set-head origin -a` sets it).
 - **Its own files.** The gate sees `run_command` only; agy's file tools, or a shell append the gate doesn't name, can
   write anywhere the user can, so a worker could append to its own transcript or edit `hooks.json`.
 - **A relay needs its coordinator live.** It comes by a shell command, not a session message, so verify-approval.sh finds no
