@@ -4,14 +4,26 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; t=$(cd "$t" && pwd -P)
 export HOME=$t/home XDG_CACHE_HOME=$t/cache XDG_CONFIG_HOME=$t/config CLAUDE_CONFIG_DIR=$t/claude
-unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_PROJECT_DIR
+unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_PROJECT_DIR SO_HOST SO_APP_PID
 mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR" "$t/proj/.claude/coordination" "$XDG_CONFIG_HOME/session-orchestration"
 echo '{"autoCompactWindow": 220000}' > "$CLAUDE_CONFIG_DIR/settings.json"
 fail() { echo "FAIL $*"; exit 1; }
 
 # fire SID PROMPT CTX [EVENT]: the hook's additionalContext for a transcript whose first prompt is PROMPT and whose
 # last request had CTX tokens of context (split over input, cache read and cache write). The reply card is cut from
-# it unless CARD is set. MODEL: the replies' model (none by default).
+# it unless CARD is set. MODEL: the replies' model (none by default). HOST: app runs the hook as the coordinator app
+# does (node, which sets SO_HOST and SO_APP_PID → the CLI, python3 here → the hook), nested as a claude an app session
+# started from its Bash does (a shell between; it inherits both).
+cli='import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)'
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+hook() {
+  case ${HOST:-} in
+    app) node -e "$appjs" python3 -I -c "$cli" bash "$here/context-watch.sh" ;;
+    nested) node -e "$appjs" bash -c '"$@"; exit $?' _ python3 -I -c "$cli" bash "$here/context-watch.sh" ;;
+    *) bash "$here/context-watch.sh" ;;
+  esac
+}
 fire() {
   local f=$t/$1.jsonl
   { jq -nc --arg p "$2" '{type: "user", message: {role: "user", content: $p}}'
@@ -23,7 +35,7 @@ fire() {
   } > "$f"
   jq -nc --arg s "$1" --arg f "$f" --arg e "${4:-PostToolUse}" --arg c "$t/proj" --argjson x "${EXTRA:-null}" \
     '{session_id: $s, transcript_path: $f, hook_event_name: $e, cwd: $c, source: "compact"} + ($x // {})' |
-    bash "$here/context-watch.sh" | jq -r '.hookSpecificOutput.additionalContext // empty' |
+    hook | jq -r '.hookSpecificOutput.additionalContext // empty' |
     if [ -n "${CARD:-}" ]; then cat; else sed '/^Coordinated session (session-orchestration)/,/^$/d'; fi
 }
 # expect SID PROMPT CTX PATTERN ('' = nothing) [EVENT]
@@ -98,6 +110,26 @@ grep -q '## Handoff` in PROJ-123-coordinator.md' <<<"$out" && grep -qF -- '--han
   grep -q 'handoff ready: PROJ-123"' <<<"$out" && ! grep -q 'handover file' <<<"$out" || fail "sub-coordinator soft: $out"
 grep -q '^subcoordinator PROJ-123 ' "$t/cache/session-status/handoff-subc.kind" || fail "sub-coordinator .kind: $(cat "$t/cache/session-status/handoff-subc.kind")"
 EXTRA='{"tool_name": "mcp__session-orchestration__open_pane", "tool_input": {}}' LINE=$pane expect subc "$sc" 171000 'Stop now.*PROJ-123-coordinator.md'
+# In a coordinator-app session no text, soft or hard, names a handover command: the app hands over. A CLI nested in one
+# isn't an app session: today's text.
+for k in chunk task coord sc; do
+  p=${!k} own='--handover --self'; [ "$k" != coord ] || own='--successor`'
+  for at in 146000:'hand off' 171000:'Stop now'; do
+    [[ $k != coord && $k != sc ]] || at=${at%%:*}:'bring your handoff up to date'
+    out=$(HOST=app fire "app-$k" "$p" "${at%%:*}")
+    grep -qF "${at#*:}" <<<"$out" && grep -qF "The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks" <<<"$out" &&
+      ! grep -qE -- '--(handover|successor)|session-status' <<<"$out" || fail "$k in the app at $at: $out"
+    case $k in   # a coordinator, sub or not, works on until the app asks; a worker stops, its last line saying why
+      coord|sc) grep -qE '(coordinator-handover|PROJ-123-coordinator)\.md' <<<"$out" && grep -qF 'go on coordinating' <<<"$out" &&
+        ! grep -qE 'last line|Stop now|no new step' <<<"$out" ;;
+      *) grep -qE "last line \"waiting for the app's handoff\", or, when this handoff makes no progress .*\"handoff ready: [A-Z]+-[0-9]+" <<<"$out" ;;
+    esac || fail "$k in the app at $at: $out"
+    out=$(HOST=nested fire "nested-$k" "$p" "${at%%:*}")
+    grep -qF -- "$own" <<<"$out" && ! grep -qF 'coordinator app' <<<"$out" || fail "$k nested in an app session at $at: $out"
+  done
+done
+out=$(HOST=app fire app-cc "$chunk" 1000 SessionStart)
+grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && ! grep -q -- '--handover' <<<"$out" || fail "a compacted chunk in the app: $out"
 # Window 200000 from env: the mismatch line once, and a lower hard (ceiling 167K - 15K = 152K; at 142K).
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000
 expect cw "$coord" 143000 "at 143K: hand off.*window is 200000 from env; expected 220000"

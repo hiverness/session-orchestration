@@ -5,6 +5,9 @@ The coordinator's rules for replacing itself. Read this at the context-watch hoo
 Repeats and reloads). The successor's side: [successor.md](successor.md). The status command here is
 `session-status`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
 
+In the coordinator app only the handover note below is yours: the app starts your successor when it asks for the handoff
+([app.md](../../interfaces/app.md), Handover), and `--successor` refuses.
+
 A `Cache:` wake is not a handover: it says to re-arm the watcher and end the turn, which keeps the prompt cache warm
 for a few cents where the turn after an hour idle writes the whole context again ($0.5-1).
 

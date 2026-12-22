@@ -282,6 +282,8 @@ prompt: `Chunk: KEY/N` is a chunk, `Act as a coordinator` or a successor's `You 
 watcher or opened the pane), `Session task: KEY review` a review (no messages), a `Session task:` line or a
 `Work on KEY`, `Task KEY (KIND)` or `Task KEY:` start a task.
 
+- **In a coordinator-app session** both lines name no handover command, and `--handover` and `--successor` (but `--done`
+  and `--started`) refuse with exit 2: the app hands over ([app.md](../../interfaces/app.md), Handover).
 - **Soft** (past `handoff.at.<kind>`): once, "hand off": reach your stop point, write the handoff (a chunk: `## cN: handoff ID8`
   appended to `KEY-build.md`; a task: `## Handoff` in its replies file; either, when its task changes files
   and it has edited none yet, with the edits it decided on as text), then hand itself over with

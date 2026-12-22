@@ -37,7 +37,7 @@ verbs of this contract: the core docs name them, and each host doc says whether 
 | Reload | `reload_plugins` | a plugin reload between turns | only a new session has the new version: hand over |
 | Run in the background | the host's background run of a Bash command (a watcher, an `--await`); stop it before you end | a command that runs on and wakes the session when it exits | no wait: check by hand on each turn |
 | Load a tool | the host's tool search | deferred tools loaded by name | the tool is missing: its fallback in the doc that names it |
-| Hand over | `session-status --handover`, `--successor` | an interactive successor started in a terminal, or as an app session | nothing opened: hand the user the command it prints |
+| Hand over | `session-status --handover`, `--successor` (both refuse in the coordinator app, which does its own) | an interactive successor started in a terminal, or as an app session | nothing opened: hand the user the command it prints |
 | Isolate work | `git worktree add`, as the project's CLAUDE.md says | nothing: git does it | — |
 
 ## Events

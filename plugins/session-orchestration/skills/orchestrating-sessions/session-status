@@ -117,6 +117,13 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 fi
 . "$(dirname "$0")/../../lib.sh" || exit 1
 . "$(dirname "$0")/../../hooks/grants.sh" || exit 1   # upstream's pane grants, which --set and --handover take
+# In a coordinator-app session no handover starts here: a successor would run outside the app, beside the app's own.
+# set.sh refuses --how fresh with it too, before its --dry-run. app_fresh: what a refusal there names instead.
+app_refuse() {
+  ! app_hosted || { echo "the coordinator app hands sessions over: nothing started or changed. Yourself: write your state into your report or handover note, end your turn, and call the app's handoff tool when it asks. Another session: the app's send, or its stop and start_session ($(cd "$(dirname "$0")/../.." && pwd)/interfaces/app.md, Handover)."; exit 2; }
+}
+app_fresh="the app's stop, then its start_session with the task's replies file as the brief"
+case "${1:-} ${2:-}" in '--successor --done'|'--successor --started') ;; '--handover '*|'--successor '*) app_refuse ;; esac
 # telemetry=full: a non-zero exit as an error line (lib.sh usage), named by its --flag (none: this file's path) and the
 # line of this file it exited at (`--launch:1234`; none for an exit in another file, set.sh or lib.sh, or a set -u
 # abort), so a fault can be found without logging its stderr, which names keys and paths. Each later EXIT trap ends
@@ -3593,7 +3600,7 @@ if [ -n "$SEND" ]; then
   too_big() {  # TRANSCRIPT NAME ID
     local c max=${SESSION_STATUS_MAX_RESUME:-200000}
     c=$(activity_fields "$1" | cut -f4); [ "${c:-0}" -gt "$max" ] || return 1
-    echo "\"$2\" (${3:0:8}) holds $c tokens of context, over $max: not resumed for a follow-up. Hand its task to a fresh session: bash $(printf %q "$SELF") --handover $3 -- '<what next>'"
+    echo "\"$2\" (${3:0:8}) holds $c tokens of context, over $max: not resumed for a follow-up. Hand its task to a fresh session: $(app_hosted && echo "$app_fresh" || echo "bash $(printf %q "$SELF") --handover $3 -- '<what next>'")"
   }
   here= hold=; while :; do case ${1:-} in --here) here=1; shift ;; --hold) hold=1; shift ;; *) break ;; esac; done
   want=${1:-}; text=${2:-}

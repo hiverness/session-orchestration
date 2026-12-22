@@ -1376,8 +1376,13 @@ weekly_warn() {
     fi
   done <<<"${1-$(weekly_use)}"
   [ -n "$cp" ] && [ "$(pace "$cp" "$cr" 604800)" -lt 90 ] && [ -n "$best" ] || return 0
-  printf '%s is ahead of pace on its weekly limit (resets %s), %s has room: hand over to a coordinator under %s (session-status --successor --account %s; features/accounts.md, Weekly limits)\n' \
-    "$(tilde "$cur")" "$(epochfmt "$cr" '%m-%d %H:%M')" "$(tilde "$best")" "$(tilde "$best")" "$(tilde "$best")"
+  printf '%s is ahead of pace on its weekly limit (resets %s), %s has room: ' "$(tilde "$cur")" "$(epochfmt "$cr" '%m-%d %H:%M')" "$(tilde "$best")"
+  # the coordinator app's handover keeps the account, and --successor refuses there
+  if (. "$LIB_DIR/hooks/grants.sh" && app_hosted); then
+    printf "ask the user whether new tasks go there (start_session's account; features/accounts.md, Weekly limits)\n"
+  else
+    printf 'hand over to a coordinator under %s (session-status --successor --account %s; features/accounts.md, Weekly limits)\n' "$(tilde "$best")" "$(tilde "$best")"
+  fi
 }
 # tilde PATH: PATH with a leading $HOME as ~ (bash 5.2 expands a bare ~ in ${x/#$HOME/~}, so it goes in a variable).
 tilde() { local t='~'; printf '%s' "${1/#$HOME/$t}"; }

@@ -13,7 +13,8 @@
 #   coord_pane_re, its open_pane branch alone) is a coordinator from then on;
 #   one without messages tests this call's own stdin instead, so it never reads the transcript.
 # - Chunk and task texts end with the self-handover (session-status --handover --self), coordinator or not; they message
-#   the coordinator only when it fails or makes no progress.
+#   the coordinator only when it fails or makes no progress. In a coordinator-app session (grants.sh app_hosted) every
+#   text names no handover command: the app hands over (interfaces/app.md, Handover).
 # - Window: lib.sh compact_window (env, the project's settings, the user's, else the expected one:
 #   handoff.models.MODEL.window, else compact.window), each settings file's modelSettings.MODEL.autoCompactWindow
 #   before its top-level one.
@@ -255,11 +256,22 @@ texts() {   # where the handoff goes, the -prev-K rename, whom to tell, and (chu
     *) where="coordinator-handover.md in the replies folder, the handover file: overwrite it with the state in no file, as ${here%/hooks}/skills/orchestrating-sessions/handover.md says"
        tell=" Then start your successor with \`$ss --successor\` and do what it prints (that file has the steps)." ;;
   esac
+  . "$here/grants.sh"; app=; app_hosted || return 0
+  app=1 tell=" The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks, which it does when a turn ends past its own mark."
+  # the app's mark may be higher: a coordinator works on until then; a worker's last line tells its coordinator why it is
+  # idle (app.md, Handover), or, when a handover won't help, wakes it ("handoff ready" is a word the app delivers at once)
+  case $kind in
+    coordinator|subcoordinator) tell+=" Until it asks, go on coordinating as messages wake you." ;;
+    *) tell+=" Told to go on instead, go on with the task. Make your last line \"waiting for the app's handoff\", or, when this handoff makes no progress on the one your first prompt gave you$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (the coordinator decides whether to escalate)." ;;
+  esac
 }
 if [ "$ev" = SessionStart ]; then
   [ "$kind" = chunk ] || exit 0
   texts
-  claim "$s.compact" || exit 0; say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk and stop.$tell"
+  claim "$s.compact" || exit 0
+  # the app won't ask now: the compacted context is far under its mark
+  [ -z "$app" ] || { say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk, then go on with the chunk: the coordinator app hands you over when it asks; start no successor."; exit 0; }
+  say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk and stop.$tell"
   exit 0
 fi
 
@@ -290,6 +302,7 @@ elif [ -n "$chg" ] && (( at > 0 )); then thresholds; fi   # at 0 (a review, keyl
 [ "$kind" != coordinator ] || [[ ! $ctx =~ ^[0-9]+$ ]] || echo "$ctx" > "$s.ctx"   # reply-due.sh's note check reads no transcript
 (( at > 0 )) || exit 0
 [[ $ctx =~ ^[0-9]+$ ]] || exit 0
+(( ctx > hard )) || { (( ctx > at )) && [ ! -e "$s.soft" ]; } || exit 0   # nothing to say: skip texts' ps calls
 texts
 k=$(( ctx / 1000 ))K
 if [ "$kind" = section ]; then   # no handover: the section's file says what it got, the writer goes on from there
@@ -297,6 +310,10 @@ if [ "$kind" = section ]; then   # no handover: the section's file says what it 
   if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; say "Context is at $k, past the hard stop. Stop now: $cut"
   elif (( ctx > at )) && claim "$s.soft"; then say "Context is at $k: $cut"; fi
   exit 0
+fi
+if [ -n "$app" ] && [[ $kind == *coordinator ]]; then   # it coordinates on until the app asks: no "stop", no "no new step"
+  if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; k+=", past the hard stop"; else claim "$s.soft" || exit 0; fi
+  say "Context is at $k: bring your handoff up to date ($where).$tell"; exit 0
 fi
 if (( ctx > hard )); then
   claim "$s.hard" || exit 0; touch "$s.soft"
