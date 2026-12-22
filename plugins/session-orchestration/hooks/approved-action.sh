@@ -70,7 +70,7 @@
 # doesn't see. It posts only review-inbox rows the user approved on the page, each checked by verify-row.sh.
 input=$(cat)
 # (The raw JSON: a newline before gh is the two characters \n.)
-pre='git[^A-Za-z0-9_].*push|session-status[[:space:]]+--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
+pre='git[^A-Za-z0-9_].*push|--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
 # Also on the command as bash joins it (g\<nl>h, g''h, "g"h, bitbucket\dc-cli, --l\and: a quote or backslash anywhere
 # in a word), and any $'…', whose escapes build any word ($'\x67h' is gh): both are read in full below.
 # (The JSON escapes a " as \", so a command with no ' or \ exits here without jq.)
@@ -193,6 +193,39 @@ function ans(j,   d, c, p, v) { d = ""
   printf "%s", o }'
 cmd=$(printf '%s' "$raw" | awk -v Q="'" "$dec") || exit 1
 alld=; [[ $raw != *"\$'"* ]] || alld=$(printf '%s' "$raw" | awk -v Q="'" -v ALL=1 "$dec") || exit 1
+# A project's own wrapper of session-status (its adapter's status-names) meets the --land and --link send|renew gates as
+# session-status does: sa TEXT is TEXT with a wrapper's name before a --l… option spelled session-status. A wrapper may
+# cd to its project, so every registered coordinator's names count (oth) beside the cwd's folders' (own).
+# A project whose names can't be read (over 10 s, not a regex: badn) has any word taken for its wrapper.
+# shortcut: a wrapper no adapter names, or only an untrusted committed one, isn't seen; name it in status-names.
+# joined: the command and its $'…' decoded, lines joined and quotes and backslashes dropped, as the shell joins words.
+joined=$(printf '%s\n' "$raw" "$alld" | awk '{ c = match($0, /\\+$/) && RLENGTH % 2; if (c) sub(/\\$/, ""); printf "%s%s", $0, (c ? "" : "\n") }' | tr -d "\"'\\\\") || exit 1
+gopt='--(land|link[^A-Za-z0-9]+(send|renew))([^A-Za-z0-9_-]|$)'
+own= oth= badn=
+# (Looked up only when another word than session-status is before the option.)
+if [[ $joined =~ $gopt ]] && [[ $(sed -E 's/(^|[^A-Za-z0-9_.-])session-status[[:space:]]+--l/\1/g' <<<"$joined") =~ $gopt ]]; then
+  found=$( . "$here/../lib.sh" >/dev/null 2>&1 || exit 1
+    { d=$cwd; while [ "${d:-/}" != / ] && [ "$d" != . ]; do printf 'own\t%s\n' "$d"; d=$(dirname "$d"); done
+      cut -f1 "$(coord_registry)" 2>/dev/null | sed $'s/^/oth\t/' || :; } | awk -F'\t' '!s[$2]++' | { while IFS=$'\t' read -r k d; do
+        { a=$(adapter_path "$d" 2>/dev/null) || exit 0
+          rc=0; n=$(cd "$d" && capped 10 "$a" status-names 2>/dev/null </dev/null) || rc=$?
+          if [ "$rc" = 124 ]; then n=; elif [ "$rc" != 0 ] || [ -z "$n" ]; then exit 0
+          else n=${n//$'\n'/|}; jq -n --arg n "$n" '"" | test("(?:\($n))")' >/dev/null 2>&1 || n=; fi
+          printf '%s\t%s\t%s\n' "$k" "$d" "$n"; } &
+      done; wait; }) || exit 1
+  while IFS=$'\t' read -r k d n; do
+    [ -n "$k" ] || continue
+    [ -n "$n" ] || { n='(?!session-status(?![A-Za-z0-9_.-]))[A-Za-z0-9_][A-Za-z0-9_.-]*' badn+=" $d"; }
+    if [ "$k" = own ]; then own+=${own:+|}$n; else oth+=${oth:+|}$n; fi
+  done <<<"$found"
+fi
+# sw TEXT NAMES WORD: TEXT with each of NAMES before a --l… option spelled WORD.
+sw() {
+  [ -n "$2" ] || { printf '%s' "$1"; return; }
+  printf '%s' "$1" | jq -Rsj --arg n "$2" --arg w "$3" 'gsub("(?<![A-Za-z0-9_.-])(?:\($n))(?=[\"\u0027]?\\s+[\"\u0027]?--l)"; $w)'
+}
+sa() { sw "$1" "$own${own:+${oth:+|}}$oth" session-status; }
+sraw=$(sa "$raw") && sjoined=$(sa "$joined") && ojoined=$(sw "$joined" "$own" session-status) && ojoined=$(sw "$ojoined" "$oth" other-status) || exit 1
 # Only coordinated work is gated: a project set up for it (an adapter or a coordination file, the cwd or a folder
 # above: worktrees sit below the root), or a session a coordinator started or messaged (its transcript). Anywhere
 # else, gh and the CLIs run as without the plugin, `claude -p` and --bg automation included.
@@ -225,11 +258,20 @@ coordinated() {
 # kind: self) carries no one else's data, so both pass. A session-status --link send|renew that isn't that one plain
 # call is denied: a quoted path, a quoted word, a wrapper. Text that only mentions one (a grep, a commit message) passes. Checked before coordinated(): a link is only ever
 # a coordinator's.
+fwrap='((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|watch|caffeinate|bash|sh|zsh|-[aguknpsCDU][[:space:]]+[^-;&|[:space:]][^[:space:]]*|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*'
+cpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?'   # where a command starts, up to its name
 kpre='session-status["'"'"']?[[:space:]]+["'"'"']?--link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$)'
 kone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+send[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:space:]]+--kind[[:space:]]+[a-z]+([[:space:]]+--re[[:space:]]+[0-9]+)?[[:space:]]+(/[^[:space:];&|<>`$\\"'"'"']+)([[:space:]]+--check)?[[:space:]]*$'
 rone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+renew[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)([[:space:]]+([0-9]{1,3}))?[[:space:]]*$'
-if [[ $raw =~ $kpre ]]; then
-  if [[ $raw =~ $kone ]]; then
+pone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+[[:blank:]]*$'
+# Another project's wrapper acts on that project's branch or link, which this session's Yes or relay doesn't name: the
+# user's click only. A PR named whole (OWNER/REPO#N) is the same from anywhere, and --check sends nothing.
+if [[ $ojoined =~ ${cpre}other-status[[:space:]]+$gopt ]] && ! [[ $sraw =~ $pone ]] &&
+   ! { [[ $sraw =~ $kone ]] && [ -n "${BASH_REMATCH[6]}" ]; }; then
+  attended "Blocked: this runs another project's status wrapper, whose --land BRANCH or --link acts on that project, so no approval given here covers it. Run it from that project's folder, or land a PR as --land OWNER/REPO#N, alone.${badn:+ (status-names unreadable, so any command counts as a wrapper of:$badn. Fix that adapter.)}"
+fi
+if [[ $raw =~ $kpre || $sjoined =~ ${cpre}session-status[[:space:]]+--link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$) ]]; then
+  if [[ $sraw =~ $kone ]]; then
     peer=${BASH_REMATCH[3]} file=${BASH_REMATCH[5]}
     [ -z "${BASH_REMATCH[6]}" ] || pass
     [ "$(cd "${cwd:-.}" 2>/dev/null && "$here/../skills/orchestrating-sessions/session-status" --link kind "$peer" 2>/dev/null)" != self ] || pass
@@ -237,7 +279,7 @@ if [[ $raw =~ $kpre ]]; then
     lsha=$(sha256_of "$file"); [ "${#lsha}" = 64 ] || exit 1
     action="send link message $file to $peer (sha256 $lsha)"
     how="ask your user on your pane: ask_approval with key link-$peer, body_file $file, the question naming exactly \"$action\" (session-status --link send … --check prints it) and a first option starting Yes; on their Yes, run the same command again"
-  elif [[ $raw =~ $rone ]]; then
+  elif [[ $sraw =~ $rone ]]; then
     peer=${BASH_REMATCH[3]}
     action="renew link $peer for $((10#${BASH_REMATCH[5]:-14})) days"
     how="ask your user on your pane: ask_approval with key link-$peer, the question naming exactly \"$action\" and a first option starting Yes; on their Yes, run the same command again"
@@ -267,11 +309,10 @@ coordinated || pass
 # person's branch, --force, a +refspec, an abbreviated --for…, one in any other chain or a bash -c) asks the user
 # (denied unattended). A push counts where a command starts, behind a quote too (bash -c '…'), past wrappers,
 # keywords and git's global options; text that only mentions one mid-sentence (a commit message, a grep) passes on.
-# fwrap's wrappers take a flag with its argument too (exec -a X, env -u V, sudo -u U, watch -n 1; not -c, so bash -c
+# fwrap (set above, before the link gate): its wrappers take a flag with its argument too (exec -a X, env -u V, sudo -u U, watch -n 1; not -c, so bash -c
 # 'echo …' stays a mention).
 # shortcut: a text check; a push it can't see (a git alias, a script, a wrapper not listed) is left to the permission
 # mode, as before.
-fwrap='((then|do|else|if|while|until|!|env|command|rtk|proxy|sudo|exec|nohup|time|nice|timeout|xargs|watch|caffeinate|bash|sh|zsh|-[aguknpsCDU][[:space:]]+[^-;&|[:space:]][^[:space:]]*|-[^[:space:]]*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*'
 fgit='git([[:space:]]+(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]][^;&|'$'\n'']*)?[[:space:]](--for[a-z-]*|--mi[a-z]*|-[A-Za-z]*f[A-Za-z]*|\+[^[:space:]]*)([=[:space:]"'"'"']|$)'
 fpre='(^|[;&|({`"'"'"']|'$'\n'')[[:space:]]*'$fwrap$fgit
 # (fone and fork take [[:blank:]], not [[:space:]]: a newline between its words makes two commands, not one push.)
@@ -351,8 +392,8 @@ lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?session-status[[:
 # (lone takes [[:blank:]], as fone does: a newline between its words makes two commands.)
 lone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+([A-Za-z0-9._/#-]+)[[:blank:]]*$'
 landing=
-if [[ $cmd =~ $lpre || $alld =~ $lpre ]]; then
-  [[ $raw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
+if [[ $(sa "$cmd") =~ $lpre || $(sa "$alld") =~ $lpre ]]; then
+  [[ $sraw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
   landing=${BASH_REMATCH[3]}
 fi
 if [ -z "$landing$fpush" ]; then   # (not indented: the rest of the command parsing, up to the relays)
@@ -590,7 +631,7 @@ uqa=; [ -z "$alld" ] || { uqa=$(tr -d "\"'\\\\" <<<"$alld")
   ghq=$(grep -oE "$ghw" <<<"$uqa" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
   grep -qE "$ops" <<<"$uqa" && bbops=1; }
 # A --land the shell joins from quotes or backslashes (--l\and, '--land'): the landing check above didn't see it.
-[[ $uq =~ $lpre || $uqa =~ $lpre ]] && decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
+[[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre ]] && decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
 # The same for a force flag ('-f', \-f, $'\x2df', '+main', -\<newline>f); one written plainly was decided above.
 ! [[ $uq =~ $fpre || $uqa =~ $fpre ]] ||
   attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone and written plainly, while that branch's PR is open. No relay covers another: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."
