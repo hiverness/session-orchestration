@@ -2,6 +2,7 @@
 # Self-check for context-watch.sh and the config keys it reads. Run: bash context-watch.test.sh  (prints "ok" or the failure).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../test-slot.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; t=$(cd "$t" && pwd -P)
 export HOME=$t/home XDG_CACHE_HOME=$t/cache XDG_CONFIG_HOME=$t/config CLAUDE_CONFIG_DIR=$t/claude
 unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_PROJECT_DIR SO_HOST SO_APP_PID

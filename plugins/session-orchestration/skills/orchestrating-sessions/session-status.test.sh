@@ -12,6 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${TEST_SECTION:-}" ]; then
   all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
   for s; do grep -qx -- "$s" <<<"$all" || { echo "no section $s; sections:" $all; exit 2; }; done
+  . "$here/../../test-slot.sh"
   out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
   printf '%s\n' "$@" | xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -I{} \
     bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"' "$0" "$out" {} ||
