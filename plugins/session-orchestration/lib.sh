@@ -474,7 +474,7 @@ detect_host() {
 #   retro.groups        JSON {"project"|"plugin": {GROUP: [section names]}}: a retro run's section groups, printed as
 #                       compact JSON (person only)          default empty: retro.py's GROUPS (retro.py sections --groups)
 #   terminal            plain | ghostty | your own module's name (find_module terminals NAME): where the pane's
-#                       Open and Logs in split open                      default plain
+#                       Open opens                                       default plain
 #   ui.language         en | uk: the coordinator pane's labels (person only; what it submits stays English)
 #                                                                       default en
 #   messages            none | msgraph | your own module's name (find_module messages NAME): the chat and mail

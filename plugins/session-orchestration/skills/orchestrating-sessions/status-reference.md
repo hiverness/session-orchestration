@@ -195,7 +195,7 @@ path with every non-alphanumeric character turned into `-` (`/home/a.b/proj` →
 | `session-status --peek ID [N]` | A session's last N (default 12) main-thread entries as markdown, without attaching: the prompts it got, its own text (each cut to 600 characters), its tool calls as `→ Tool: what` lines, then `_Now: …_` (what `--activity` says it does). ID may be an app session's own id (its host's doc names the form). `session-peek.jq`. The pane's **Peek** |
 | `session-status --search TEXT [DAYS]` | Which session said something, without opening transcripts: one line per hit of TEXT (case- and whitespace-insensitive) in the last DAYS (default 7) of every project and account, newest first, as `NAME (ID8) · YYYY-MM-DD HH:MM · WHO: SNIPPET` (local time, as `--peek` shows it; a session found under two accounts is one session). WHO is `you` (a prompt), `msg` (a message from another session) or `claude` (the session's own text); tool calls and results, subagents and the calling session aren't searched. The snippet starts up to 80 characters before the hit and is capped at 220, with emails, credentials (`token=…`, `Bearer …`, known key prefixes), long opaque strings (keys, SHAs) masked and the home folder shown as `~` (search `~/…` for it). Masked text is never found. Masking is a heuristic: a secret in plain words (`the password is …`) isn't caught. At most 3 hits a session and 30 lines, then `… N more (sessions: M)`; exit 1 with no hit. `--peek ID` reads around a hit. `retro.py search` |
 | `session-status --yesterday [DAY] [--json]` | The daily brief, from the start of DAY (YYYY-MM-DD; default the last working day: the latest weekday before today with a prompt of the user's in a project transcript or a commit of theirs, within 14 days) up to now, so Monday's covers Friday and the weekend. It is data first: `--json` prints it (The brief, below), the text is a view of that data. `Since: DAY WEEKDAY (HOW)`, a `Lookup failed: TEXT` line per failure, then the sections that have something: `MOVED`, `WAITS ON YOU`, `YOU WAIT ON`, `NEW FOR YOU`, `WORKED ON`, one line per task, the latest first (`KEY TITLE — what happened; …`: sessions as a count, of what moved or was said only the latest from each source, the people a text doesn't name in brackets; sessions under no task as one `N sessions on no task` line). When the adapter has a `standup-template`: `STANDUP` and the text `standup-summary` writes from the data (`not written: REASON` when that fails). `session-day.jq`, `session-brief.jq`. The pane's **brief** tab |
-| `session-status --dir KEY\|ID…` / `--diff KEY\|ID…` | Where a task or session works: a KEY's worktree, else an ID's (an app session's id too, as `--peek`) latest transcript cwd (it follows `cd` and the host's worktree tool) as its git top; the first argument that resolves. `--diff` prints `DIR · vs BASE`, `git diff --stat` against the merge-base with the first of `origin/HEAD`, `origin/main`, `origin/master`, `@{upstream}` (none: the uncommitted changes against HEAD), the untracked `?? FILE`s, a blank line, then the patch (cut at 200k; the pane draws 40k). A session that works in a worktree by absolute path (`git -C`) without `cd` resolves to its start folder: pass its task key. The pane's **Diff** |
+| `session-status --dir KEY\|ID…` / `--diff KEY\|ID…` | Where a task or session works: a KEY's worktree, else an ID's (an app session's id too, as `--peek`) latest transcript cwd (it follows `cd` and the host's worktree tool) as its git top; the first argument that resolves. `--diff` prints `DIR · vs BASE`, `git diff --stat` against the merge-base with the first of `origin/HEAD`, `origin/main`, `origin/master`, `@{upstream}` (none: the uncommitted changes against HEAD), the untracked `?? FILE`s, a blank line, then the patch (cut at 200k). A session that works in a worktree by absolute path (`git -C`) without `cd` resolves to its start folder: pass its task key |
 | `session-status --open view [--account DIR] TITLE DIR -- CMD…` \| `--open split [--account DIR] DIR -- CMD…` | Opens CMD in a tab or split of the configured terminal (config `terminal`, lib.sh `load_terminal`), with its exit code: 2 means nothing opened and CMD is printed to copy |
 
 ### The brief
@@ -436,8 +436,8 @@ Under the header, **Now:** names up to 3 next steps, most pressing first: an ask
 waiting session to reply to, a decision, a Needs action task on the user (a session or task whose key has an ask
 queued counts as that ask); nothing on the user, no line. **Reminders:** under it lists the pending entries dated
 after today (an entry's date is the day it was written, so a later one is when it's due), soonest first, 5 at most;
-a second view: each still shows, and counts, in its own section. Neither shows with the brief. The header's **details** toggle (no key: `g`
-and `i` are the letters project actions have left) shows the cards' raw lines, off by default: a task's status ·
+a second view: each still shows, and counts, in its own section. Neither shows with the brief. The header's **details** toggle (no key: `d`, `g`,
+`i`, `l` and `u` are the letters project actions have left) shows the cards' raw lines, off by default: a task's status ·
 EXTRA · worktree · session line, a session's attach command, another project's session's folder and command, a fold's
 items. Config `ui.language` `uk` draws the pane's own labels in Ukrainian (bands, section titles, the header, chips,
 card buttons; one with no Ukrainian stays English); what the pane submits, the Now steps and the usage names stay
@@ -447,14 +447,12 @@ Both refresh every 10 minutes and on its refresh button (`r` while the pane has 
 item opens it as a card (a box with its details and actions): attach (copies the command; labelled **Open (copy command)**
 when there's no tab to open: the `plain` terminal or an interactive session), the
 ticket and PR links (from the adapter's `urls`), the fixes that apply (Resolve conflicts, Fix CI,
-Address comments: see pane.md, Card actions), refresh that row, dismiss a notice (for every
+Address comments: see pane.md, Card actions), dismiss a notice (for every
 session), copy a leftover's cleanup command, and Ask. A session's card (a task's, a waiting or other
 session's) also has **Peek** (`p`: its last turns and what it does now, under the card, without
-attaching), **Diff** (`d`: its worktree's files and stat against the base; **▸ Patch** draws each
-file's hunks, up to 40k characters, the rest named), and, with a `terminal` configured (not `plain`),
+attaching) and, with a `terminal` configured (not `plain`),
 **Open** (`t`: its attach command under the session's account and in its folder; first on a card that waits on
-the user) and **Logs in split** (`l`: its log command beside it); neither on an interactive session. Both run
-`session-status --open view|split …` (Modules, below): when the terminal opens nothing (exit 2) the pane copies the
+the user), not on an interactive session. It runs `session-status --open view …` (Modules, below): when the terminal opens nothing (exit 2) the pane copies the
 command and says why, another failure shows as a toast. What the terminal does is in its doc
 (`terminals/<name>.md`). A session's card of this project also has **Reply** (`q`: the user's words for that session,
 which the coordinator relays: [pane.md](pane.md#card-actions)) and, unless the session is working or waits on a
@@ -469,9 +467,9 @@ off), until a turn of that session ends (or it ends), until this account's 5-hou
 and keeps Stop), and neither it nor its blocked task is counted on you, given a digit or notified for its task's ask
 (features.notify). Kept in the plugin's `$.store` per project (`snoozes:` and the root's hex16), so a reload or the next
 coordinator keeps it; the pane's minute timer returns it once the condition holds or the session no longer waits on you
-(its next wait shows), and its card's **Back now** at once. One Peek or Diff shows at a time; a second press or closing the card hides it. The header's
+(its next wait shows), and its card's **Back now** at once. One Peek shows at a time; a second press or closing the card hides it. The header's
 **all projects** toggle (`w`) also reads every other project's live sessions, in every account it asks, into an
-**Other projects** section (project folder, what it does, attach with its account prefix, Peek, Diff). The header's **brief** toggle (`y`) swaps the task board for the daily brief
+**Other projects** section (project folder, what it does, attach with its account prefix, Peek). The header's **brief** toggle (`y`) swaps the task board for the daily brief
 (`session-status --yesterday --json`, about half a minute with the tracker and the chats; The brief, above): the
 sections **Moved**, **Waits on you**, **You wait on**, **New for you** and **Worked on**, each a row per task saying
 what happened to it, the latest first. A row opens to that task's own list: every item of it, oldest first, as
@@ -547,8 +545,8 @@ last line it printed, then refreshes the pane. One runs at a time, for up to 5 m
    check run in the root at each sweep (10s cap); exit 0 shows the action, and its going from 0 to non-zero
    wakes the watcher (`Logins restored`, the `--changes` row). The file is read again at
    each sweep. The pane's own keys are taken: `r` refresh, `o` `f` `m` the card fixes, `a` attach,
-   `u` row refresh, `k` ask, `x` dismiss, `c` copy, `z` compact, `p` peek, `d` diff,
-   `w` all projects, `t` open, `q` reply, `e` archive, `l` logs in split, `y` daily brief, `b`/`n` earlier/later day, `s` brief or list, `h` allow this call, `j` up a rung (asks for the user's Yes first), `v` down a rung (sent at once; both:
+   `k` ask, `x` dismiss, `c` copy, `z` compact, `p` peek,
+   `w` all projects, `t` open, `q` reply, `e` archive, `y` daily brief, `b`/`n` earlier/later day, `s` brief or list, `h` allow this call, `j` up a rung (asks for the user's Yes first), `v` down a rung (sent at once; both:
    [agent-settings.md](../../features/agent-settings.md)), `1`–`9`. A bad entry (not JSON, a missing or
    empty field, a taken or repeated hotkey, a repeated label, an unknown field) shows as a red line
    under Actions and is left out; the rest load. A release can take a letter a project action used: its red line

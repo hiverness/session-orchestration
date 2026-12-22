@@ -8,12 +8,12 @@ const NOW = Date.UTC(2026, 9, 18, 12, 0)
 const S = (minAgo: number) => String(NOW / 1000 - minAgo * 60)
 
 test('session-status --open arguments: the prefix picks the account, plain claude this process\'s', () => {
-  expect(openArgs('attach', 'CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222', 'w one', '/p/w', undefined))
+  expect(openArgs('CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222', 'w one', '/p/w', undefined))
     .toEqual(['--open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
-  expect(openArgs('logs', 'claude attach 1111', 'x', '', '/home/u/.claude-work'))
-    .toEqual(['--open', 'split', '--account', '/home/u/.claude-work', '', '--', 'claude', 'logs', '1111'])
-  expect(openArgs('attach', 'env -u CLAUDE_CONFIG_DIR claude attach 1111', 'x', '', '/home/u/.claude-work')).not.toContain('--account')
-  expect(openArgs('attach', 'no command here', 'x', '', undefined)).toBeUndefined()
+  expect(openArgs('claude attach 1111', 'x', '', '/home/u/.claude-work'))
+    .toEqual(['--open', 'view', '--account', '/home/u/.claude-work', 'x attach', '', '--', 'claude', 'attach', '1111'])
+  expect(openArgs('env -u CLAUDE_CONFIG_DIR claude attach 1111', 'x', '', '/home/u/.claude-work')).not.toContain('--account')
+  expect(openArgs('no command here', 'x', '', undefined)).toBeUndefined()
 })
 
 const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | no-wt | sess:"fix it" working | Race to settle
@@ -64,10 +64,10 @@ test('with a terminal, Open leads a waiting card, runs session-status --open, an
 
   // Nothing opened (Ghostty not running): the command copied instead, with the terminal's last stderr line; any
   // other failure: its words.
-  opened = { exitCode: 2, stdout: 'claude logs 22222222\n', stderr: 'note: ghostty: using ~/.config/x\nGhostty is not running\n' }
-  await ui.press({ key: 'act-l' })
-  expect(copied.at(-1)).toBe('CLAUDE_CONFIG_DIR=~/.claude-work claude logs 22222222')
-  expect(toasts.at(-1)).toBe('Ghostty is not running: copied CLAUDE_CONFIG_DIR=~/.claude-work claude logs 22222222')
+  opened = { exitCode: 2, stdout: 'claude attach 22222222\n', stderr: 'note: ghostty: using ~/.config/x\nGhostty is not running\n' }
+  await ui.press({ key: 'act-t' })
+  expect(copied.at(-1)).toBe('CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222')
+  expect(toasts.at(-1)).toBe('Ghostty is not running: copied CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222')
   opened = { exitCode: 3, stdout: '', stderr: 'AppleScript error: nope\n' }
   await ui.press({ key: 'act-t' })
   expect(toasts.at(-1)).toBe('ghostty: AppleScript error: nope (exit 3)')
@@ -76,13 +76,13 @@ test('with a terminal, Open leads a waiting card, runs session-status --open, an
   await ui.press({ key: 'task-PROJ-4157' })
   const l = await labels()
   expect(l.indexOf('Attach')).toBeLessThan(l.indexOf('Open'))
+  expect(l).not.toContain('Logs in split')
 
   // The plain terminal: only the copy button, labelled Open.
   term = 'plain'
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'other-22222222' })
   expect(await labels()).not.toContain('Open')
-  expect(await labels()).not.toContain('Logs in split')
   expect(await labels()).toContain('Open (copy command)')
   await ui.unmount()
 })

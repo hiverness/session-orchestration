@@ -30,7 +30,7 @@ verbs of this contract: the core docs name them, and each host doc says whether 
 | Wake a session | message it; a closed one: `session-status --send-when-idle ID TEXT` (resumes it) | a resume of a closed session by its id | a resume refused over 200K tokens: `--handover` |
 | Stop a session | `session-status --stop ID` | a stop by id that ends its process | it says why (not listed, mid-turn, the stop failed) |
 | List sessions | `session-status` | a listing of each session's id, name, state and folder, per account | a failed listing is said so, never read as "not listed" |
-| Watch a session | `session-status --open view\|split`, `--peek ID`, the pane's Attach and Logs | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
+| Watch a session | `session-status --open view\|split`, `--peek ID`, the pane's Attach and Open | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
 | Rename yourself | `name_session` | a title the listing shows, set from inside the session | no plugin tools: the host doc says how |
 | Ask the user | `ask_approval` (the pane) | the plugin's pane | ask in plain text; a background session never opens a blocking question box |
 | Hand the user a command | `hand_command`, plus a `! <command>` line in chat | a way for the user to run a command in the session | the `! <command>` line alone (not in Desktop: it goes to the model, so paste the command in a terminal) |

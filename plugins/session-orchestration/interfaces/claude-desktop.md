@@ -22,7 +22,7 @@ result seen.
   and update). A Desktop coordinator shows in `claude agents` as an interactive session.
 - **Messages**: as claude-cli.md, `reply` too.
 - **Tabs**: None here: Desktop opens no tabs. With the terminal setting `plain` (the default; it's per person, so a
-  terminal recorded by an earlier setup still opens its tabs) Attach and Logs copy their command, for the session's
+  terminal recorded by an earlier setup still opens its tabs) Attach copies its command, for the session's
   Terminal (Ctrl+`).
 - **App sessions**: the sidebar's, with `local_…` ids (App sessions).
 - **Approvals**: as claude-cli.md.
