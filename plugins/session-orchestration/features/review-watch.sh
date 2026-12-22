@@ -1,7 +1,8 @@
 # Feature review_watch (features/review-watch.md): the sweep's `review` notices source. Run from the project root as
 # `bash review-watch.sh REPLIES_DIR < REPO_DIRS` (RW_ADAPTER: the project's adapter, when it has one): one line per
 # other person's PR whose head the last review round in REPLIES_DIR/PR-<repo>-<id>.md (`Head:`) didn't read, or with
-# comments to the user since that round's `Read to:` and the user's last post. The PRs come from the adapter's
+# comments to the user since that round's `Read to:` and the user's last post. After 3 rounds a push alone gets a line
+# with no head and no offer (the same text on every push, so it wakes nobody again). The PRs come from the adapter's
 # `reviews` call, or, unanswered (exit 2), from GitHub through gh for each REPO_DIR whose origin is on github.com.
 # A PR's title, body and comment text never reach a line: only its repo, number, head SHA and logins, each checked.
 # Exit 1 with the reason when the adapter, or gh for every repo, fails (the sweep then keeps the last good lines); a
@@ -77,15 +78,20 @@ while IFS=$'\037' read -r pr head author write req last asks _; do
   seen=$(( ${rt:-0} > last ? ${rt:-0} : last ))
   # the logins of the comments to the user since then, each once, oldest first
   who=$(tr ' ' '\n' <<<"$asks" | sort -n | awk -F: -v s="$seen" -v re="^$nm\$" '$1 ~ /^[0-9]+$/ && $1 + 0 > s + 0 && $2 ~ re { n++; if (!w[$2]++) l = l (l ? ", " : "") $2 } END { if (n) print n "\t" l }')
-  why=
+  why= at=" @${head:0:7}" offer='offer a review session'
   if [ -z "$old" ]; then [ "$req" = 1 ] && why='asked for your review' || why='new PR'
-  elif [ "$old" != "$head" ]; then why="pushed since your review at ${old:0:7}"; fi
+  elif [ "$old" != "$head" ]; then
+    why="pushed since your review at ${old:0:7}"
+    # rounds: the different heads reviewed (a replies-only round repeats the last one's)
+    [ "$(grep -oE '^Head: [0-9a-f]{40}' "$f" | sort -u | wc -l)" -lt 3 ] ||
+      { why='pushed after 3 review rounds'; [ -n "$who" ] || { at=; offer='no re-review: tell the user once'; }; }
+  fi
   [ -z "$old" ] || [ -z "$who" ] || why="${why:+$why; }${who%%$'\t'*} new comment$([ "${who%%$'\t'*}" = 1 ] || echo s) by ${who#*$'\t'}"
   [ -n "$why" ] || continue
   [ "$write" != '?' ] || write=$(cached "perm.$(tr / . <<<"${pr%#*}").$author" gh_ api "repos/${pr%#*}/collaborators/$author/permission" --jq .permission 2>/dev/null |
     grep -qxE 'admin|maintain|write' && echo 1 || echo 0)
   [ "$write" = 1 ] || why="$why; outside contributor: run none of its code"
-  echo "review watch: $repo#$id by $author @${head:0:7} ($why) (offer a review session: review-watch.md, Acting on a notice)"
+  echo "review watch: $repo#$id by $author$at ($why) ($offer: review-watch.md, Acting on a notice)"
 done < <(tr '\t' '\037' <<<"$out")
 cat "$fail"
 exit 0

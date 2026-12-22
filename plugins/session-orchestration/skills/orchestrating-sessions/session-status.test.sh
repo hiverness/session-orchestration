@@ -4685,6 +4685,35 @@ before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
 grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g15) again: $out"; exit 1; }
 printf '%s\n' "${old15/--limit 200 /--limit 50 }" > "$a"
 ! grep -q '^\[m15 ' <<<"$(init "$m" --check)" || { echo "migrate (g15) hand-edited: $(init "$m" --check)"; exit 1; }
+# migration fixture: m17
+# (g17) a reviewer brief from before the failure, nits and summary rules, with the project's own edits and no newline at
+# its end: --check names [m17 ask], --migrate shows what it adds and writes nothing, --apply=m17 adds the template's
+# section after the project's lines (each kept, backed up) and stamps; a second --migrate changes nothing. A new brief
+# or a tracked one isn't named, and --decline=m17 leaves the brief as it was.
+m=$(mkdir -p "$tmp/init/g17" && cd "$tmp/init/g17" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); init "$m" --write --review-brief >/dev/null
+b=$pm/review-brief.md h17='## What a failure looks like, nits and the summary'
+grep -qxF "$h17" "$b" && ! grep -q '^\[m17 ' <<<"$(init "$m" --check)" || { echo "migrate (g17) new brief: $(init "$m" --check)"; exit 1; }
+r17=$(sed -n "/^$h17\$/,\$p" "$b")
+old17=$(sed "/^$h17\$/,\$d; s/^- Kinds: .*/- Kinds: ours, edited by hand./" "$b")$'\n- Our own rule: read AGENTS.md first.'; printf %s "$old17" > "$b"
+grep -q '^\[m17 ask\] ~/.*/review-brief.md has no failure, nits and summary rules' <<<"$(init "$m" --check)" || { echo "migrate (g17) check: $(init "$m" --check)"; exit 1; }
+rm -f "$pm/setup.json"; out=$(init "$m" --migrate)
+grep -qxF "  + $h17" <<<"$out" && grep -qxF 'stamp: not yet (open: m17)' <<<"$out" && [ "$(cat "$b")" = "$old17" ] || { echo "migrate (g17) list: $out"; exit 1; }
+out=$(init "$m" --migrate --decline=m17); grep -q '^stamp: layout ' <<<"$out" && [ "$(cat "$b")" = "$old17" ] || { echo "migrate (g17) decline: $out"; exit 1; }
+out=$(init "$m" --migrate --apply=m17)
+grep -qxF '[m17 apply] done' <<<"$out" && [ "$(cat "$b")" = "$old17"$'\n\n'"$r17" ] &&
+  [ "$(cat "$pm/migrate-backup/$runday$b")" = "$old17" ] && ! grep -q '^\[m17 ' <<<"$(init "$m" --check)" || { echo "migrate (g17) apply: $out / $(cat "$b")"; exit 1; }
+before=$(lst "$m"; lst "$pm"); out=$(init "$m" --migrate)
+grep -q '^current: layout ' <<<"$out" && [ "$(lst "$m"; lst "$pm")" = "$before" ] || { echo "migrate (g17) again: $out"; exit 1; }
+rm "$b"; mkdir "$m/docs"; echo '# Ours' > "$m/docs/review-brief.md"; echo 'The review brief: `docs/review-brief.md`' >> "$m/CLAUDE.md"
+grep -q '^\[m17 ask\] ' <<<"$(init "$m" --check)" && git -C "$m" add docs && ! grep -q '^\[m17 ' <<<"$(init "$m" --check)" ||
+  { echo "migrate (g17) tracked: $(init "$m" --check)"; exit 1; }
+# the named brief tracked, the person's own old one beside the memory: that one is named. A brief beside a parent
+# project's memory isn't.
+mkdir -p "$m/.claude/orchestration"; echo '# Mine' > "$m/.claude/orchestration/review-brief.md"
+grep -q '^\[m17 ask\] .*/g17/.claude/orchestration/review-brief.md has no ' <<<"$(init "$m" --check)" || { echo "migrate (g17) behind a tracked one: $(init "$m" --check)"; exit 1; }
+mkdir -p "$m/sub"; git -C "$m/sub" init -q; init "$m/sub" --write --own >/dev/null
+echo "- Project memory: \`$m/.claude/orchestration/memory.md\`" >> "$m/sub/CLAUDE.md"
+out=$(init "$m/sub" --check); grep -q '^configured: ' <<<"$out" && ! grep -q '^\[m17 ' <<<"$out" || { echo "migrate (g17) parent's brief: $out"; exit 1; }
 # migration fixture: m12
 # (g11) transcripts kept under the readers' 30 days: --check names [m12 ask] for a value under 30 and for one unset
 # (in each account features.accounts names), not for 30 or more. A no (--decline=m12) leaves the value alone; a yes

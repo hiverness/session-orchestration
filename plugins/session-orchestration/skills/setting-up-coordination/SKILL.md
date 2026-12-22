@@ -130,7 +130,8 @@ tracks goes to a team PR on `coordination/migrate-<id>`, never the checkout: han
   with a remote isn't adopted (its history would start over in an outside repo): say so and leave the hook.
 - **Optional briefs**, on the user's request (`--init` lists the missing ones, also once set up): `--write
   --review-brief` writes `review-brief.md` beside the memory, or beside a handoff file setup wrote (P for a new setup, and P while the memory is outside the project); name it in each PR reviewer's
-  first prompt (`Review <repo>#<id> (<KEY>). Brief: <path>`). A repo that commits the team's conventions in
+  first prompt (`Review <repo>#<id> (<KEY>). Brief: <path>`). Then replace its "none listed yet" line with the project's
+  own failure cases, from its CLAUDE.md and past fixes. A repo that commits the team's conventions in
   `.claude/coordination/review-brief.md` (`--check`'s `team:` line lists `review-brief`; a workspace's says
   `team (DIR):`, the team repo's folder (relative to the root when inside it), so the path is `DIR/review-brief.md`) gets both, the team's first:
   `Brief: .claude/coordination/review-brief.md, then <path>`; the personal one wins where they differ. `--write

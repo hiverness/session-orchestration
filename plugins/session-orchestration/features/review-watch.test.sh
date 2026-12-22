@@ -55,6 +55,20 @@ review watch: work#11 by bob @$(h 11 | cut -c1-7) (asked for your review) (offer
 printf 'Read to: 2026-11-04T00:00:00Z\n' >> "$tmp/replies/PR-proj-7.md"
 out=$(run); [[ $out != *proj#7* ]] ||{ echo "#7 still offered after Read to"; exit 1; }
 
+# Three rounds cap the re-reviews: a push after them gives a line with no head and no offer, a repeated `Head:` (a
+# replies-only round) isn't a round, and new comments are still offered.
+f6=$tmp/replies/PR-proj-6.md; l6() { run | grep 'proj#6 '; }
+printf 'Head: %s\n' "$(h 2)" >> "$f6"
+[[ $(l6) == *'(pushed since your review at '*'(offer a review session: '* ]] || { echo "two rounds and a repeat: $(l6)"; exit 1; }
+printf 'Head: %s\n' "$(h 3)" >> "$f6"
+[ "$(l6)" = 'review watch: proj#6 by alice (pushed after 3 review rounds) (no re-review: tell the user once: review-watch.md, Acting on a notice)' ] ||
+  { echo "three rounds: $(l6)"; exit 1; }
+cp "$tmp/proj.json" "$tmp/proj.bak"
+repo me "$(pr 6 alice false User "$(c bob 'cc @me' 03)")" > "$tmp/proj.json"
+[ "$(l6)" = "review watch: proj#6 by alice @$(h 6 | cut -c1-7) (pushed after 3 review rounds; 1 new comment by bob) (offer a review session: review-watch.md, Acting on a notice)" ] ||
+  { echo "three rounds and a comment: $(l6)"; exit 1; }
+mv "$tmp/proj.bak" "$tmp/proj.json"
+
 # gh failing: exit 1 with its reason.
 touch "$tmp/fail"; rc=0; out=$(run) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *'HTTP 502'* ]] || { echo "gh failure: rc $rc: $out"; exit 1; }
