@@ -1529,6 +1529,36 @@ app_check app "$bb pr merge 272 --repo app" ask "app session, unapproved merge"
 grep -qF "Approve in the coordinator app, naming exactly this: merge app#272" <<<"$got" || { echo "FAIL (app session's ask names the action): $got"; exit 1; }
 app_check app "gh api -X POST repos/acme/app/merges" ask "app session, gh api write"
 app_check app "$bb pr merge 296 --repo app" allow "app session, approved merge"
+# One that only needs a plainer form is denied there with its own reason, so the session rewrites it: an ask would meet
+# project-memory's bg-compound.sh, whose split hint hides the reason. A CLI session still asks (above).
+app_says() { app_check app "$1" "$2" "$4"; grep -qF -- "$3" <<<"$got" || { echo "FAIL ($4): '$1': no '$3' in: $got"; exit 1; }; }
+app_says "gh pr view 5 -R acme/app | sed 's/a/b/'" deny "a pipe into sed could run gh's output" "app session, gh piped into sed"
+app_says "gh pr view 5 -R acme/app; python3 x.py" deny "a command that runs or sources text" "app session, gh beside python3"
+app_says "S=/tmp; gh pr view 5 -R acme/app" deny "a variable set in a command with gh" "app session, a variable beside gh"
+app_says "git -c user.name=t commit -m x; gh pr list -R acme/app" deny "git config set in a command that names gh" "app session, git -c beside gh"
+app_says "s=\$(gh pr view 5 -R acme/app); echo \$s" deny "gh reached through a variable" "app session, gh in \$(…)"
+app_says "gh pr merge \$n -R acme/app" deny "gh with a variable" "app session, gh merge over a variable"
+app_says "gh pr view 5 -R acme/app --web" deny "without --web" "app session, gh --web"
+app_says "gh pr create -R acme/app --fill" deny "Give --title and --body-file" "app session, gh pr create --fill"
+app_says "git fetch -q && git push --force origin main" deny "run it alone" "app session, a chained force-push"
+! grep -qF "hand_command" <<<"$got" || { echo "FAIL (a chained force-push is handed over, not run alone): $got"; exit 1; }
+app_says "gh api -X POST repos/acme/app/merges | jq .sha" deny "run it alone" "app session, a piped gh api write"
+app_says "$bb pr merge 272 --repo app; echo done" deny "Reserved: merge app#272" "app session, a chained merge names the action"
+app_says "gh api -X PATCH repos/acme/app/pulls/5 --input - < /tmp/b.json" deny "run it alone" "app session, a gh api write fed by <"
+# With no plainer form, alone, it still asks; so does text that only looks like a variable, an assignment or --web.
+app_check app "gh api -X POST repos/acme/app/pulls/5/comments -F body=@$tmp/body.txt -f 'path=app/\$id.tsx' -F line=3" ask "app session, a literal \$ in a path"
+app_check app "gh release create v1 -R acme/app --notes 'costs \$5'" ask "app session, a literal \$ in gh's words"
+app_check app "gh issue list -R acme/app --search 'NODE_ENV=production'" ask "app session, NAME=value in quotes"
+app_check app "gh pr list -R acme/app --label A=B" ask "app session, a --label A=B"
+app_check app "gh pr create -R acme/app --title='Add a -w flag' --body-file $tmp/body.txt" ask "app session, -w inside a title"
+app_check app "gh pr create -R acme/app --title 'Revert \"Add x\"' --body-file $tmp/body.txt" ask "app session, a double quote in a title"
+app_check app "git push --force origin main" ask "app session, force-push alone"
+app_check app "gh api -X POST repos/acme/app/merges -f 'head=a;b'" ask "app session, gh api write with a quoted ;"
+app_check app "gh config set browser x" ask "app session, gh config set"
+app_check app "gh stack merge" ask "app session, gh stack merge"
+app_check nested "gh pr view 5 -R acme/app | sed 's/a/b/'" deny "nested claude, gh piped into sed"
+grep -qF "app session" <<<"$got" && { echo "FAIL (nested claude's reason names the app): $got"; exit 1; }
+CLAUDE_CODE_SESSION_ATTENDED=1 check "gh pr view 5 -R acme/app | sed 's/a/b/'" ask "attended, gh piped into sed"
 app_check app "$jd issue comment create PROJ-2 --body 'x'" deny "app session, inline body"
 app_check nested "$bb pr merge 272 --repo app" deny "a claude an app session starts from its Bash"
 app_check shell "$bb pr merge 272 --repo app" deny "a shell that sets SO_APP_PID to itself"
