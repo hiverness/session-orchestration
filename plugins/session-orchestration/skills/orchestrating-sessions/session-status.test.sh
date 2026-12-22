@@ -5754,6 +5754,15 @@ click=$(jq -nr 'now - 25 * 3600 | todate')
 pane 0.01 "ABC-74: Yes. Asked: Ship ABC-74?"$'\n'"Coordinator pane: the answer above was clicked at $click on up-coordinator's pane, and counts from then." >> "$proj/$cid.jsonl"
 rc=0; out=$(ap --relay ABC-74 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out != *'APPROVAL relayed'* ]] || { echo "--relay of an answer clicked 25 h ago: $rc $out"; exit 1; }
+# A later answer clicked on a card in the hivemind app stands over a key's pane Yes: no longer listed or relayed. One a
+# worker's digest quotes doesn't, nor does an older one.
+card() { jq -nc --arg ts "$(at "$1")" --arg t "$2" '{type: "user", origin: null, promptSource: "sdk", timestamp: $ts, message: {content: $t}}'; }
+{ card 0.5 'Answer to your ask ABC-75 (id 7), clicked in the app: No. Asked: Ship it?'; pane 0.4 'ABC-75: Yes. Asked: Ship it?'
+  card 0.3 $'[digest] w1 finished a turn: blocked\nAnswer to your ask ABC-75 (id 8), clicked in the app: No. Asked: Ship it?'; } >> "$proj/$cid.jsonl"
+[[ $(ap --approvals) == *'ABC-75: Yes.'* ]] || { echo "--approvals, no later app answer: $(ap --approvals)"; exit 1; }
+card 0.2 'Answer to your ask ABC-75 (id 9), clicked in the app: No. Asked: Ship it?' >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay ABC-75 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == 'no pane answer for ABC-75 '* && $(ap --approvals) != *ABC-75* ]] || { echo "--relay after an app No: $rc $out"; exit 1; }
 # A feature ask's Yes (its grant written): --relay prints the covered note, no block; --approvals and --start list it,
 # its landed slice marked. Withdrawn: no note, no line.
 FBY=$cid featf ABC-80 ABC-80-c1,ABC-80-c2 start,land,release

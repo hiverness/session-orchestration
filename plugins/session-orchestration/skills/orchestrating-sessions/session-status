@@ -1584,7 +1584,7 @@ ended_free() {
 approval_answers() {
   local f; f=$(ended_transcript "$CLAUDE_CODE_SESSION_ID"); [ -n "$f" ] || return 0
   # Only a session transcript beside this one's (never the chain's stop line, nor any other line) is read.
-  while IFS= read -r t; do [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$ ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' "$t" || [ $? = 1 ]
+  while IFS= read -r t; do [[ ${t%/*} == "${f%/*}" && ${t##*/} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$ ]] || continue; grep -hF -e 'Approval pane answer for ' -e 'APPROVAL relayed from the user' -e 'Answer to your ask ' "$t" || [ $? = 1 ]
   done < <(chain_transcripts "$f" $(( $1 / 60 + 1 )) "$(a=$(adapter_path "$ROOT") && "$a" status-names 2>/dev/null)") | jq -cRn -f "$(dirname "$SELF")/approvals.jq"
 }
 # Feature approvals (relaying.md, Feature approvals; grants.sh feature_*). feature_left GRANT NOW: its days (hours, under
@@ -1690,7 +1690,7 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
   if [ -n "$typed" ]; then q=$(cat); [ -n "$q" ] || { echo "--quote -: no quote on stdin" >&2; exit 2; }
   else
     pick=$(jq -c --arg k "$key" --argjson since $(( now - age_s )) 'select(.key == $k and .ts > $since)' <<<"$ans")
-    [ -n "$pick" ] || { echo "no pane answer for $key in the last $(( age_s / 3600 )) hours (--approvals lists them): ask on the pane, or relay the user's own words with --quote - (relaying.md)" >&2; exit 1; }
+    [ -n "$pick" ] || { echo "no pane answer for $key in the last $(( age_s / 3600 )) hours, or a later answer in the app stands over it (--approvals lists them): ask again, or relay the user's own words with --quote - (relaying.md)" >&2; exit 1; }
     # ACTION given: the newest answer to the ask with that Action (respaced, a closing . dropped), when there is one:
     # two asks under one key (issue 483). A newer answer under the key stands over it, as the hook's grant_backed reads
     # it (grants.sh): anything but a Yes to an ask with another Action. Prints "ok"/"void", a tab, that answer's quote.
