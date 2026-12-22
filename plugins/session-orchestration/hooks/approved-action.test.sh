@@ -1994,6 +1994,107 @@ check "gh pr merge 85 -R acme/app --auto --rebase" allow "a fresh land grant fro
 unset GH_STUB; rm -rf "$root/.git"
 fi
 
+if section feature; then
+repo; git -C "$root" checkout -q -b wt-branch
+# A feature grant (relaying.md, Feature approvals): a slice it lists, named so at its start, lands its own PR in the
+# root's origin once, with no relay. SID is slice F-c1; the pane's Yes is in the coordinator's ($cby) transcript.
+export SID=f1f1f1f1-2222-3333-4444-555555555555; w=$proj/$SID.jsonl
+gd=$home/.cache/session-status/grants; mkdir -p "$gd"
+cby=cccccccc-0000-4000-8000-000000000000; ct=$proj/$cby.jsonl
+named() { local n; : > "$w"; for n; do jq -nc --arg n "$n" '{type: "agent-name", agentName: $n}' >> "$w"; done; }
+pane_row() { jq -nc --arg q "$1" --arg u "row-$RANDOM$RANDOM" '{type: "user", uuid: $u, origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now | todate), message: {content: $q}}' >> "${2:-$ct}"; }
+answer() { # $1 option, $2 root, $3 until, $4 covers → the pane's answer line (register.tsx answerText)
+  echo "Approval pane answer for F: $1. Asked: Approve F? Feature: $4 of F-c1, F-c2 in $2 until $(jq -nr --argjson u "$3" '$u | todate | .[:16]')Z"; }
+feat() { # [$1 covers, $2 root, $3 at, $4 nopane]: a fresh grant, its Yes the only pane answer
+  local at=${3:-$(date +%s)} r=${2:-$root} c=${1:-start, land}; un=$(( (at + 7 * 86400) / 60 * 60 )); q=$(answer Yes "$r" "$un" "$c")
+  rm -rf "$gd"/feat-* "$gd/revoked"; : > "$ct"
+  jq -nc --arg r "$r" --arg c "$c" --arg q "$q" --arg by "$cby" --argjson at "$at" --argjson u "$un" \
+    '{kind: "feature", key: "F", root: $r, slices: ["F-c1", "F-c2"], covers: ($c | split(", ")), until: $u, quote: $q, at: $at, by: $by}' > "$gd/feat-1-$at.json"
+  [ -n "${4:-}" ] || pane_row "$q"; }
+hr() { jq -nc --arg b "$1" --argjson x "${2:-false}" --arg t "${3:-main}" '{headRefName: $b, baseRefName: $t, isCrossRepository: $x, headRepositoryOwner: {login: "fork"}, state: "OPEN", autoMergeRequest: null, headRefOid: "a1"}'; }
+m() { echo "gh pr merge $1 -R ${2:-acme/app} ${3:---auto --rebase}"; }
+says() { r=$(jq -nc --arg c "$1" --arg cwd "$root" --arg tp "$w" --arg s "$SID" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp, session_id: $s}' |
+    (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh") 2>/dev/null | jq -r .hookSpecificOutput.permissionDecisionReason)
+  [[ $r == *"$2"* ]] || { echo "FAIL ($3): $r"; exit 1; }; }
+named F-c1 F-c1; export GH_STUB=$(hr F-c1)
+
+# Refused with the grant live, and none of these spends it: the slice lands after them.
+feat
+check "$(m 10 acme/app --merge)" deny "a feature grant takes no other merge method"
+check "$(m 10 acme/app '--auto --rebase --admin')" deny "a feature grant takes no other flag"
+check "$(m 10 acme/app '-R $X -R acme/app --auto --rebase')" deny "a variable among the merge's words could add a flag"
+check "$(m 10 acme/other)" deny "a PR in another repository than the root's origin"
+says "$(m 10 acme/other)" "covers only PRs in its project's origin (acme/app), not acme/other" "another repository, named as such"
+GH_STUB=$(hr F-c2) check "$(m 10)" deny "another slice's PR"
+GH_STUB=$(hr F-c2) says "$(m 10)" "the feature grant covers only this session's own PR" "another slice's PR, named as such"
+for b in F-c2 feature/F-c2; do git -C "$root" symbolic-ref HEAD "refs/heads/$b"
+  GH_STUB=$(hr "$b") check "$(m 10)" deny "another slice's PR, its branch $b checked out here"; done
+git -C "$root" symbolic-ref HEAD refs/heads/wt-branch
+for b in other-task feature/F-c2-login; do git -C "$root" symbolic-ref HEAD "refs/heads/$b"
+  GH_STUB=$(hr "$b") check "$(m 10)" deny "a PR of a branch not named for the slice, $b checked out here"; done
+git -C "$root" symbolic-ref HEAD refs/heads/wt-branch
+GH_STUB=$(hr F-c1 false production) check "$(m 10)" deny "the slice's PR into another branch than the default"
+GH_STUB=$(hr F-c1 false production) says "$(m 10)" "lands only into main; the base of acme/app#10 is production" "another base, named as such"
+GH_STUB=$(hr F-c1 true) check "$(m 10)" deny "a fork's PR from a branch of the slice's name"
+GH_STUB= check "$(m 10)" deny "a PR gh can't read"
+SID= check "$(m 10)" deny "a session with no id"
+SID=f1f1f1f1-9999-3333-4444-555555555555 check "$(m 10)" deny "a session whose transcript isn't found"
+check "$(m 10)" allow "a slice's own PR under a live feature grant"
+[ -e "$home/.cache/session-status/approved/$(printf '%s|F|F-c1|%s' "$cby" "$(jq -r .uuid "$ct")" | sha256_of | cut -c1-32)" ] ||
+  { echo "FAIL (the slice's used stamp, as grants.sh feature_used_path names it)"; exit 1; }
+# Used: the land grant's rerun rule (still open, no auto-merge, the same head), then nothing more.
+check "$(m 10)" allow "a rerun: the PR is still open with no auto-merge"
+GH_STUB=$(hr F-c1 | jq -c '.state = "MERGED"') check "$(m 10)" deny "a second landing, the PR merged"
+GH_STUB=$(hr F-c1 | jq -c '.headRefOid = "b2"') check "$(m 11)" deny "a second landing, another PR of the slice's"
+check "$(m 11)" deny "a second landing, another PR at the same head"
+check "$(m 10 ACME/App)" allow "a rerun, the repo in another case"
+# The other slice still lands once under the same grant.
+named F-c2; GH_STUB=$(hr F-c2) check "$(m 12 acme/app --rebase)" allow "the other slice, plain --rebase (a clean PR)"; named F-c1
+# A project whose tasks.branch and default_branch name others.
+jq -c '. + {tasks: {branch: "feature/<key>"}, default_branch: "develop"}' "$root/.claude/coordination.local.json" > "$tmp/clj"
+cp "$root/.claude/coordination.local.json" "$tmp/clj.old"; cp "$tmp/clj" "$root/.claude/coordination.local.json"
+feat; GH_STUB=$(hr feature/F-c2 false develop) check "$(m 13)" deny "another slice's branch by the project's pattern"
+GH_STUB=$(hr feature/F-c1) check "$(m 13)" deny "into main where the project's default is develop"
+GH_STUB=$(hr feature/F-c1 false develop) check "$(m 13 ACME/App)" allow "the slice's branch by the project's pattern, the repo in another case"
+cp "$tmp/clj.old" "$root/.claude/coordination.local.json"
+for u in https://github.com/acme/app ssh://git@github.com:22/acme/app.git; do git -C "$root" remote set-url origin "$u"
+  feat; check "$(m 14)" allow "origin as $u"; done
+git -C "$root" remote set-url origin git@ghe.example.org:acme/app.git
+feat; check "$(m 14)" deny "origin on another host"
+check "$(m 14 ghe.example.org/acme/app)" allow "origin on another host, named with it"
+git -C "$root" remote remove origin; feat; check "$(m 14)" deny "a root with no origin"
+git -C "$root" remote add origin git@github.com:acme/app.git
+
+# Who takes it, and when it no longer holds.
+feat; named scratch F-c1; check "$(m 15)" deny "a session renamed into a slice's name"
+named F-c1 F-c1-prev-1; check "$(m 15)" deny "a slice renamed away (its successor holds the name)"
+named F-c3; GH_STUB=$(hr F-c3) check "$(m 15)" deny "a session the grant doesn't list"
+named F-c1; check "$(m 15)" allow "the slice, after those denials"
+feat "start, release"; check "$(m 16)" deny "a feature grant that doesn't cover land"
+feat "" "$tmp/other"; check "$(m 16)" deny "a grant for another root"
+feat "" "" $(( $(date +%s) - 8 * 86400 )); check "$(m 16)" deny "an expired grant"
+feat "" "" "" nopane; check "$(m 16)" deny "a grant no pane answer backs"
+feat; h=$(printf '%s|F|%s' "$cby" "$(jq -r .uuid "$ct")" | sha256_of | cut -c1-32); mkdir -p "$gd/revoked"; : > "$gd/revoked/$h"
+check "$(m 16)" deny "a withdrawn grant (its revoke stamp)"
+feat; sleep 1; pane_row "$(answer No "$root" "$un" "start, land")"; check "$(m 16)" deny "a later No"
+# A No on a successor coordinator's pane, under another account the user set up.
+echo '{"features":{"accounts":true}}' > "$root/.claude/coordination.local.json"
+b=$home/.claude-b/projects/${proj##*/}; mkdir -p "$b"
+feat; sleep 1; pane_row "$(answer No "$root" "$un" "start, land")" "$b/dddddddd-0000-4000-8000-000000000000.jsonl"
+check "$(m 16)" deny "a later No in another account's transcript"
+rm "$b"/*; check "$(m 16)" allow "the same grant without that No"
+
+# Turning auto-merge off needs no approval, in that exact form only.
+rm -f "$gd"/feat-*
+check "$(m 17 acme/app --disable-auto)" pass "--disable-auto"
+check "$(m 17 acme/app '--disable-auto=false --rebase')" deny "--disable-auto=false merges"
+check "$(m 17 acme/app '--disable-auto --admin')" deny "--disable-auto beside another flag"
+check "$(m 17 acme/app '-R $X -R acme/app --disable-auto')" deny "--disable-auto beside a variable"
+check "$(m 17 acme/app --disable-auto) && $(m 18)" deny "--disable-auto beside a merge"
+check "$(m 17 acme/app --disable-auto) && gh pr view 17 -R acme/app" pass "--disable-auto beside a read"
+unset GH_STUB SID; rm -rf "$root/.git"
+fi
+
 if section postdoc; then
 # A denied gated post, merge or create carries worker.md's Posting and merging, once per context (.postdoc, which a
 # compaction clears); not an ask, a coordinator's, a subagent's (AG), a read-only gh call's, nor one for a session id

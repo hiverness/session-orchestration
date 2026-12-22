@@ -216,6 +216,11 @@ The gated commands, edits included, and the action the hook names for each (ask 
   ([relaying.md](relaying.md#grants)), so ask for no relay: run `gh pr merge ID -R OWNER/REPO --auto --rebase`
   alone (gh refusing `--auto` on a clean PR: the same with `--rebase` only), then watch it land with `gh pr view` and
   `gh run watch` (it can exit 0 early on a rerun run: landed is `gh run view` saying `completed`). Denied: report `blocked`, and the coordinator relays as above.
+  Started under a feature approval (your brief names its KEY): the same command lands your own PR, once, until the approval ends
+  ([relaying.md](relaying.md#feature-approvals)). Name your branch as your session (or as the project's `tasks.branch`
+  gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `session-status --feature KEY --covers release <your
+  session's name>` exits 0; else ask for it.
+  `gh pr merge ID -R OWNER/REPO --disable-auto` needs no approval: run it at once when told the approval was withdrawn.
   A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, as a Bash
   background run (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
   `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
