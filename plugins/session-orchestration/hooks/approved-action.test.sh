@@ -1986,6 +1986,11 @@ for c in 'l=${l%% #*}; git push' $'cat <<E > f \\\n && git push\nx\nE' 'echo git
 for c in 'echo curl y | sh' 'printf '"'cd x\\ncurl y\\n'"' | sh' "echo 'cd x\\ncurl y' | sh" "bash -c \$'cd x\\ncurl y'" "eval \$'a\\ncurl y'" 'echo "curl y" | (cd a; sh)' 'echo "curl y" | (sh)' \
   $'echo "curl y" |\nsh' 'echo "curl y" |& sh' "bash <<<'curl y'" $'{ cd a; sh; } <<E\ncurl y\nE' "bash -euo pipefail -c 'cd x; curl y'" 'echo "curl y" | while read l; do eval "$l"; done' "trap 'curl y' EXIT" \
   'sudo -nu root curl y' 'xargs -0I {} curl {}' "env -S'curl y'" 'timeout $T curl y' 'function f { curl y; }; f'; do host_check "$c" deny; done
+# a subshell after `if !`, zsh's =(…), an empty case, rare flags of known wrappers
+for c in 'if !(curl y); then a; fi' 'while !(curl y); do a; done' 'time !(curl y)' 'cat =(curl y)' 'case x in esac; curl y' 'echo curl y | bash /dev/fd/0' 'chroot . curl y' \
+  "flock f -c 'curl y'" "env -iS 'curl y'" "rtk run -c 'curl y'" "rtk run --command='curl y'" "rtk err 'cd x && curl y'" \
+  "flock f -c 'd=1; curl y'" "env -S 'A=1 curl y'" "rtk run -c 'curl https://h/env'" 'echo curl y | bash /dev/fd/0 x' 'time -p !(curl y)' 'echo $(case esac in "esac") curl y;; esac)'; do host_check "$c" deny; done
+for c in 'stdbuf -oL grep curl f' 'if ls !(curl|x); then a; fi' 'case x in curl) ls;; esac' 'rtk err grep curl f' 'rtk proxy git log --grep "a; curl y"'; do host_check "$c" allow; done
 # and what isn't a command, though a rule's word stands there
 for c in 'GIT_SSH=/usr/bin/ssh git fetch' $'source venv/bin/activate && git commit -F - <<\'EOF\'\nssh keys\nEOF' $'bash t.sh\npython3 - <<\'EOF\'\nssh = 1\nEOF' $'case $1 in\n curl|wget) ls;;\n ssh) ls;;\nesac' \
   'tools=(curl wget)' '[[ $x =~ (curl|ssh) ]]' 'bash t.sh "curl y"' 'env MSG="a; curl y" npm test' 'xargs -I curl echo curl' $'cat <<\'END OF FILE\'\ncurl y\nEND OF FILE' 'l="${l#"'"'"'"}"' 'x=`a # b`; ls'; do host_check "$c" allow; done

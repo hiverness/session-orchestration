@@ -26,15 +26,17 @@ END {
 function queue(t, mode) { QT[++qn] = t; QM[qn] = mode }
 function add(s) { cur[lv] = cur[lv] s; has[lv] = 1 }
 # endword: the word being read is done: a word of the command, a redirection's target (dropped) or a <<<'s text
-function endword(   w, i) {
+function endword(   w) {
   if (!has[lv]) return
   w = cur[lv]; cur[lv] = ""; has[lv] = 0
   if (skip[lv] == 2 || w ~ /[ \t\n;&|]/) ALLT[++alln] = w
   if (skip[lv]) { skip[lv] = 0; return }
   W[lv, ++N[lv]] = w
   if (w == "]]") br[lv] = 0
-  if (w == "[[") { for (i = 1; i < N[lv] && W[lv, i] ~ KEY; i++); if (i == N[lv]) br[lv] = 1 }
+  if (w == "[[" && first(N[lv])) br[lv] = 1
 }
+# first: word I of the command is where its name stands: only if, while, !, time and the like before it
+function first(i) { while (--i > 0 && (W[lv, i] ~ KEY || W[lv, i] ~ /^(time|-p)$/)); return i <= 0 }
 # pat: in a case's pattern, up to its `)`: no command
 function endcmd() {
   endword()
@@ -112,7 +114,8 @@ function lex(A, m, mode,   i, s, p, c, d, r, h, body, j, b, found, cont) {
       else if (br[lv]) { endword(); s = br[lv] ? r : substr(s, p) }   # an operator of [[ … ]], or what follows its ]]
       else if (c == "(") {
         s = r
-        if (has[lv] && (cur[lv] ~ /=$/ || (N[lv] || cur[lv] != "!") && cur[lv] ~ /[!?*+@]$/)) { push("a"); continue }
+        if (cur[lv] == "=") { push("("); continue }   # zsh's =(…) runs it
+        if (has[lv] && (cur[lv] ~ /=$/ || (cur[lv] != "!" || !first(N[lv] + 1)) && cur[lv] ~ /[!?*+@]$/)) { push("a"); continue }
         endcmd(); if (pat[lv]) continue
         depth[lv]++; if (d == "(") ar[lv] = 1
       }
@@ -181,7 +184,8 @@ function shell(v, j, n, k,   w, code, in_) {
     if (w ~ /^[-+][A-Za-z]*[oO]$/ || w ~ /^--(rcfile|init-file)$/) j++
     else if (w !~ /^[-+]./) {
       if (code) { queue(w, 0); if (RD && w ~ /[$]/) reads(); return }
-      if (w != "-" && w != "/dev/stdin" && k != "su" && !in_) return
+      if (w ~ /^\/dev\/(stdin|fd\/0)$/) break
+      if (w != "-" && k != "su" && !in_) return
     }
   }
   reads()
@@ -191,17 +195,25 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
   n = N[v]
   for (j = 1; j <= n; j++) {
     w = W[v, j]; k = base(w); prev = j > 1 ? W[v, j - 1] : ""
+    # a string the wrapper runs, whatever word it looks like (a plain one is read below)
+    if (wrap ~ /^(env|script|flock|rtk)$/) {
+      if (w ~ /^(-[iv0]*S|-c|--split-string=|--command=)./) { t = w; sub(/^(-[iv0]*S|-c|--[a-z-]+=)/, "", t); queue(t, 0) }
+      else if (w ~ /[^A-Za-z0-9_.\/-]/ && (prev ~ /^(-[iv0]*S|--split-string|-[a-z]*c|--command)$/ || wrap == "rtk" && prev ~ /^(run|proxy|summary|err|test|--)$/)) queue(w, 0)
+    }
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/) continue
     if (wrap ~ /^(env|sudo|doas|xargs)$/ && prev ~ /^-[uI]$/) continue   # a user, a name or a placeholder
     if (rule(v, j, n)) return
     if (w ~ KEY) continue
     if (w == "function") { j++; continue }
-    if (w == "case" && (wrap == "" || wrap == "time")) { if (W[v, j + 2] != "in" || j + 2 > n) LOST = 1; pat[v] = 1; return }
+    if (w == "case" && (wrap == "" || wrap == "time")) { if (W[v, j + 2] != "in" || j + 2 > n) LOST = 1; pat[v] = 1
+      if (j + 3 <= n && W[v, j + 3] == "esac") { pat[v] = 0; if (kind[v] == "(") LOST = 1 }   # an empty case; in a $(…) a quoted "esac" is a pattern, whose `)` would end it
+      return
+    }
     if (k ~ /^(ba|z|da|k|a|c|tc|fi|rba|mk)?sh$/ || k == "su") { shell(v, j, n, k); if (k != "su") return }
     if (k == "read") RD = 1
     if (k == "eval") { if (W[v, j + 1] == "--") j++; if (j < n) { t = join(v, j + 1, n); queue(t, 0); if (RD && t ~ /[$]/) reads() } return }
     if (k == "trap") { if (W[v, j + 1] == "--") j++; if (j < n) queue(W[v, j + 1], 0); return }
-    if (k ~ /^(source|[.])$/) { if (W[v, j + 1] ~ /^(-|[$]|\/dev\/stdin)$/ && j < n) reads(); return }
+    if (!op && k ~ /^(source|[.])$/) { if (W[v, j + 1] ~ /^(-|[$]|\/dev\/(stdin|fd\/0))$/ && j < n) reads(); return }
     if (k ~ /^(echo|print|printf)$/) {   # (kept for a shell that reads it: reads)
       for (j++; j <= n && W[v, j] ~ /^-[A-Za-z]+$/; j++);
       for (t = 0; t <= (k == "printf") && j + t <= n; t++) { w = join(v, j + t, n); gsub(/\\n/, "\n", w); gsub(/\\t/, " ", w); ALLT[++alln] = w }
@@ -216,16 +228,11 @@ function check(v,   n, j, w, k, prev, wrap, t, op) {
       continue
     }
     if (wrap == "") return
-    if (wrap == "rtk" && prev == "run") { queue(w, 0); return }
     if (wrap == "rtk" && w ~ /^(proxy|run|summary|err|test)$/) continue
     # a wrapper's flags, a flag's value, a duration or count
-    if (wrap ~ /^(env|script)$/) {
-      if (w ~ /^(-S|--split-string=|--command=)./) { t = w; sub(/^(-S|--[a-z-]+=)/, "", t); queue(t, 0); continue }
-      if (prev ~ /^(-S|--split-string|-[a-z]*c|--command)$/) { queue(w, 0); continue }
-    }
     if (w ~ /^-/) continue
     if (w ~ /^[0-9.]+[smhd]?$/) { if (prev !~ /^-/) op = 0; continue }
-    if (prev == "-arch" || prev ~ /^-[A-Za-z0-9]*[aguknpsCDUILPdEhotrRSefJ]$/ && !(wrap == "xargs" && prev ~ /[rtpo]$/) || prev ~ /^--(user|group|other-user|role|type|chroot|class|classdata|prompt|unset|chdir|split-string|signal|kill-after|max-args|max-procs|max-lines|max-chars|delimiter|arg-file|adjustment|host|interval|input|output|error|argv0|format)$/) continue
+    if (prev == "-arch" || prev ~ /^-[A-Za-z0-9]*[aguknpsCDUILPdEhotrRSefJ]$/ && !(wrap == "xargs" && prev ~ /[rtpo]$/) && !(wrap ~ /stdbuf$/ && prev ~ /^-[ioe]./) || prev ~ /^--(user|group|other-user|role|type|chroot|class|classdata|prompt|unset|chdir|split-string|signal|kill-after|max-args|max-procs|max-lines|max-chars|delimiter|arg-file|adjustment|host|interval|input|output|error|argv0|format)$/) continue
     if (op) { op = 0; continue }
     if (wrap == "coproc" && j < n && W[v, j + 1] == "{") continue
     return
