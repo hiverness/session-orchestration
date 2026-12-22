@@ -160,22 +160,25 @@ The window is the `days` before --until (UTC, default now): rerun an old window 
 Cost prices each request at its model's list rates (USD/Mtok in, out, cache read, 1-hour cache write: opus 5,25,0.5,10,
 opus 5.5 and 5.6 4,20,0.2,8,
 sonnet 3,15,0.3,6, sonnet 5 2,10,0.2,4, sonnet 5.5 and 5.6 2,10,0.1,4, haiku 1,5,0.1,2, haiku 5.5 0.1,0.5,0.01,0.2 (its >100K tier left out),
-fable 8,40,0.2,16, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model as
+fable and mythos 5.2 8,40,0.2,16, 5.1 10,50,0.25,20, 5 10,50,1,20, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model as
 opus; 5-minute cache writes at 1.25x input); env RATES="in,out,cr,cw" prices every model alike. A request's advisor calls
 (usage.iterations of type advisor_message, left out of its totals) are added at the advisor model's rates.
+Fast-mode rates are left out: a fast request is priced at its model's standard rates.
 """
 import base64, bisect, calendar, collections, csv, glob, hashlib, html, json, mimetypes, os, re, statistics, sys, time
 from datetime import datetime, timezone
 
 # Model id pattern -> list rates, first match wins: older generations before their family.
 # shortcut: unknown models are priced as opus; add a row when their list rate is known.
-# Opus and Sonnet 5.5 and 5.6 read at 0.05x input, Fable 5.2 at 0.025x (platform.claude.com pricing, read 2026-12-21).
+# Opus and Sonnet 5.5 and 5.6 read at 0.05x input, Fable and Mythos 5.1 and 5.2 at 0.025x (platform.claude.com pricing, read 2026-12-22).
 # shortcut: Haiku 5.5's prompts over 100K pay 5x on everything; priced at the base tier until haiku sessions run that long often
 RATES = [(r"opus-4-(?:1-)?2025|3-opus", (15, 75, 1.5, 30)), (r"3-5-haiku", (0.8, 4, 0.08, 1.6)),
          (r"3-haiku", (0.25, 1.25, 0.03, 0.5)), (r"opus-5-[56]", (4, 20, 0.2, 8)), (r"opus", (5, 25, 0.5, 10)),
          (r"sonnet-5-[56]", (2, 10, 0.1, 4)), (r"sonnet-5", (2, 10, 0.2, 4)),
          (r"sonnet", (3, 15, 0.3, 6)), (r"haiku-5-5", (0.1, 0.5, 0.01, 0.2)),
-         (r"haiku", (1, 5, 0.1, 2)), (r"fable", (8, 40, 0.2, 16))]
+         (r"haiku", (1, 5, 0.1, 2)), (r"(?:fable|mythos)-5-1(?!\d)", (10, 50, 0.25, 20)),
+         (r"(?:fable|mythos)-5(?!-\d(?!\d))", (10, 50, 1, 20)),   # 5 itself, dated or not: no minor version follows
+         (r"fable|mythos-5", (8, 40, 0.2, 16))]
 RATES_ALL = tuple(map(float, os.environ["RATES"].split(","))) if os.environ.get("RATES") else None
 HOME = os.path.expanduser("~")
 P = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -309,6 +312,18 @@ def lines(f):
 def usd(i, o, cr, cw, model=""):
     r_in, r_out, r_cr, r_cw = RATES_ALL or next((r for rx, r in RATES if re.search(rx, str(model or ""))), dict(RATES)["opus"])
     return (i * r_in + o * r_out + cr * r_cr + cw * r_cw) / 1e6
+
+
+def brief_key(first):
+    """The task key a first prompt names, or "": `Session task: KEY` (trailing punctuation dropped), or a brief starting
+    `Work on NAME:`, `Work on PROJ-123` or `Task PROJ-123 (KIND)`."""
+    mark = lambda rx: (re.search(rx, first, re.M) or [None, ""])[1]
+    # retro-run's `retro run, scope S` is task retro-S, as context-watch keys it (its successor's marker says so)
+    rs = mark(r"^Session task: retro run, scope ([a-z]+)")
+    # a name has a dash (`Work on this: …` is prose) and opens the prompt (a quoted brief doesn't); PROJ-123-x stays
+    # PROJ-123, as lib.sh first_key and so a successor's brief have it
+    return rs and "retro-" + rs or mark(r"^Session task: ([\w./-]*\w)") or mark(r"^(?:Work on|Task) ([A-Z][A-Z0-9]*-\d+)\b") or \
+        mark(r"\A\s*Work on (?=\S*-)([\w./-]*\w):(?=\s|\Z)") or mark(r"^(?:Work on|Task) ([A-Za-z][\w]*-\d+)\b")
 
 
 def req_tokens(u):
@@ -949,7 +964,7 @@ def stat(f):
                 n, c = advisor(u); s["adv"] += n; s["adv_usd"] += c
                 s["usd"] += usd(*req_tokens(u), m.get("model")) + c   # req_usd, its advisor scanned once
                 s["ts1"] = max(s["ts1"], ts)
-                mod = re.search(r"opus|sonnet|haiku|fable", str(m.get("model")))
+                mod = re.search(r"opus|sonnet|haiku|fable|mythos", str(m.get("model")))
                 if mod:
                     s["models"][mod.group(0)] = s["models"].get(mod.group(0), 0) + 1
                 if ctx > 0:
@@ -1017,10 +1032,7 @@ def stat(f):
             except ValueError:
                 pass
     mark = lambda rx: (re.search(rx, s["first"], re.M) or [None, ""])[1]
-    # A key: `Session task: KEY` (trailing punctuation dropped), or a brief starting `Work on PROJ-123` or `Task PROJ-123 (KIND)`.
-    # retro-run's `retro run, scope S` is task retro-S, as context-watch keys it (its successor's marker says so)
-    rs = mark(r"^Session task: retro run, scope ([a-z]+)")
-    s.update(task=rs and "retro-" + rs or mark(r"^Session task: ([\w./-]*\w)") or mark(r"^(?:Work on|Task) ([A-Za-z][\w]*-\d+)\b"), chunk=mark(r"^Chunk: (\S+)"), sup=mark(SUP.pattern),
+    s.update(task=brief_key(s["first"]), chunk=mark(r"^Chunk: (\S+)"), sup=mark(SUP.pattern),
              model=max(s["models"], key=s["models"].get, default="?"))
     s["ts0"] = s["ts0"] or s["ts1"]
     # A split retro's section session replies nothing by design (SKILL.md, Split run): its done is DIR/sections/G.status
@@ -3630,12 +3642,10 @@ def spend_extract(d):
                                  round(req_usd(u, r["model"]), 5), 0, "subagent", gap, ""])
         first = st["first"]
         mark = lambda rx: (re.search(rx, first, re.M) or [None, ""])[1]
-        rs = mark(r"^Session task: retro run, scope ([a-z]+)")
-        task_ = rs and "retro-" + rs or mark(r"^Session task: ([\w./-]*\w)") or mark(r"^(?:Work on|Task) ([A-Za-z][\w]*-\d+)\b")
         jm = next((v[0] for v in j.values() if v[0]), "")
         je = next((v[1] for v in j.values() if v[1]), "")
         tss = [r["ts"] for r in rows if r["ts"]]
-        sess_rows.append([proj, sid, st["name"], kind_of(first, st["name"], st["coord"]), task_, st["entry"], mark(SUP.pattern),
+        sess_rows.append([proj, sid, st["name"], kind_of(first, st["name"], st["coord"]), brief_key(first), st["entry"], mark(SUP.pattern),
                           "+".join(sorted(j)), jm, je, min(tss, default=""), max(tss, default=""),
                           "+".join(x[:8] for x in st["owners"]), "|".join(st["names"])[:120], st["edit"]])
         wake_rows += wakes
