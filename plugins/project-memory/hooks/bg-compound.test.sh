@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-check for bg-compound.sh. Run: bash bg-compound.test.sh  (prints "ok" or the failure).
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd); unset SO_HOST SO_APP_PID   # not in the hivemind app, even when run in one
 # $1: CLAUDE_CODE_SESSION_ATTENDED ('' = unset), $2: tool, $3: command; prints the decision's behavior or "none".
 run() {
   local out
@@ -39,4 +39,17 @@ case "$msg" in *'drop the `<`'*hand_command*) ;; *) echo "FAIL stdin message: $m
 [ -f "$(grep -oE '/[^ ]*/background-sessions\.md' <<<"$msg")" ] || { echo "FAIL no background-sessions.md path in stdin message: $msg"; exit 1; }
 msg=$(jq -nc '{tool_name: "Bash", tool_input: {command: "diff <(sort a) b"}}' | CLAUDE_CODE_SESSION_ATTENDED=0 bash "$here/bg-compound.sh" | jq -r .hookSpecificOutput.decision.message)
 case "$msg" in *'own plain command, one per call'*) ;; *) echo "FAIL <( message: $msg"; exit 1 ;; esac
+# A hivemind app session (run as the app runs it: node, then the CLI, python3 here, then the hook) is refused too, but
+# its hints don't say nobody sees the prompt: the app shows it. A plain command's prompt still reaches the user.
+appjs='process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)'
+app_run() { # $1 command
+  jq -nc --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}' | CLAUDE_CODE_SESSION_ATTENDED=0 node -e "$appjs" \
+    python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)' bash "$here/bg-compound.sh"
+}
+for c in 'ls | head' 'node - < s.js'; do
+  msg=$(app_run "$c" | jq -r '.hookSpecificOutput.decision | "\(.behavior) \(.message)"')
+  case "$msg" in *'nobody sees'*|*'Background session'*|*hand_command*) echo "FAIL app message for '$c': $msg"; exit 1 ;; 'deny this '*'needs a permission prompt'*) ;; *) echo "FAIL app message for '$c': $msg"; exit 1 ;; esac
+done
+[ -z "$(app_run 'git push origin feature/x')" ] || { echo "FAIL app: a plain command's prompt was refused"; exit 1; }
 echo ok
