@@ -46,7 +46,8 @@ them reads every file first and reaches its handoff mark before its first edit. 
 apply session pushes and opens a PR, so `read_only` proposes it, and `at_once` starts it, then one line to the user
 per session. Either way, one line per apply session, with its session name, its cases' titles, the done-when, and its
 kind with the reason, sized per batch with [choosing-model-effort](../skills/choosing-model-effort/SKILL.md) (a one-file doc fix is `mechanical`, a new
-feature `design`), never one kind for all.
+feature `design`), never one kind for all. A `Red main:` wake's fix goes first, with the open cases the wake names,
+before any batch waiting its turn: every PR and release runs into it. How it starts still follows that config.
 
 **Apply sessions.** Start one per batch the user names (with `at_once`, per batch), from this root:
 `feedback apply --kind <its kind> <name> '<what the cases say goes wrong>' <case files…>` (`<name>`: a task name the
