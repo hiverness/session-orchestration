@@ -427,6 +427,34 @@ check "gh pr create -R acme/app --title Fix --body hi" deny "gh pr create, inlin
 check "gh pr -B main create -R acme/app --title Fix -F $tmp/body.txt" deny "gh pr create, a value flag before the verb"
 check "gh issue -l bug -l urgent create -R acme/app --title X -F $tmp/body.txt" deny "gh issue create, two value flags before the verb"
 check "gh issue list -R acme/app --search create" pass "a read-only gh issue call that mentions create"
+# gh's alias new is create: the same verdict, and the same Action.
+for c in "gh pr new -R acme/app --title Fix -F $tmp/body.txt" "gh issue new -R acme/app --title Fix -F $tmp/body.txt" \
+    "gh -R acme/app pr new --title Fix -F $tmp/body.txt" "gh pr -R acme/app new --title Fix -F $tmp/body.txt" \
+    "gh issue --repo=acme/app new --title Fix -F $tmp/body.txt" "gh pr 'new' -R acme/app --fill" \
+    "gh pr -B main new -R acme/app --title Fix -F $tmp/body.txt" "gh issue -l bug -l urgent new -R acme/app --title X -F $tmp/body.txt" \
+    "cd $root && gh pr new -R acme/app --title Fix -F $tmp/body.txt" "gh pr view 5 -R acme/app; gh issue new -R acme/app --title Fix -F $tmp/body.txt" \
+    "bash -c 'gh pr new -R acme/app --fill'" "bash -c 'gh issue -R acme/app new --title x --body y'" "gh pr -t 'a b' new -R acme/app" \
+    "gh issue artifact new 5 -R acme/app" "gh issue -R acme/app artifact new 5" "bash -c 'gh issue artifact new 5 -R acme/app'"; do
+  check "$c" deny "new, gh's alias of create"
+  r=$(run_reason "$c") r=${r/before new/before create}
+  [ "$r" = "$(run_reason "${c/new/create}")" ] || { echo "FAIL (new is denied as create is): $c: $r"; exit 1; }
+done
+for c in "gh pr -B co new -R acme/app --fill" "gh pr -B list new -R acme/app --fill" "gh issue -a ls new -R acme/app --title x --body y" \
+    "gh pr -B new new -R acme/app --fill" "gh pr -B co create -R acme/app --fill"; do
+  check "$c" deny "a create whose flag's value looks like a verb"
+done
+check "gh pr new -R acme/app --title Fix -F $tmp/body.txt --dry-run" pass "gh pr new --dry-run"
+check "gh issue new --help" pass "gh issue new --help"
+for c in "gh pr list -R acme/app --search 'new rule'" "gh pr list -R acme/app --search new" "gh pr ls -R acme/app --search new" \
+    "gh issue ls -R acme/app --label new" "gh issue list -R acme/app --search new | head -5" "gh pr view new -R acme/app" "gh pr co new" \
+    "gh pr edit 5 -R acme/app --title new" "git switch -c new && gh pr view new" "gh issue -l new list -R acme/app" "gh issue -l new view 5 -R acme/app" \
+    "gh pr --search new list -R acme/app" "gh pr -L 5 list -R acme/app --search new" "gh issue -s all list -R acme/app --label new" "gh issue artifact list 5 -R acme/app" "bash -c 'gh pr list --search new'" \
+    "git commit -m 'gh pr new is create'" "grep -n 'gh issue new' f"; do
+  check "$c" pass "a call that only mentions new"
+done
+# A flag before the verb and a gh mention the walk can't read (a path): denied for either word, never guessed at.
+for v in create new; do check "gh issue -R acme/app list --label $v ; cat docs/gh/x" deny "a list naming $v beside an unread gh mention"; done
+check "gh issue list -R acme/app --label new ; cat docs/gh/x" pass "a list naming new, its flags after the verb"
 typed "yes, open the PROJ-30 PR" "$now" >> "$proj/$cid.jsonl"
 typed "yes, file the PROJ-31 issue" "$now" >> "$proj/$cid.jsonl"
 { relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --title \"Fix login\" --base main for PROJ-30"
@@ -443,6 +471,10 @@ check "gh pr create -R acme/app --title 'Fix login' --base=main -F $tmp/body.txt
 relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) -fR --title x for PROJ-30" >> "$w"
 check "gh pr create -R acme/app -fR evil/app --title x --body-file $tmp/body.txt" deny "gh pr create, a bundled -fR"
 check "gh issue create -R acme/app -l bug --title Crash --body-file $tmp/body.txt" allow "gh issue create, relayed"
+typed "yes, open the PROJ-37 PR" "$now" >> "$proj/$cid.jsonl"
+relay "yes, open the PROJ-37 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --title Alias for PROJ-37" >> "$w"
+check "gh pr new -R acme/app --title Other --body-file $tmp/body.txt" deny "gh pr new, another title than the relay's"
+check "gh pr new -R acme/app --title Alias --body-file $tmp/body.txt" allow "gh pr new, relayed as create pr"
 # An Action that quotes the title as the command spells it matches the unquoted word the shell passes; its quotes
 # group the words, so a title holding a flag isn't that flag given apart.
 typed "yes, file the PROJ-34 issue" "$now" >> "$proj/$cid.jsonl"
@@ -500,6 +532,8 @@ check "$fjc --to dev --description-file $tmp/body.txt" deny "forgejo pr create, 
 check "$fjc --description-file=$tmp/body.txt" allow "forgejo pr create, relayed"
 echo '{"approvals":{"pr_create":true}}' > "$root/.claude/coordination.local.json"
 check "gh pr create -R acme/app --fill" pass "gh pr create under approvals.pr_create"
+check "gh pr new -R acme/app --fill" pass "gh pr new under approvals.pr_create"
+check "gh issue new -R acme/app --title Crash2 --body-file $tmp/body.txt" deny "gh issue new still asks under approvals.pr_create"
 check "$fjc --description-file $tmp/body.txt" pass "forgejo pr create under approvals.pr_create"
 check "$bb pr create --project PROJ --repo app --title Fix" pass "bitbucket pr create under approvals.pr_create"
 check "gh issue create -R acme/app --title Crash2 --body-file $tmp/body.txt" deny "gh issue create still asks under approvals.pr_create"
@@ -543,6 +577,9 @@ check "$fbc --body-file $tmp/fb-clean.txt -H fork:$me-other" deny "feedback.send
 typed "Work on fb-relay: Apply plugin feedback: $tmp/c.md. Follow feedback.md, Applying, for these cases only." "$now" > "$w"
 check "gh pr create -R acme/app --title 'Fix relay' --body-file $tmp/fb-clean.txt" deny "feedback.send auto, another repo"
 check "$fbc --body-file $tmp/fb-hit.txt" deny "feedback.send auto, scrub hit in the body"
+check "${fbc/create/new} --body-file $tmp/fb-clean.txt" pass "feedback.send auto, gh pr new, clean"
+check "${fbc/create/new} --body-file $tmp/fb-hit.txt" deny "feedback.send auto, gh pr new, scrub hit in the body"
+check "gh issue new -R $fbrepo --title 'Relay bug' --body-file $tmp/fb-hit.txt" deny "feedback.send auto, gh issue new, scrub hit in the body"
 check "gh pr create -R $fbrepo --title 'Fix $home/x' --body-file $tmp/fb-clean.txt" deny "feedback.send auto, scrub hit in the title"
 r=$(run_reason "$fbc --body-file $tmp/fb-hit.txt")
 [[ $r == *"feedback scrub found"*"fb-hit.txt:1: "*"needs the user's approval"* ]] || { echo "FAIL (feedback.send auto, a hit names its lines and asks): $r"; exit 1; }
@@ -604,6 +641,7 @@ echo '{"feedback":{"send":"ask"},"approvals":{"pr_create":true}}' > "$root/.clau
 check "$fbc --body-file $tmp/fb-clean.txt" pass "approvals.pr_create, apply session, clean"
 check "gh pr create -R $fbrepo --title 'Fix $home/x' --body-file $tmp/fb-clean.txt" deny "approvals.pr_create, apply session, scrub hit"
 check "gh pr create -R $fbrepo --fill" deny "approvals.pr_create, apply session, --fill on the plugin's repo"
+check "gh pr new -R $fbrepo --fill" deny "approvals.pr_create, apply session, gh pr new --fill on the plugin's repo"
 check "gh pr create -R $(tr a-z A-Z <<<"$fbrepo") --title 'Fix $home/x' --body-file $tmp/fb-clean.txt" deny "approvals.pr_create, apply session, the plugin's repo in other case"
 check "$fbc --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" deny "approvals.pr_create, apply session, a glued second body file"
 check "gh pr create -R acme/app --fill" pass "approvals.pr_create, apply session, another repo"
@@ -2004,8 +2042,9 @@ for c in 'git status' 'gh pr merge 12 -R acme/app' 'gh pr merge 12'; do TMPDIR=$
 fbr=$("$here/../skills/orchestrating-sessions/feedback" repo); echo '{"approvals": {"pr_create": true}}' > "$root/.claude/coordination.local.json"
 host_check "gh pr create -R acme/app --title x --body-file $tmp/body.txt" allow
 host_check "gh pr create -R $fbr --title x --body-file $tmp/body.txt" ask
-for c in "gh pr new -R $fbr -t x" "gh issue new -R $fbr -t x" "gh -R $fbr pr new" "gh pr -R $fbr \"new\" -t x"; do host_check "$c" ask; done
+for c in "gh pr new -R $fbr -t x" "gh issue new -R $fbr -t x --body-file $tmp/body.txt" "gh -R $fbr pr new" "gh pr -R $fbr \"new\" -t x"; do host_check "$c" ask; done
 host_check "gh pr list -R $fbr --search 'new rule'" allow
+for v in create new; do host_check "gh issue $v -R $fbr -t x" deny; done   # no body file to name
 echo '{}' > "$root/.claude/coordination.local.json"
 host_check 'grep -E "wget|curl" f' allow; host_check 'git commit -m "drop it; curl is gone"' allow
 for c in 'git push origin x' 'git -C /tmp push' 'gh pr comment 12 -R acme/app --body-file x' 'gh api -X POST repos/acme/app/issues'; do host_check "$c" deny scan; done
