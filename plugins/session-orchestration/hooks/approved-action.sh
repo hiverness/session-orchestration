@@ -18,7 +18,8 @@
 # verified with that name (approving the task covers its landing), or "(<this session's name>, approved under KEY)",
 # verified with KEY (a yes under another task's key that started this session with its landing); a keyless create
 # (no #ID) is verified with this session's task key, then its name, as context-watch.sh's relay check does. Then: allow, once per relay
-# (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge). The command must be that one CLI call alone (a gh one: beside
+# (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge).
+# gh pr merge --disable-auto passes: it only takes a landing back. The command must be that one CLI call alone (a gh one: beside
 # read-only gh calls only, see ghro below). gh stack view|push|sync|rebase and other branch moves pass; gh stack
 # submit|link (they open PRs) pass on approvals.pr_create outside an apply session; any other gh stack verb (merge,
 # unstack, alias …) can't be relayed: asked, when attended. Anything else on
@@ -952,8 +953,10 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   'issue artifact') [ "${gv[2]:-}" != new ] || pos+=(create) ;;
   esac
   case "${pos[*]:0:2}" in
-    # mfl: its flags but -R/--repo, sorted (a land grant takes only --auto --rebase)
-    'pr merge') k=merge mfl=$(printf '%s\n' ${args[@]+"${args[@]}"} | grep -E '^-' | grep -vE '^(-R|--repo)(=.*)?$' | LC_ALL=C sort | tr '\n' ' ') ;;
+    # mfl: its flags but -R/--repo, sorted (a land grant takes only --auto --rebase); ? with an expansion among its
+    # words, which could add a flag (-R $X -R OWNER/REPO)
+    'pr merge') k=merge mfl=$(printf '%s\n' ${args[@]+"${args[@]}"} | grep -E '^-' | grep -vE '^(-R|--repo)(=.*)?$' | LC_ALL=C sort | tr '\n' ' ')
+      [[ "${args[*]}" != *[\$\`{*?[]* ]] || mfl='?' ;;
     'pr comment'|'issue comment') k=prpost ;;
     'pr review') k=review ;;
     # create's flags aren't the others' (-a assignee, -r reviewer, -f fill, -B base): its words are read again.
@@ -1124,6 +1127,9 @@ fi
 # relay check's to misread, so the approval would name other text than what runs.
 [ "$kind" = send ] || [[ $what =~ ^[A-Za-z0-9._:/#-]+$ ]] ||
   decide deny "Blocked: the repository or target $what holds a character other than letters, digits and . _ : / # -. Name it as written, with no glob, brace or pattern."
+# Turning auto-merge off only takes a landing back (a withdrawn feature approval's next step): no approval. That flag
+# alone: --disable-auto=false beside a merge method merges.
+[ "$kind $host $mfl" != 'merge gh --disable-auto ' ] || pass
 if [ "$kind" = review ]; then
   [ "$modes" = 1 ] || decide deny "Blocked: give the review exactly one verdict (gh: one of --approve, --request-changes or --comment; forgejo-cli: --status APPROVED, REQUEST_CHANGES or COMMENT)."
   # Inline comments are text the body file's sha256 doesn't cover.
@@ -1265,7 +1271,10 @@ done < <(grant_lines "$sid" "$me" "$now")
 # --rebase alone: gh refuses --auto on a PR already clean, and the retry rule below lets that rerun), once, within a
 # day: matched like an action grant, but any pane Yes of `by`'s with its quote backs it (a later answer for the key
 # leaves it), and never one in a background coordinator's transcript (it has no pane to click). Own PR: same repo, its
-# head the cwd's branch or the session's name (a worktree added by hand leaves the cwd on the main checkout).
+# head the cwd's branch or the session's name (a worktree added by hand leaves the cwd on the main checkout). A feature
+# grant (relaying.md, Feature approvals) that lists this session and covers land is taken the same way, once per slice,
+# until it ends, but only as session-status slice_merged counts a landing: a head named for the slice (never just the
+# cwd's branch, which may be anyone's), into the root's default branch.
 land_backed() { # $1 the grant, as JSON
   local by bt
   by=$(jq -r '.by // ""' <<<"$1")
@@ -1278,9 +1287,9 @@ land_backed() { # $1 the grant, as JSON
       | any(pane_texts($since) | .t; . == $g.quote) and ($g.quote | endswith(" Starts: \($g.name)"))
         and ($g.quote[($p | length):] | test("^yes\\b"; "i"))' >/dev/null 2>&1
 }
-ltried=
-if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase ' ] || [ "${mfl:-}" = '--rebase ' ]; }; then
-  head_ref= hwhy= br=$(git -C "$cwd" branch --show-current 2>/dev/null)
+# land_lines: the backed land grants this session may take, one JSON line each.
+land_lines() {
+  local g l
   for g in ~/.cache/session-status/grants/land-*.json; do
     [ -f "$g" ] || continue
     l=$(jq -c --arg me "$me" --arg sid "$sid" --argjson now "$now" --arg f "$g" --arg a "$action" '
@@ -1288,23 +1297,66 @@ if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase 
         and .at >= $now - 86400 and .at <= $now + 5
         and (.session as $s | ($s == $me and $me != "") or (($s | test("^[0-9a-f]{8}[0-9a-f-]*$")) and ($sid | startswith($s)))))
       | {grant: 1, land: 1, name: .session, quote, action: $a, key, by, tp: $f}' "$g" 2>/dev/null) || continue
-    [ -n "$l" ] && land_backed "$l" || continue
+    [ -n "$l" ] && land_backed "$l" && printf '%s\n' "$l"
+  done
+}
+# feature_land_lines: the same for the feature grants (grants.sh feature_find: backed, not voided or withdrawn) that
+# cover this session's landing, read under every account the user set up, as session-status's feature_dirs. A session
+# with no id can't be shown to be named so at its start: it takes none. Run in a subshell (it sets GRANT_DIRS).
+feature_land_lines() {
+  local d
+  [ -n "$sid" ] && [ -n "$me" ] && compgen -G "$HOME/.cache/session-status/grants/feat-*.json" >/dev/null || return 0
+  d=$(cd "$cwd" 2>/dev/null && pwd -P) &&   # root is a physical path
+    GRANT_DIRS=$(cd "$d" && . "$here/../lib.sh" >/dev/null 2>&1 && list_accounts --separate 2>/dev/null | cut -f1) && [ -n "$GRANT_DIRS" ] || return 0
+  feature_find "" "$me" "$sid" "$d" "$now" | jq -c --arg me "$me" --arg a "$action" 'select(.covers | index(["land"]))
+    | {grant: 1, land: 1, feature: 1, name: $me, quote, action: $a, key, by, row, root, tp}'
+}
+# origin_repo DIR: DIR's origin as norm writes a repo (OWNER/REPO, HOST/OWNER/REPO off github.com), in lower case.
+origin_repo() {
+  local u; u=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
+  u=${u%/}; [[ ${u%.git} =~ ^([a-z+]+://)?([^@/]+@)?([^/:]+)(:[0-9]+)?[:/]([^/]+/[^/]+)$ ]] || return 1
+  u=${BASH_REMATCH[3]}/${BASH_REMATCH[5]}; tr A-Z a-z <<<"${u#github.com/}"
+}
+# root_branches ROOT NAME: ROOT's default branch, then the branch its tasks.branch gives NAME (NAME when it holds no
+# <key>), one per line. Run in a subshell (it sources lib.sh).
+root_branches() {
+  local db b
+  cd "$1" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && db=$(config default_branch 2>/dev/null) && [ -n "$db" ] &&
+    b=$(config tasks.branch 2>/dev/null) || return 1
+  [[ $b == *'<key>'* ]] || b=$2
+  printf '%s\n' "$db" "${b//<key>/$2}"
+}
+ltried=
+if [ "$kind" = merge ] && [ "$host" = gh ] && { [ "${mfl:-}" = '--auto --rebase ' ] || [ "${mfl:-}" = '--rebase ' ]; }; then
+  head_ref= hwhy= br=$(git -C "$cwd" branch --show-current 2>/dev/null)
+  while IFS= read -r l; do
+    n=$(jq -r .name <<<"$l") g=land own=$br base=
+    # A feature grant is for its root's repository, whatever -R names.
+    if [ "$(jq -r '.feature // empty' <<<"$l")" = 1 ]; then
+      g=feature o=$(origin_repo "$(jq -r .root <<<"$l")") || o=
+      [ -n "$o" ] && [ "$(tr A-Z a-z <<<"$repo")" = "$o" ] ||
+        { ltried="the feature grant covers only PRs in its project's origin (${o:-unknown}), not $repo"; continue; }
+      { IFS= read -r base && IFS= read -r own; } < <(root_branches "$(jq -r .root <<<"$l")" "$n") ||
+        { ltried="the feature grant needs its project's default branch, which couldn't be read"; continue; }
+    fi
     # A failed lookup isn't a fork: tried twice, then named as what it is, not "another repository" (stdout only: a
     # warning on stderr would break the JSON, and gh's words stay out of the reason the session reads).
     if [ -z "$hwhy" ]; then
-      hj=$(gh pr view "$target" -R "$repo" --json headRefName,isCrossRepository,headRepositoryOwner 2>/dev/null) ||
-        hj=$(gh pr view "$target" -R "$repo" --json headRefName,isCrossRepository,headRepositoryOwner 2>/dev/null) || hj=
+      hj=$(gh pr view "$target" -R "$repo" --json headRefName,baseRefName,isCrossRepository,headRepositoryOwner 2>/dev/null </dev/null) ||
+        hj=$(gh pr view "$target" -R "$repo" --json headRefName,baseRefName,isCrossRepository,headRepositoryOwner 2>/dev/null </dev/null) || hj=
       case $(jq -r '.isCrossRepository' <<<"$hj" 2>/dev/null) in
         false) head_ref=$(jq -r '.headRefName // ""' <<<"$hj") hwhy=$head_ref ;;
         true) hwhy="in another repository ($(jq -r '"\(.headRepositoryOwner.login // "?"):\(.headRefName // "?")"' <<<"$hj"))" ;;
         *) hwhy="unknown: gh pr view $target -R $repo failed: run it to see why, then the merge again" ;;
       esac
     fi
-    [ -n "$head_ref" ] && { [ "$head_ref" = "$br" ] || [ "$head_ref" = "$(jq -r .name <<<"$l")" ]; } ||
-      { ltried="the land grant covers only this session's own PR, from its branch ($(jq -r .name <<<"$l") or ${br:-none here}); the head of $what is $hwhy"; continue; }
+    [ -n "$head_ref" ] && { [ "$head_ref" = "$n" ] || [ "$head_ref" = "$own" ]; } ||
+      { ltried="the $g grant covers only this session's own PR, from its branch ($n or ${own:-none here}); the head of $what is $hwhy"; continue; }
+    [ -z "$base" ] || [ "$(jq -r '.baseRefName // ""' <<<"$hj")" = "$base" ] ||
+      { ltried="the feature grant lands only into $base; the base of $what is $(jq -r '.baseRefName // "?"' <<<"$hj")"; continue; }
     relays=${relays:+$relays
 }$l
-  done
+  done < <(land_lines; feature_land_lines)
 fi
 w=$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$what")   # the target as text in the match below, every regex character escaped
 otk= otk_done=   # own_key, read once for the relays below
@@ -1421,6 +1473,8 @@ while IFS= read -r r; do
   [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
   ut=$(jq -r .tp <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ] || { copy_root "$ut"; ut=$croot; }
   used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | sha256_of | cut -c1-32)
+  # a feature grant is used once per slice: the stamp the pane and session-status read (grants.sh feature_used_path)
+  [ "$(jq -r '.feature // empty' <<<"$r")" != 1 ] || used=$(feature_used_path "$r" "$me") || exit 1
   # an action grant used before its stamp was keyed by its file (0.235.0 and older: its action and JSON) stays used
   if [ "$ua" = grant ] && [ ! -e "$used" ]; then
     o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$action" "$(jq -c "del(.tp)" <<<"$r")" | sha256_of | cut -c1-32)
@@ -1451,6 +1505,9 @@ ${v%%$'\n'*}"; } ||
                  ! grep -qE '^(Binary files .* differ|GIT binary patch)$' <<<"$pd" &&
                  pd=$({ jq -c '[.commits[]? | [.messageHeadline, .messageBody, [.authors[]? | .email]]]' <<<"$pr"; printf '%s\n' "$pd" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/'; } | sha256_of) || pd=; }
                uh= ud=; [ ! -e "$used" ] || read -r uh ud < "$used" || :
+               # A feature grant's stamp names its PR on line 2: another PR at the same head is a second landing, no rerun.
+               fpr=; [ "$(jq -r '.feature // empty' <<<"$r")" != 1 ] || fpr=$(tr A-Z a-z <<<"$what")
+               [ -z "$fpr" ] || [ ! -e "$used" ] || [ "$(sed -n 2p "$used")" = "$fpr" ] || uh=
                [ ! -e "$used" ] || jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '$h != "" and .state == "OPEN" and .autoMergeRequest == null
                    and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 ||
                  { tried=${tried:-"this relay was used once already: check whether that run landed before asking again"}
@@ -1459,7 +1516,7 @@ ${v%%$'\n'*}"; } ||
                    ! jq -e --arg h "$uh" --arg d "$ud" --arg pd "$pd" '.state == "OPEN" and .autoMergeRequest != null
                        and $h != "" and (.headRefOid == $h or ($d != "" and $d == $pd))' <<<"${pr:-null}" >/dev/null 2>&1 || amon=1
                    fault used-once relay; continue; }
-               mkdir -p "${used%/*}" && { printf '%s %s\n' "$(jq -r '.headRefOid // empty' <<<"${pr:-null}" 2>/dev/null)" "$pd" | sed 's/ *$//'; } > "$used" || exit 1
+               mkdir -p "${used%/*}" && { printf '%s %s\n' "$(jq -r '.headRefOid // empty' <<<"${pr:-null}" 2>/dev/null)" "$pd" | sed 's/ *$//'; [ -z "$fpr" ] || printf '%s\n' "$fpr"; } > "$used" || exit 1
                # This exact command, also handed to the user (hand_command): withdrawn, or the pane's Run posts it again.
                w=
                [ -z "$sid" ] || for c in ~/.cache/session-status/commands/*.json; do
