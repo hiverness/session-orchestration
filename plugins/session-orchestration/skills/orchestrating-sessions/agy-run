@@ -154,7 +154,9 @@ agy_call() {
   s=$(no_local "${ADENY:-$(deny_of "$(meta "$1" kind)")}" "$1") && [ -n "$s" ] || { echo "no deny rules (jq failed)" >&2; return 1; }
   ! grep -qxF -- "$m" "$U/agy-models" 2>/dev/null || e=()   # listed with no effort: agy refuses --effort for it
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
-  for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
+  for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_|VISIBLE_BROWSER$) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
+  # its Playwright browser opens no window, unless started with session launch --visible-browser (lib.sh headless_flag)
+  [ -n "$(meta "$1" visible_browser)" ] && un+=(-u PLAYWRIGHT_MCP_HEADLESS) || un+=(PLAYWRIGHT_MCP_HEADLESS=true)
   push_env || { echo "no push guard (jq failed)" >&2; return 1; }
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" SO_AGY_REMOTES="$(own_remotes)" "${PE[@]}" \
     "$AGY" --model "$m" ${e[@]+"${e[@]}"} --dangerously-skip-permissions --output-format json \
@@ -215,8 +217,8 @@ start)
     else out=$(git -C "$top" worktree add -q --no-track -b "$n" "$wt" "$base" 2>&1); fi || die "\"$n\" didn't start: git worktree add: $out"
   fi
   jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
-    --argjson at "$(date +%s)" --argjson u0 "$u0" \
-    '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0}' > "$S/$n.meta"
+    --argjson at "$(date +%s)" --argjson u0 "$u0" --arg vis "${VISIBLE_BROWSER:-}" \
+    '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0} + if $vis == "" then {} else {visible_browser: true} end' > "$S/$n.meta"
   # agy loads ~/.gemini/AGENTS.md by itself: the user's CLAUDE.md is named only where that isn't the same file
   g='~/.claude/CLAUDE.md, '; [ ! ~/.gemini/AGENTS.md -ef ~/.claude/CLAUDE.md ] || g=
   cat > "$S/$n.prompt" <<EOF

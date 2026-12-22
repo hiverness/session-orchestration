@@ -85,7 +85,11 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
   `ScheduleWakeup`, `Agent` except for `research`, `review`, `build` and `design`, and `EnterWorktree` where the project root has
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `swarm session handover`'s
-  successor line adds none.
+  successor line adds none. Every kind but `coordinator` and `research` also adds
+  `--settings='{"env":{"PLAYWRIGHT_MCP_HEADLESS":"true"}}'` (lib.sh `headless_flag`; the Playwright MCP server reads the
+  variable, which the background service doesn't pass on from the caller's environment), printed backslash-escaped: paste
+  it as printed, the approval hook knows only that form. `swarm session launch --visible-browser` leaves it out;
+  `swarm session handover` adds it when the old session's `respawnFlags` have it.
 - `swarm coord successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'You succeed
   "NAME" (ID8).'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
   the project folder; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.
@@ -100,6 +104,8 @@ The calls behind [resuming.md](../skills/orchestrating-sessions/resuming.md)'s t
   first**: resuming a session that still runs starts a duplicate under a new id. `swarm session send` checks for you.
 - Only when the old context is really needed: `claude --bg --resume <id> --autocompact 200000 '<note>'`.
 - If the user's default mode is plan, add `--permission-mode default` on `--resume` too.
+- A plain `--bg --resume` runs on the session's saved options. Any flag beside it starts a copy on exactly the flags you
+  pass: repeat the saved ones it needs (`respawnFlags`), the headless-browser `--settings` among them.
 - A leftover the watcher didn't stop: `swarm session stop <id>` on the user's go (`claude stop <id>` for a background
   job; an interactive session, which `claude stop` doesn't know: `swarm session stop <id> --interactive`, a SIGTERM at its pid).
 
