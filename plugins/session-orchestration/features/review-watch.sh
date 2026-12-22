@@ -8,9 +8,10 @@
 # Exit 1 with the reason when the adapter, or gh for every repo, fails (the sweep then keeps the last good lines); a
 # repo that fails while others answer gets a line of its own, so it can't hide the rest.
 set -uo pipefail
+. "$(dirname "$0")/../lib.sh" || exit 1
 replies=$1 C=~/.cache/session-status/review-watch
 mkdir -p "$C"
-gh_() { perl -e 'alarm 20; exec @ARGV' gh "$@" </dev/null; }
+gh_() { capped 20 gh "$@" </dev/null; }
 
 # A day's cache of a gh answer: fresh FILE, else run the rest and keep its output when it succeeds; a failed run
 # keeps the stale answer, so a blip doesn't change a line (and wake the coordinator twice).

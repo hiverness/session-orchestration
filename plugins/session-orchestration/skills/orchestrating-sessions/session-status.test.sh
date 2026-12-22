@@ -2117,6 +2117,10 @@ touch "$tmp/signed-out"; run --changes >/dev/null; [ "$(run --changes)" = "no ch
   [ "$(SESSION_STATUS_PEEK=1 run --changes)" = "$(printf 'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, session-status --send-when-idle ID TEXT):\n  * Sign in — blocked on it: ABC-42')" ] &&
   [ "$(run --changes | head -2 | tail -1)" = "  * Sign in — blocked on it: ABC-42" ] && [ "$(run --changes)" = "no changes" ] ||
   { echo "login restored failed: $(run --changes)"; exit 1; }
+# A `when` that hangs (a gh, ignoring SIGALRM) is stopped at its 10 s cap and keeps the last state.
+jq -nc --arg w "[ ! -f $tmp/hung ] || exec perl -e '\$SIG{ALRM} = q(IGNORE); sleep 40; exit 1'" '[{label: "Sign in", hotkey: "g", command: "gh auth login", when: $w}]' > "$root/.claude/coordinator-actions.json"
+run --changes >/dev/null; touch "$tmp/hung"; out=$(run --changes); rm "$tmp/hung"
+[ "$out" = "no changes" ] || { echo "a hung when lost its state: $out"; exit 1; }
 rm "$root/.claude/coordinator-actions.json" "$root/replies/ABC-4"[234].md; run --changes >/dev/null
 # Weekly limit (accounts and accounts_weekly_switch on): this account ahead of pace while the other has room wakes
 # --changes once, and goes quietly; --init --check (so --start) names each account's use. Pace, not a 90% cut: 92% an
@@ -2334,8 +2338,9 @@ bid=67676767-2222-3333-4444-555555555555; seq 1 9 | sed 's/^/line /' > "$root/no
 echo '{"type":"user","message":{"content":"Tidy the brief"}}' > "$proj/$bid.jsonl"
 printf 'status\n## Handoff\nSee notes.txt:4 and notes.txt:8-9, gone.md:2, secret.env:1, notes.txt:010, brief-x.md:1, at 10:30.\nChunk: X/2\nSupersedes: 12345678-aaaa\n## Log\nold\n' > "$root/replies/brief-x.md"
 setacct cfg "$(sess "$bid" brief-x idle 1)"; calls >/dev/null
+t='~'   # the excerpt's path is shown under ~ (Linux; macOS's $root is /private/var, outside HOME)
 out=$(run --handover "$bid" 'Go on.') && p=$(calls) &&
-  grep -qF 'pasted here so you' <<<"$p" && grep -qF 'notes.txt:4 (' <<<"$p" && grep -qx '2: line 2' <<<"$p" && grep -qx '6: line 6' <<<"$p" &&
+  grep -qF 'pasted here so you' <<<"$p" && grep -qF "notes.txt:4 (${root/#$tmp/$t}/notes.txt):" <<<"$p" && grep -qx '2: line 2' <<<"$p" && grep -qx '6: line 6' <<<"$p" &&
   ! grep -qx '7: line 7' <<<"$p" && grep -qx '9: line 9' <<<"$p" && ! grep -q 'gone.md:2 (\|10:30 (\|s3cret\|^Chunk:\|Supersedes: 1234\|^## Log' <<<"$p" &&
   grep -qx ' Chunk: X/2' <<<"$p" && grep -qF 'notes.txt:010 (' <<<"$p" && grep -qx '1: status' <<<"$p" && ! grep -q 'Its worktree' <<<"$p" || { echo "handover brief: $out"; echo "$p"; exit 1; }
 # A worktree on the session's branch (EnterWorktree's worktree-NAME): the brief names it, since a --self predecessor still holds it from EnterWorktree
@@ -7068,6 +7073,12 @@ out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#1 a/b#2 a/b#3 a/b#4
 echo '{"state":"OPEN","statusCheckRollup":[{"state":"EXPECTED"}]}' > "$cs/pr-2.json"
 out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#2) && [ -z "$out" ] || { echo "--ci-settled, an expected status: $out"; exit 1; }
 ! PATH=$cs:$PATH "$here/session-status" --ci-settled 'a/b#2;x' 2>/dev/null || { echo "--ci-settled took a bad PR"; exit 1; }
+# A hung gh that ignores SIGALRM, as Go does, is stopped at the 10 s cap (capped); no gh call goes back to `alarm; exec`.
+printf '#!/bin/sh\nexec perl -e "\\$SIG{ALRM} = q(IGNORE); sleep 40"\n' > "$cs/gh"; s=$SECONDS
+out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#2) && [ -z "$out" ] && [ $(( SECONDS - s )) -lt 30 ] ||
+  { echo "--ci-settled, a hung gh: $(( SECONDS - s )) s: $out"; exit 1; }
+! grep -nE "alarm [^;]*; exec @ARGV[^']*' ([0-9]+ )?gh " "$here/session-status" "$here/feedback" "$here"/../../features/*.sh ||
+  { echo "a gh call capped by alarm alone: use capped"; exit 1; }
 fi
 
 if section filter; then

@@ -194,7 +194,7 @@ if [ "${1:-}" = --ci-settled ]; then
   shift
   for p in "$@"; do
     [[ $p =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]+)$ ]] || { echo "usage: session-status --ci-settled OWNER/REPO#N…" >&2; exit 2; }
-    s=$(perl -e 'alarm 10; exec @ARGV' gh pr view "${BASH_REMATCH[2]}" -R "${BASH_REMATCH[1]}" --json state,statusCheckRollup \
+    s=$(capped 10 gh pr view "${BASH_REMATCH[2]}" -R "${BASH_REMATCH[1]}" --json state,statusCheckRollup \
       --jq '.state != "OPEN" or ([.statusCheckRollup[]? | .status // .state] | length > 0 and (any(IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED","EXPECTED")) | not))' </dev/null 2>/dev/null) || continue
     [ "$s" != true ] || echo "$p"
   done
@@ -1199,7 +1199,7 @@ handoff_excerpts() {
     (( b - a < 80 )) || b=$(( a + 79 ))
     x=$(awk -v a="$a" -v b="$b" 'NR > b { exit } NR >= a { print NR ": " $0 }' "$f")
     [ -n "$x" ] || continue
-    x="$ref (${f/#$HOME/~}):"$'\n'"$x"$'\n'
+    x="$ref ($(tilde "$f")):"$'\n'"$x"$'\n'
     if (( ${#out} + ${#x} <= cap )); then out+=$x; else left+=" $ref"; fi
   done < <(grep -oE '[A-Za-z0-9_./~-]*[A-Za-z][A-Za-z0-9_./~-]*:[0-9]+(-[0-9]+)?' | awk '!s[$0]++')
   printf '%s' "$out"; [ -z "$left" ] || printf 'Not pasted (past %s characters):%s\n' "$BRIEF_MAX" "$left"
@@ -1607,7 +1607,7 @@ slice_merged() {
   [[ $br == *'<key>'* ]] || br=$1   # a pattern without <key> names one branch for every slice
   br=${br//<key>/$1}
   for h in "$1" "$br"; do
-    out=$(perl -e 'alarm 10; exec @ARGV' gh pr list -R "$url" --state merged --head "$h" --base "$db" --json isCrossRepository,mergedAt </dev/null 2>/dev/null) &&
+    out=$(capped 10 gh pr list -R "$url" --state merged --head "$h" --base "$db" --json isCrossRepository,mergedAt </dev/null 2>/dev/null) &&
       out=$(jq --argjson at "$(jq .at <<<"$2")" 'any(.[]; .isCrossRepository == false and (.mergedAt | fromdate) >= $at)' <<<"$out" 2>/dev/null) || return 2
     case $out in true) return 0 ;; false) [ "$br" != "$1" ] || return 1 ;; *) return 2 ;; esac
   done
@@ -2008,7 +2008,7 @@ subjects_landed() {
   f=${TMP:+$TMP/merged.$(printf '%s\n%s' "$gd" "$br" | cksum | cut -d' ' -f1)}
   if [ -n "$f" ] && [ -e "$f" ]; then out=$(cat "$f")
   else
-    out=$(cd "$1" && perl -e 'alarm 10; exec @ARGV' gh pr list --head "$br" --state all --json state,headRefOid \
+    out=$(cd "$1" && capped 10 gh pr list --head "$br" --state all --json state,headRefOid \
       --jq 'if any(.[]; .state == "OPEN") then "open" else (.[] | select(.state == "MERGED") | .headRefOid) end' </dev/null 2>/dev/null) || out=open
     [ -z "$f" ] || printf '%s\n' "$out" > "$f"
   fi
@@ -2457,7 +2457,7 @@ pr_triage() {
         # tell (an error, a gone cwd): sent now
         held=1
         for r in $runs; do
-          st=$(cd "$cwd" 2>/dev/null && perl -e 'alarm 30; exec @ARGV' gh run view "$r" --json status,conclusion --jq '.status + " " + .conclusion' </dev/null 2>/dev/null)
+          st=$(cd "$cwd" 2>/dev/null && capped 30 gh run view "$r" --json status,conclusion --jq '.status + " " + .conclusion' </dev/null 2>/dev/null)
           case $st in 'completed success') ;; ''|completed*) held=; break ;; esac
         done
         [ -z "$held" ] || { tri_do=hold; locked_drop "$last.pr-events" "$pr ci-failed $sha"; return 0; }
@@ -2489,9 +2489,9 @@ pr_triage() {
     noise/*) tri_do=drop; tri_log noise "$why"; printf 'ok\t%s\t%s\n' "$l" "triage: noise, not sent: $why" | locked_append "$fw" ;;
     flake/ci-failed)
       [ "$sha" != - ] && command -v gh >/dev/null && full=$(git -C "$cwd" rev-parse --verify -q "$sha^{commit}" 2>/dev/null) &&
-        runs=$(cd "$cwd" && perl -e 'alarm 30; exec @ARGV' gh run list --commit "$full" --status failure --json databaseId --jq '.[].databaseId' </dev/null 2>/dev/null | paste -sd' ' -)
+        runs=$(cd "$cwd" && capped 30 gh run list --commit "$full" --status failure --json databaseId --jq '.[].databaseId' </dev/null 2>/dev/null | paste -sd' ' -)
       # only the runs that did rerun are watched: one that couldn't is still failed, and fails the head again
-      for r in $runs; do (cd "$cwd" && perl -e 'alarm 30; exec @ARGV' gh run rerun "$r" --failed </dev/null >/dev/null 2>&1) && ran+=" $r"; done
+      for r in $runs; do (cd "$cwd" && capped 30 gh run rerun "$r" --failed </dev/null >/dev/null 2>&1) && ran+=" $r"; done
       ran=${ran# }
       if [ -n "$ran" ]; then
         tri_do=drop; tri_log rerun "$why" "$ran"; locked_drop "$last.pr-events" "$pr ci-failed $sha"
@@ -2656,7 +2656,7 @@ overlap_lines() {
     [[ $r == /* ]] || r=$ROOT/$r; p=; [ "$r" = "$ROOT/." ] || [ "$r" = "$ROOT" ] || p=${r#"$ROOT"/}/
     # open PRs (10 s at most: the session has started already), then the worktrees of live sessions (a branch named
     # as the session, or ending in /NAME) whose branch has no PR line
-    (cd "$r" 2>/dev/null && perl -e 'alarm 10; exec @ARGV' gh pr list --state open --limit 100 --json number,headRefName,files \
+    (cd "$r" 2>/dev/null && capped 10 gh pr list --state open --limit 100 --json number,headRefName,files \
       --jq '.[] | "#\(.number) (session \(.headRefName))\t\(.headRefName)\t\(.files[].path)"' </dev/null 2>/dev/null) | awk -F'\t' -v p="$p" '{ print $1 "\t" $2 "\t" p $3 }'
     git -C "$r" worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\//{print w "\t" substr($0,19)}' |
       while IFS=$'\t' read -r wt b; do
@@ -2954,9 +2954,9 @@ if [ "${1:-}" = --changes ]; then
   if [ -f "$acts" ]; then
     # \037-separated, not @tsv: that escapes backslashes, and IFS=tab would merge an empty field.
     all=$(jq -r '.[]? | select((.label | type) == "string" and (.when | type) == "string") | [.label, (.command // ""), .when] | join("\u001f")' "$acts" 2>/dev/null)
-    held=$(while IFS=$'\037' read -r l c w; do   # the pane's 10s cap per check; a timeout or signal (>128) keeps the last state
-      [ -n "$l" ] || continue; (cd "$ROOT" && perl -e 'alarm 10; exec @ARGV' bash -c "$w") </dev/null >/dev/null 2>&1; r=$?
-      [ "$r" = 0 ] || { [ "$r" -gt 128 ] && grep -qxF -- "$l" "$last.when" 2>/dev/null; } && echo "$l"; done <<<"$all")
+    held=$(while IFS=$'\037' read -r l c w; do   # the pane's 10s cap per check; a timeout (124) or signal (>128) keeps the last state
+      [ -n "$l" ] || continue; (cd "$ROOT" && capped 10 bash -c "$w") </dev/null >/dev/null 2>&1; r=$?
+      [ "$r" = 0 ] || { { [ "$r" = 124 ] || [ "$r" -gt 128 ]; } && grep -qxF -- "$l" "$last.when" 2>/dev/null; } && echo "$l"; done <<<"$all")
     if [ -f "$last.when" ]; then
       rd=$(replies_path)
       while IFS=$'\037' read -r l c w; do
@@ -3482,7 +3482,7 @@ reused_open() {
       url=$(git -C "$wt" remote get-url origin 2>/dev/null) && [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] || continue
       repo=${BASH_REMATCH[2]%.git}; br=$(git -C "$wt" symbolic-ref --short -q HEAD) || continue
       pr=$TMP/pr.$(tr / _ <<<"$repo").$n   # `BRANCH OID`, or empty when unread
-      [ -e "$pr" ] || perl -e 'alarm 10; exec @ARGV' gh pr view "$n" -R "$repo" --json headRefName,headRefOid \
+      [ -e "$pr" ] || capped 10 gh pr view "$n" -R "$repo" --json headRefName,headRefOid \
         --jq '.headRefName + " " + .headRefOid' </dev/null > "$pr" 2>/dev/null || : > "$pr"
       read -r hb oid < "$pr" && [ "$hb" = "$br" ] && git -C "$wt" cat-file -e "$oid^{commit}" 2>/dev/null || continue
       [ -z "$(git -C "$wt" rev-list -1 --no-merges --cherry-pick --right-only "$oid...HEAD" --not "$base")" ] || { echo "$k"; break; }
@@ -4480,7 +4480,7 @@ head_ci() {
   url=$(git -C "$1" remote get-url origin 2>/dev/null) && [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] || return 0
   repo=${BASH_REMATCH[2]%.git}
   br=$(git -C "$1" symbolic-ref --short HEAD 2>/dev/null) && sha=$(git -C "$1" rev-parse HEAD) || return 0
-  gh_() { perl -e 'alarm 10; exec @ARGV' gh "$@" </dev/null 2>&1; }
+  gh_() { capped 10 gh "$@" </dev/null 2>&1; }
   rc=0; st=$(gh_ pr view "$br" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid') || rc=$?
   case $rc:$st in
     0:"OPEN $sha"|0:MERGED*|0:CLOSED*) ;;
@@ -4782,7 +4782,7 @@ cut -f1 "$TMP/done" 2>/dev/null > "$TMP/st.done"; touch "$TMP/cand"; grep -vxF -
 # closed. Re-checked here (the store is anyone's to write) and run as argv; a gh error or timeout flags nothing.
 jq -r '[.[]? | .still_applies | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+$"))] | unique[]' "$af" 2>/dev/null |
   while IFS= read -r r; do
-    s=$(perl -e 'alarm 10; exec @ARGV' gh pr view "${r#*#}" -R "${r%#*}" --json state -q .state </dev/null 2>/dev/null) || continue
+    s=$(capped 10 gh pr view "${r#*#}" -R "${r%#*}" --json state -q .state </dev/null 2>/dev/null) || continue
     case $s in MERGED|CLOSED) printf '%s\t%s\n' "$r" "$s" ;; esac
   done > "$TMP/st.settled"
 jq -nr --arg asks "$(cat "$af" 2>/dev/null)" --rawfile entries "$TMP/st.entries" --rawfile rows "$TMP/tasks" --rawfile done "$TMP/st.done" \
