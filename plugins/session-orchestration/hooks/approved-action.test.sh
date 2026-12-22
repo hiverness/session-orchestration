@@ -805,6 +805,19 @@ done
 check "git commit -m 'docs: run session-status --land main alone'" pass "a commit message naming --land"
 check "rg -n 'session-status --land ' plugins | sort" pass "a grep for --land, piped"
 check "awk '/session-status --land main/' f" pass "an awk pattern naming --land"
+for c in '"/x y/session-status" --land main' '/x\ y/session-status --land main' "eval 'session-status --land main'" 'source session-status --land main' \
+    'X=session-status; $X --land main' 'X=session-status; "${X}" --land main' '$(which session-status) --land main' \
+    "bash -c 'X=session-status; \$X --land main'" 'session-status >log --land main' 'session-status --land>log main' \
+    '"/x y/session-status" --l\and main' 'session-status > $(echo f) --land main' "builtin eval 'session-status --land main'" \
+    $'bash <<\'EOF\'\nsession-status>log --land main\nEOF'; do
+  check "$c" deny "a --land spelled another way"
+done
+for c in "git commit -m 'gate \"/x y/session-status\" --land main'" "git commit -m 'x; eval session-status --land main'" "grep -n '\$X --land main' f" \
+    'session-status --land=main' 'session-status --verbose --land main' "git commit -m 'docs: \`session-status --land\` (session-status --land)'" \
+    "grep -rn '\`session-status --land\`' docs" "/a/x --send 'land it (session-status --land; rebase first)'" '$EDITOR --land main' \
+    $'git commit -F - <<\'EOF\'\nsession-status docs\n$X --land main\nEOF'; do
+  check "$c" pass "a mention of --land, or one session-status refuses"
+done
 relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge main (claude-plugins-x)" >> "$w"
 check "/x/session-status --land"$'\n'"main" deny "--land and its branch split by a newline: two commands"
 check "exec -a x /x/session-status --land main" deny "a relayed --land behind exec -a still runs only alone"
@@ -885,7 +898,8 @@ for n in 'bash /x/p-status' qq-board '~/bin/sdm-status'; do
 done
 for n in p-status sdm-status; do
   for c in "$n --l\\and main" "'$n' '--land' main" "env X=1 $n --land main" "bash -c '$n --land main'" "cd /x && $n --land main" \
-    "$n \\"$'\n'" --land main" "\$'${n%tatus}\\x74atus' --land main" "\"/x/$n\" --link send ann --kind ask $tmp/body.txt"; do
+    "$n \\"$'\n'" --land main" "\$'${n%tatus}\\x74atus' --land main" "\"/x/$n\" --link send ann --kind ask $tmp/body.txt" \
+    "\"/x y/$n\" --land main" "eval '$n --land main'" "X=$n; \$X --land main" "$n>log --land main"; do
     check "$c" deny "a wrapper's gated call, written another way"
   done
 done
@@ -964,6 +978,15 @@ deny|S/session-s''tatus --land main|S/sw''arm land main
 deny|S/session-status $'\x2d-land' main|S/swarm $'\x6cand' main
 deny|S/session-status --land main extra|S/swarm land main extra
 deny|S/session-status --land|S/swarm land
+deny|"/x y/session-status" --land main|"/x y/swarm" land main
+deny|eval 'session-status --land main'|eval 'swarm land main'
+deny|source session-status --land main|source swarm land main
+deny|X=session-status; $X --land main|X=swarm; $X land main
+deny|X=session-status; "${X}" --land main|X=session-status; "${X}" land main
+deny|$(which session-status) --land main|$(which swarm) land main
+deny|bash -c 'X=session-status; $X --land main'|bash -c 'X=swarm; $X land main'
+deny|session-status >log --land main|swarm >log land main
+deny|session-status --land>log main|swarm land>log main
 EOF
 fi
 
@@ -1006,6 +1029,10 @@ deny|sdm-status --land main|sdm-status land main
 deny|cd /x && ~/bin/sdm-status --land main|cd /x && ~/bin/sdm-status land main
 deny|sdm-status --link renew ann 30|sdm-status link renew ann 30
 pass|sdm-status --link send ann --kind ask BODY --check|sdm-status link send ann --kind ask BODY --check
+deny|"/x y/p-status" --land main|"/x y/p-status" land main
+deny|eval 'sdm-status --land main'|eval 'sdm-status land main'
+deny|X=p-status; $X --land main|X=p-status; $X land main
+deny|sdm-status>log --land main|sdm-status>log land main
 pass|my-sdm-status --land main|my-sdm-status land main
 pass|grep -n 'session-status --land main' f|grep -n 'swarm land main' f
 pass|git commit -m 'docs: session-status --land main'|git commit -m 'docs: swarm land main'
@@ -1024,7 +1051,8 @@ for c in 'docker swarm join --token t h:1' 'docker swarm land main' 'sudo docker
   'swarmctl land main' 'my-swarm land main' 'swarm.sh land main' 'swarm landing main' 'swarm land-x main' 'swarm join' \
   "grep -rn 'swarm link send' ." 'grep -rn swarm land .' 'grep land f' 'echo land x' 'git link send' "git commit -m 'swarm link send, swarm land main'" \
   "grep -n 'session-status land main' f" 'cat session-status land' \
-  "git commit -m 'land the PR, then link renew it'" "git log --grep 'land main'" "claude -p 'run swarm land main'" "rg 'swarm land' | sort" 'ip link renew'; do
+  "git commit -m 'land the PR, then link renew it'" "git log --grep 'land main'" "claude -p 'run swarm land main'" "rg 'swarm land' | sort" 'ip link renew' \
+  '$EDITOR land main' "grep -n '\$X land main' swarm.md" "git commit -m 'x; eval swarm land main'" 'swarm status >log; echo land main'; do
   check "$c" pass "no swarm call: $c"
 done
 fi
@@ -1355,6 +1383,31 @@ fi
 
 if section split; then
 repo
+# A gated verb behind a flag's value or a redirect, or glued to a shell operator, is still that verb.
+for v in 'pr merge' 'pr comment' 'pr review' 'pr create' 'pr new' 'issue comment' 'issue create' 'issue new'; do
+  g=${v% *} v=${v#* }
+  for c in "gh $g -d 5 $v -R acme/app" "gh $g -B list $v -R acme/app" "gh $g -t x -b y $v>log" "gh $g -t x -b y $v|cat" "gh $g -t x -b y $v&& echo" \
+      "gh $g -t x -b y $v&" "gh $g 2>&1 $v 5" "gh $g >log $v 5" "gh $g -t '|' $v 5" "gh $g -t \$(date) $v 5" "bash -c \"gh $g $v; echo\"" \
+      "bash -c \"gh $g $v>log\"" "bash -c \"gh $g 2>&1 $v 5\"" "bash -c '(gh $g $v)'" \
+      "bash -c \"gh $g -t 'a;b' $v 5\"" "bash -c 'gh $g -t \"a|b\" $v 5'" "bash -c \"gh $g -t \\\"a;b\\\" $v 5\"" \
+      "gh $g -R \$(cat f|head -1) $v 5" "gh $g -t \$(git status -s) $v 5" "bash -c 'x=\`gh $g $v\`'"; do
+    check "$c" deny "gh $g $v behind a flag's value or glued to an operator"
+  done
+done
+check "gh pr -B list \$V -R acme/app" deny "a variable verb behind a flag's value that reads as a verb"
+for c in 'gh pr merge -R acme/app >$(echo 7) 5' 'gh pr merge -R acme/app >! 7 5' 'gh pr merge -R acme/app >>! 7 5'; do
+  check "$c" deny "a redirect target that isn't one plain word can't name the PR"
+done
+check "gh -d run stack merge" deny "gh stack behind a flag's value"
+check "forgejo-cli pr create>log" deny "a forgejo-cli verb glued to a redirect"
+check "bash -c 'jiradc-cli issue comment create; echo'" deny "a jiradc-cli verb glued to a ;"
+for c in 'gh pr list>log' 'gh pr list|cat' 'gh pr view 5 2>&1 | head' 'gh pr checks 5 -R acme/app>/tmp/x 2>&1' 'gh pr -R acme/app list --search merge' \
+    'gh pr' 'gh pr -d 5 merge --help' "gh pr view 5 --json title --jq '.a|b'" "rg 'gh pr create>log' ." "grep -rn 'gh pr -d 5 merge' docs | head" \
+    'git commit -m "docs: gh pr merge; gh pr create>log"' 'echo "run gh pr create; then wait"' \
+    'gh pr ls --search merge' 'gh pr list -R $(cat f|head -1)' "sed -n 1p f; grep -n 'gh api\|comment create\|x' f" "git grep -n x | grep -E 'gh api|graphql'" \
+    "cd docs/gh/x && gh pr list --search \"don't\" && ./run \"won't create\""; do
+  check "$c" pass "a read or a mention, with an operator or a flag beside it"
+done
 # gh's name split as bash joins it is still gh.
 check "g\\
 h pr merge 99 -R acme/app" deny "gh split by a backslash-newline"

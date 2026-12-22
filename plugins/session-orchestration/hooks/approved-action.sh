@@ -247,7 +247,9 @@ own='swarm|session-status' oth= badn=
 # (Looked up only when another word than session-status or swarm is before the option, or starts a command with the
 # bare words, unless it is a common tool: `grep land f` asks no adapter.)
 rest=$(sed -E 's/(^|[^A-Za-z0-9_.-])(session-status[[:space:]]+--l|(swarm|session-status|git|grep|rg|echo|docker)[[:space:]]+l)/\1/g' <<<"$joined") || exit 1
-if [[ $rest =~ $gopt || $rest =~ ${cpre}[A-Za-z0-9_][A-Za-z0-9_.-]*$bword ]]; then
+# (odd: the bare words beside a path, a redirect, eval or a variable, which may put the name where cpre doesn't look.)
+odd='[/<>$`]|(^|[^A-Za-z0-9_.-])(eval|source)[[:space:]]'
+if [[ $rest =~ $gopt || $rest =~ ${cpre}[A-Za-z0-9_][A-Za-z0-9_.-]*$bword ]] || [[ $rest =~ $bword && $rest =~ $odd ]]; then
   found=$( . "$here/../lib.sh" >/dev/null 2>&1 || exit 1
     { d=$cwd; while [ "${d:-/}" != / ] && [ "$d" != . ]; do printf 'own\t%s\n' "$d"; d=$(dirname "$d"); done
       cut -f1 "$(coord_registry)" 2>/dev/null | sed $'s/^/oth\t/' || :; } | awk -F'\t' '!s[$2]++' | { while IFS=$'\t' read -r k d; do
@@ -272,6 +274,8 @@ sw() {
     | gsub("(?<![A-Za-z0-9_.-])(?:\($n))(?<q>[\"\u0027]?\\s+[\"\u0027]?)(?=(?:land|link)(?![A-Za-z0-9_-]))"; "\($w)\(.q)--")'
 }
 sa() { sw "$1" "$own${own:+${oth:+|}}$oth" session-status; }
+# named: the command has the word swarm, session-status or a wrapper's name anywhere.
+named() { jq -ne --arg c "$joined" --arg n "$own${oth:+|$oth}" '$c | test("(?<![A-Za-z0-9_.-])(?:\($n))(?![A-Za-z0-9_.-])")' >/dev/null; }
 sraw=$(sa "$raw") && sjoined=$(sa "$joined") && ojoined=$(sw "$joined" "$own" session-status) && ojoined=$(sw "$ojoined" "$oth" other-status) || exit 1
 # Only coordinated work is gated: a project set up for it (an adapter or a coordination file, the cwd or a folder
 # above: worktrees sit below the root), or a session a coordinator started or messaged (its transcript). Anywhere
@@ -308,7 +312,7 @@ coordinated() {
 kpre='session-status["'"'"']?[[:space:]]+["'"'"']?--link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$)'
 # (By its path alone: the word swarm in a grep or a message is no call.)
 kspre='/orchestrating-sessions/(swarm|session-status)["'"'"']?[[:space:]]+["'"'"']?link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$)'
-[ -z "$bare" ] || [[ $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:space:]]+$gopt ]] || pass   # no call of swarm or a wrapper
+[ -z "$bare" ] || [[ $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:space:]]+$gopt ]] || named || pass   # no call of swarm or a wrapper
 kone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+send[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:space:]]+--kind[[:space:]]+[a-z]+([[:space:]]+--re[[:space:]]+[0-9]+)?[[:space:]]+(/[^[:space:];&|<>`$\\"'"'"']+)([[:space:]]+--check)?[[:space:]]*$'
 rone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+renew[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)([[:space:]]+([0-9]{1,3}))?[[:space:]]*$'
 pone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+[[:blank:]]*$'
@@ -437,6 +441,15 @@ fi
 # BRANCH", relayed as "merge BRANCH (<this session's name>)". Seen where a command starts, after any of fpre's command
 # words (env, then, bash -c …); it must run alone. (No quote before it: uq below reads bash -c '…' with quotes dropped.)
 lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
+# vend: what ends a verb or option where a shell reads the text: a blank or an operator glued to it (create>log).
+# lany, lvar: a landing behind eval or source, or whose command is a variable or $(…) ($X --land main, $X land main; counted only when
+# the command names session-status or a wrapper). Both are matched only on text a shell reads (live, inner, below).
+# shortcut: session-status lands only on --land as its first word (--land=X and --verbose --land X exit 2,
+# unknown option), so only that is matched; an option that comes from a variable (session-status $X main) isn't seen.
+vend='([[:space:];&|<>)]|$)'
+lany='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'((builtin[[:space:]]+)?(eval|source|\.)[[:space:]]+'$fwrap')?'
+lvar=$lany'([^[:space:]]*[$`][^[:space:]]*|\$\([^)]*\)[^[:space:]]*|`[^`]*`[^[:space:]]*)[[:space:]]+(--)?land'$vend
+lany+='([^[:space:]]*/)?session-status[[:space:]]+--land'$vend
 # (lone takes [[:blank:]], as fone does: a newline between its words makes two commands.)
 lone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+([A-Za-z0-9._/#-]+)[[:blank:]]*$'
 landing=
@@ -588,9 +601,10 @@ cmd=$(printf '%s\n' "$cmd" | awk "${awkv[@]}" "$awklib"'
     # for ghcall, the bodies are text only when every command beside them is safe() (a file redirect allowed): else
     # one could run a body (osascript <<E, a script cat writes and the next command runs)
     hd = lex(d); gsub(/[0-9]*>>?[ \t]*[^ \t;|&()<>]+/, " ", hd)
-    op = bad || cut && !safe(lex(d), 1); print op " " (bad || op && !safe(hd) || ghcall(d))
+    op = bad || cut && !safe(lex(d), 1); print op " " (bad || op && !safe(hd) || ghcall(d)) " " length(d); printf "%s", d
     for (x = 1; x <= n; x++) if (op || !B[x]) print O[x] }') || exit 1
-opaque=${cmd:0:1} ghcall=${cmd:2:1} cmd=${cmd:4}
+opaque=${cmd:0:1} ghcall=${cmd:2:1} code=${cmd%%$'\n'*} cmd=${cmd#*$'\n'}
+n=${code##* } code=${cmd:0:$n} cmd=${cmd:$n}   # code: the command without its heredoc bodies
 # The msgraph CLI by name: msgraph, a path to it, or its npx package; not a file named after it (msgraph-body.md).
 msw='(^|[^A-Za-z0-9_.-])msgraph(-cli)?(@[^[:space:]]*)?'
 # Its commands that send or forward under the user's name (a mail rule can forward, a file grant mails an invite).
@@ -619,7 +633,8 @@ ghro='[[:space:]]+((pr|issue)[[:space:]]+(view|checks|list|status|diff)|run[[:sp
 # One line: continuations joined as bash joins them (-\<nl>-exec is --exec; a line ending \\ goes on to no next
 # line), other newlines made command separators.
 # (awk, not ${cmd//"$nl"/ ; }: bash 3.2's replace-all is quadratic, minutes on a 50 KB heredoc.)
-cmd=$(printf '%s\n' "$cmd" | awk 'NR > 1 { printf "%s", (c ? "" : " ; ") } { c = match($0, /\\+$/) && RLENGTH % 2; if (c) sub(/\\$/, ""); printf "%s", $0 }') || exit 1
+oneline() { awk 'NR > 1 { printf "%s", (c ? "" : " ; ") } { c = match($0, /\\+$/) && RLENGTH % 2; if (c) sub(/\\$/, ""); printf "%s", $0 }'; }
+cmd=$(printf '%s\n' "$cmd" | oneline) || exit 1
 # What the CLI mentions are counted in: the command without its quoted runs of words (a grep pattern, a commit
 # message, a prompt), which are arguments, not calls. A quoted single word stays (gh "pr" merge), and so do a value
 # (X='npx cli', run as $X later) and a "…" holding $( or `, which the shell runs. A command that isn't all safe()
@@ -674,13 +689,39 @@ ghn=$(grep -oE "$ghw" <<<"$scan" | wc -l | tr -d ' ')
 uq=$(tr -d "\"'\\\\" <<<"$scan")
 ghq=$(grep -oE "$ghw" <<<"$uq" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
 ghron=$(grep -oE "(^|[^A-Za-z0-9_.-])gh$ghro" <<<"$scan" | wc -l | tr -d ' ')
-bbops=; grep -qE "$ops" <<<"$uq" && bbops=1
 # Every $'…' decoded, quoted or not (alld): a gh or CLI only it shows counts too.
 uqa=; [ -z "$alld" ] || { uqa=$(tr -d "\"'\\\\" <<<"$alld")
-  ghq=$(grep -oE "$ghw" <<<"$uqa" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq
-  grep -qE "$ops" <<<"$uqa" && bbops=1; }
-# A --land the shell joins from quotes or backslashes (--l\and, '--land'): the landing check above didn't see it.
-[[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre ]] && decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
+  ghq=$(grep -oE "$ghw" <<<"$uqa" | wc -l | tr -d ' '); [ "$ghq" -le "$ghn" ] || ghn=$ghq; }
+# noredir: stdin without its redirects (2>&1, >log, < f), which may stand between any two words of a command.
+noredir() { sed -E 's/(^|[[:space:]])[0-9]+([<>])/\1\2/g; s/&?[<>]+&?\|?[[:space:]]*(\$\([^)]*\)|`[^`]*`|[^[:space:];&|<>()`]+)/ /g'; }
+# live: what the shell itself reads as code, quotes resolved (lex: a quoted blank or separator is none), no heredoc
+# body, no redirects. inner: the same for each quoted run, one level down, as bash -c or eval reads it. There a verb
+# may end at a glued operator (opsg, ghopsg). inner and the raw text count so only when a command here re-reads text
+# (rerun): else a message or a pattern naming "gh pr create;" is only a mention.
+# (An escaped plain character is that character: --l\and.)
+plain() { sed -E 's/\\([A-Za-z0-9_-])/\1/g'; }
+live=$(printf '%s\n' "$code" | oneline | plain | awk "${awkv[@]}" "$awklib"'{ printf "%s", lex($0) }' | noredir) || exit 1
+# (Quoted: bash 5.2 reads an unquoted & in a replacement as the matched text.)
+opsg=${ops//'([[:space:]]|$)'/"$vend"} ghopsg=${ghops//'([[:space:]]|$)'/"$vend"} rerun=$live
+if [ "$ghcall" = 1 ] || [[ $live =~ $ghreparse ]]; then
+  inner=$(printf '%s' "$scan" | awk "${awkv[@]}" "$awklib"'{ s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s); iq = ""
+    for (j = 1; j <= n; j++) { c = substr(s, j, 1); d = substr(s, j + 1, 1)
+      if (iq == "") { if (c == "\\") { o = o c d; j++ } else if (c == Q || c == "\"") { iq = c; b = "" } else o = o c; continue }
+      if (c == iq) { o = o lex(b); iq = b = ""; continue }
+      if (iq == "\"" && c == "\\" && index("\"\\$`", d)) { b = b d; j++ } else b = b c }
+    printf "%s", o b }' | plain) || exit 1
+  rerun+=$'\n'$uq$'\n'$uqa$'\n'$inner; rerun+=$'\n'$(noredir <<<"$rerun") || exit 1
+  # `…` in a shell's own text runs too; in a perl program or a message it is mostly a mention
+  ! [[ $live =~ (^|[^A-Za-z0-9_.-])(eval|(ba|z|da|k)?sh([[:space:]]+-[^[:space:]]*)*[[:space:]]+-[a-z]*c)[[:space:]] ]] || rerun+=$'\n'$(tr '`' ';' <<<"$rerun")
+fi
+bbops=; { grep -qE "$ops" <<<"$uq"$'\n'"$uqa" || grep -qE "$opsg" <<<"$rerun"; } && bbops=1
+ghop=; { grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" || grep -qE "$ghopsg" <<<"$rerun"; } && ghop=1
+# A --land the shell joins from quotes or backslashes (--l\and, '--land'), or spelled as lany and lvar say: the
+# landing check above didn't see it.
+lsa=$(sa "$rerun") || exit 1
+{ [[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre || $lsa =~ $lany ]] ||
+  { [[ $lsa =~ $lvar ]] && named; }; } &&
+  decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
 [ -z "$bare" ] || pass   # its land was text: nothing else in it is gated
 # The same for a force flag ('-f', \-f, $'\x2df', '+main', -\<newline>f); one written plainly was decided above.
 ! [[ $uq =~ $fpre || $uqa =~ $fpre ]] ||
@@ -708,7 +749,7 @@ gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
   plainer "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
 [ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
 # a gated post, merge or create (not a read-only gh call): a denial from here on carries Posting and merging
-{ [ -n "$bbops" ] || grep -qE "$ghops" <<<"$uq"$'\n'"$uqa"; } && postdoc=1
+[ -z "$bbops$ghop" ] || postdoc=1
 # A read-only gh call can still run code: the browser --web or gh browse opens (gh config set picks it), another gh
 # or config a variable picks (PATH=/x gh, HOME=…; gh, export, zsh's path, a function named gh), and a program its
 # output is piped into (| xargs env, | sh, >(…)). Each asks (denied unattended), wherever the call sits: chained, or
@@ -816,29 +857,38 @@ bbn=$(sed -E 's/msgraph-cli(@[^[:space:]]*)?[[:space:]]+msgraph([[:space:]]|$)/m
 [ -z "$bbops" ] || [ "$bbn" = 1 ] ||
   decide deny "Blocked: a PR/Jira comment post, review, PR merge or Teams/mail send must be the only bitbucketdc-cli/forgejo-cli/jiradc-cli/msgraph call in its command. $alone"
 
-# Tokens, quotes honoured (xargs fails on an unbalanced quote: a heredoc's text, say). An unquoted ; or ) becomes a
-# token of its own first, so x; ends a call and a quoted 'x;' (a --subject value) doesn't, and the ) closing a $(…)
-# or (…) ends its last word while a quoted one (a title "X (S6)", a file "/tmp/b(") stays in it.
-tokstr=$(printf '%s' "$cmd" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s)
+# Tokens, quotes honoured (xargs fails on an unbalanced quote: a heredoc's text, say). An unquoted ; ) | & or redirect
+# becomes a token of its own first, marked (sep, red), so x; or x>log ends the word and a quoted 'x;' or '|' (a
+# --subject value) doesn't, and the ) closing a $(…) or (…) ends its last word while a quoted one (a title "X (S6)", a
+# file "/tmp/b(") stays in it. (Not \001 for a mark: bash 3.2 uses it itself.) <( and >( stay in their word.
+sep=$'\005' red=$'\006'
+tokstr=$(printf '%s' "$cmd" | awk -v q="'" -v S="$sep" -v R="$red" '{ s = s (NR > 1 ? "\n" : "") $0 } END { gsub("[" S R "]", "_", s); n = length(s)
   for (j = 1; j <= n; j++) { c = substr(s, j, 1)
     if (iq != q && c == "\\") { o = o c substr(s, j + 1, 1); j++; continue }
-    if (iq == "") { if (c == "\"" || c == q) iq = c; else if (c == ";" || c == ")") { o = o " " c " "; continue } } else if (c == iq) iq = ""
+    if (iq == "") { if (c == "\"" || c == q) iq = c
+      else if (c == ";" || c == ")") { o = o " " S c " "; continue }
+      else if (c ~ /[|&<>]/ && substr(s, j, 2) !~ /^[<>]\(/) { r = substr(s, j, 8)
+        if (match(r, /^(<<-|&?[<>]+&?[|]?)/)) { if (c != "&") sub(/(^|[ \t])[0-9]+$/, " ", o); m = R }   # its fd (2>) goes too
+        else { match(r, /^([|][|&]?|&&?)/); m = S }
+        o = o " " m substr(r, 1, RLENGTH) " "; j += RLENGTH - 1; continue } }
+    else if (c == iq) iq = ""
     o = o c }
   printf "%s", o }' | xargs printf '%s\n' 2>/dev/null) && [ -n "$tokstr" ] ||
-  { [ -z "$bbops" ] && ! grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
+  { [ -z "$bbops$ghop" ] && pass; decide deny "Blocked: this command mentions a PR/Jira comment post or a PR merge, and the approval hook can't parse it. $alone"; }
 toks=()
 while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # Walk the tokens: each CLI call (up to |, ;, &&, ||) is read as SUB TARGET [flags]; a gh call (gh where a command
 # starts) as GROUP VERB TARGET with its flags anywhere.
 groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key stack status variable version workflow '
-calls=0 ghcalls=0 apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
+ghread='^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$'
+calls=0 ghcalls=0 unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
   b=${t%;}; b=${b#\(}; b=${b#\$\(}; b=${b%\)}
   # Where a command starts: first, after a separator, or after a command prefix (env, VAR=x, sudo …) that itself
   # starts one (brew list rtk gh: rtk there is an argument, so gh is too).
-  case "$prev" in ''|'|'|'||'|'&&'|';'|'&'|'('|'$(') st=1 ;;
+  case "$prev" in ''|"$sep"*|'('|'$(') st=1 ;;
     env|command|rtk|proxy|exec|time|nohup|sudo|xargs|then|do|else|'!'|'{'|if|while|until|[A-Za-z_]*=*) ;; *) st= ;; esac
   case "$t" in
     *bitbucketdc-cli*|*forgejo-cli*|*jiradc-cli*) h= ;;
@@ -850,8 +900,12 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   esac
   cli=$t args=()
   while [ "$i" -lt "${#toks[@]}" ]; do
-    a=${toks[$i]}; case "$a" in '|'|'||'|'&&'|';'|'&'|')') break ;; esac
-    i=$((i + 1)); args+=("$a")
+    a=${toks[$i]}; case "$a" in "$sep"*) break ;; esac
+    i=$((i + 1))
+    # a redirect and its target are no words of the call; a target that may be more than this one word ($(…), ${x:-a b},
+    # zsh's >! f) stays one, so a gated call holding it is refused
+    case "$a" in "$red"*) case "${toks[$i]:-$sep}" in "$sep"*|*'$'*|*'`'*|'!'*) ;; *) i=$((i + 1)) ;; esac; continue ;; esac
+    args+=("$a")
   done
   if [ "$h" = ms ]; then
     [ "${args[0]:-}" != msgraph ] || args=("${args[@]:1}")   # npx -p PKG msgraph …
@@ -980,28 +1034,36 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     esac
     shift
   done
+  # gv: GROUP VERB as gh finds them, where any flag before the verb but help, -x or --x with no =, takes the next word
+  # (gh issue -l new list is a list, gh pr -B list create a create). pos reads -B list as a verb, so the two must agree.
+  # cutv: an unquoted $(…) or `…` before the verb, cut in words or at its own | or ) by the tokens (gh pr -R $(cat f|head -1) merge).
+  gv=() x= cutv=
+  for v in ${args[@]+"${args[@]}"}; do
+    [ "${#gv[@]}" -ge 2 ] || case "$v" in *'$('*')'*) ;; *'$('*) cutv=1 ;; *'`'*'`'*) ;; *'`'*) cutv=1 ;; esac
+    if [ -n "$x" ]; then x=; continue; fi
+    case "$v" in --) break ;; ''|-h|--help|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") ;; esac
+  done
   # Its words must be plain: a variable or $(…) there, or an unknown group (an alias), can't be read.
   # A plain $var past a plain read-only group and verb (a status poll's `for n in …; do gh pr view $n`) reads only.
   case "${pos[*]:-}" in *'$('*|*'`'*) ro= ;; *) ro=1 ;; esac
-  [[ -n $ro && "${pos[0]:-}${pos[1]:-}" != *'$'* ]] && grep -qE "^$ghro" <<<" ${pos[0]:-} ${pos[1]:-}" || ro=
+  [[ -n $ro && "${pos[0]:-}${pos[1]:-}" != *'$'* ]] && grep -qE "^$ghro" <<<" ${pos[0]:-} ${pos[1]:-}" && grep -qE "^$ghro" <<<" ${gv[0]:-} ${gv[1]:-}" || ro=
   [ -n "$ro" ] || case "${pos[*]:-}" in *'$'*|*'`'*) plainer "Blocked: gh with a variable or \$(…) in its words can't be checked by the approval hook. $alone" expands ;; esac
   { [[ ${pos[0]:-} != *[[:space:]]* ]] && { [[ ${pos[0]:-} != pr && ${pos[0]:-} != issue ]] || [[ ${pos[1]:-} != *[[:space:]]* ]]; }; } ||
     plainer "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
-  # new is gh's alias of create, the one alias of a verb gated here. gv: GROUP VERB as gh finds them, where any flag
-  # before the verb but help, -x or --x with no =, takes the next word (gh issue -l new list is a list).
-  gv=() x=
-  for v in ${args[@]+"${args[@]}"}; do
-    if [ -n "$x" ]; then x=; continue; fi
-    case "$v" in --) break ;; ''|-h|--help|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") ;; esac
-  done
-  case "${gv[*]:0:2}" in 'pr new'|'issue new')
-    [ "${pos[1]:-}" = new ] ||
-      plainer "Blocked: gh ${gv[0]} with a flag before new can't be checked by the approval hook. Put the flags after: gh ${gv[0]} create -R OWNER/REPO …"
-    pos[1]=create ;;
-  # Denied below, as issue artifact create is.
-  'issue artifact') [ "${gv[2]:-}" != new ] || pos+=(create) ;;
+  [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack)
+    plainer "Blocked: gh with \$(…) before its verb can't be checked by the approval hook. $alone" ;; esac
+  # new is gh's alias of create, the one alias of a verb gated here.
+  case "${gv[*]:0:2}" in 'pr merge'|'pr comment'|'pr review'|'pr create'|'pr new'|'issue comment'|'issue create'|'issue new')
+    v=${gv[1]}; [ "$v" != new ] || v=create
+    [ "${pos[*]:0:2}" = "${gv[*]:0:2}" ] || { [ -n "$hp" ] && [ "$v" != create ]; } ||
+      plainer "Blocked: gh ${gv[0]} with a flag before ${gv[1]} can't be checked by the approval hook. Put the flags after: gh ${gv[0]} $v -R OWNER/REPO …"
+    pos[1]=$v ;;
+  # Denied below: gh issue artifact create.
+  'issue artifact') case "${gv[2]:-}" in create|new) pos=(issue artifact create) ;; esac ;;
+  'stack '*) [ "${pos[0]:-}" = stack ] ||
+      plainer "Blocked: gh with a flag before stack can't be checked by the approval hook. Put the flags after: gh stack SUBCOMMAND …" ;;
   esac
   case "${pos[*]:0:2}" in
     # mfl: its flags but -R/--repo, sorted (a land grant takes only --auto --rebase); ? with an expansion among its
@@ -1033,7 +1095,10 @@ while [ "$i" -lt "${#toks[@]}" ]; do
         shift
       done ;;
     # A create misread above (a value flag before the verb: gh pr -B main create) still counts.
-    'pr '*|'issue '*) [[ " ${pos[*]:2} " != *" create "* ]] || [[ ${pos[1]} =~ ^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$ ]] ||
+    # unread: no verb gh knows was read (gh pr -t $(date) merge: the walk stops at the ")"), so a text that looks like
+    # a gated call is denied below.
+    ''|pr|issue|'pr '*|'issue '*) [[ ${gv[1]:-} =~ $ghread || ${gv[1]:-} = ls ]] || unread=1
+      [[ " ${pos[*]:2} " != *" create "* ]] || [[ ${pos[1]} =~ $ghread ]] ||
         plainer "Blocked: gh ${pos[0]} with a flag before create can't be checked by the approval hook. Put the flags after: gh ${pos[0]} create -R OWNER/REPO …"
       continue ;;
     # gh stack: help, and the verbs that only read or move branches, pass. submit and link open a PR for each branch
@@ -1041,6 +1106,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     # never in an apply session (its PRs are scrubbed). Every other verb (merge lands the whole stack, unstack drops
     # it on GitHub, alias writes a wrapper the hook can't see, feedback opens a browser, one unknown here) asks.
     stack|'stack '*) [ -z "$hp" ] || continue
+      [ -n "${pos[1]:-}" ] || unread=1
       # A flag before the verb may take a value the walk reads as the verb (gh stack --remote origin merge).
       [ "${args[1]:-}" = "${pos[1]:-}" ] ||
         plainer "Blocked: gh stack with a flag before its subcommand can't be checked by the approval hook. Put the flags after: gh stack SUBCOMMAND …"
@@ -1114,7 +1180,7 @@ done
 if [ "$calls" = 0 ]; then
   # Only read-only gh calls (pr list, issue view, api GET) or gh as a word: nothing to gate. A post or merge the walk
   # couldn't find as a call (quoted, glued, inside bash -c) fails closed.
-  [ -z "$bbops" ] && { [ "$ghn" = "$ghcalls" ] || ! grep -qE "$ghops" <<<"$uq"$'\n'"$uqa"; } && pass
+  [ -z "$bbops" ] && { [ -z "$ghop" ] || { [ "$ghn" = "$ghcalls" ] && [ -z "$unread" ]; }; } && pass
   decide deny "Blocked: the approval hook can't read this as one PR/Jira comment post or PR merge. $alone"
 fi
 # Each read-only gh mention is one, never the gated call too: a hidden second post or merge still counts.
