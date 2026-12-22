@@ -15,12 +15,16 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   `noverdict` (denials whose classifier gave no verdict, by cause: a hook changed the
                                   call's input, another call in the response was changed, the response ended first)
   context [days=7] [split_iso] [project_rx]  context per request (avg, median, >200K and excess, base median) for
-                                  all, since split, and matching projects; `over` rows per session; `fork` rows
-  units [days=7] [--merge|--done|--post RX] [--merged FILE] [--keys FILE]  merged PRs, finished
-                                  tickets, review posts (not --parent-id replies) whose command ran, one row each; USD per unit on stderr.
-                                  --merged: the adapter's `yesterday EPOCH KEY…` output, whose merges of the sessions'
-                                  keys count too (a reviewer pressed merge); merge_ran on stderr is the ones a session
-                                  ran. --keys: also write the sessions' task keys to FILE, one line, for `yesterday`
+                                  all, since split, and matching projects; `over` rows per session; `fork` rows; an
+                                  image in a `result` row is sized by its tokens (2.6 bytes each), not its base64
+  units [days=7] [--merge|--done|--post RX] [--merged FILE] [--prs FILE [--repo OWNER/REPO]] [--keys FILE]  merged PRs,
+                                  finished tickets, review posts (not --parent-id replies) whose command ran, one row each; USD per unit on stderr (a merge:
+                                  per_claude_merge, over the merges no Gemini run made).
+                                  Session `gemini`: a PR a Gemini run's report says it merged. Session `host`: one merged
+                                  by someone else, from --merged (the adapter's `yesterday EPOCH KEY…` output, the
+                                  sessions' keys) or --prs (the host's PR list: number, headRefName, mergedAt,
+                                  isCrossRepository; a branch named after a session or its key). stderr counts each:
+                                  merge_gemini, merge_host, merge_ran (a session ran it). --keys: also write the sessions' task keys to FILE, one line, for `yesterday`
   waits [days=7] [min=5]          tool calls whose result came back >= min minutes later (prompts, hangs); `sleep`
                                   marks one the machine slept through half of (pmset -g log: a Sleep to the next full
                                   Wake) or, before that log starts, one ending in the same minute in 3+ sessions; totals
@@ -43,8 +47,10 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   merges DIR PRS_JSON [days=7] [OWNER/REPO] [RUNS_JSON]
                                   DIR/units.tsv's merge rows against the host's PR list (number, createdAt, mergedAt):
                                   distinct, duplicate, not merged, merge command -> merged, open -> merged, session
-                                  start -> merge command, the host's merged/opened in the window, $ per PR; then a
-                                  `quality` row per merged PR: #N, the merging session's kind (host, unknown), CI runs
+                                  start -> merge command, the host's merged/opened in the window, Claude $ per
+                                  Claude-merged PR (with OWNER/REPO, of the sessions started in REPO's folder), Gemini
+                                  apart (merges, runs, pool %, the Claude $ of reviewing and coordinating it); then a
+                                  `quality` row per merged PR: #N, the merging session's kind (host, gemini, unknown), CI runs
                                   failed between open and merge, CI flakes (re-runs that passed), first-try green 1/0,
                                   review rounds sent back (CHANGES_REQUESTED, or review-REPO-N-rK sessions'
                                   rounds past the first, with OWNER/REPO), follow-up PRs (same branch later, or fixes/reverts/follow-up next to #N); `-`
@@ -53,14 +59,14 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   per kind ends with the merging sessions' median $ per PR they merged
   spend [days=7] DIR              where the window's spend went, as Markdown: by account, project, session, kind,
                                   model, trigger and context size; rebuilds of big contexts, wakes, test runs, gh
-                                  calls, handovers (--handover, a coordinator's --successor). Writes
+                                  calls and why they failed, handovers (--handover, a coordinator's --successor). Writes
                                   DIR/spend-{req,sess,wakes,ev}.tsv first
   injections [--since D] [--until D]  the "read DOC when EVENT" pointers doc-inject.sh and posting_rules cover, per
                                   context, sessions split by start at their install (2026-12-11T19:15; --since
                                   defaults 28 days before it, --until to now): `coverage` rows (arose, read, covered =
                                   read or injected; relays by prompt vs mid-turn), `outcome` rows (repeat denials,
                                   --body-file posts, relay failures, hand-written relays, pane repeats) by covered or
-                                  not, relays the worker's hook rejected by cohort, `bytes` injected per doc, and a
+                                  not, gated calls blocked only because the hook timed out (never a denial), relays the worker's hook rejected by cohort, `bytes` injected per doc, and a
                                   `gate` row per doc for the docs cleanup's pointer cuts (wait: < 7 days or n < 30;
                                   wait: no baseline; fail; pass)
   triggers SESSION_PREFIX|NAME [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other;
@@ -92,8 +98,10 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   an `escalations` line (chunk handovers with --escalate in the window, when any)
   kinds [days=7]                  per kind/model/effort of the usage log's start lines (session-status --kind KIND NAME),
                                   joined to sessions by hashed name and their successors (or agy/NAME.meta for Gemini
-                                  runs): starts, joined, USD (sum, median; `-` for flat-pool agy runs), share reaching
-                                  `reply … done` (agy: report first line `· merged` or `· done`), handovers, nudges
+                                  runs; `gemini-…>opus`: no run started and a Claude session did the work): starts,
+                                  joined, USD (sum, median; `-` for flat-pool agy runs), share reaching `reply … done`
+                                  (coordinator app: a turn's last message with a line `done`; agy: report first line
+                                  `· merged` or `· done`), handovers, nudges
                                   (agy: sends in its transcript), median minutes to done, escalations, median advisor
                                   calls per start and their USD (subagents' too), fallback (starts from a model list
                                   with alt > 0; `-` for single-value starts), and pool_pct (median Gemini weekly
@@ -117,8 +125,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   entries whose history a session read against the rest
   start [days=7]                  one row per coordinator started in the window: its entrypoint, Start's requests, context
                                   at the first request (base) and after Start, Start's increment, and its tokens by
-                                  part (skill, coord_docs, feature_docs, project_docs, schemas, status, rest) and its
-                                  start_ctx (the hook's Start context: injected, cancelled, none); then the
+                                  part (skill, coord_docs, feature_docs, project_docs, schemas, status, rest), the
+                                  injected Start context's tokens (in base) and its start_ctx (the hook's Start context: injected, cancelled, none); then the
                                   medians, per entrypoint too, the targets, and means per Start: `rest LABEL tokens` by
                                   tool call, hook text, messages and model output; `calls LABEL calls requests`
   loads [days=7]                  one row per session kind (sessions started in the window): messages (mid-turn too),
@@ -224,11 +232,16 @@ def project_filter(arg):
         d = os.path.basename(os.path.dirname(f))
         if not d.startswith(enc):
             return False
-        cwd = next((o["cwd"] for _, o in lines(f) if isinstance(o.get("cwd"), str)), None)
+        cwd = first_cwd(f)
         if cwd is None:
             return any(d == e or d.startswith(e + "--") for e in enc)
         return any(cwd == r or cwd.startswith(r.rstrip("/") + "/") for r in rs)
     return keep
+
+
+def first_cwd(f):
+    """The folder transcript F's session started in, or None."""
+    return next((o["cwd"] for _, o in lines(f) if isinstance(o.get("cwd"), str)), None)
 
 
 def project_root_filter(arg):
@@ -413,18 +426,20 @@ def events(days=7):
     window(days)
     nv = dict.fromkeys([k for k, _ in NOVERDICT] + ["other"], 0)
     print("session\tts\tkind\tdetail\tdetail2\ttest")
+    done = set()
     for f in transcripts():
         sid = os.path.basename(f)[:8]
         test = headless(f)
-        uses = {}  # tool_use_id -> (name, input)
+        uses, mine = {}, set()  # tool_use_id -> (name, input)
         for _, o in lines(f):
+            cp = copied(o, done, mine)   # read for its calls (a result of the fork's own may answer one), never counted
             ts = o.get("timestamp", "")
             if out_of(ts) or o.get("isSidechain"):
                 continue
             m = o.get("message") or {}
             c = m.get("content")
             blocks = c if isinstance(c, list) else []
-            row = lambda k, a, b="": print("\t".join([sid, ts[:16], k, clip(a), clip(b), test]))
+            row = lambda k, a, b="": cp or print("\t".join([sid, ts[:16], k, clip(a), clip(b), test]))
             if o.get("type") == "assistant":
                 for b in blocks:
                     if b.get("type") == "tool_use":
@@ -452,7 +467,7 @@ def events(days=7):
                         # The hook's or classifier's own words, so a split hint can be told from a refusal.
                         msg = " ".join(rc.split())[:160]
                         row("deny", f"{name}: {arg}", f"{pd.get('source')}/{pd.get('reasonType')}: {msg}")
-                        if "gave no verdict" in rc and not test:
+                        if "gave no verdict" in rc and not test and not cp:
                             full = " ".join(rc.split())
                             nv[next((k for k, t in NOVERDICT if t in full), "other")] += 1
                     elif b.get("is_error"):
@@ -469,6 +484,7 @@ def events(days=7):
                         row("ran", cmd.strip())
                 elif k == "human":
                     row("human", txt)
+        done |= mine
     print("noverdict " + " ".join(f"{k}={v}" for k, v in nv.items()), file=sys.stderr)
 
 
@@ -571,10 +587,40 @@ def context(days=7, split="", project=""):
             print(f"tool\t{sid}\t{nm}\t{n}\t{what}")
 
 
+def image_bytes(src, dims):
+    """An image block's size as text bytes: its tokens (width x height / 750 of the size shown, at most 4784) at 2.6
+    bytes a token, reads()'s prose ratio. The size: DIMS (toolUseResult.file.dimensions), else a PNG's own header,
+    else 1600 tokens."""
+    w, h = (dims.get("displayWidth") or dims.get("originalWidth"), dims.get("displayHeight") or dims.get("originalHeight")) \
+        if isinstance(dims, dict) else (None, None)
+    if not (w and h):
+        try:
+            head = base64.b64decode(str(src.get("data") or "")[:32])
+        except ValueError:
+            head = b""
+        if head[:4] == b"\x89PNG" and len(head) == 24:
+            w, h = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return round((min(w * h / 750, 4784) if w and h else 1600) * 2.6)
+
+
+# A path's folders inside a command (not a URL's): dropped, so its opening reaches the file's name
+DIRS = re.compile(r"(?<![\w.:/])~?/(?:[^\s\"'/;|&]+/)+(?=[^\s\"'/;|&])")
+
+
+def opening_of(inp):
+    """What a tool call was about, in 60 characters: its command (paths cut to their file), its file's path (the end of
+    it), URL, pattern, description or whole input."""
+    key = next((k for k in ("command", "file_path", "notebook_path", "url", "pattern", "description") if inp.get(k)), None)
+    arg = str(inp[key]) if key else json.dumps(inp)
+    if key in ("file_path", "notebook_path"):
+        arg = doc_key(arg)
+        return clip(arg if len(arg) <= 60 else "…" + arg[-59:], 60)
+    return clip(DIRS.sub("", arg) if key == "command" else arg, 60)
+
+
 def tool_results(f, done):
-    """Main transcript F's tool results in the window as (tool, bytes, opening): bytes of the result's text (an image's
-    base64 data), opening the call's command, path, URL, pattern or input, 60 characters. A fork's copy of its
-    parent's results is left out (copied(), DONE)."""
+    """Main transcript F's tool results in the window as (tool, bytes, opening): bytes of the result's text (an image:
+    image_bytes()), opening the call's opening_of(). A fork's copy of its parent's results is left out (copied(), DONE)."""
     calls, out, mine = {}, [], set()
     for _, o in lines(f):
         m = o.get("message")
@@ -585,11 +631,13 @@ def tool_results(f, done):
                 continue
             if b.get("type") == "tool_use":
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                arg = next((inp[k] for k in ("command", "file_path", "notebook_path", "url", "pattern", "description") if inp.get(k)), None)
-                calls[b.get("id")] = (b.get("name") or "?", clip(arg if arg is not None else json.dumps(inp), 60))
+                calls[b.get("id")] = (b.get("name") or "?", opening_of(inp))
             elif b.get("type") == "tool_result" and not out_of(o.get("timestamp") or ""):
-                rc = b.get("content")
+                rc, tr = b.get("content"), o.get("toolUseResult")
+                fl = tr.get("file") if isinstance(tr, dict) else None
+                dims = fl.get("dimensions") if isinstance(fl, dict) else None
                 n = len(rc.encode()) if isinstance(rc, str) else sum(
+                    image_bytes(x.get("source") or {}, dims) if x.get("type") == "image" else
                     len(str(x.get("text") or (x.get("source") or {}).get("data") or "").encode()) for x in rc or [] if isinstance(x, dict))
                 nm, what = calls.get(b.get("tool_use_id"), ("?", ""))
                 out.append((nm, n, what))
@@ -617,13 +665,16 @@ def units(days=7, *opts):
     """Units of work whose command ran (its result is neither an error nor a denial): `merge`, `done` (a ticket
     finished) and `post` (a review comment posted from a review session: its start line's kind is review, or with no start line its name or first prompt says
     review; a --parent-id reply left out; a PR review session that posted nothing counts its done reply instead), one
-    row per unit id, first time. --merge/--done/--post RX override the regexes (one capture group: the id);
-    --project (a global option) keeps one project's transcripts. The totals line on stderr gives USD per merge and per
-    finished ticket over those sessions, and per post over the review sessions among them."""
+    row per unit id, first time. A merge no session ran is a row too: session `gemini` (a Gemini run's report says merged)
+    or `host` (--merged FILE, an adapter's `yesterday` output; --prs PRS_JSON [--repo OWNER/REPO], a PR merged from a
+    branch named after a session or its task; `gemini` when that is a Gemini run's). --merge/--done/--post RX override the regexes (one capture group: the id);
+    --project (a global option) keeps one project's transcripts. The totals line on stderr gives USD per
+    merge no Gemini run made (per_claude_merge) and per finished ticket over those sessions, and per post over the
+    review sessions among them."""
     window(days)
     o_ = dict(zip(opts[::2], opts[1::2]))
     rx = {k: re.compile(o_.get(f"--{k}", v)) for k, v in UNITS.items()}
-    found, total, review, keys = {}, 0.0, 0.0, set()
+    found, total, review, keys, names = {}, 0.0, 0.0, set(), set()
     starts = {}   # sess hash: [(t, kind)] in time order (a reused name has several)
     for o in log_lines("start"):
         if o.get("sess"):
@@ -633,7 +684,8 @@ def units(days=7, *opts):
         sid = os.path.basename(f)[:8]
         cost = sum(c for _, _, c in requests(f))
         total += cost
-        hits, is_review, first = unit_hits(f, rx, starts)
+        hits, is_review, first, called = unit_hits(f, rx, starts)
+        names |= called
         if k := task().search(first):
             keys.add(k.group(1))
         for key, ts, cmd in hits:
@@ -646,22 +698,49 @@ def units(days=7, *opts):
     if o_.get("--keys"):
         with open(o_["--keys"], "w", encoding="utf-8") as fh:
             fh.write(" ".join(sorted(keys)) + "\n")
+    ours = [key[1] for key in found if key[0] == "merge"]
+
+    def add(ref, sid, ts, text):   # a merge no session's command ran, unless its PR is counted already
+        if not any(same_pr(ref, o) for o in ours):
+            ours.append(ref)
+            found[("merge", ref)] = sid
+            print("\t".join(["merge", ref, sid, ts, text]))
+    agy = [r for r in agy_runs() if not PROJECT_ROOT or PROJECT_ROOT(r["root"])]
+    # a run's branch and task are its name; one a Claude session took over under that name is Claude's
+    gem_names = {r["name"] for r in agy} - {re.sub(r"-prev-\d+$", "", n) for n in names}
+    who = lambda name: "gemini" if name in gem_names else "host"
+    for r in agy:
+        if r["merged"] and r["end_at"] and r["end_at"] >= CUT:
+            add(r["merged"], "gemini", time.strftime("%Y-%m-%dT%H:%M", time.gmtime(r["end_at"])), f"{r['name']}: merged by a Gemini run")
     if o_.get("--merged"):
-        # Same PR: same number, and the same repo when both name one (a merge run as `merge 22` names none).
-        def same(a, b):
-            (ra, _, na), (rb, _, nb) = a.rpartition("#"), b.rpartition("#")
-            ra, rb = ra.split("/")[-1], rb.split("/")[-1]
-            return na == nb and (not ra or not rb or ra == rb)
-        ours = [key[1] for key in found if key[0] == "merge"]
         for key, ts, ref in host_merges(o_["--merged"], keys):
-            if not any(same(ref, o) for o in ours):
-                ours.append(ref)
-                found[("merge", ref)] = "host"
-                print("\t".join(["merge", ref, "host", ts, f"{key}: merged on the code host"]))
+            add(ref, who(key), ts, f"{key}: merged on the code host")
+    if o_.get("--prs"):
+        base, starts_ = {re.sub(r"-prev-\d+$", "", n) for n in names} | keys, tuple(k + "-" for k in keys)
+        with open(o_["--prs"], encoding="utf-8") as fh:
+            prs = json.load(fh)
+        for p in sorted(prs, key=lambda p: p.get("mergedAt") or ""):
+            br, at = (p.get("headRefName") or "").rsplit("/", 1)[-1], (p.get("mergedAt") or "")[:19]
+            if at and not out_of(at) and not p.get("isCrossRepository") and (br in base or br in gem_names or br.startswith(starts_)):
+                add(f"{o_['--repo']}#{p['number']}" if o_.get("--repo") else str(p["number"]), who(br), at[:16],
+                    f"{br}: merged on the code host")
     n = {k: sum(1 for key in found if key[0] == k) for k in UNITS}
-    per = lambda k, v: f"{k}={v} per_{k}={(review if k == 'post' else total) / v:.1f}" if v else f"{k}=0"
-    print(f"usd={total:.0f} review_usd={review:.1f} " + " ".join(per(k, v) for k, v in n.items()) + f" merge_ran={ran}",
+    by = {w: sum(v == w for v in found.values()) for w in ("gemini", "host")}
+
+    def per(k, v):   # a Gemini run's merge costs no USD, so it never divides them
+        d = v - by["gemini"] if k == "merge" else v
+        cost = f" per_{'claude_merge' if k == 'merge' else k}={(review if k == 'post' else total) / d:.1f}" if d else ""
+        return f"{k}={v}{cost}"
+    print(f"usd={total:.0f} review_usd={review:.1f} " + " ".join(per(k, v) for k, v in n.items())
+          + "".join(f" merge_{w}={v}" for w, v in by.items()) + f" merge_ran={ran}",
           file=sys.stderr)
+
+
+def same_pr(a, b):
+    """Whether two PR refs are one: the same number, and the same repo when both name one (`merge 22` names none)."""
+    (ra, _, na), (rb, _, nb) = a.rpartition("#"), b.rpartition("#")
+    ra, rb = ra.split("/")[-1], rb.split("/")[-1]
+    return na == nb and (not ra or not rb or ra == rb)
 
 
 def host_merges(path, keys):
@@ -683,7 +762,8 @@ def host_merges(path, keys):
 
 
 def unit_hits(f, rx, starts=None):
-    """A transcript's units whose command ran: ([(key, ts, command)], whether it's a review session). key is
+    """A transcript's units whose command ran: ([(key, ts, command)], whether it's a review session, its first
+    prompt, every name it had). key is
     (kind, id), or (kind, id, session) for a post. A review session: the kind of the start line (STARTS: sess hash to
     [(t, kind)]) one of its names hashes to, the latest before it began as kinds() joins them, else (no start line)
     its name or first prompt says review."""
@@ -736,7 +816,7 @@ def unit_hits(f, rx, starts=None):
         next((f"{m.group(1)}#{m.group(2)}" for n in sorted(names) if (m := REVIEW_NAME.search(n))), None)
     if review and replied and pr and not any(x[0][0] == "post" for x in hits):
         hits.append((("post", pr, sid), replied, "reply done (review replied, not posted)"))
-    return [x for x in hits if review or x[0][0] != "post"], review, first
+    return [x for x in hits if review or x[0][0] != "post"], review, first, names
 
 
 # A PR review session's name (review-watch.md: [PREFIX-]review-REPO-N, a re-review round K's -rK; a handed-over
@@ -823,10 +903,11 @@ def stat(f):
     s = dict(sid=os.path.basename(f)[:8], first="", ts0="", ts1="", growth=0, peak=0, inp=0, out=0, cr=0, cw=0,
              turns=0, comp=0, models={}, findings=0, reviews=0, steps=0, done_t=set(), usd=0.0, names=set(), nudges=0,
              done_at="", adv=0, adv_usd=0.0, ctxs=[], mids={}, soft=False, hard=False, edit=None, cut=None,
-             self_handover=False)
+             self_handover=False, entry="", effort="")
     seen, prev, done_ids, reply_ids = set(), None, set(), set()
     for _, o in lines(f):
         ts, t = o.get("timestamp") or "", o.get("type")
+        s["entry"] = s["entry"] or o.get("entrypoint") or ""
         m = o.get("message") or {}
         c = m.get("content")
         blocks = c if isinstance(c, list) else []
@@ -847,6 +928,12 @@ def stat(f):
             s["soft"] = s["soft"] or bool(re.search(r"Context is at \d+K: ", hook))
             s["hard"] = s["hard"] or bool(re.search(r"Context is at \d+K, past the hard stop", hook))
         if t == "assistant":
+            s["effort"] = s["effort"] or str(o.get("effort") or "")
+            # The coordinator app's sessions have no reply tool: a turn whose first or last line is `done` or `done: …`
+            # (the two lines the app reads) is theirs
+            ends = txt.strip().splitlines()
+            if s["entry"] == "sdk-ts" and m.get("stop_reason") == "end_turn" and any(re.match(r"done(?::|\s*$)", x) for x in ends[:1] + ends[-1:]):
+                s["done_at"] = s["done_at"] or ts
             rid = m.get("id") or o.get("requestId")
             if rid and rid not in seen:
                 seen.add(rid)
@@ -989,22 +1076,31 @@ def log_gap():
 
 
 def agy_done(path):
-    """Whether an agy worker's report first line ends in `· merged` or `· done`."""
+    """How an agy worker's report first line ends (`· merged` or `· done`: that word, else ""), and its PR as OWNER/REPO#N:
+    the one the first line numbers (just N when no link gives its repo), else the link on its `PR` line, else its first
+    link (or "")."""
     if not path:
-        return False
+        return "", ""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            line = fh.readline().strip()
+            text = fh.read()
     except OSError:
-        return False
+        return "", ""
+    line = text.split("\n", 1)[0].strip()
     if "·" not in line:
-        return False
-    tail = line.rsplit("·", 1)[-1].strip().lower()
-    return bool(re.match(r"^(?:pr\s+#\d+\s+)?(?:merged|done)\b", tail))
+        return "", ""
+    m = re.match(r"(?:pr\s+#\d+\s+)?(merged|done)\b", line.rsplit("·", 1)[-1].strip().lower())
+    link = r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/(?:pull|-/merge_requests)/(\d+)"
+    links, own = re.findall(link, text), re.search(r"^\W*PR\b.*?" + link, text, re.M)
+    if num := re.search(r"#(\d+)", line.rsplit("·", 1)[-1]):
+        pr = next((f"{r}#{n}" for r, n in links if n == num.group(1)), num.group(1))
+    else:
+        pr = next((f"{r}#{n}" for r, n in ([own.groups()] if own else []) + links), "")
+    return m.group(1) if m else "", pr
 
 
 def agy_runs():
-    """Gemini/agy runs from CACHE/agy/*.meta with .end, report done status, transcript sends and pool-overlap flag."""
+    """Gemini/agy runs from CACHE/agy/*.meta with .end, report done status and merged PR, transcript sends and pool-overlap flag."""
     d = os.path.join(CACHE, "agy")
     runs = []
     for f in sorted(glob.glob(os.path.join(d, "*.meta"))):
@@ -1031,12 +1127,17 @@ def agy_runs():
         tr = f[:-5] + ".transcript.jsonl"
         nudges = (sum(1 for _, o in lines(tr) if isinstance(o, dict) and o.get("type") == "user"
                       and (o.get("origin") or {}).get("kind") == "peer") if os.path.exists(tr) else 0)
+        done, pr = agy_done(m.get("report") or "")
+        if done == "merged" and "#" not in pr and os.path.exists(tr):   # no link in the report: the last merge it asked approval for
+            with open(tr, encoding="utf-8", errors="replace") as fh:
+                asked = re.findall(r"Action: merge ([\w.-]+/[\w.-]+#\d+)", fh.read())
+            pr = next((a for a in reversed(asked) if not pr or a.endswith("#" + pr)), pr)
         u0 = m.get("u0") if isinstance(m.get("u0"), int) and not isinstance(m.get("u0"), bool) else None
         u1 = end.get("u1") if isinstance(end.get("u1"), int) and not isinstance(end.get("u1"), bool) else None
         pool = "agy-claude" if str(m.get("model", "")).startswith("agy-claude") else "gemini"
         runs.append({
-            "name": m["name"], "at": m["at"], "end_at": end_at, "root": m.get("root") or "",
-            "done": agy_done(m.get("report") or ""), "nudges": nudges, "u0": u0, "u1": u1, "pool": pool,
+            "name": m["name"], "at": m["at"], "end_at": end_at, "root": m.get("root") or "", "wt": m.get("wt") or "",
+            "done": bool(done), "merged": pr if done == "merged" else "", "nudges": nudges, "u0": u0, "u1": u1, "pool": pool,
             "overlapped": False,
         })
     # Mark any run whose [at, end_at) overlapped another run on the same pool (un-ended: bounded by AGY_TIMEOUT 2h).
@@ -1052,12 +1153,29 @@ def agy_runs():
     return runs
 
 
+def pool_used(runs):
+    """Percent points of the weekly Gemini pool used while RUNS were going: the rises between their start and end
+    readings in time order, so overlapping runs count once and the weekly reset counts nothing. None: no readings.
+    shortcut: another project's runs going at the same time count too, and a run continued by `agy-run send` spans its
+    wait (merges() marks that figure `~`); log a reading per send to split them."""
+    reads_, used, last, on = [], 0, 0, 0
+    for r in runs:
+        if r["pool"] == "gemini" and None not in (r["u0"], r["u1"], r["end_at"]):
+            reads_ += [(r["at"], 1, r["u0"]), (r["end_at"], -1, r["u1"])]
+    for _, step, u in sorted(reads_):
+        if on:
+            used += max(0, u - last)
+        on, last = on + step, u
+    return used if reads_ else None
+
+
 def kinds(days=7):
     """Per kind, model and effort of the usage log's start lines in the window (session-status --kind KIND NAME): starts,
     joined (a session whose name hashes to the line's sess, started from it to that name's next start, plus its
-    Supersedes: successors; or agy/NAME.meta for a Gemini/agy model),
-    USD (sum, median per start; `-` for flat-pool agy runs), the share whose `reply … done` the gate let through (agy:
-    report first line `· merged` or `· done`), handovers, nudges (cross-session messages in; agy: sends in its
+    Supersedes: successors; or agy/NAME.meta for a Gemini/agy model; a Gemini start that has no run but a Claude session
+    is a row of its own, model `gemini-…>opus`, effort the session's),
+    USD (sum, median per start; `-` for flat-pool agy runs), the share whose `reply … done` the gate let through (a
+    coordinator app session: whose turn ended on a line `done`; agy: report first line `· merged` or `· done`), handovers, nudges (cross-session messages in; agy: sends in its
     transcript), median minutes from start to done (agy: meta `at` to `.end` `at`), escalations
     (session-status --handover --escalate), advisor calls per start (median) and their USD sum, fallback (starts with
     `alt > 0`, `-` for single-value starts), and pool_pct (median weekly percent delta `u1 - u0` of non-overlapping agy
@@ -1087,11 +1205,12 @@ def kinds(days=7):
             continue
         # A reused name: this start's sessions began from it (a minute of clock slack) to the name's next start.
         nxt = next((x["t"] for x in starts[i + 1:] if o.get("sess") and x.get("sess") == o["sess"]), float("inf"))
-        model = o.get("model", "?")
+        model, effort = o.get("model", "?"), o.get("effort", "?")
         alt = o.get("alt") if isinstance(o.get("alt"), int) and not isinstance(o.get("alt"), bool) else None
-        if model.startswith(("gemini-", "agy-")):
-            ar = [r for r in agy_by_hash.get(o.get("sess"), []) if o["t"] - 60 <= r["at"] < nxt - 60]
-            if ar and PROJECT_ROOT and not any(PROJECT_ROOT(r["root"]) for r in ar):
+        gem = model.startswith(("gemini-", "agy-"))
+        ar = [r for r in agy_by_hash.get(o.get("sess"), []) if o["t"] - 60 <= r["at"] < nxt - 60] if gem else []
+        if ar:
+            if PROJECT_ROOT and not any(PROJECT_ROOT(r["root"]) for r in ar):
                 continue
             g = [r for r in ar if not PROJECT_ROOT or PROJECT_ROOT(r["root"])][:1]
             e = sum(1 for x in escs if x.get("sess") and x.get("sess") == o.get("sess") and o["t"] <= x["t"] < nxt)
@@ -1108,15 +1227,18 @@ def kinds(days=7):
             # its --handover --escalate lines: sess hashes one of its sessions' names, logged from this start to the next
             hs = {o.get("sess")} | {hashlib.sha256(n.encode()).hexdigest()[:12] for s in g for n in s["names"]}
             e = sum(1 for x in escs if x.get("sess") and x.get("sess") in hs and o["t"] <= x["t"] < nxt)
+            if gem:   # logged as Gemini, but no run started: a Claude session that made a request did the work
+                w = next((s for s in g if s["model"] != "?"), None)
+                model, effort, g = (f"{model}>{w['model']}", w["effort"] or effort, g) if w else (model, effort, [])
         kind = o.get("what", "?") + (f":{o['size']}" if o.get("size") in ("S", "L") else "")   # M: as configured
         kind += f"+{o['advisor']}" if o.get("advisor") and isinstance(o["advisor"], str) else ""   # a trial arm: build+fable
-        groups.setdefault((kind, model, o.get("effort", "?")), []).append((o["t"], g, e, alt))
+        groups.setdefault((kind, model, effort), []).append((o["t"], g, e, alt))
     print("kind\tmodel\teffort\tstarts\tjoined\tusd\tusd_median\tdone_share\thandovers\tnudges\tminutes_to_done\tescalations"
           "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct")
     for (kind, model, effort), rows in sorted(groups.items()):
         alts = [a for _, _, _, a in rows if a is not None]
         fallback = sum(1 for a in alts if a > 0) if alts else "-"
-        if model.startswith(("gemini-", "agy-")):
+        if model.startswith(("gemini-", "agy-")) and ">" not in model:
             j = [g[0] for _, g, _, _ in rows if g]
             done_n = sum(1 for r in j if r["done"])
             mins = [(r["end_at"] - r["at"]) / 60 for r in j if r["done"] and r["end_at"] is not None and r["end_at"] >= r["at"]]
@@ -1312,12 +1434,13 @@ def sleep_spans():
 def waits(days=7, min_minutes=5):
     window(days)
     MIN = float(min_minutes)
-    rows = []
+    rows, done = [], set()
     for f in transcripts(every=True):   # a wake shows across projects: --project narrows the rows printed, not this
         sid = os.path.basename(f)[:8]
         keep = not PROJECT or PROJECT(f)
-        pend = {}
+        pend, mine = {}, set()
         for _, o in lines(f):
+            cp = copied(o, done, mine)
             ts = o.get("timestamp")
             if not ts or out_of(ts) or o.get("isSidechain"):
                 continue
@@ -1332,8 +1455,9 @@ def waits(days=7, min_minutes=5):
                     t0, name, arg = pend.pop(b["tool_use_id"])
                     mins = (P(ts) - P(t0)).total_seconds() / 60
                     pd = o.get("permissionDecision") or {}
-                    if mins >= MIN and name not in ("Monitor", "ScheduleWakeup", "Agent"):
+                    if mins >= MIN and not cp and name not in ("Monitor", "ScheduleWakeup", "Agent"):
                         rows.append((ts[:16], mins, keep, P(ts).timestamp(), [sid, t0[:16], f"{mins:.0f}", name, f"{pd.get('source')}/{pd.get('reasonType')}", re.sub(r"\s+", " ", arg)[:160]]))
+        done |= mine
     # A wait half of which the machine slept (pmset's log) is sleep, not a wait. Past that log (macOS keeps about a
     # week; none elsewhere) one ending in the same minute as waits in 2+ other sessions is the machine waking.
     # shortcut: the minute test misreads two sessions waking together or three answered in one minute by hand.
@@ -1827,8 +1951,9 @@ def doc_part(path):
 
 def kind_of(first, name, coord):
     """context-watch.sh's session kinds from the first prompt (coordinator, subcoordinator, chunk, review, task), with retro and other
-    told apart; a session with neither a task nor retro that opened the pane or ran the status command with --start,
-    --changes, --watch, --owner or --successor (lib.sh's coord_re) is a coordinator (a task that tests session-status stays a task)."""
+    told apart; a session with neither a task nor retro that opened the pane (COORD "pane"), or, unnamed or named as a
+    coordinator, ran the status command with --start, --changes, --watch, --owner or --successor (COORD "flags",
+    lib.sh's coord_re) is a coordinator (a task or a plugin's worker that tests session-status isn't)."""
     if re.search(r'^(?:Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))', first, re.M):
         return "coordinator"
     if re.match(r"\s*Coordinate +[A-Z][A-Z0-9]*-\d+([^0-9]|$)", first):
@@ -1841,7 +1966,19 @@ def kind_of(first, name, coord):
         return "task"
     if re.search(r"R&D run|(rnd|retro)-weekly|<command-name>/?(session-orchestration:)?(rnd|retro)<", first) or name.startswith(("rnd", "retro-weekly")):
         return "retro"
-    return "coordinator" if coord else "other"
+    return "coordinator" if coord == "pane" or coord and (not name or COORD_NAME.search(name)) else "other"
+
+
+COORD_NAME = re.compile(r"(?:^|-)coordinator(-prev-\d+|-next)?$")
+COORD_FLAG = re.compile(r"\s--(start|changes|watch|owner|successor)\b")
+
+
+def coord_of(coord, nm, cmd):
+    """kind_of's COORD after a call of tool NM (a Bash command CMD): "pane" once open_pane ran, else "flags" once a
+    coordinator's status flag did."""
+    if nm == "mcp__session-orchestration__open_pane":
+        return "pane"
+    return coord or (nm == "Bash" and STATUS_CMD.search(cmd) and COORD_FLAG.search(cmd) and "flags") or ""
 
 
 def call_label(nm, cmd, path):
@@ -1862,10 +1999,11 @@ def scan(f):
     request it first reached, tokens]: each request's growth less the previous output, split by characters over what
     arrived since; a rest item's what names its tool call or hook, card, msg, notification, prompt or text), the tool
     calls each request made (call_label), counts per kind of load, the request before the first typed prompt after
-    the first one, the request after the status watcher was armed, and whether it's a `-p` run."""
+    the first one, the request after the status watcher was armed, a coordinator app session's first turn's last request,
+    the Start context's tokens in the first request, and whether it's a `-p` run."""
     reqs, items, pending, calls, bg, seen, n, made = [], [], [], {}, set(), set(), {}, {}
-    first = name = ""
-    coord, typed, watch, test, entry, ctx, lost = False, None, None, False, "", "", False
+    first = name = coord = ""
+    typed, watch, turn, test, entry, ctx, lost, injected = None, None, None, False, "", "", False, 0
     add = lambda part, chars, what="": pending.append([part, chars, what])
     count = lambda k, v=1: n.__setitem__(k, n.get(k, 0) + v)
     for _, o in lines(f):
@@ -1893,7 +2031,9 @@ def scan(f):
             elif at == "hook_additional_context":
                 body = json.dumps(a.get("content", ""))
                 count("card", CARD in body)
-                ctx = ctx or "Start context, part" in body and "injected"   # start-inject.sh's text
+                if "Start context, part" in body:   # start-inject.sh's text
+                    ctx = ctx or "injected"
+                    injected += 0 if reqs else len(body)
                 add("rest", len(body), "card" if CARD in body else "hook")
             elif at == "hook_cancelled" and "start-inject.sh" in str(a.get("command", "")):
                 lost = True   # a part of the Start context never arrived (its hook was cancelled)
@@ -1936,6 +2076,8 @@ def scan(f):
                 pending.clear()
                 reqs.append([ctx_of(u),
                              u.get("output_tokens", 0), o.get("timestamp") or ""])
+            if turn is None and entry == "sdk-ts" and m.get("stop_reason") == "end_turn":
+                turn = len(reqs) - 1   # the coordinator app watches for it: no --watch, its Start is its first turn
             for b in c if isinstance(c, list) else []:
                 if not isinstance(b, dict) or b.get("type") != "tool_use":
                     continue
@@ -1949,11 +2091,9 @@ def scan(f):
                 if part == "rest" and ((nm == "Bash" and STATUS_CMD.search(cmd)) or (out and out.group(1) in bg)):
                     part = "status"
                 part = "schemas" if nm == "ToolSearch" else part
-                if nm == "Bash" and STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd):
-                    coord = True
-                    if watch is None and re.search(r"\s--watch\b", cmd):
-                        watch = len(reqs)  # this call's request is len(reqs) - 1: the next one is the first after it
-                coord = coord or nm == "mcp__session-orchestration__open_pane"
+                if watch is None and nm == "Bash" and STATUS_CMD.search(cmd) and re.search(r"\s--watch\b", cmd):
+                    watch = len(reqs)  # this call's request is len(reqs) - 1: the next one is the first after it
+                coord = coord_of(coord, nm, cmd)
                 count("worker_md", part == "coord_docs" and what == "worker.md")
                 count("sendmessage_call", nm == "SendMessage")
                 count("reply_call", nm == "mcp__session-orchestration__reply")
@@ -1971,6 +2111,7 @@ def scan(f):
         # attachments): its share took that too (3.6K for a ~0.7K card). Capped at its size (≥ 3 chars a token).
         it.append(min(share, it[1] // 3) if it[2] == "card" else share)
     return dict(kind=kind_of(first, name, coord), reqs=reqs, items=items, made=made, n=n, typed=typed, watch=watch, test=test, entry=entry or "-",
+                turn=turn, injected=round(injected / 2.4),   # hook text runs about 2.4 characters a token
                 start_ctx="cancelled" if lost else ctx or "none")
 
 
@@ -1990,24 +2131,25 @@ def start(days=7):
     """One row per coordinator that started in the window: its entrypoint (claude-desktop, cli: the harness base
     differs), its Start's requests, the context at the first request (base) and after Start, Start's own increment
     (after_start - base), and what Start added by part (tokens; rest: model output, small reads, hook text); then the medians.
-    Start ends at the request after the status watcher was armed, or the one before the first typed prompt after the
-    first if that comes sooner; with neither, at request 15. Medians: over all, then per entrypoint when several.
+    injected: the Start context's tokens (its characters / 2.4), already in base, so a part of neither increment nor rest.
+    Start ends at the request after the status watcher was armed, the one before the first typed prompt after the
+    first, or a coordinator app session's first turn's end, whichever comes first; with none, at request 15. Medians: over all, then per entrypoint when several.
     Then the targets, then what fills rest and reqs, as means per Start (so the rest rows add up to the mean rest):
     `rest LABEL tokens` by tool call (call_label), hook text, card, msg, notification, prompt, text, the model's
     output and `unrecorded` (growth no line names), most first; `calls LABEL calls requests` for every tool call
     Start made and `(none)` for a request with none (a turn's end: the next request is a wake). start_ctx: the
     Start context start-inject.sh gives the first prompt `injected`, `cancelled` (a part's hook was cancelled: Start
     ran without it), or `none` (not injected: a project with its own status command, or an old plugin)."""
-    print("session\tstarted\tentry\treqs\tbase\tafter_start\tincrement\t" + "\t".join(START_PARTS) + "\trest\tstart_ctx")
+    print("session\tstarted\tentry\treqs\tbase\tafter_start\tincrement\t" + "\t".join(START_PARTS) + "\trest\tinjected\tstart_ctx")
     rows, rest, made, ctxs = [], {}, {}, []
     for sid, s in started(days):
         if s["kind"] != "coordinator":
             continue
         reqs = s["reqs"]
-        ends = [e for e in (s["watch"], s["typed"]) if e is not None and e >= 1]
+        ends = [e for e, least in ((s["watch"], 1), (s["typed"], 1), (s["turn"], 0)) if e is not None and e >= least]
         end = min(min(ends) if ends else 14, len(reqs) - 1)
         parts = [sum(x[4] for x in s["items"] if x[0] == p and x[3] <= end) for p in START_PARTS]
-        row = [end + 1, reqs[0][0], reqs[end][0], reqs[end][0] - reqs[0][0]] + parts + [reqs[end][0] - reqs[0][0] - sum(parts)]
+        row = [end + 1, reqs[0][0], reqs[end][0], reqs[end][0] - reqs[0][0]] + parts + [reqs[end][0] - reqs[0][0] - sum(parts), s["injected"]]
         rows.append((s["entry"], row))
         ctxs.append((s["entry"], s["start_ctx"]))
         print("\t".join(map(str, [sid, reqs[0][2][:16], s["entry"]] + row + [s["start_ctx"]])))
@@ -2015,7 +2157,7 @@ def start(days=7):
         for x in s["items"]:
             if x[0] == "rest" and x[3] <= end:
                 mine[x[2]] = mine.get(x[2], 0) + x[4]
-        mine["unrecorded"] = row[-1] - sum(mine.values())
+        mine["unrecorded"] = row[-2] - sum(mine.values())
         for k, v in mine.items():
             rest[k] = rest.get(k, 0) + v
         for i in range(end + 1):
@@ -2029,7 +2171,7 @@ def start(days=7):
     groups = ["all"] + (entries if len(entries) > 1 else [])
     for e in groups:
         rs = [r for x, r in rows if e in ("all", x)]
-        print("\t".join(map(str, ["median", f"n={len(rs)}", e] + [med([r[i] for r in rs]) for i in range(len(START_PARTS) + 5)])))
+        print("\t".join(map(str, ["median", f"n={len(rs)}", e] + [med([r[i] for r in rs]) for i in range(len(START_PARTS) + 6)])))
     # each median against its target (SKILL.md, protocol): over/target, so the furthest over shows
     for e in groups:
         rs = [r for x, r in rows if e in ("all", x)]
@@ -2045,7 +2187,7 @@ def start(days=7):
         print(f"calls\t{name}\t{c / k:.1f}\t{r / k:.1f}")
 
 
-# Start's targets: (name, the row's value, at most). Row: reqs base after_start increment, START_PARTS, rest.
+# Start's targets: (name, the row's value, at most). Row: reqs base after_start increment, START_PARTS, rest, injected.
 START_TARGETS = [("increment", lambda r: r[3], 23000), ("reqs", lambda r: r[0], 6), ("skill", lambda r: r[4], 5000),
                  ("coord_docs", lambda r: r[5], 3500),  # asking.md, read at Start by design
                  ("feature_docs", lambda r: r[6], 500), ("project_docs", lambda r: r[7], 6000), ("schemas", lambda r: r[8], 2600),
@@ -2144,8 +2286,7 @@ def reads(days=7):
                 p = str(inp.get("file_path", ""))
                 if b.get("type") == "tool_use":
                     cmd = str(inp.get("command", ""))
-                    coord = coord or nm == "mcp__session-orchestration__open_pane" or \
-                        (nm == "Bash" and bool(STATUS_CMD.search(cmd)) and bool(re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd)))
+                    coord = coord_of(coord, nm, cmd)
                     if nm in ("Edit", "Write", "MultiEdit"):
                         edited.add(doc_key(p))
                     elif nm == "Read" and p.endswith(".md"):
@@ -2349,10 +2490,13 @@ def inventory():
     inv |= {("doc", os.path.basename(f)) for f in glob.glob(f"{PLUGIN}/**/*.md", recursive=True)
             if os.path.basename(f) not in ("SKILL.md", "README.md")}
     ss = open(f"{PLUGIN}/skills/orchestrating-sessions/session-status", errors="replace").read()
-    # its top-level flags, as session-status.test.sh's config check finds them: a column-0 test, or an arm of the mode case
+    ref = open(f"{PLUGIN}/skills/orchestrating-sessions/status-reference.md", errors="replace").read()
+    # its top-level flags: the ones its Commands table names (a row's first cell, each command's first word), and those
+    # session-status.test.sh's config check finds in its code: a column-0 test, or an arm of the mode case
     mode = re.search(r'^case "\$\{1:-\}" in --activity\)[\s\S]*?\besac\b', ss, re.M)
     inv |= {("flag", fl) for fl in re.findall(r'^(?:if )?\[ "\$\{1:-\}" = (--[a-z-]+) \]', ss, re.M)
-            + re.findall(r"(--[a-z-]+)[|)]", mode.group(0) if mode else "")}
+            + re.findall(r"(--[a-z-]+)[|)]", mode.group(0) if mode else "")
+            + [x for row in re.findall(r"^\| (`session-status --.*?) \| ", ref, re.M) for x in re.findall(r"`(?:session-status )?(--[a-z-]+)", row)]}
     lib = open(f"{PLUGIN}/lib.sh", errors="replace").read()
     cfg = lib.partition("\nconfig() {")[2].partition("\n  esac")[0]   # config()'s first case: its key lines
     inv |= {("config", k) for ks in re.findall(r"^\s+([a-z_.|]+)\) ;;", cfg, re.M) for k in ks.split("|")}
@@ -2418,7 +2562,8 @@ def usage(days=30):
     # The pane runs these itself (no transcript shows it): their presses are measured instead, never flagged here.
     reg = open(f"{PLUGIN}/hooks/register.tsx", errors="replace").read()
     pane = {("flag", fl) for fl in flags if f"'{fl}'" in reg}
-    docs = re.compile(r"/session-orchestration/\S*?([\w.-]+\.md)\b")  # the plugin's docs only, not a project's namesakes
+    # the plugin's docs only, not a project's namesakes nor the state folder's files (pending.md)
+    docs = re.compile(r"(?<!/state)/session-orchestration/\S*?([\w.-]+\.md)\b")
     for f in transcripts():
         for _, o in lines(f):
             if out_of(o.get("timestamp", "")):
@@ -2451,7 +2596,7 @@ def usage(days=30):
                     cmd = str(inp.get("command", ""))
                     hit = [("doc", d) for d in docs.findall(cmd)]  # cat/sed of a doc
                     if "session-status" in cmd:
-                        hit += [("flag", fl) for fl in flags if re.search(rf"session-status\b[^|;&]*\s{fl}\b", cmd)]
+                        hit += [("flag", fl) for fl in flags if re.search(rf"session-status\b[^|;&]*\s{fl}(?![\w-])", cmd)]
                 for h in hit:
                     if h in count:
                         count[h] += 1
@@ -2613,9 +2758,9 @@ def strip_action(s):
 def relays():
     """Relayed approvals the hook checked (context-watch's `relay verified: …` / `relay rejected: REASON (ACTION)`
     lines in a session's hook context), in the window: totals, rejections by reason, and per session."""
-    per, why = collections.defaultdict(collections.Counter), collections.Counter()
+    per, why, done = collections.defaultdict(collections.Counter), collections.Counter(), set()
     for f in transcripts():
-        sid = os.path.basename(f)[:8]
+        sid, mine = os.path.basename(f)[:8], set()
         for line in open(f, errors="replace"):
             if "relay verified: " not in line and "relay rejected: " not in line:
                 continue   # parse only the few lines that can hold a verdict
@@ -2624,13 +2769,14 @@ def relays():
             except ValueError:
                 continue
             a = o.get("attachment")
-            if not isinstance(a, dict) or a.get("type") != "hook_additional_context" or out_of(o.get("timestamp") or ""):
+            if copied(o, done, mine) or not isinstance(a, dict) or a.get("type") != "hook_additional_context" or out_of(o.get("timestamp") or ""):
                 continue
             c = a.get("content")
             for v, rest in RELAY.findall("\n".join(c) if isinstance(c, list) else str(c or "")):
                 per[sid][v] += 1
                 if v == "rejected":   # the reason, its ACTION and the key or name it names left out
                     why[strip_action(rest).split(" names ")[0][:60]] += 1
+        done |= mine
     tot = sum(per.values(), collections.Counter())
     print(f"relays verified {tot['verified']} rejected {tot['rejected']} sessions {len(per)} "
           f"(with a rejection: {sum(bool(c['rejected']) for c in per.values())})")
@@ -2654,6 +2800,7 @@ I_PANE = re.compile(r"^Coordinator pane( action for | reply for the session |: t
                     r"command session |pressed a project action,|cancelled the stale ask |wants to talk about the ask ))", re.M)
 I_RELAY = re.compile(r"(^|\n)APPROVAL relayed from the user\nQuote:")
 I_DENY = re.compile(r"PreToolUse:\w+ hook error|denied|[Pp]ermission to use")
+I_SLOW = re.compile(r"timed out; blocking because onFailure")   # a hook that ran out of time, not a verdict
 I_POST = re.compile(r"gh\s+((pr|issue)\s+comment\b|.*--body-file\b|api\s.*comments.*(-f|-F|--field|--raw-field)\s+body)")
 
 
@@ -2741,7 +2888,7 @@ I_GATE = {"posting": ("worker.md at the first denied gated call", "repeat deny")
 def i_load(f, until):
     """A main-thread transcript as (name, first prompt, start, contexts); each context a list of events (kind, a, b, ts, x):
     prompt (text, source), hook (text, event), inj (doc, bytes), file (name), tool (name, input, id: x),
-    tres (text, the call's input as JSON, x = (id, errored, a denied merge or post)). Lines after until are left out."""
+    tres (text, the call's input as JSON, x = (id, errored, a denied merge or post, one the approval hook timed out on)). Lines after until are left out."""
     ctxs, cur, name, first, start, tools = [], [], "", None, None, {}
     for _, d in lines(f):
         ts = d.get("timestamp") or ""
@@ -2761,7 +2908,8 @@ def i_load(f, until):
                 s, call = text_of(b.get("content")), tools.get(b.get("tool_use_id"))
                 err = bool(b.get("is_error"))
                 gated = bool(call) and i_gated(call) and err and I_DENY.search(s) is not None
-                cur.append(("tres", s, json.dumps(call[2])[:600] if call else "", ts, (b.get("tool_use_id"), err, gated)))
+                slow = gated and I_SLOW.search(s) is not None   # it sent no rules and the call broke none
+                cur.append(("tres", s, json.dumps(call[2])[:600] if call else "", ts, (b.get("tool_use_id"), err, gated and not slow, slow)))
                 if err and INJ_POST in s and re.match(r"PreToolUse:\w+ hook error", s):   # not a grep or diff quoting it
                     cur.append(("inj", "worker.md#posting", len(s[s.index(INJ_POST):].encode()), ts, None))
             s = "" if res else text_of(c)
@@ -2907,6 +3055,9 @@ def injections(*args):
                 if e[0] == "inj":
                     c = inj[(coh, e[1])]
                     c[0] += 1; c[1] += e[2]; c[2].add(f)
+                elif e[0] == "tres" and (e[4][2] or e[4][3]):
+                    c = oc[(coh, "gated call blocked by a hook timeout", "all")]
+                    c[0] += 1; c[1] += e[4][3]
                 elif e[0] == "hook" and e[3][:16] >= I_SINCE["relaying.md"]:
                     # relaying: context-watch.sh writes the verdict in the worker's transcript, unlinkable to the
                     # coordinator's read, so it is counted per cohort (by the verdict's time) as a whole
@@ -3098,14 +3249,22 @@ def waste(d="", days=7, opening_chars=24):
 
 def merges(d="", prs_json="", days=7, repo="", runs_json=""):
     """The merge rows of DIR's units.tsv against the host's PR list (PRS_JSON: number, createdAt, mergedAt): how long a
-    merge command took to land, and $ per merged PR. OWNER/REPO drops merge rows that name another repo. Then
+    merge command took to land, and Claude $ per PR Claude work merged (a session's own command, or a reviewer on
+    the host). Gemini runs' merges cost no $, so they never divide it: they get a line of their own, with the pool % and
+    the Claude $ that coordinated and reviewed them. OWNER/REPO drops merge rows that name another repo and counts only
+    the $ and Gemini runs started in REPO's folder (with --project: all of the project's). Then
     quality()'s rows (PRS_JSON with headRefName, reviews, title, body; RUNS_JSON the host's CI runs)."""
     if not d or not prs_json:
         sys.exit("usage: retro.py merges DIR PRS_JSON [days=7] [OWNER/REPO] [RUNS_JSON]")
     window(days)
     prs = {p["number"]: p for p in json.load(open(prs_json))}
     s = tsv(d, "sessions.tsv")
-    usd_all = sum(float(r["usd"] or 0) for r in s)
+    # shortcut: a repo's sessions are those started in a folder named like it (or under one); map git remotes if a
+    # repo is checked out under another name
+    name = "" if PROJECT else repo.split("/")[-1]   # --project picked the sessions already, a former root's too
+    here = {os.path.basename(f)[:8] for f in transcripts() if name in (first_cwd(f) or "").split("/")} if name else set()
+    mine = [r for r in s if r["session"] in here]
+    usd_all = sum(float(r["usd"] or 0) for r in mine or s)
     sstart = {r["session"]: r["start"] for r in s}
     num = lambda r: r["id"].rpartition("#")[2]
     ms = [r for r in tsv(d, "units.tsv") if r["kind"] == "merge" and num(r).isdigit()
@@ -3113,7 +3272,7 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
     nums = collections.Counter(int(num(r)) for r in ms)
     mins = lambda a, b: (UTC(a) - UTC(b)).total_seconds() / 60
     p90 = lambda x: sorted(x)[min(len(x) - 1, int(0.9 * len(x)))] if x else 0
-    m2m, o2m, s2m, notm, seen = [], [], [], set(), set()
+    m2m, o2m, s2m, notm, seen, gem, other = [], [], [], set(), set(), set(), set()
     for r in ms:
         n = int(num(r))
         p = prs.get(n) or {}
@@ -3123,8 +3282,14 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
         if n in seen:   # a PR's first merge row only
             continue
         seen.add(n)
-        m2m.append(mins(p["mergedAt"], r["ts"]))
         o2m.append(mins(p["mergedAt"], p["createdAt"]))
+        if r["session"] == "gemini":
+            gem.add(n)
+        if r["session"] in ("host", "gemini"):   # its ts is the merge's or the run's end, not a command's
+            continue
+        if mine and r["session"] not in here:   # merged by a session started elsewhere: its $ isn't in usd_all
+            other.add(n)
+        m2m.append(mins(p["mergedAt"], r["ts"]))
         if r["session"] in sstart:
             s2m.append(mins(r["ts"], sstart[r["session"]]))
     print(f"merge rows {len(ms)} distinct {len(nums)} dup {sorted(n for n, c in nums.items() if c > 1)} not merged {sorted(notm)}")
@@ -3133,7 +3298,30 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
     inwin = lambda ts: bool(ts) and not out_of(ts[:19])
     gm = [p for p in prs.values() if inwin(p.get("mergedAt"))]
     print(f"host: merged in window {len(gm)} opened {sum(inwin(p.get('createdAt')) for p in prs.values())}")
-    print(f"$ per merged PR: ran {usd_all / max(1, len(nums) - len(notm)):.2f} host {usd_all / max(1, len(gm)):.2f}")
+    cost = {r["session"]: float(r["usd"] or 0) for r in mine or s}
+    # the $ paid for the PRs those sessions merged in other repos too (their merge isn't checked: PRS_JSON lacks them)
+    away = {r["id"] for r in tsv(d, "units.tsv") if r["kind"] == "merge" and r["session"] in cost and num(r).isdigit()
+            and repo and "#" in r["id"] and r["id"].rpartition("#")[0] != repo}
+    claude = len(seen) - len(gem) - len(other) + len(away)
+    print(f"Claude $ per Claude-merged PR ({f'sessions started in {name}' if mine else 'every session'}): "
+          f"{f'{usd_all / claude:.2f}' if claude else '-'} (${usd_all:.2f}, n={claude}, {len(away)} of them in other repos"
+          + (f"; {len(other)} more merged by sessions started elsewhere, left out with their $" if other else "") + ")")
+    # a run without an end lasted at most AGY_TIMEOUT (2h); its worktree is in its repo, its root may be a parent folder
+    ran = [r for r in agy_runs() if (r["end_at"] or r["at"] + 7200) >= CUT and (not PROJECT_ROOT or PROJECT_ROOT(r["root"]))
+           and (not name or name in (r["wt"] or r["root"]).split("/"))]
+    if gem or ran:
+        coord = sum(cost[os.path.basename(f)[:8]] for f in transcripts()
+                    if os.path.basename(f)[:8] in cost and scan(f)["kind"] == "coordinator")
+        rev = {r["session"] for r in tsv(d, "units.tsv") if r["kind"] == "post" and num(r).isdigit()
+               and any(m["session"] == "gemini" and same_pr(r["id"], m["id"]) for m in ms)}
+        rev |= {r["session"] for r in mine or s if (m := re.search(   # REVIEW_NAME, or review-N with no repo
+                    r"review-(?!prev-\d+$)(?:([\w.-]+?)-)??(\d+)(?:-r\d+)?(?:-prev-\d+)?$", r["name"]))
+                and int(m.group(2)) in gem and (not repo or m.group(1) in (None, repo.split("/")[-1]))}
+        pool, read = pool_used(ran), [r for r in ran if r["pool"] == "gemini" and None not in (r["u0"], r["u1"], r["end_at"])]
+        about = "~" if any(r["nudges"] for r in read) else ""
+        print(f"Gemini, apart: merged {len(gem)}, runs {len(ran)}, weekly pool used {'-' if pool is None else f'{about}{pool}%'} (read on {len(read)}); its "
+              f"Claude-side overhead, inside the Claude $ above: reviewing ${sum(cost.get(x, 0) for x in rev):.2f} ({len(rev)} "
+              f"sessions), coordinating a share of the coordinators' ${coord:.2f} (all tasks, not split)")
     quality(ms, prs, s, runs_json, repo)
 
 
@@ -3144,7 +3332,7 @@ def quality(ms, prs, s, runs_json="", repo=""):
     review session's round K, review-REPO-N-rK, past the first; only with OWNER/REPO, whose REPO it must be), and
     follow-ups opened by the window's end: a later PR on the same branch (the task reopened) or one whose title or body
     says fixes/reverts/follow-up next to #N. Its kind is the merging session's, as spend reads it (`host`: a reviewer
-    merged; `unknown`: no transcript). Then one line per kind, with n and the merging sessions' median $ per PR merged."""
+    merged; `gemini`: a Gemini run did; `unknown`: no transcript). Then one line per kind, with n and the merging sessions' median $ per PR merged."""
     runs = collections.defaultdict(list)
     for r in json.load(open(runs_json)) if runs_json else []:
         runs[r.get("headBranch")].append(r)
@@ -3180,7 +3368,7 @@ def quality(ms, prs, s, runs_json="", repo=""):
               and ((q.get("headRefName") == br and not fork and not q.get("isCrossRepository"))
                    or fix.search(f"{q.get('title', '')}\n{q.get('body') or ''}"))]
         sid = r["session"]
-        kind = kinds.get(sid) or ("host" if sid == "host" else "unknown")
+        kind = kinds.get(sid) or (sid if sid in ("host", "gemini") else "unknown")
         rows.append([kind, n, fails if rs else None, rounds, fu, sid, flakes])
         print("\t".join(map(str, ["quality", f"#{n}", kind, "-" if not rs else fails, "-" if not rs else flakes,
                                   "-" if not rs else int(not fails and not flakes), rounds, ",".join(f"#{x}" for x in fu) or "-"])))
@@ -3266,13 +3454,13 @@ def spend_extract(d):
             st["turn"] += 1
             st["trig"] = trig
             ts = (o.get("timestamp") or "")[:19]
-            if not out_of(ts):
+            if not out_of(ts) and not cp:
                 wakes.append([sid, st["turn"], ts, trig, cls, len(txt), h8(hashed if hashed is not None else txt), clip80(txt)])
 
         for _, o in lines(f):
             if not isinstance(o, dict):
                 continue
-            cp = copied(o, done, mine)   # a fork's copy of its parent's history: its requests are the parent's
+            cp = copied(o, done, mine)   # a fork's copy of its parent's history: its requests, wakes and events are the parent's
             t, ts = o.get("type"), (o.get("timestamp") or "")[:19]
             if t == "session-owner":
                 st["owner"] = o.get("accountUuid") or st["owner"]
@@ -3290,7 +3478,7 @@ def spend_extract(d):
             st["entry"] = st["entry"] or o.get("entrypoint") or ""
             m = o.get("message") or {}
             c = m.get("content")
-            inwin = not out_of(ts)
+            inwin = not out_of(ts) and not cp
             if t == "system":
                 sub = o.get("subtype")
                 if sub == "compact_boundary":
@@ -3315,14 +3503,17 @@ def spend_extract(d):
                     mm = re.search(r"with ID: (\w+)", rt) if call["bg"] else None
                     if mm:
                         bgids[mm.group(1)] = call
-                    for typ, cls in call["tags"] if not out_of(call["ts"]) else []:
+                    for typ, cls in call["tags"] if not cp and not out_of(call["ts"]) else []:
                         if not (mm and typ == "test"):   # a background test is logged when its notice comes
                             # Desktop's --successor exits 2 by design: it prints the start_session call to make
                             e2 = 0 if cls == "successor" and "start_session" in rt else err
-                            # a failed handover keeps its first line of output, paths cut to their file, so 80
-                            # characters still say why it failed (issue 459)
-                            why = clip80(re.sub(r"\S*/", "", next((x for x in rt.splitlines() if x.strip() and not x.startswith("Exit code")), ""))) \
-                                if typ == "handover" and e2 else ""
+                            # a failed handover or gh call keeps its first line of output (none: its exit code), paths
+                            # cut to their file, so 80 characters still say why it failed (issue 459)
+                            why = ""
+                            if typ in ("handover", "gh") and e2:
+                                ls = [x for x in rt.splitlines() if x.strip()]
+                                why = next((x for x in ls if not x.startswith("Exit code")), "") or (ls[0] + ", no output" if ls else "")
+                                why = clip80(re.sub(r"\S*/", "", re.sub(r"^PreToolUse:\w+ hook error: ", "", why)))
                             evs.append([sid, call["ts"], typ, cls, dur, e2, len(rt), int(call["bg"]), call["cmd"],
                                         call["what"] if typ == "test" else why])
                     rl = RATE.search(rt)
@@ -3344,7 +3535,7 @@ def spend_extract(d):
                         cls = next((c2 for t2, c2 in call["tags"] if t2 == "test"), None)
                         cls = "test:" + cls if cls else ("watch" if "--watch" in call["cmd"] and "status" in call["full"] else
                                                           "gh-wait" if call["gh"] else "sleep" if re.search(r"\bsleep\b", call["full"]) else "other")
-                        for typ, c2 in call["tags"] if not out_of(call["ts"]) else []:
+                        for typ, c2 in call["tags"] if not cp and not out_of(call["ts"]) else []:
                             if typ == "test":
                                 evs.append([sid, call["ts"], "test", c2, ep(ts) - ep(call["ts"]) if ts and call["ts"] else "",
                                             int(status not in ("completed", "")), len(txt), 1, call["cmd"], call["what"]])
@@ -3374,13 +3565,10 @@ def spend_extract(d):
                     nm, inp = b.get("name", ""), b.get("input") or {}
                     if nm in ("Edit", "Write", "NotebookEdit") and not st["edit"]:
                         st["edit"] = ts
-                    if nm == "mcp__session-orchestration__open_pane":
-                        st["coord"] = True
+                    cmd = str(inp.get("command", ""))
+                    st["coord"] = coord_of(st["coord"], nm, cmd)
                     if nm != "Bash":
                         continue
-                    cmd = str(inp.get("command", ""))
-                    if STATUS_CMD.search(cmd) and re.search(r"\s--(start|changes|watch|owner|successor)\b", cmd):
-                        st["coord"] = True
                     tags = [("test", k) for k, rx in TEST_RX if rx.search(cmd)][:1]
                     what = ""
                     if tags and tags[0][1] == "shell-suite":
@@ -3724,6 +3912,10 @@ def spend(*a):
           [[k, len(es), sum(e["err"] == "1" for e in es), sum(e["bg"] == "1" for e in es), len({e["sid"] for e in es})]
            for k, es in sorted(gc.items(), key=lambda kv: -len(kv[1]))[:12]],
           f"{len(gh):,} gh calls in {len({e['sid'] for e in gh})} sessions, {sum(e['err'] == '1' for e in gh)} failed.")
+    reasons = lambda es: collections.Counter(re.sub(r"\b[0-9a-f]{8}\b|(?<!Exit code )(?<!\d)\d+", "N", e.get("what") or "(no reason kept)")
+                                             for e in es if e["err"] == "1").most_common(8)
+    if fr := reasons(gh):
+        table("Failed gh calls by reason (first line of output)", ["reason", "calls"], fr)
     rl = [e for e in ev if e["type"] == "ratelimit"]
     say(f"\nRate-limit rows: {len(rl)}, real (the call failed): {sum(e['err'] == '1' for e in rl)}"
         + "".join(f"; {e['sid']} {e['ts'][:16]} {e['class']}" for e in sorted(rl, key=lambda e: e["ts"]) if e["err"] == "1") + ".")
@@ -3745,9 +3937,8 @@ def spend(*a):
     say(f"{len(ho)} handover calls ({sum(e['class'] == 'escalate' for e in ho)} escalations, "
         f"{sum(e['class'] == 'successor' for e in ho)} coordinator --successor, {len(ho) - len(ok)} failed) in "
         f"{len({e['sid'] for e in ho})} sessions. Failed calls by kind: {dict(collections.Counter(skind(e['sid']) for e in ho if e['err'] == '1'))}.")
-    fr = collections.Counter(re.sub(r"\b[0-9a-f]{8}\b|\d+", "N", e.get("what") or "(no reason kept)") for e in ho if e["err"] == "1")
-    if fr:
-        table("Failed handover calls by reason (first line of output)", ["reason", "calls"], [[k, n] for k, n in fr.most_common(8)])
+    if fr := reasons(ho):
+        table("Failed handover calls by reason (first line of output)", ["reason", "calls"], fr)
     hp = collections.Counter((skind(e["sid"]), proj(sess.get(e["sid"], {}).get("project", "?"))) for e in ho)
     table("Handover calls by session kind and project", ["kind", "project", "calls"], [[*k, n] for k, n in hp.most_common()])
     mreq = collections.defaultdict(list)
@@ -3797,12 +3988,12 @@ def spend(*a):
 
     st = [r for r in tsv(d, "start.tsv") if r.get("started", "").startswith("20")]   # the file ends with its own median row
     if st:
-        num = lambda r, k: int(r[k] or 0)
+        num = lambda r, k: int(r.get(k) or 0)   # a start.tsv written before `injected` has none
         sc = [sum(r["usd"] for r in mreq[s["session"]][:num(s, "reqs")]) for s in st]
         busy = [r for r in st if num(r, "after_start") > 75_000]
         say(f"\nCoordinator Starts: {len(st)}, ${sum(sc):,.0f} for their Start requests (median ${med(sc):.2f}). After Start over 75K: "
             f"{len(busy)}; at or under 65K: {sum(num(r, 'after_start') <= 65_000 for r in st)}.")
-        K = ("reqs", "base", "after_start", "increment", "skill", "status", "rest")
+        K = ("reqs", "base", "after_start", "increment", "skill", "status", "rest", "injected")
         table("Coordinator Starts by day (start.tsv)", ["day", "starts", *[f"median {k}" for k in K]],
               [[k, len(rs), *[int(med([num(r, x) for r in rs])) for x in K]] for k, rs in sorted(grp(lambda r: r["started"][:10], st).items())]
               + [["all", len(st), *[int(med([num(r, x) for r in st])) for x in K]]])

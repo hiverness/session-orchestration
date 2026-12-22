@@ -10,7 +10,8 @@ their event, before vs after the hooks' install).
 ## Measure
 
 Against its targets: `start.tsv`'s median and `target` rows (per entrypoint when there are several: the app's harness
-base runs ~30K above the CLI's; the base itself is the harness's, no target; `skill` and `coord_docs` apart, since
+base runs ~30K above the CLI's; the base itself is the harness's, no target, but for `injected`, the hook's Start
+context inside it: report its median and growth; `skill` and `coord_docs` apart, since
 Start reads asking.md by design) and `loads.tsv`'s workers' skill loads (0 to reply: the card replaces them) and
 `reply_target`. Name the part furthest over. Over on `reqs` or `status+rest`: name what fills them from `start.tsv`'s
 `calls` rows (the tool calls that took a request of their own) and `rest` rows (rest by tool call, hook text and model
@@ -21,4 +22,5 @@ whole re-reads since the last compaction, against the protocol baseline.
 From `injections.tsv`: each `gate` row (posting, relaying, pane, relay) with its coverage, n, outcome against the
 before cohort's read group (relaying: the before cohort as a whole), and verdict. A `pass` lets that doc's pointer cut go ahead (the docs cleanup's PRs C1 and
 C2) once no new feedback case names the doc; a `fail` keeps the pointer: name the `coverage` or `outcome` rows behind
-it. Report the injected `bytes` per session too.
+it. Report the injected `bytes` per session too, and the `gated call blocked by a hook timeout` row: a slow hook
+stopped those calls, so they are neither denials nor missed rules.
