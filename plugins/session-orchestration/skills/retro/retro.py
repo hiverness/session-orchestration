@@ -71,6 +71,20 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   presses from the local usage log (telemetry=local or full), which it trims to 180
                                   days; with telemetry=full (the default) also one row per fault the log holds
                                   (block, refuse, relay, wake, error: what [at] [n], counted, first_seen `-`)
+  app [days=7] [--state DIR] [--since-rel SHA]
+                                  how the user uses the hivemind app, from its own files: the day files of
+                                  ${XDG_STATE_HOME:-~/.local/state}/session-orchestration/app/, DIR/decisions.jsonl (DIR:
+                                  $HIVEMIND_STATE, else ~/.local/state/hivemind; another DIR has its own app/) and
+                                  the projects' replies/ui-feedback.md (another DIR: only DIR/replies/, where dev/fake.ts
+                                  puts it; a scratch server without HIVEMIND_REPLIES files it in the project's). Per kind a `#KIND` header, then its rows:
+                                  act (a control's visits shown and used; over 30 unbroken days, nothing deleted, `never`
+                                  used, `unshown` though every release of the window had it),
+                                  view, card (waits, split at first seen; `all` first), unread, friction, api, release,
+                                  feedback (where, not the words). `-` is unmeasured. --since-rel: only from that
+                                  release's first start on, without a rollback's time. --project doesn't narrow it: the
+                                  app spans projects. stderr: the files' sizes, gaps, totals. No day files, a newer
+                                  schema, or no row or only a pause in the window: `unmeasured: WHY`, exit 2, after the
+                                  card and feedback rows, which don't need them
   chunks [days=7] [--session PREFIX]  one row per chunk (first prompt `Chunk: KEY/N`, successors joined through
                                   Supersedes: and summed) or per session whose id or a name starts with PREFIX: kind/model/effort, est, act growth
                                   (K), peak, cache read, out, USD, turns, compactions, handoff (none|before|after a
@@ -3921,9 +3935,285 @@ def writer(d="", *args):
     sys.exit(rc)
 
 
+APP_SCHEMA = 1   # the newest hello.schema app() reads
+APP_PAGE = ("tab", "act", "visit", "card", "notify", "rage", "dead", "abandon", "err", "slow", "lost", "copy")  # kinds the page sends
+APP_UNDO = {frozenset(p) for p in (("open", "close"), ("approve", "undo"), ("deny", "undo"), ("pause", "resume"), ("fold", "unfold"),
+                                   ("expand", "collapse"), ("show", "hide"), ("pin", "unpin"), ("start", "stop"))}
+
+
+def app(*args):
+    """How the user uses the coordinator app, from its own files (the usage text says which): a `#KIND` header, then that
+    kind's rows. Yours are the login's (`user`, unless the tab reported automation) and a scratch server's (`anon`: it has
+    no login); an agent's stand in their own column. Prints names, counts and times, never recorded text: a value that
+    isn't shaped like a name prints as `?`."""
+    pos, opt, it = [], {}, iter(args)
+    for x in it:
+        if x in ("--state", "--since-rel"):
+            opt[x] = next(it, "")
+        else:
+            pos.append(x)
+    if "" in opt.values() or len(pos) > 1 or not re.fullmatch(r"\d+(\.\d+)?", (pos or ["7"])[0]):
+        sys.exit("usage: retro.py app [days=7] [--state DIR] [--since-rel SHA]")
+    window((pos or [7])[0])
+    lo, hi, since = CUT * 1000, END * 1000, opt.get("--since-rel")
+    default = f"{HOME}/.local/state/hivemind"
+    state = os.path.abspath(os.path.expanduser(opt.get("--state") or os.environ.get("HIVEMIND_STATE") or default))
+    scratch = state != default   # a server on another state folder keeps its day files there; its replies only when set so (dev/fake.ts)
+    folder, dec = os.path.join(state if scratch else STATE, "app"), os.path.join(state, "decisions.jsonl")
+
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    name = lambda v: v if isinstance(v, str) and re.fullmatch(r"[\w./:@-]{1,80}", v) else "?"
+    path = lambda v: re.sub(r"\s+", " ", v)[:200] if isinstance(v, str) else "?"   # an element's CSS path
+    day = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t / 1000))
+    mid = lambda xs, per=1: f"{med(xs) / per:.0f}" if xs else "-"
+    p90 = lambda xs, per=1: f"{sorted(xs)[min(len(xs) - 1, int(0.9 * len(xs)))] / per:.0f}" if xs else "-"
+    note = lambda *a: print(*a, file=sys.stderr)
+
+    def ms(s):
+        try:
+            return P(s).timestamp() * 1000
+        except (ValueError, AttributeError, TypeError):
+            return None
+
+    def table(head, rows):
+        if rows:
+            print("#" + "\t".join(head.split()))
+            for r in rows:
+                print("\t".join(map(str, (head.split()[0], *r))))
+
+    files = sorted(f for f in glob.glob(f"{glob.escape(folder)}/*.jsonl") if re.fullmatch(r"\d{4}-\d\d-\d\d\.jsonl", os.path.basename(f)))
+    size = lambda fs: f"{sum(map(os.path.getsize, fs)) / 1e6:.2f} MB"
+    note(f"size: day files {size(files) if files else 'none'} ({len(files)} in {folder}), decisions.jsonl {size([dec]) if os.path.exists(dec) else 'none'}")
+
+    # every row up to the window's end: the ones before it say which release ran, whether recording was paused, and since when
+    rows = sorted((o for f in files for _, o in lines(f) if isinstance(o, dict) and num(o.get("t")) is not None and o["t"] <= hi),
+                  key=lambda o: o["t"])
+    hellos = [o for o in rows if o.get("k") == "hello"]
+    # the releases that ran in the window; an older stretch on a newer schema is only passed over
+    schema = max((num(h.get("schema")) or 0 for h in hellos[max(0, bisect.bisect_right([h["t"] for h in hellos], lo) - 1):]), default=0)
+    why = (f"journal schema {schema} (this retro.py reads {APP_SCHEMA})" if schema > APP_SCHEMA else
+           f"no day files in {folder} (telemetry off, or an app older than them)" if not files else
+           "" if rows else "the day files have no row by the window's end")
+    kept, reads = [], True
+    for o in [] if why else rows:
+        reads = (num(o.get("schema")) or 0) <= APP_SCHEMA if o.get("k") == "hello" else reads
+        kept += [o] if reads else []
+    rows, hellos = kept, [o for o in kept if o.get("k") == "hello"]
+    old = set()   # with --since-rel: the releases before it, which a rollback runs again
+    if since:
+        i = next((i for i, h in enumerate(hellos) if name(h.get("rel")) != "?" and (h["rel"].startswith(since) or since.startswith(h["rel"]))), None)
+        if i is None:   # no "after" to print, the cards' either
+            note(f"unmeasured: {why or f'no hello from release {since} by the end of the window'}")
+            sys.exit(2)
+        old = {name(h.get("rel")) for h in hellos[:i]} - {name(hellos[i]["rel"])}
+        lo = max(lo, hellos[i]["t"])
+    began = [h["t"] for h in hellos]
+    rel_at = lambda t: name(hellos[i - 1].get("rel")) if (i := bisect.bisect_right(began, t)) else "?"
+    rel_of = lambda o: name(o["rel"]) if "rel" in o else rel_at(o["t"])
+    inside = lambda t: t is not None and lo <= t <= hi and rel_at(t) not in old
+    live = [o for o in rows if o["t"] >= lo and rel_of(o) not in old]
+
+    pauses, at = [], None
+    for o in rows + [{"k": "resume", "t": hi}]:
+        if o.get("k") == "pause" and at is None:
+            at = o["t"]
+        elif o.get("k") == "resume" and at is not None:
+            pauses, at = pauses + [(at, o["t"])], None
+    paused_in = lambda a, b: sum(max(0, min(b, y) - max(a, x)) for x, y in pauses)
+    paused = paused_in(lo, hi)
+    if not why and paused and paused >= hi - lo:
+        why, live = "recording was paused for the whole window", []
+    elif not why and not live:
+        why = "no row in the window (the app was off, or telemetry was)"
+
+    user = lambda o: o.get("actor") == "anon" or o.get("actor") == "user" and o.get("auto") is not True
+    of = lambda k, who=user: [o for o in live if o.get("k") == k and who(o)]
+    agent = lambda o: not user(o)
+    page = any(o.get("k") in APP_PAGE for o in live)
+    visits, acts = of("visit"), of("act")
+    names = lambda o, k: {name(x) for x in o[k]} if isinstance(o.get(k), list) else set()
+
+    # act: what was on screen and what was used
+    shown, used = (collections.Counter(n for v in visits for n in names(v, k)) for k in ("shown", "used"))
+    mine, theirs = (collections.Counter(name(o.get("act")) for o in of("act", who)) for who in (user, agent))
+    keys = collections.Counter(name(o.get("act")) for o in acts if o.get("via") == "key")
+    have = next((names(h, "acts") for h in reversed(hellos) if h.get("acts")), set())
+    # unshown: only a control every release of the window had, so a new one isn't called hidden
+    ran_in = hellos[max(0, bisect.bisect_right(began, lo) - 1):]
+    always = set.intersection(*(names(h, "acts") for h in ran_in)) if ran_in else set()
+    # never and unshown need 30 unbroken days of page rows
+    whole = (hi - lo >= 30 * 864e5 - 1000 and not paused and any(o["t"] <= lo for o in rows if o.get("k") in APP_PAGE)
+             and not any(o.get("k") == "deleted" and o["t"] >= lo for o in rows))
+    flag = lambda n: ("" if not whole or mine[n] or used[n] else "never" if shown[n] >= 10 else
+                      "unshown" if n in always and not shown[n] else "")
+    if page:
+        table("act control shown_visits used_visits user agent key_pct flag",
+              [(n, shown[n], used[n], mine[n], theirs[n], f"{100 * keys[n] / mine[n]:.0f}" if mine[n] else "-", flag(n))
+               for n in sorted({*shown, *used, *mine, *theirs, *have}, key=lambda n: (-mine[n], -shown[n], n))])
+
+    # view: time per view; a bounce is a visit under 3 s between two visits to one other place
+    by_view, bounces, tabs = collections.defaultdict(list), collections.Counter(), collections.defaultdict(list)
+    for v in visits:
+        by_view[name(v.get("view"))].append(num(v.get("ms")) or 0)
+        tabs[str(v.get("tab"))].append(v)
+    place = lambda v: (v.get("view"), v.get("role"))
+    for vs in tabs.values():
+        for a, b, c in zip(vs, vs[1:], vs[2:]):
+            if (num(b.get("ms")) or 0) < 3000 and place(a) == place(c) != place(b):
+                bounces[name(b.get("view"))] += 1
+    table("view view visits attended_min median_s bounces",
+          [(n, len(xs), f"{sum(xs) / 6e4:.1f}", mid(xs, 1000), bounces[n]) for n, xs in sorted(by_view.items(), key=lambda kv: -sum(kv[1]))])
+
+    # card: decisions.jsonl's answers; the page's steps split a wait into noticing and deciding
+    step = {}
+    for o in rows:
+        if o.get("k") == "card" and user(o):
+            step.setdefault((str(o.get("id")), o.get("step") if isinstance(o.get("step"), str) else ""), o["t"])
+    cards, first = [], None
+    for _, o in lines(dec) if os.path.exists(dec) else []:
+        t = ms(o.get("at")) if isinstance(o, dict) else None
+        first = first or t
+        if inside(t):
+            asked = ms(o.get("asked")) if o.get("actor") != "agent" else None   # none: a stop or an abort closed it
+            cards.append(("question" if o.get("tool") in ("AskUserQuestion", "ask_user", "send") else "permission", asked, t, str(o.get("id")), o.get("allow") is True))
+    out = []
+    for kind in ["all", *sorted({c[0] for c in cards})] if cards else []:
+        cs = [c for c in cards if kind in ("all", c[0])]
+        ans = [c for c in cs if c[1] is not None]
+        wait = [t - asked for _, asked, t, _, _ in ans]
+        seen = [(asked, s, t) for _, asked, t, i, _ in ans if (s := step.get((i, "seen"))) and asked <= s <= t]
+        steps = [sum((c[3], k) in step for c in ans) if page else "-" for k in ("open", "expand", "undo")]
+        out.append((kind, len(ans), sum(c[4] for c in ans), mid(wait, 1000), p90(wait, 1000), sum(w > 3e5 for w in wait), len(cs) - len(ans),
+                    len(seen) if page else "-", mid([s - a for a, s, _ in seen], 1000), mid([t - s for _, s, t in seen], 1000), *steps))
+    table("card kind answered allowed wait_median_s wait_p90_s over_5min closed seen asked_seen_median_s seen_answer_median_s opened expanded undone", out)
+
+    # unread: how long a role's finished turn waited for you
+    un = collections.defaultdict(list)
+    for o in of("unread"):
+        un[name(o.get("kind"))].append((num(o.get("waited_ms")) or 0, o.get("how")))
+    table("unread kind n median_min p90_min opened answered",
+          [(k, len(xs), mid([w for w, _ in xs], 6e4), p90([w for w, _ in xs], 6e4), *(sum(h == how for _, h in xs) for how in ("opened", "answered")))
+           for k, xs in sorted(un.items())])
+
+    # friction: the page's signals and the refused requests, then what follows from the order of the controls used
+    fr = collections.defaultdict(lambda: [0, 0, []])   # (what, name, note): yours, an agent's, ms
+
+    def add(what, nm, extra="", o=None, wait=None):
+        r = fr[(what, nm, extra)]
+        r[1 if o and (what == "refused" or agent(o)) else 0] += 1
+        r[2] += [wait] if wait is not None else []
+    for o in live:
+        k, act, wait = o.get("k"), name(o.get("act") or o.get("action")), num(o.get("ms"))
+        if k == "rage":
+            add(k, act if o.get("act") else path(o.get("path")), o=o)
+        elif k == "dead":
+            add(k, path(o.get("path")), "unkeyed" if o.get("moved") is True else "", o)
+        elif k in ("abandon", "copy"):   # len is a bucket: its numbers only
+            add(k, name(o.get("what") or o.get("region")), "len " + "-".join(re.findall(r"\d+", str(o.get("len")))[:2]), o)
+        elif k == "err":
+            add(k, f"{name(o.get('what'))} {act if o.get('action') else name(o.get('at'))}", name(str(o["status"])) if o.get("status") else "", o)
+        elif k == "slow":
+            add(k, f"{name(o.get('what'))} {act}", "", o, wait)
+        elif k == "lost":
+            add(k, "stream", "", o, wait)
+        elif k == "notify":
+            add(k, "notification", "clicked" if o.get("clicked") is True else "", o, wait)
+        elif k == "refused":
+            add(k, act, name(o["as"]) if o.get("as") else "", o)
+    pairs, tabs = collections.Counter(), collections.defaultdict(list)
+    for o in acts:
+        tabs[str(o.get("tab"))].append((name(o.get("act")), o["t"]))
+    for xs in tabs.values():
+        for (a, t0), (b, t1) in zip(xs, xs[1:]):
+            pairs[(a, b)] += a != b
+            (thing, _, verb), (thing2, _, verb2) = a.rpartition("."), b.rpartition(".")
+            if thing == thing2 and frozenset((verb, verb2)) in APP_UNDO and t1 - t0 <= 5000:
+                add("undo-pair", f"{a} > {b}", wait=t1 - t0)
+    # the Update button's lag: from its first visit on screen, before the window too, to the end of the visit that used it.
+    # A new release ends an offer; a visit open across that start still belongs to the offer before it
+    offered = before = rel = None
+    changed = 0
+    for o in rows:
+        if o.get("k") == "hello" and name(o.get("rel")) != rel:
+            before, offered, changed, rel = offered, None, o["t"], name(o.get("rel"))
+        elif o.get("k") == "visit" and user(o) and "top.update" in names(o, "shown") | names(o, "used"):
+            start = o["t"] - (num(o.get("ms")) or 0)
+            if start < changed:
+                first_on = before or start
+            else:
+                first_on = offered = offered or start
+            if "top.update" in names(o, "used"):
+                if o["t"] >= lo and rel_of(o) not in old:
+                    add("update-lag", "top.update", wait=o["t"] - first_on)
+                offered = before = None
+    for (a, b), n in pairs.most_common(10):
+        if n >= 5:   # fewer is chance
+            fr[("pair", f"{a} > {b}", "")][0] = n
+    table("friction what name user agent median_ms note",
+          [(k, n, u, g, mid(xs), extra) for (k, n, extra), (u, g, xs) in sorted(fr.items(), key=lambda kv: (kv[0][0], -kv[1][0] - kv[1][1], kv[0][1:]))])
+
+    calls = collections.defaultdict(list)
+    for o in live:
+        if o.get("k") == "api":
+            calls[name(o.get("action"))].append(o)
+    table("api action user agent failed median_ms p90_ms",
+          [(n, sum(map(user, xs)), sum(map(agent, xs)), sum(o.get("ok") is False for o in xs),
+            *(f([w for o in xs if (w := num(o.get("ms"))) is not None]) for f in (mid, p90))) for n, xs in sorted(calls.items(), key=lambda kv: -len(kv[1]))])
+
+    # release: each one's share of the window less the pauses, with the two guards (server errors a day, page errors a visit)
+    ran, whys = collections.Counter(), collections.defaultdict(collections.Counter)
+    for h, end in zip(hellos, began[1:] + [hi]):
+        rel = name(h.get("rel"))
+        if rel not in old and end > lo and live:
+            ran[rel] += (end - max(h["t"], lo) - paused_in(max(h["t"], lo), end)) / 864e5
+            if h["t"] >= lo:
+                whys[rel][name(h.get("why"))] += 1
+    count = lambda xs: collections.Counter(map(rel_of, xs))
+    errs, perrs, seen_by = count(o for o in live if o.get("k") == "error"), count(of("err")), count(visits)
+    table("release rel first starts why days errors errors_per_day visits page_errors page_errors_per_visit",
+          [(r, day(next(h["t"] for h in hellos if name(h.get("rel")) == r)), sum(whys[r].values()), ",".join(f"{w} {n}" for w, n in whys[r].items()) or "-",
+            f"{d:.2f}", errs[r], f"{errs[r] / d:.2f}" if d else "-", seen_by[r] if page else "-", perrs[r] if page else "-",
+            f"{perrs[r] / seen_by[r]:.2f}" if seen_by[r] else "-") for r, d in ran.items()])
+
+    # feedback: where each entry points, never its words or the element's
+    fb, notes = [], glob.glob(f"{glob.escape(state)}/replies/ui-feedback.md" if scratch else f"{glob.escape(STATE)}/projects/*/replies/ui-feedback.md")
+    if os.environ.get("HIVEMIND_REPLIES") and "--state" not in opt:
+        notes += [f for f in [os.path.join(os.environ["HIVEMIND_REPLIES"], "ui-feedback.md")] if os.path.isfile(f)]
+    for f in {os.path.realpath(f) for f in notes}:
+        for line in open(f, errors="replace"):
+            m = re.match(r"## (\S+) · (.*?) · `([^`]*)`", line)   # [project ·] view · role · `path` "its text"
+            if m and inside(ms(m[1])):
+                *project, view, role = ["-", *m[2].split(" · ")][-3:]
+                fb.append((m[1][:16], name((project or ["-"])[0]), name(view), "-" if role == "no session" else name(role), path(m[3])))
+    table("feedback time project view role path", sorted(fb))
+
+    if not os.path.exists(dec):
+        note("not measured: card (no decisions.jsonl)")
+    elif first and first > lo:
+        note(f"partial: decisions.jsonl starts {day(first)}, inside the window")
+    if not notes:
+        note("feedback: no ui-feedback.md" + (f" in {state}/replies" if scratch else ""))
+    if why:
+        note(f"unmeasured: {why}: no act, view, unread, friction, api or release rows")
+        sys.exit(2)
+    if rows[0]["t"] > lo:
+        note(f"partial: the day files start {day(rows[0]['t'])}, inside the window")
+    if paused:
+        note(f"partial: recording was paused for {paused / 36e5:.1f} h of the window")
+    if n := sum(o.get("k") == "deleted" for o in live):
+        note(f"partial: recorded rows were deleted {n} times")
+    if not page:
+        note("not measured: act, view and the page's friction (no page rows in the window)")
+    elif (t := next(o["t"] for o in rows if o.get("k") in APP_PAGE)) > max(lo, rows[0]["t"]):
+        note(f"partial: the page's rows start {day(t)}, inside the window")
+    who = collections.Counter(name(o.get("actor")) for o in live if "actor" in o)
+    note(f"rows {len(live)} ({', '.join(f'{k} {n}' for k, n in sorted(who.items())) or 'no actor'}), visits {len(visits)}, "
+         f"attended {sum(num(v.get('ms')) or 0 for v in visits) / 6e4:.0f} min, cards {len(cards)}, feedback {len(fb)}")
+
+
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
         "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "marks": marks, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
-        "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections}
+        "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections, "app": app}
 
 if __name__ == "__main__":
     a = sys.argv[1:]

@@ -1269,4 +1269,98 @@ out=$(retro2 context 7)
 grep -q $'^tools\tRead\t1\t5000$' <<<"$out" && grep -q $'^tools\tBash\t1\t300$' <<<"$out" &&
   [ "$(grep $'^tool\t' <<<"$out")" = $'tool\tp0000001\tRead\t5000\t/p/big.md\ntool\tp0000001\tBash\t300\t/p/session-status --handover --self' ] ||
   fail "context: tool results by bytes, per tool and each session's biggest" "$out"
+# app: the coordinator app's own files in a state folder of its own (--state). Release aaaaaaa from before the window,
+# bbbbbbb from 10-10, a rollback to aaaaaaa on 10-12; SECRET stands wherever a file holds text or an input. An unknown
+# kind, an unknown field, a torn line and a row of the wrong shape are passed over.
+as=$tmp/appstate; mkdir -p "$as/app" "$as/replies"
+ts() { python3 -I -c 'import sys; from datetime import datetime; print(int(datetime.fromisoformat(sys.argv[1] + "+00:00").timestamp() * 1000))' "$1"; }
+old=$(ts 2026-09-01T00:00:00) d10=$(ts 2026-10-10T12:00:00) d12=$(ts 2026-10-12T12:00:00)
+printf '%s\n' "{\"t\":$old,\"k\":\"hello\",\"schema\":1,\"rel\":\"aaaaaaa\",\"why\":\"start\",\"acts\":[\"nav.never\"]}" > "$as/app/2026-09-01.jsonl"
+u='"actor":"user","tab":"T1"'
+{ echo "{\"t\":$d10,\"k\":\"hello\",\"schema\":1,\"rel\":\"bbbbbbb\",\"prev\":\"aaaaaaa\",\"why\":\"update\",\"acts\":[\"inbox.card.approve\",\"nav.never\",\"nav.new\"]}"
+  r() { echo "{\"t\":$((d10 + $1)),\"rel\":\"bbbbbbb\",$2}"; }
+  r 1000 "$u,\"k\":\"visit\",\"view\":\"sessions\",\"ms\":60000,\"shown\":[\"inbox.card.approve\",\"tree.role.open\"],\"used\":[\"tree.role.open\"],\"new_field\":\"SECRET\""
+  r 2000 "$u,\"k\":\"visit\",\"view\":\"docs\",\"ms\":900,\"shown\":[\"SECRET words\"],\"used\":[]"
+  r 3000 "$u,\"k\":\"visit\",\"view\":\"sessions\",\"ms\":120000,\"shown\":[\"inbox.card.approve\"],\"used\":[\"inbox.card.approve\"]"
+  r 4000 "$u,\"k\":\"act\",\"act\":\"tree.role.open\",\"via\":\"key\""
+  r 5000 "$u,\"k\":\"act\",\"act\":\"tree.role.close\",\"via\":\"mouse\""
+  r 5500 "$u,\"auto\":true,\"k\":\"act\",\"act\":\"tree.role.open\",\"via\":\"mouse\""
+  r 6000 "\"actor\":\"agent\",\"as\":\"scout\",\"k\":\"act\",\"act\":\"tree.role.open\",\"via\":\"mouse\""
+  r 20000 "$u,\"k\":\"card\",\"id\":\"c1\",\"step\":\"seen\""
+  r 25000 "$u,\"k\":\"card\",\"id\":\"c1\",\"step\":\"expand\""
+  r 31000 "\"actor\":\"user\",\"k\":\"api\",\"action\":\"decide\",\"ms\":12,\"ok\":true,\"status\":200"
+  r 32000 "\"actor\":\"user\",\"k\":\"api\",\"action\":\"decide\",\"ms\":40,\"ok\":false,\"status\":500"
+  r 33000 '"actor":"anon","k":"refused","action":"send"'
+  r 34000 '"actor":"user","k":"unread","role":"x-worker","kind":"worker","waited_ms":600000,"how":"opened"'
+  r 35000 '"k":"error","line":"SECRET stack"'
+  r 36000 "$u,\"k\":\"abandon\",\"what\":\"palette\",\"len\":\"1 to 20\",\"text\":\"SECRET\""
+  r 37000 "$u,\"k\":\"dead\",\"path\":\"div#log > span\",\"moved\":true"
+  r 38000 "$u,\"k\":\"from-a-newer-app\",\"text\":\"SECRET\""
+  r 39000 "$u,\"k\":\"visit\",\"view\":[1],\"ms\":\"SECRET\",\"shown\":\"SECRET\""
+  echo '{"t":"SECRET","k":"act"}'; echo '[1]'; echo '{"t":17,"k":'; } > "$as/app/2026-10-10.jsonl"
+printf '%s\n' "{\"t\":$d12,\"k\":\"hello\",\"schema\":1,\"rel\":\"aaaaaaa\",\"why\":\"rollback\",\"acts\":[\"nav.never\"]}" \
+  "{\"t\":$((d12 + 1000)),\"k\":\"api\",\"actor\":\"user\",\"action\":\"send\",\"ms\":5,\"ok\":true,\"status\":200,\"rel\":\"aaaaaaa\"}" > "$as/app/2026-10-12.jsonl"
+c='"project":"/x","session":"s","sha256":"0","input":"SECRET"'
+printf '%s\n' "{\"at\":\"2026-10-08T10:10:00.000Z\",\"asked\":\"2026-10-08T10:00:00.000Z\",\"tool\":\"AskUserQuestion\",\"allow\":true,\"answers\":{\"q\":\"SECRET\"},$c}" \
+  "{\"id\":\"c1\",\"actor\":\"user\",\"at\":\"2026-10-10T12:00:30.000Z\",\"asked\":\"2026-10-10T12:00:10.000Z\",\"tool\":\"Bash\",\"allow\":false,\"text\":\"SECRET\",$c}" \
+  "{\"at\":\"2026-10-10T13:00:00.000Z\",\"tool\":\"Bash\",\"allow\":false,\"text\":\"aborted\",$c}" \
+  "{\"at\":\"2026-09-10T13:00:00.000Z\",\"asked\":\"2026-09-10T12:00:00.000Z\",\"tool\":\"Bash\",\"allow\":true,$c}" 'torn' > "$as/decisions.jsonl"
+printf '\n## 2026-10-11T09:00:00.000Z · proj · sessions · no session · `div#log > b` "SECRET"\n\nSECRET words\n' > "$as/replies/ui-feedback.md"
+out=$(retro app 7 --state "$as" 2>"$tmp/app.err") || fail "app: exit 0" "$(cat "$tmp/app.err")"
+for want in $'card\tall\t2\t1\t310\t600\t1\t1\t1\t10\t10\t0\t1\t0' $'card\tpermission\t1\t0\t20\t20\t0\t1\t1\t10\t10\t0\t1\t0' \
+  $'card\tquestion\t1\t1\t600\t600\t1\t0\t0\t-\t-\t0\t0\t0' $'act\ttree.role.open\t1\t1\t1\t2\t100\t' $'act\tinbox.card.approve\t2\t1\t0\t0\t-\t' \
+  $'act\tnav.never\t0\t0\t0\t0\t-\t' $'view\tsessions\t2\t3.0\t90\t0' $'view\tdocs\t1\t0.0\t1\t1' $'unread\tworker\t1\t10\t10\t1\t0' \
+  $'api\tdecide\t2\t0\t1\t26\t40' $'friction\trefused\tsend\t0\t1\t-\t' $'friction\tabandon\tpalette\t1\t0\t-\tlen 1-20' \
+  $'friction\tdead\tdiv#log > span\t1\t0\t-\tunkeyed' $'friction\tundo-pair\ttree.role.open > tree.role.close\t1\t0\t1000\t' \
+  $'release\tbbbbbbb\t2026-10-10\t1\tupdate 1\t2.00\t1\t0.50\t4\t0\t0.00' $'feedback\t2026-10-11T09:00\tproj\tsessions\t-\tdiv#log > b'; do
+  grep -qxF "$want" <<<"$out" || fail "app: a row: $want" "$out"
+done
+grep -q SECRET <<<"$out$(cat "$tmp/app.err")" && fail "app: recorded text printed" "$out"
+grep -q '^size: day files 0.00 MB (3 in .*/appstate/app), decisions.jsonl 0.00 MB$' "$tmp/app.err" || fail "app: the files' sizes" "$(cat "$tmp/app.err")"
+# never and unshown need the page's rows for 30 days before: with one from 09-01 they show, in a 7-day window they don't
+echo "{\"t\":$((old + 1)),\"rel\":\"aaaaaaa\",$u,\"k\":\"tab\"}" >> "$as/app/2026-09-01.jsonl"
+for i in 1 2 3 4 5 6 7 8 9 10; do echo "{\"t\":$((d10 + 50000 + i)),\"rel\":\"bbbbbbb\",$u,\"k\":\"visit\",\"view\":\"v\",\"ms\":1,\"shown\":[\"top.idle\"],\"used\":[]}"; done >> "$as/app/2026-10-10.jsonl"
+out=$(retro app 30 --state "$as" 2>/dev/null)
+grep -qxF $'act\ttop.idle\t10\t0\t0\t0\t-\tnever' <<<"$out" && grep -qxF $'act\tnav.never\t0\t0\t0\t0\t-\tunshown' <<<"$out" || fail "app: never and unshown over 30 days" "$out"
+grep -q $'^act\tnav.new\t.*unshown$' <<<"$out" && fail "app: a control newer than the window isn't unshown" "$out"
+cp -R "$as" "$tmp/appdel"; echo "{\"t\":$((d12 + 2000)),\"k\":\"deleted\",\"actor\":\"user\",\"from\":$old,\"to\":$d10}" >> "$tmp/appdel/app/2026-10-12.jsonl"
+out=$(retro app 30 --state "$tmp/appdel" 2>/dev/null); grep -q $'\tnever$\|\tunshown$' <<<"$out" && fail "app: no flag once rows were deleted" "$out"
+out=$(retro app 7 --state "$as" 2>/dev/null); grep -q $'\tnever$\|\tunshown$' <<<"$out" && fail "app: no flag on 7 days" "$out"
+# --since-rel: from bbbbbbb's start, without the rollback's rows (send) or the card before it
+out=$(retro app 7 --state "$as" --since-rel bbbbbbb0123 2>/dev/null)
+grep -q $'^card\tall\t1\t0\t20\t' <<<"$out" && ! grep -q $'^api\tsend\|^release\taaaaaaa' <<<"$out" || fail "app: --since-rel" "$out"
+# unmeasured: exit 2 and why, never a zero; the cards still print where they can
+unm() { local rc=0; out=$(retro app "${@:2}" 2>&1) || rc=$?; [ "$rc" = 2 ] && grep -q "^unmeasured: $1" <<<"$out" || fail "app: unmeasured: $1" "$rc $out"; }
+unm 'no hello from release ccccccc' 7 --state "$as" --since-rel ccccccc; grep -q '^card' <<<"$out" && fail "app: no cards without the release" "$out"
+unm 'no row in the window' 0.01 --state "$as"
+echo "{\"t\":$((old + 2)),\"k\":\"pause\",\"actor\":\"user\"}" >> "$as/app/2026-09-01.jsonl"
+unm 'recording was paused for the whole window' 7 --state "$as"; grep -q $'^card\tall\t2\t' <<<"$out" && ! grep -q '^api\|^release' <<<"$out" || fail "app: paused: the cards only" "$out"
+echo "{\"t\":$((d12 + 5000)),\"k\":\"hello\",\"schema\":2,\"rel\":\"ddddddd\"}" >> "$as/app/2026-10-12.jsonl"
+unm 'journal schema 2' 7 --state "$as"
+rm -r "$as/app"; unm 'no day files in ' 7 --state "$as"; grep -q $'^card\tall\t2\t1\t310\t600\t1\t1\t-\t-\t-\t-\t-\t-$' <<<"$out" || fail "app: the cards without day files" "$out"
+rm "$as/decisions.jsonl" "$as/replies/ui-feedback.md"; unm 'no day files in ' 7 --state "$as"; grep -q 'not measured: card' <<<"$out" && ! grep -q '^#' <<<"$out" || fail "app: nothing there" "$out"
+# the Update lag, from a first offer before the window, ends with its release, whose visit may close after the restart;
+# a paused stretch isn't a release's day; a schema 2 stretch before the window is passed over
+al=$tmp/applag; mkdir -p "$al/app"; H=3600000
+lag() { # HOURS-FROM-d10 JSON
+  echo "{\"t\":$((d10 + $1 * H)),$2}"; }
+top="$u,\"k\":\"visit\",\"view\":\"v\",\"shown\":[\"top.update\"]"
+{ lag -960 '"k":"hello","schema":2,"rel":"eeeeeee"'; lag -950 "$top,\"ms\":1,\"used\":[]"
+  lag -940 '"k":"hello","schema":1,"rel":"aaaaaaa"'; lag -240 "$top,\"ms\":0,\"used\":[]"; lag -200 "$top,\"ms\":0,\"used\":[]"
+  lag 0 '"k":"hello","schema":1,"rel":"bbbbbbb"'; lag 1 "$top,\"ms\":$((2 * H)),\"used\":[\"top.update\"]"
+  lag 2 '"k":"pause","actor":"user"'; lag 26 '"k":"resume","actor":"user"'; lag 30 '"k":"error","line":"x"'; lag 31 '"k":"error","line":"x"'
+  lag 40 "$top,\"ms\":0,\"used\":[]"; lag 48 '"k":"hello","schema":1,"rel":"ccccccc"'
+  lag 50 "$top,\"ms\":0,\"used\":[]"; lag 51 "$top,\"ms\":0,\"used\":[\"top.update\"]"; } > "$al/app/2026-10-10.jsonl"
+out=$(retro app 7 --state "$al" 2>&1) || fail "app: an old schema 2 stretch is passed over" "$out"
+# lags of 241 h and 1 h: their median is 121 h
+grep -qxF $'friction\tupdate-lag\ttop.update\t2\t0\t435600000\t' <<<"$out" || fail "app: the Update lag" "$out"
+grep -q $'^release\tbbbbbbb\t.*\t1.00\t2\t2.00\t' <<<"$out" || fail "app: errors a day without the paused day" "$out"
+# with no --state: the app's folder in the home, the day files beside the plugin's usage log, every project's replies
+hs=$home/.local/state; mkdir -p "$hs/session-orchestration/app" "$hs/session-orchestration/projects/-x/replies"
+echo "{\"t\":$d12,\"k\":\"hello\",\"schema\":1,\"rel\":\"aaaaaaa\",\"why\":\"start\"}" > "$hs/session-orchestration/app/2026-10-12.jsonl"
+printf '## 2026-10-12T13:00:00.000Z · docs · r1 · `a`\n' > "$hs/session-orchestration/projects/-x/replies/ui-feedback.md"
+out=$(XDG_STATE_HOME= HIVEMIND_STATE= HIVEMIND_REPLIES= retro app 2>/dev/null) || fail "app: the default folders" "$out"
+grep -q $'^release\taaaaaaa\t' <<<"$out" && grep -qxF $'feedback\t2026-10-12T13:00\t-\tdocs\tr1\ta' <<<"$out" || fail "app: the default folders" "$out"
+rm -r "$hs/session-orchestration"
+grep -q 'decisions\.jsonl\|ui-feedback\|session-orchestration/app' "$here/waste-batch.py" && fail "waste-batch.py reads the app's files" ""
 echo ok

@@ -488,7 +488,8 @@ detect_host() {
 #   telemetry           full | local | off: what goes to the local usage log (usage below); nothing leaves the machine.
 #                       local: pane presses, path counts, task starts, chunk ends and escalations; full: those, and
 #                       the faults: hook blocks, refused tool calls, passed-over relays, watcher wakes and script
-#                       errors with exit codes. off: nothing. An explicit value stays as set; an invalid one reads as off   default full
+#                       errors with exit codes. Both: the coordinator app's day files, app/ beside the log (may hold
+#                       text, kept 180 days). off: nothing. An explicit value stays as set; an invalid one reads as off   default full
 #   pane.sections       JSON object, a pane section's slug (PANE_SLUGS) to open | line | hidden: how the coordinator
 #                       pane draws it (open: its rows; line: its title alone; hidden: only named in the pane's last
 #                       line). Read from this project's .claude/coordination.local.json only, never a committed or
