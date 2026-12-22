@@ -512,7 +512,10 @@ msind='(=["'"'"']?|\$\(|`)[[:space:]]*((which|command[[:space:]]+-v|type[[:space
 ghw='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)'
 # gh, then pr/issue and a merge, comment or review, or api, in the same command (flags may sit between): what a gated
 # gh call looks like (and a gh stack verb that opens, lands or drops PRs, or runs something). gh pr view or gh issue list don't.
-ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|api)([[:space:]]|$)'
+# (new, gh's alias of create, only right after pr/issue or a flag there: after another word it is a common one. What
+# follows such a flag isn't told apart, as a quoted title's words can't be: gh pr -R o/r list --search new counts, as
+# with the word create. That denies it only in a command with a gh mention the walk can't read: bash -c, a path docs/gh/x.)
+ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|(pr|issue)([[:space:]]+artifact)?([[:space:]]+-[^|;&]*)?[[:space:]]+new|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|api)([[:space:]]|$)'
 # gh named through a variable or $(…): x=gh, $(which gh), `command -v gh`, and read as a file: bash <(gh …).
 ghind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?gh([^A-Za-z0-9_.-]|$)'
 # A read-only gh call (pr view|checks, run watch, …), as landing a PR polls it: chained with the merge (then it
@@ -893,6 +896,20 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     attended "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
+  # new is gh's alias of create, the one alias of a verb gated here. gv: GROUP VERB as gh finds them, where any flag
+  # before the verb but help, -x or --x with no =, takes the next word (gh issue -l new list is a list).
+  gv=() x=
+  for v in ${args[@]+"${args[@]}"}; do
+    if [ -n "$x" ]; then x=; continue; fi
+    case "$v" in --) break ;; ''|-h|--help|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") ;; esac
+  done
+  case "${gv[*]:0:2}" in 'pr new'|'issue new')
+    [ "${pos[1]:-}" = new ] ||
+      attended "Blocked: gh ${gv[0]} with a flag before new can't be checked by the approval hook. Put the flags after: gh ${gv[0]} create -R OWNER/REPO …"
+    pos[1]=create ;;
+  # Denied below, as issue artifact create is.
+  'issue artifact') [ "${gv[2]:-}" != new ] || pos+=(create) ;;
+  esac
   case "${pos[*]:0:2}" in
     # mfl: its flags but -R/--repo, sorted (a land grant takes only --auto --rebase)
     'pr merge') k=merge mfl=$(printf '%s\n' ${args[@]+"${args[@]}"} | grep -E '^-' | grep -vE '^(-R|--repo)(=.*)?$' | LC_ALL=C sort | tr '\n' ' ') ;;
