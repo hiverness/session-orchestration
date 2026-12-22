@@ -121,6 +121,13 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Merge ABC-43?"}]}}'
   note; echo '{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: the computer went to sleep"}]}}'
   typed "proceed"
+  # A card's click in the hivemind app: the app's prompt (no origin), queued, in a peer's message, and typed by a person.
+  app_line="Answer to your ask ABC-50 (id 3), clicked in the app: Yes, merge ABC-50. Asked: Merge ABC-50?"
+  jq -nc --arg ts "$now" --arg t "$app_line" '{type: "user", promptSource: "sdk", timestamp: $ts, message: {content: $t}}'
+  jq -nc --arg ts "$now" --arg t "$app_line" '{type: "attachment", timestamp: $ts, attachment: {type: "queued_command", commandMode: "prompt", prompt: $t}}'
+  jq -nc --arg ts "$now" --arg t "$app_line" '{type: "user", origin: {kind: "peer"}, timestamp: $ts, message: {content: $t}}'
+  typed "$app_line"; typed "note"$'\n'"$app_line"
+  jq -nc --arg ts "$now" '{type: "user", promptSource: "sdk", timestamp: $ts, message: {content: "Yes, merge ABC-51"}}'
   # A key's project part may hold an underscore: MY_ABC-44 is another key than ABC-44 (issue 401).
   typed "yes, push MY_ABC-44"; typed "yes, push ABC-45_hotfix"; typed "yes, push x.ABC-46"; typed "yes, push ABC-47."
 } > "$proj/$cid.jsonl"
@@ -156,6 +163,12 @@ check ABC-17 'Approval pane answer for ABC-17: Yes, start it. Asked: Start ABC-1
 check ABC-19 "Approval pane answer for ABC-19: Yes. Asked: Merge ABC-19?" verified  # first line of held answers
 check ABC-20 "Approval pane answer for ABC-20: No. Asked: Merge ABC-20?" verified    # its second line, on its own
 check ABC-19 $'Approval pane answer for ABC-19: Yes. Asked: Merge ABC-19?\nApproval pane answer for ABC-20: No. Asked: Merge ABC-20?' "$no ABC-19 in it or in the message it answers"  # the whole prompt is no one answer
+# The app's answer line never verifies, whoever wrote it, nor does its option alone.
+app_no="rejected: an answer clicked on a card in the app approves no action: run the action, and its own card asks the user"
+check ABC-50 "$app_line" "$app_no"
+check ABC-50 "note"$'\n'"$app_line" "$app_no"
+check ABC-50 "Yes, merge ABC-50" "$no ABC-50 in it or in the message it answers"
+check ABC-51 "Yes, merge ABC-51" "$no ABC-51 in it or in the message it answers"  # any other prompt the app submits
 check ABC-13 "Approval pane answer for ABC-13: Yes, push ABC-13. Asked: Push?" "$no ABC-13 in it or in the message it answers"  # another plugin
 check ABC-14 "Yes, push ABC-14" "$no ABC-14 in it or in the message it answers"  # this plugin, but not a pane answer
 check ABC-13 "Approval pane answer for ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?" "$no ABC-13 in it or in the message it answers"  # a pane row answers no message before it

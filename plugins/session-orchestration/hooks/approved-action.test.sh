@@ -1968,6 +1968,12 @@ grant act-n3-1.json app-fix "merge acme/app#83 (app-fix)" "$t0" action "$cby" no
 check "gh pr merge 83 -R acme/app" deny "a pane grant whose Yes was clicked before a later No"
 grant act-j-1.json app-fix "merge acme/app#69 (app-fix)" "$t0" action "$cby" nopane
 check "gh pr merge 69 -R acme/app" deny "a grant with no pane answer in its coordinator's transcript (a session wrote it)"
+# A card's click in the hivemind app writes no grant, and one a session writes quoting its line isn't backed.
+aq="Answer to your ask app-fix (id 3), clicked in the app: Yes. Asked: Go? Action: merge acme/app#77 (app-fix)"
+grant act-p-1.json app-fix "merge acme/app#77 (app-fix)" "$t0" action "$cby" nopane
+jq -c --arg q "$aq" '.quote = $q' "$gd/act-p-1.json" > "$tmp/g.json" && mv "$tmp/g.json" "$gd/act-p-1.json"
+jq -nc --arg q "$aq" '{type: "user", promptSource: "sdk", timestamp: (now | todate), message: {content: $q}}' >> "$ct"
+check "gh pr merge 77 -R acme/app" deny "a grant quoting the app's answer line"
 grant act-k-1.json app-fix "merge acme/app#70 (app-fix)" "$t0" action ''
 check "gh pr merge 70 -R acme/app" deny "a grant with no by"
 grant act-l-1.json app-fix "merge acme/app#71 (app-fix)" "$t0" action dddddddd-0000-4000-8000-000000000000

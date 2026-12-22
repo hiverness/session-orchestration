@@ -95,7 +95,11 @@ projects' asks).
   narrow terminal): tell the user to run `/coordinator` (it opens at any width) before any ask, and queue every
   decision with `ask_approval` anyway, not as plain text: one click each, where plain text costs a keyed standalone
   reply per decision. A yes the user types anyway still counts as Without the pane says.
-- **Without the pane** (no pane shows here: the agent view, a background session, an app that draws no panes): each
+- **In the coordinator app** an ask shows as a card, not on a pane. Queue it with `ask_approval` as above, and use the
+  question box only where that refuses; ask once, by card or by question box, never both. The click arrives as a message starting
+  `Answer to your ask KEY (id N), clicked in the app: …`: the user's choice, which approves no reserved action and
+  can't be relayed. The whole line and what to do after a Yes: [app.md](../../interfaces/app.md#queued-asks), Queued asks.
+- **Without the pane** (no pane shows here: the agent view, a background session, another app that draws no panes): each
   decision is
   its own plain-text message, recommended answer first, and the answer one standalone message, less than 24h old: the worker only accepts a whole message. It must name
   the task key, or answer your last message, which names it. Ask about one action at a time: a bare "yes" only

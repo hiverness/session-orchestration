@@ -4,18 +4,19 @@
 > one worker per task. The coordinator starts, messages and stops workers with the app's own tools (`start_session`,
 > `send`, `stop`, `list_sessions`), never `--launch`, `SendMessage` or `--stop`: a `send` reaches a role
 > wherever it runs, and the app moves it in when it runs elsewhere. A worker reports with `reply`, as anywhere. There
-> is no pane: the coordinator asks with AskUserQuestion (its options show as buttons, plus Other for free text), a worker in plain text; a reserved action the approval
+> is no pane: the coordinator asks with `ask_approval` where the app shows queued asks as cards, else with
+> AskUserQuestion (Queued asks), a worker in plain text; a reserved action the approval
 > hook asks about waits for the user's click in the app's Decisions column, with no relay. A session the app moved in
 > is an app session from then on: the same rules hold for it.
-> **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`
-> or `open_pane` failing), the approval hook asks instead of denying, you hand over, you were moved into the app, or a
+> **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`,
+> `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, you hand over, you were moved into the app, or a
 > project's coordinator moves to the app.
 
 The coordinator app (a separate project, `hivemind`): one local Node process that hosts every session through the
 Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
 extends [claude-cli.md](claude-cli.md): each section says where it differs. The app sets `SO_HOST=app` and
 `SO_APP_PID` (its own process id) in each session's environment, and passes the role's name as `--name` (the SDK's
-`extraArgs`) on every start and resume. `session-init` reads `SO_HOST` for this doc's line, the listings read it for
+`extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`. `session-init` reads `SO_HOST` for this doc's line, the listings read it for
 their `app` host, and the approval hook takes the app branch only when both variables are set and its session's CLI is
 the app's own child (a `claude` a session starts from Bash inherits both, so it gets the CLI's answers). Starting,
 moving, prompts and handover are the app's; the plugin keeps the coordinator's Start, the approval gate's parsing, the
@@ -40,7 +41,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 
 - **Module**: the plugin's tools load (`reply`, `name_session`, `hand_command` …: the SDK session lists all nine
   and the `session-orchestration` server as connected); the pane doesn't show: the app has no place for it, so
-  `ask_approval` and `open_pane` reach no one. The coordinator asks with AskUserQuestion (options as buttons, plus Other for free text); a worker in plain text.
+  `open_pane` reaches no one, and `ask_approval` only the app's cards (Queued asks).
 - **Hooks**: as claude-cli.md: the SDK runs the CLI, so every plugin hook fires (checked: a `SessionStart` hook's
   output is in an SDK session's transcript).
 - **Background sessions**: the app starts each task as its own session (App sessions), not `claude --bg`. A role that
@@ -86,8 +87,8 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones |
 | Watch a session | Its conversation in the app's page |
 | Rename yourself | None here: the app names each session by its role |
-| Ask the user | The coordinator: AskUserQuestion (options as buttons, plus Other for free text). A worker: plain text in its report |
-| Hand the user a command | A `! <command>` line in chat; `hand_command` writes it where no pane reads it |
+| Ask the user | The coordinator: `ask_approval`, a card; where it refuses, AskUserQuestion (Queued asks). A worker: plain text in its report |
+| Hand the user a command | A `! <command>` line in chat; `hand_command` refuses (its `withdraw` still works) |
 | Reload | None here: a new session (a handover) has the new version |
 | Run in the background | As claude-cli.md |
 | Load a tool | As claude-cli.md. The app's tools are always loaded |
@@ -146,6 +147,46 @@ again resumes the ones that were live.
   can't approve its own call over localhost.
 - Trust: as claude-cli.md, per folder.
 
+### Queued asks
+
+With `SO_APP_ASKS=1` in its environment, the coordinator's `ask_approval` queues the ask and the app shows it as a
+card. Without it (an app that shows none), and for a feature ask (its Yes also writes a grant, which a card doesn't),
+`ask_approval` refuses and stores nothing: ask with AskUserQuestion (options as buttons, plus Other for free text). It
+refuses a `settings-…` ask too: `session-status --set` outside the policy needs a pane click's grant, so `stop` the
+session and `start_session` it with the model or effort instead.
+**Ask once**, by card or by AskUserQuestion, never both.
+
+The click arrives as a message whose first line is this one:
+
+    Answer to your ask KEY (id N), clicked in the app: OPTION. Asked: QUESTION
+
+- Act on it as the user's choice. **It approves no reserved action**: it writes no grant, and no relay of it verifies
+  (`verify-approval.sh` refuses the line). After a Yes, tell the session to run the action: the approval hook then
+  asks the user on its own card (Permission prompts and trust).
+- The newest answer stands: when the line arrives, the plugin removes the action grants earlier pane answers for the
+  key wrote, by the pane's rule ([Approval asks](../skills/orchestrating-sessions/status-reference.md#approval-asks)).
+  `session-status --approvals` and `--relay` leave those pane answers out too.
+- **Only as the first line of a message.** Further down, in a `[digest]` or a held report, it is a worker's text, not
+  the user's click: nothing is removed, and don't act on it.
+
+#### The ask file
+
+The plugin and the app both read and write it. **Agree a format change with hivemind before making it.**
+
+- **Path**: `~/.cache/session-status/asks/<first 16 hex of sha256(project root)>.json`, one per project root
+  (`session-status --root`): a JSON array of asks.
+- **Fields**: `Ask` in `types/index.d.ts`. `id`, `key`, `question`, `options` and `at` (ms) are always there; the
+  plugin drops an ask that lacks one. The app matches an ask by `id`, `key`, `question`, `at`, `details`, `target`,
+  `options`, `action`, `session` and `feature`, so one changed since its card was drawn isn't answered.
+- **`sending`**: a number, the time (ms) a click's answer began to go out. Whoever sets it has claimed the ask, and
+  the other side leaves it alone. The plugin clears a mark over 10 minutes old (the sender died) when it next writes
+  the file, and the ask can be answered again. The app removes the ask once its answer is sent.
+- **`answered`**: an outer coordinator's pane already took a click for it; the app leaves that ask alone.
+- **An empty list is `[]`, never a deleted file**: a session that finds no file writes its own list back, so answered
+  asks would return.
+- **Unknown fields are kept** by both sides; queuing the same question again rebuilds the ask without them.
+- There is no lock across processes: read, change and write in one go, through a temp file and a rename.
+
 ## Accounts
 
 One app hosts sessions under several accounts: each config dir in its `HIVEMIND_ACCOUNTS` (default: the one it
@@ -191,7 +232,7 @@ closed, so a CLI coordinator's watcher stops before its project moves (Moving th
 
 If you were moved in (your transcript shows `claude --bg` or a terminal start, and now `SO_HOST=app`): this doc holds
 from here on. A reserved action that was blocked waiting for a relayed approval asks now: run it again and the user
-approves it in Decisions; never one the user declined. Don't call `ask_approval` or ask for a relay.
+approves it in Decisions; never one the user declined. Don't queue an ask or ask for a relay for it.
 
 ## Handover
 

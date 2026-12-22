@@ -3,6 +3,7 @@
 // `general`); body: a comment body file as read when queued (its sha256 and text); seen: expanded once;
 // kind: a PR review finding's kind, optional and only with body (issue: the code is wrong; suggestion: works,
 // could be better; question: scope or intent); sending: when a click's answer began to be submitted (the pane hides it meanwhile).
+// The hivemind app reads and edits stored asks too: agree a change with it first (interfaces/app.md, The ask file).
 export type AskKind = 'issue' | 'suggestion' | 'question'
 export type AskBody = { path: string; sha256: string; text: string; cut: number }
 export type Ask = {

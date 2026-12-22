@@ -47,6 +47,8 @@ quotes_def='def quotes: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub(
 uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 [[ $id =~ ^$uuid$ ]] || reject "sessionId is not a UUID"
 [ -n "$key" ] && [ -n "$sender" ] && [ -n "$q" ] || reject "missing sender, task key or quote"
+# A card's click in the hivemind app (interfaces/app.md, Queued asks) approves nothing, whosever message it is in.
+! grep -qE '^[[:space:]]*Answer to your ask [^[:space:]]+ \(id [^)]+\), clicked in the app: ' <<<"$q" || reject "an answer clicked on a card in the app approves no action: run the action, and its own card asks the user"
 case "$PWD/" in "$cwd"/*) ;; *) case "$cwd/" in "$PWD"/*) ;; *) reject "source cwd is outside this project" ;; esac ;; esac
 
 # The source session's transcript (lib.sh's list_sessions: with features.accounts on, a coordinator under ~/.claude is

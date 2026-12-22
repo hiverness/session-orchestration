@@ -1100,6 +1100,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
 // pane); null: a folder not set up for coordination (its root may be a parent's), or no root: asks stay in memory.
 // Within a session, writes queue one after another (asksQueue).
 // shortcut: no lock across processes, so two coordinators writing in the same instant can lose one change; add a file lock if that is seen.
+// The file is shared with the hivemind app, which reads and edits it: interfaces/app.md, The ask file, before changing it.
 export const ASKS_DIR = '.cache/session-status/asks'
 let asksFile: string | null | undefined
 let storeText: string | undefined // the store as this session last read or wrote it
@@ -1840,6 +1841,10 @@ export const HANDED_TTL = 3 * 86_400_000 // ponytail: a command older than 3 day
 // Unset, or no environment to read (a test that mocks none), reads as ''. $.env.get takes a literal name.
 const accountOf = async ($: EngineInterface) => (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)) ?? ''
 const homePath = async ($: EngineInterface, rel: string) => `${(await $.env.get('HOME').catch(() => undefined)) ?? ''}/${rel}`
+// A session the hivemind app hosts (interfaces/app.md): no pane. A claude it starts from Bash inherits SO_HOST, so
+// grants.sh app_hosted decides.
+const inApp = async ($: EngineInterface) => (await $.env.get('SO_HOST').catch(() => undefined)) === 'app' &&
+  runBash($, ['-c', '. "$1" && app_hosted', '_', `${$.plugin.root}/hooks/grants.sh`]).then(r => r.exitCode === 0, () => true)
 const handedDir = ($: EngineInterface) => homePath($, HANDED_DIR)
 const handedDoneDir = ($: EngineInterface) => homePath($, HANDED_DONE_DIR)
 // Permission prompts (hooks/blocked.sh): its records, and the grants an Allow this call press writes, the only writer.
@@ -1898,6 +1903,30 @@ async function voidGrants($: EngineInterface, a: Ask, option: string, also: stri
     return voids(String(await $.fs.read(p).catch(() => ''))) ? p : undefined
   }))).filter((p): p is string => !!p)
   if (ours.length) await runBash($, ['-c', 'rm -f "$@"', '_', ...ours]).catch(() => undefined)
+}
+
+// A card's click in the hivemind app (interfaces/app.md, Queued asks): the line it sends the coordinator, agreed with the
+// app. The app writes no grant and takes none away, so voidAppAnswer does the pane's half: the newest answer stands. It
+// only takes rights away: the line is no proof of an approval (verify-approval.sh refuses it, grants.sh reads pane rows).
+// The prompt's first line only: a worker's words come in the app's prompts too, after a `[digest] ` or a held heading.
+const APP_ANSWER = /^Answer to your ask (\S+) \(id ([^)\n]+)\), clicked in the app: (.+)/
+async function voidAppAnswer($: EngineInterface, text: string) {
+  const line = APP_ANSWER.exec(text)
+  if (!line || !(await inApp($))) return
+  const [, key = '', id = '', rest = ''] = line
+  const root = await projectRoot($).catch(() => undefined)
+  // The app removes the ask once the line is sent: this session's list may still hold it.
+  const file = root ? `${await homePath($, ASKS_DIR)}/${await hex16(root)}.json` : ''
+  const known = [...(file ? parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [] : []), ...(await read($, asks))]
+  // The ask and the option clicked; none matches (typed words, or the ask is gone): it voids all the key's action
+  // grants, as typed words on the pane do, which costs at most one more approval.
+  const hit = known.filter(a => a.id === id && a.key === key)
+    .flatMap(a => a.options.map(option => ({ a, option })))
+    .find(({ a, option }) => rest === `${oneLine(option)}. Asked: ${oneLine(a.question)}`)
+  await voidGrants($, hit?.a ?? { id, key, question: '', options: [], at: 0 }, hit?.option ?? rest, root ? [nestedKey(coordinatorName(root), key)] : [], root)
+  // As a pane click does: a phone answer signed before this one is refused.
+  const now = await $.clock.now()
+  if (phoneOn) await noteAnswered($, key, now, now)
 }
 
 // Live feature grants (pane.md, Feature approvals): the feat-*.json whose root is this project's or a nested one's, not
@@ -2699,7 +2728,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'ask_approval',
-    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only where this says no pane shows here (a background session, the agent view, Desktop over WSL; a narrow terminal only delays it, so queue the ask and have the user run /coordinator), or in the question box when the answer needs the user\'s own words (asking.md, next to the coordinator skill).',
+    description: 'Coordinator only: put a decision waiting on the user (a reserved approval or any other choice) as buttons in the coordinator pane, one decision per ask, your recommended option first. Returns at once; the user\'s click arrives later as a prompt "Approval pane answer for <KEY>: <option>. Asked: <question>" (<option> may be the user\'s own words, typed in the pane\'s question dialog), which is the Quote for a relayed approval (it verifies for 24h from the click). In the hivemind app the ask shows as a card and the answer arrives as "Answer to your ask KEY (id N), clicked in the app: …", which approves no reserved action by itself. An ask stays until answered or cancelled, across coordinator restarts and plugin releases; past 24h the pane marks it OLD, so check it still applies before acting on its answer. Queueing the same key and question again replaces the waiting ask (same id). Keep the question one line; put what the user should read in details (markdown), target, and for a comment post body_file (the body file, written first: the pane shows its text and sha256). For a gated action a session runs (a merge, a post), give action and session: a Yes click then grants it to that session. Ask in plain text only where this says no pane shows here (a background session, the agent view, Desktop over WSL; a narrow terminal only delays it, so queue the ask and have the user run /coordinator), or in the question box when the answer needs the user\'s own words (asking.md, next to the coordinator skill).',
     inputSchema: ASK_SCHEMA,
   },
   {
@@ -2728,7 +2757,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'hand_command',
-    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in the coordinator\'s folder and account, so make it independent of your cwd (absolute paths). Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call.',
+    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in the coordinator\'s folder and account, so make it independent of your cwd (absolute paths). Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call. In the hivemind app it is refused: give the `! <command>` line in chat.',
     inputSchema: HAND_SCHEMA,
   },
   {
@@ -2941,6 +2970,7 @@ export const register: Register = on => {
       if (now.length) return { result: `Withdrawn from the pane (handed over by ${now.map(x => x.session.slice(0, 8)).join(', ')}): tell ${now.length > 1 ? 'those sessions' : 'that session'} it is done.` }
       return { result: `Nothing to withdraw: you have no handed command "${String(command)}" under ${String(key)}${timer ? ', and the pane lists none' : ''}.` }
     }
+    if (await inApp($)) return { deny: 'hand_command: the hivemind app has no pane to run it from. Put the command in chat (a worker: in its report) as a `! <command>` line, for the user to run.' }
     const bad = handedProblem(key, command, what, after)
     if (bad) return { deny: `hand_command: ${bad}.` }
     const act = await paneActionFor($, String(command)).catch(() => undefined)
@@ -3087,8 +3117,25 @@ export const register: Register = on => {
     return again.isDelivered ? again : { isDelivered: false, reason: `${e.to}, live under another account at ${to}: ${again.reason}` }
   })
 
+  // The app's own prompts only (`sdk`, which the engine sets): a peer's message or a plugin's prompt holding the line voids
+  // nothing. Before the turn, so a No is in force when it starts; a failure never holds the prompt up.
+  on('prompt.submit', { origin: { kind: 'sdk' } }, async ($, e, next) => {
+    await voidAppAnswer($, e.text).catch(() => undefined)
+    return next(e)
+  })
+
   on('tool.call', { tool: 'mcp__session-orchestration__ask_approval' }, async ($, e) => {
+    const app = await inApp($)
+    if (app && (await $.env.get('SO_APP_ASKS').catch(() => undefined)) !== '1') {
+      return { deny: 'ask_approval: this version of the hivemind app doesn\'t show queued asks, so nothing was queued. Ask with AskUserQuestion.' }
+    }
+    if (app && e.feature !== undefined) {
+      return { deny: 'ask_approval: the hivemind app can\'t answer a feature ask (its Yes also writes a grant, which a card\'s click doesn\'t), so nothing was queued. Ask with AskUserQuestion; each reserved action still asks on its own card.' }
+    }
     const { key, question, options } = e
+    if (app && typeof key === 'string' && key.startsWith('settings-')) {
+      return { deny: 'ask_approval: session-status --set takes a settings change outside the policy only on a pane click\'s grant, which a card\'s click doesn\'t write, so nothing was queued. For a session in the app, stop it and start it again with the model or effort you want (the app\'s stop and start_session); for another, the user widens `policy` in the config.' }
+    }
     const labels = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string' && o.trim() !== '') : []
     if (typeof key !== 'string' || !/^\S+$/.test(key) || typeof question !== 'string' || !question.trim() ||
         !Array.isArray(options) || labels.length < 2 || labels.length !== options.length) {
@@ -3187,6 +3234,7 @@ export const register: Register = on => {
     const at = await $.clock.now()
     await loadAsks($).catch(() => undefined)
     // No pane here and no project store: the ask would live only in this session, where no pane ever shows it.
+    if (app && !asksFile) return { deny: 'ask_approval: this folder has no project store, which the hivemind app reads the asks from, so nothing was queued. Ask with AskUserQuestion.' }
     if (!timer && !asksFile) return { deny: 'ask_approval: no coordinator pane shows an ask from here (no pane in this session, and no project store for this folder). Put the decision in your report to the coordinator (reply), which queues it.' }
     // the same question for the key queued again replaces the waiting one
     const { id, again } = await queueAsk($, {
@@ -3200,10 +3248,17 @@ export const register: Register = on => {
       ...(isSessionRef(session) ? { session } : {}),
       ...(isFeature(feature) ? { feature } : {}),
     }, a => a.key === key && a.question === question, at)
+    if (app && storeError) {
+      const why = storeError
+      await dropAsks($, a => a.id === id && a.key === key)
+      return { deny: `ask_approval: the ask couldn't be saved (${why}), so the hivemind app can't show it. Ask with AskUserQuestion.` }
+    }
+    // In the app too, where no pane shows: its timers take a phone's or an ancestor pane's answers.
     const opened = await open($)
     await syncStatus($)
     const unsaved = storeError ? ` (not saved for the next coordinator: ${storeError}; mention it in the handover)` : ''
     const queued = `${again ? `Re-queued ${key} (id ${id}): it replaces the same question waiting there` : `Queued ${key} (id ${id})`}${unsaved}`
+    if (app) return { result: `${queued}: the app shows it as a card; the answer arrives as a message. Don't wait for it, and don't ask it again in chat or with AskUserQuestion.` }
     if (!opened.isPlaced) return { result: `${queued}, but the pane isn't on screen (${opened.reason}). ${PANE_WAITS}` }
     return { result: `${queued} in the coordinator pane. The answer arrives as a prompt; don't wait for it.` }
   })

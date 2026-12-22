@@ -2521,6 +2521,105 @@ test('ask_approval with no pane in this session and no project store is refused:
   expect(r.deny).toContain('no coordinator pane shows an ask from here')
 })
 
+test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, never a feature ask, and hand_command refuses', async ($, on) => {
+  mock.clock(on)
+  const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }
+  on('env.get', async (_, e) => ({ value: env[e.name] })) // live: the test changes env
+  let store: string | undefined
+  let full = false
+  const wrote: string[] = []
+  on('fs.read', async (_, e) => {
+    if (!e.path.includes('/asks/') || store === undefined) throw new Error('ENOENT')
+    return { value: store }
+  })
+  on('fs.write', async (_, e) => {
+    if (full) throw new Error('disk full')
+    wrote.push(e.path)
+    if (e.path.includes('/asks/')) store = e.text
+    return { value: undefined }
+  })
+  on('session.id', async () => ({ value: 'sess-c' }))
+  on('session.cwd', async () => ({ value: '/work' }))
+  let hosted = true
+  on('process.run', async (_, e) => {
+    const stdout = e.argv.includes('--check') ? 'configured: /work (work-coordinator)\n' : e.argv.includes('--root') ? '/work' : ''
+    const exitCode = !hosted && e.argv.some(a => a.includes('app_hosted')) ? 1 : 0
+    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', async () => ({ value: { isPlaced: false, reason: 'no panes' } }))
+  const ask = (extra = {}) => $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key: 'PROJ-1', question: 'Merge?', options: ['Yes', 'No'], ...extra })
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' }) // checks this folder is set up (kept for the process, and the test before this one says no)
+  wrote.length = 0
+  store = undefined
+  expect((await ask()).deny).toContain('AskUserQuestion')
+  env.SO_APP_ASKS = '0'
+  expect((await ask()).deny).toContain('AskUserQuestion')
+  env.SO_APP_ASKS = '1'
+  expect((await ask({ feature: { slices: ['a'], covers: ['start'], days: 7 } })).deny).toContain('AskUserQuestion')
+  expect((await ask({ key: 'settings-12345678' })).deny).toContain('start_session') // --set needs a pane click's grant
+  const hand = () => $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'plugin-release x', what: 'Releases it' })
+  expect((await hand()).deny).toContain('`! <command>` line')
+  expect(wrote).toEqual([]) // every refusal stored nothing
+  hosted = false // a claude an app session started from Bash inherits the variables: it isn't the app's
+  expect((await hand()).result).toStartWith('Handed to the user in the coordinator pane')
+  hosted = true
+  expect((await ask()).result).toStartWith('Queued PROJ-1 (id 1): the app shows it as a card; the answer arrives as a message.')
+  expect((await ask()).result).toStartWith('Re-queued PROJ-1 (id 1)')
+  expect(parseAsks(store ?? '')?.map(a => [a.id, a.key, a.question])).toEqual([['1', 'PROJ-1', 'Merge?']])
+  full = true
+  expect((await ask({ question: 'Another?' })).deny).toContain("couldn't be saved (")
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS }) // lets the pane's first refresh finish in this test
+  await ui.unmount()
+})
+
+test('the app\'s answer line voids the grants of earlier answers for its key and writes none, only in the app\'s own prompt', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }
+  on('env.get', async (_, e) => ({ value: env[e.name] })) // live: the test changes env
+  on('session.id', async () => ({ value: 'sess-c' }))
+  const dir = '/h/.cache/session-status/grants'
+  const grants = new Map<string, string>()
+  const all = [['act-1', 'fix-it', 'merge a#1'], ['act-2', 'fix-it', 'delete b'], ['act-3', 'work-fix-it', 'merge a#1'], ['act-4', 'PROJ-2', 'merge a#2'], ['land-5', 'fix-it', '']] as const
+  const wrote: string[] = []
+  const got: string[] = []
+  let hosted = true
+  on('prompt.submit', async (_, e) => { got.push(e.text); return { text: e.text } })
+  on('process.run', async (_, e) => {
+    if (e.argv.includes('rm -f "$@"')) e.argv.slice(e.argv.indexOf('_') + 1).forEach(p => grants.delete(p))
+    return { value: { exitCode: !hosted && e.argv.some(a => a.includes('app_hosted')) ? 1 : 0, stdout: e.argv.includes('--root') ? '/x/work' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.write', async (_, e) => { wrote.push(e.path); return { value: undefined } })
+  on('fs.exists', async (_, e) => ({ value: e.path === dir }))
+  on('fs.list', async (_, e) => ({ value: e.path !== dir ? [] : [...grants.keys()].map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
+  on('fs.read', async (_, e) => {
+    const t = e.path.includes('/asks/') ? JSON.stringify([{ id: '7', key: 'fix-it', question: 'Merge it?', options: ['Yes', 'No'], at: 1, action: 'merge a#1' }]) : grants.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  const line = (option: string, id = '7') => `Answer to your ask fix-it (id ${id}), clicked in the app: ${option}. Asked: Merge it?`
+  const send = async (text: string, kind: 'sdk' | 'peer' | 'composer' = 'sdk') => {
+    for (const [f, key, action] of all) grants.set(`${dir}/${f}-1.json`, JSON.stringify({ kind: f.startsWith('land') ? 'land' : 'action', key, action }))
+    await $.prompt.submit({ text, origin: { kind }, wait: false })
+    expect(got.at(-1)).toBe(text) // the prompt always goes through, unchanged
+    return [...grants.keys()].map(p => p.slice(dir.length + 1, -'-1.json'.length)).sort()
+  }
+  const kept = ['act-1', 'act-2', 'act-3', 'act-4', 'land-5']
+  expect(await send(line('No'))).toEqual(['act-4', 'land-5'])
+  expect(await send(`${line('No')}\n\n[digest] x`)).toEqual(['act-4', 'land-5']) // what the app adds comes after it
+  expect(await send(`[digest] w1 finished a turn: blocked\n${line('No')}`)).toEqual(kept) // a worker's words
+  expect(await send(line('Yes'))).toEqual(['act-2', 'act-4', 'land-5']) // a Yes to an ask with an action: that action's only
+  expect(await send(line('Yes', '9'))).toEqual(['act-4', 'land-5']) // an ask no longer known: all the key's
+  expect(await send(`he said: ${line('No')}`)).toEqual(kept) // not a line of its own
+  expect(await send(line('No'), 'peer')).toEqual(kept)
+  expect(await send(line('No'), 'composer')).toEqual(kept)
+  hosted = false
+  expect(await send(line('No'))).toEqual(kept)
+  hosted = true
+  delete env.SO_HOST
+  expect(await send(line('No'))).toEqual(kept)
+  expect(wrote.filter(p => p.includes('/grants/'))).toEqual([])
+})
+
 test('ask_approval stores still_applies trimmed on the ask, and refuses one that isn\'t a PR ref', async ($, on) => {
   mock.clock(on)
   mock.env(on, { HOME: '/h' })
