@@ -1529,4 +1529,46 @@ grep -qx 'Withdraw feature' <<<"$names" && grep -qx 'Approval answer all' <<<"$n
 while IFS= read -r x; do slug=$(tr 'A-Z ' 'a-z-' <<<"$x")
   grep -q $'^press\t'"$slug"$'\t' <<<"$out" || fail "usage: no press row for $x (register.tsx USAGE_EXTRA)" "$(grep '^press' <<<"$out")"
 done <<<"$names"
+
+# splits: SPLIT-1's own session ran `--plan --check` (split: yes, 10:01) and led; c2 ran 10:02 to 10:26, part 1 waited
+# 10:25 to 10:27 around its end and opened the PR at 10:30: 30 min and $10 ($5 a part; the $5 after the PR left out), one
+# session est. 30 + 24 - 2 = 52. SPLIT-9 printed yes and never started c2; SPLIT-8 printed no.
+sp=$home/.claude/projects/-x-splits; mkdir -p "$sp"
+split() {   # split N SEAM: task SPLIT-N's two transcripts
+  local d=2026-10-12T10 m='{"model":"claude-opus-5","usage":{"input_tokens":1000000}'
+  call() { printf '{"type":"assistant","timestamp":"%s:%s:00.000Z","requestId":"%s","message":%s,"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' "$d" "$1" "$2" "$3" "$2" "$4"; }
+  res() { printf '{"type":"user","timestamp":"%s:%s:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"%s","content":"%s"}]}}\n' "$d" "$1" "$2" "$3"; }
+  { printf '{"type":"user","timestamp":"%s:00:00.000Z","message":{"content":"Session task: SPLIT-%s"}}\n' "$d" "$1"
+    call 01 "a$1" "$m" "session-status --plan R/SPLIT-$1.md --check"; res 01 "a$1" 'split: yes · 2 parts (60K, 50K)'
+    res 25 x x; res 27 x x
+    call 29 "b$1" '{"usage":{}' 'git push && gh pr create --fill'; res 30 "b$1" "https://github.com/x/y/pull/$1"
+    printf '{"type":"assistant","timestamp":"%s:50:00.000Z","requestId":"c%s","message":%s,"content":[{"type":"text","text":"Seam findings: %s"}]}}\n' "$d" "$1" "$m" "$2"
+  } > "$sp/5111111$1-1.jsonl"
+  { printf '{"type":"user","timestamp":"%s:02:00.000Z","message":{"content":"Session task: SPLIT-%s\\nChunk: SPLIT-%s/2"}}\n' "$d" "$1" "$1"
+    call 26 "d$1" "$m" ls; } > "$sp/5222222$1-1.jsonl"
+}
+split 1 2; split 9 0; rm "$sp/52222229-1.jsonl"; split 8 0; sed -i.bak 's/split: yes/split: no/' "$sp/51111118-1.jsonl"; rm "$sp"/*.bak
+out=$(retro splits)
+[ "$(grep -v -e '^key' -e '^replay' <<<"$out")" = $'SPLIT-1\t2026-10-12T10:00\t30.0\t10.00\t52.0\t42%\t2\t51111111\t52222221\nmedian\t-\t30.0\t10.00\t-\t42%\t2\t-\t-\ntrial: 1 of 5 splits with a PR, no recommendation yet' ] ||
+  fail "splits: one split measured to its PR" "$out"
+for n in 2 3 4 5; do split $n 3; done
+sed -i.bak 's/Seam findings: 3/done/' "$sp/51111115-1.jsonl"; rm "$sp"/*.bak
+out=$(retro splits); grep -q '^recommend: keep the split rule .*; 1 of 5 without a seam count$' <<<"$out" || fail "splits: 5 splits, keep" "$out"
+for n in 1 2 3 4 5; do split $n 4; done
+out=$(retro splits); grep -q '^recommend: remove ' <<<"$out" || fail "splits: 5 splits, more seam findings than the replay's" "$out"
+# A design session of the same task that ended before the check, a coordinator's check, and a part 2 that commits at 10:10
+# and answers a message at 10:40, change nothing but part 2's end (part 1 waits 10:09 to 10:11): 30 + 8 - 2 = 36. A part 2 on Gemini is named, not counted.
+rm "$sp"/*; split 1 2
+printf '{"type":"user","timestamp":"2026-10-11T10:00:00.000Z","message":{"content":"Session task: SPLIT-1"}}\n{"type":"assistant","timestamp":"2026-10-11T11:00:00.000Z","requestId":"e1","message":{"usage":{"input_tokens":1000000}}}\n' > "$sp/53333331-1.jsonl"
+sed -i.bak 's/"Session task: SPLIT-1"/"Session task: SPLIT-1\\nSupersedes: 53333331"/' "$sp/51111111-1.jsonl"
+d=2026-10-12T10 call 10 g1 '{"usage":{}' 'git add -A && git commit -qm x' >> "$sp/52222221-1.jsonl"; sed -i.bak 's/T10:26:00/T10:40:00/' "$sp/52222221-1.jsonl"; rm "$sp"/*.bak
+{ d=2026-10-12T10 res 09 x x; d=2026-10-12T10 res 11 x x; } >> "$sp/51111111-1.jsonl"
+split 7 0; rm "$sp/52222227-1.jsonl"; agyd=$home/.cache/session-status/agy; mkdir -p "$agyd"
+echo '{"name":"SPLIT-7-c2","at":1791799400,"root":"/x","model":"gemini-4-neon"}' > "$agyd/SPLIT-7-c2.meta"
+out=$(retro splits)
+grep -q $'^SPLIT-1\t2026-10-12T10:00\t30.0\t5.00\t36.0\t17%\t2\t51111111\t52222221$' <<<"$out" || fail "splits: a design stage and part 2's idle time left out" "$out"
+grep -q $'^SPLIT-7\t2026-10-12T10:01\t-\t-\t-\t-\t-\t51111117\tgemini$' <<<"$out" && grep -q '^trial: 1 of 5 .*; 1 more with a part on Gemini, not measured$' <<<"$out" ||
+  fail "splits: a part on Gemini is named" "$out"
+rm "$agyd/SPLIT-7-c2.meta"
+rm -r "$sp"
 echo ok

@@ -58,7 +58,7 @@ try:
 except FileNotFoundError: pass
 isdone = lambda n: state.get(n) == "done"
 LIVE = set(os.environ["PLAN_LIVE"].splitlines())
-if os.environ["PLAN_LFAIL"]: print("couldn't list an account's sessions: a running chunk may show as not running", file=sys.stderr)
+if os.environ["PLAN_LFAIL"] and mode != "--check": print("couldn't list an account's sessions: a running chunk may show as not running", file=sys.stderr)
 running = lambda n: not isdone(n) and f"{key}-c{n}" in LIVE   # a live KEY-cN session; KEY-cN-prev-K isn't one
 
 # Waves: 1 + the latest wave of a chunk's deps. A chunk on a cycle or with an unknown dep gets none.
@@ -86,6 +86,37 @@ def overlap(x, y):
     if gx or gy: return px.startswith(py) or py.startswith(px)
     return x == y or x.startswith(y.rstrip("/") + "/") or y.startswith(x.rstrip("/") + "/")
 
+def split_verdict():   # whether the plan's two parts may run at once (plans.md, Splitting a large build): the first `no`, else `yes`
+    no = lambda why: f"split: no · {why}"
+    lim, start_lim, k = int(os.environ["PLAN_SPLIT_SESSIONS"]), int(os.environ["PLAN_SPLIT_START"]), lambda x: f"{x // 1000}K"
+    if not lim: return no("splitting is off")
+    if os.environ["PLAN_ON"] == "false": return no("plan.enabled is false")
+    if MAXP < 2: return no("plan.max_parallel is 1")
+    if len(R) != 2: return no(f"{len(R)} part{'s' * (len(R) != 1)}, not 2")
+    for n in R:
+        if anc(n): return no(f"c{n} waits for {', '.join(f'c{x}' for x in R if x in anc(n))}")
+    reads = all(r["kind"] in ("scan", "review") for r in R.values())   # parts that change nothing need no files and no 50K
+    for n, r in R.items():
+        if not r["touch"] and not reads: return no(f"c{n} names no files it touches")
+    for n, r in R.items():
+        if r["est"] < 50_000 and not reads: return no(f"part c{n} is {k(r['est'])}, under 50K")
+    if os.environ["PLAN_LFAIL"]: return no("working sessions unknown: an account's sessions couldn't be listed")
+    busy = 2 + sum(w not in {f"{key}-c{n}" for n in R} for w in os.environ["PLAN_WORKING"].splitlines())
+    sessions = f"{busy} task sessions working with both parts, limit {lim}"
+    if busy > lim: return no(sessions)
+    week = os.environ["PLAN_WEEK"]   # read before the slow one; its `no` still comes after start's
+    start = 0
+    try:   # a worker's first request in this project: retro.py's base_median, 0 with no session to measure
+        out = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.environ["PLAN_LIB"]), "skills/retro/retro.py"),
+                              "context", "7", "--project", os.environ["PLAN_ROOT"]], capture_output=True, text=True, timeout=120).stdout.splitlines()
+        start = int(out[1].split("\t")[out[0].split("\t").index("base_median")])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError): pass
+    if not start: return no("starting context unknown: retro.py context measured none in 7 days")
+    if start > start_lim: return no(f"start {k(start)}, over {k(start_lim)}")
+    if not week: return no("week unknown: no reading of this account's weekly limit")
+    if int(week) > 90: return no(f"week {week}% used, over 90%")
+    return f"split: yes · 2 parts ({', '.join(k(r['est']) for r in R.values())}), {'read-only' if reads else 'no shared file'} · {sessions} · start {k(start)}, limit {k(start_lim)} · week {week}% used"
+
 if mode == "--check":
     out, seen =[f"row {c[0]}: {len(c)} cells, not 8" for c in bad] + [f"c{n}: two rows" for n in dup], set()
     for n, r in R.items():
@@ -104,7 +135,7 @@ if mode == "--check":
                 both = [f"{s} ~ {t}" if s != t else s for s in R[x]["touch"] for t in R[y]["touch"] if overlap(s, t)]
                 if both: out.append(f"c{x} and c{y} both touch {', '.join(both)}")
     if out: sys.exit(print("\n".join(out)) or 1)
-    sys.exit()
+    sys.exit(print(split_verdict()))
 
 if mode == "--done":   # row N's kind, model/effort (from --next's pick, else the row's first entry) and est, and this session's act from retro.py, as a usage chunk line
     n = a[2].removeprefix("c")

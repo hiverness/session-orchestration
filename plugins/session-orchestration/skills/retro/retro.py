@@ -118,6 +118,10 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   trial [days=28]                the planner trial's arms side by side (tasks with a chunk session vs the rest):
                                   units, median USD and tokens per unit, peak, compactions, handoffs, /code-review
                                   findings and runs per unit, step-ins per unit
+  splits [days=90]                the split trial: one row per task that ran as two parts after `--plan --check` said
+                                  `split: yes`: minutes from start to the PR, both parts' USD up to it, the minutes one
+                                  session would have taken (an estimate) and how much sooner, seam findings; medians, the
+                                  design's replay, and from 5 splits on `recommend: keep|remove`
   handoff [days=28]               one row per coordinator handoff entry (config pending.file, else the state folder's
                                   pending.md; open and archived; an entry with no history: from its line, rewordings -):
                                   wait, blocker bucket, rewordings, rounds, reason, detail/history bytes, reads of
@@ -1420,6 +1424,105 @@ def trial(days=28):
              "findings_per_unit", "reviews_per_unit", "stepins_per_unit"]
     for i, m in enumerate(names):
         print(f"{m}\t{rows[0][i]}\t{rows[1][i]}")
+
+
+def splits(days=90):
+    """The split trial (plans.md, Splitting a large build): one row per task whose `--plan KEY.md --check` printed
+    `split: yes` and whose second part (`Chunk: KEY/2`) then ran. Part 1 is `KEY/1`, else the task's own sessions from the
+    one that ran the check on (from the check on when another session ran it), so a design stage before it isn't counted.
+    min_pr: from part 1's start to its first PR; usd: both parts' requests up to it, subagents' too; one_min: an estimate
+    of one session doing both (part 1's time less its wait around part 2's end, plus part 2's, which ends at its done
+    report, else its last commit); sooner: min_pr against it; seam: the last `Seam findings: N` part 1 wrote. `-` is
+    unmeasured, as is all of a split with a part on Gemini (no Claude transcript). Then the medians beside the replay's,
+    and from SPLIT_TRIAL splits with a PR on, keep or remove."""
+    window(days)
+    yes, files = {}, {}
+    for f in transcripts():
+        files[os.path.basename(f)[:8]] = f
+        calls = {}
+        with open(f, errors="replace") as fh:
+            if "split: yes" not in fh.read():
+                continue
+        for ts, b in blocks_of(f):
+            if b.get("type") == "tool_use" and b.get("name") == "Bash":
+                m = re.search(r"--plan\s+[\"']?(?:[^\s\"']*/)?([^\s\"'/]+)\.md[\"']?\s+--check\b", str((b.get("input") or {}).get("command", "")))
+                if m:
+                    calls[b.get("id")] = m[1]
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not out_of(ts) \
+                    and re.search(r"^split: yes ", text_of(b.get("content")), re.M):
+                key = calls[b["tool_use_id"]]
+                yes[key] = min(yes.get(key, (ts, "")), (ts, os.path.basename(f)[:8]))
+    ss = stats() if yes else {}
+    epoch = lambda ts: P(ts).timestamp()
+    rows, done, gemini = [], set(), 0
+    agy = {r["name"]: r["at"] for r in agy_runs() if not PROJECT_ROOT or PROJECT_ROOT(r["root"])} if yes else {}
+    print("key\tstart\tmin_pr\tusd\tone_min\tsooner\tseam\tpart1\tpart2")
+    for key, (at, by) in sorted(yes.items(), key=lambda kv: kv[1]):
+        ran = [s for s in ss.values() if s["ts1"] >= at]
+        two = [s for s in ran if s["chunk"] == f"{key}/2"]
+        own = [s for s in ran if not s["chunk"] and (s["task"] == key or key in s["names"]) and not s["first"].startswith("Coordinate ")]
+        since = next((s["ts0"] for s in own if s["sid"] == by), at)
+        one = [s for s in ran if s["chunk"] == f"{key}/1"] or [s for s in own if s["ts0"] >= since] or own
+        if not one or not two:
+            if any(agy.get(f"{key}-c{n}", 0) >= epoch(at) for n in (1, 2)):
+                gemini += 1
+                print("\t".join([key, at[:16], *"-----", *(",".join(s["sid"] for s in g) or "gemini" for g in (one, two))]))
+            continue
+        pr, seam, seen, opened = "", None, [], set()   # part 1's own lines
+        for ts, b in sorted((x for s in one for x in blocks_of(files[s["sid"]])), key=lambda x: x[0]):
+            seen.append(ts)
+            if b.get("type") == "tool_use" and re.search(CLI + r"(?:pr|mr) create\b", str((b.get("input") or {}).get("command", ""))):
+                opened.add(b.get("id"))
+            if b.get("type") == "tool_result" and b.get("tool_use_id") in opened and ts >= at and not b.get("is_error") \
+                    and re.search(r"/(?:pull|pulls|merge_requests|pull-requests)/\d+", text_of(b.get("content"))):
+                pr = pr or ts
+            if b.get("type") in ("text", "tool_use") and b.get("role") == "assistant":
+                n = re.findall(r"Seam findings: (\d+)", b.get("text") or json.dumps(b.get("input"), ensure_ascii=False))
+                seam = int(n[-1]) if n else seam
+        t0, one_min, sooner = min(s["ts0"] for s in one), None, None
+        cost = sum(c for s in one + two for ts, _, c in requests(files[s["sid"]], whole=True) if not pr or ts <= pr) + \
+            sum(req_usd(r["u"], r["model"]) for s in one + two for _, reqs in sub_requests(files[s["sid"]], done)
+                for r in reqs.values() if not pr or r["ts"] <= pr)
+        if pr:
+            mins = (epoch(pr) - epoch(t0)) / 60
+            commit = max((ts for s in two for ts, b in blocks_of(files[s["sid"]]) if b.get("type") == "tool_use"
+                          and re.search(r"\bgit\b.*\bcommit\b", str((b.get("input") or {}).get("command", "")))), default="")
+            b0 = min(s["ts0"] for s in two)
+            b1 = min(max((s["done_at"] for s in two), default="") or commit or max(s["ts1"] for s in two), pr)
+            wait = epoch(min((t for t in seen if t > b1), default=b1)) - epoch(max((t for t in seen if t <= b1), default=b1))
+            one_min = mins + (epoch(b1) - epoch(b0) - wait) / 60
+            sooner = 100 * (1 - mins / one_min) if one_min > 0 else None
+            rows.append((mins, cost, sooner, seam))
+        show = lambda v, f="{:.1f}": "-" if v is None else f.format(v)
+        print("\t".join([key, t0[:16], show(mins if pr else None), f"{cost:.2f}", show(one_min), show(sooner, "{:.0f}%"), show(seam, "{}"),
+                         ",".join(s["sid"] for s in one), ",".join(s["sid"] for s in two)]))
+    med = lambda i: statistics.median(v) if (v := [r[i] for r in rows if r[i] is not None]) else None
+    if rows:
+        print(f"median\t-\t{show(med(0))}\t{med(1):.2f}\t-\t{show(med(2), '{:.0f}%')}\t{show(med(3), '{:g}')}\t-\t-")
+    print("replay\t-\t17.2\t11.58\t30.1\t43%\t3\t#675 + #674\n"
+          "replay\t-\t31.8\t16.60\t44.8\t30%\t-\t#646, estimated")
+    blind = sum(r[3] is None for r in rows)
+    left = f"; {gemini} more with a part on Gemini, not measured" if gemini else ""
+    if len(rows) < SPLIT_TRIAL:
+        print(f"trial: {len(rows)} of {SPLIT_TRIAL} splits with a PR, no recommendation yet{left}")
+    elif med(2) is None or med(3) is None:
+        print(f"trial: {len(rows)} splits, no recommendation: no {'time' if med(2) is None else 'seam count'} measured{left}")
+    else:
+        keep = med(2) >= 30 and med(3) <= 3
+        print(f"recommend: {'keep' if keep else 'remove'} the split rule (keep needs a median of 30% sooner or more and 3 seam findings or fewer, the replay's)"
+              + (f"; {blind} of {len(rows)} without a seam count" if blind else "") + left)
+
+
+def blocks_of(f):
+    """Main transcript F's content blocks as (timestamp, block with its message's role), a plain-text message as a text block."""
+    for _, o in lines(f):
+        c = (o.get("message") or {}).get("content") if isinstance(o, dict) and not o.get("isSidechain") else None
+        for b in [{"type": "text", "text": c}] if isinstance(c, str) else c or []:
+            if isinstance(b, dict):
+                yield o.get("timestamp") or "", {**b, "role": o.get("type")}
+
+
+SPLIT_TRIAL = 5   # splits before `splits` recommends (the design's trial)
 
 
 def sleep_spans():
@@ -4420,7 +4523,7 @@ def app(*args):
 
 
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
-        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "marks": marks, "trial": trial, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
+        "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "marks": marks, "trial": trial, "splits": splits, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
         "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections, "app": app}
 
 if __name__ == "__main__":

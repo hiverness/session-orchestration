@@ -492,6 +492,16 @@ echo '{"handoff": {"at": {"chunk": 90000}}, "plan": {"max_parallel": 0, "models"
 [ "$(config plan.max_parallel 2>/dev/null)" = 3 ] && [ "$(config plan.models.build 2>/dev/null)" = opus/medium ] &&
   [ "$(config plan.models.review 2>/dev/null)" = opus/xhigh ] || fail 'bad values rejected'
 config plan.max_parallel 2>&1 >/dev/null | grep -q 'not valid' || fail 'bad value warns'
+[ "$(config plan.split.sessions):$(config plan.split.start)" = 3:40000 ] || fail 'plan.split defaults'
+while IFS='|' read -r j w bad; do
+  echo "{\"plan\": {\"split\": {$j}}}" > "$XDG_CONFIG_HOME/session-orchestration/config.json"
+  [ "$(config plan.split.sessions 2>/dev/null):$(config plan.split.start 2>/dev/null)" = "$w" ] || fail "plan.split $j"
+  [ "$({ config plan.split.sessions; config plan.split.start; } 2>&1 >/dev/null | grep -c 'not valid')" = "$bad" ] || fail "plan.split $j warns"
+done <<'EOF'
+"sessions": 0, "start": 60000|0:60000|0
+"sessions": -1, "start": 0|3:40000|2
+"sessions": "x", "start": "40K"|3:40000|2
+EOF
 echo '{"handoff": {"at": {"chunk": "090000"}}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"
 [ "$(config handoff.at.chunk 2>/dev/null)" = 125000 ] || fail 'leading-zero handoff.at.chunk'
 echo '{"handoff": {"at": {"chunk": "lots"}}}' > "$XDG_CONFIG_HOME/session-orchestration/config.json"

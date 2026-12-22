@@ -12,7 +12,8 @@ E -- 'build stage N'` (M, E: what `session-status --kind build` prints).
 
 **A plan** (a chunk table, run by `--plan`) is for when order or parallel work truly matters: pieces that run at once
 in separate sessions, their touches apart, with Deps holding the order between them. Steps one session can take in
-turn aren't a plan, kind changes included (`--handover --model`).
+turn aren't a plan, kind changes included (`--handover --model`). The one plan made to save time alone is a large build
+in two halves ([Splitting a large build](#splitting-a-large-build)).
 
 **Three chunks or more: propose a sub-coordinator instead**. When
 a plan would have 3 or more chunks, don't run it yourself: queue one
@@ -42,3 +43,40 @@ Sub-coordinators). Under a sub, the sub does everything below and you only start
    --handover <id> -- '<next step>'`, the next step from `## Handoff` in its replies file. Message and attach the
    successor's plain name; a `-prev-K` name is a finished predecessor.
 6. **Recalibrate** with `retro.py chunks` (its ratio line, act against est) and size the next ests by it.
+
+## Splitting a large build
+
+A build stays one session unless all of these hold. Then two sessions build it at once and reach the PR about a third
+sooner, for 19-33% more cost (one measured split and one estimated, 2026-12):
+
+1. It's `build:L` or bigger. Don't check a smaller one: joining the parts costs more than they save.
+2. It has two parts that change no file in common, and neither needs the other's result to start.
+3. Each part can be briefed in a few lines and returns one branch. Whatever the two exchange (a file format, a
+   function, a message) is in both briefs as one literal example that both parts' tests use, not described in words.
+4. Each part's est is at least 50K.
+5. The task sessions working, both parts included, are at most `plan.split.sessions`.
+6. A worker's first request is at most `plan.split.start` tokens.
+7. The week is at most 90% used.
+
+Write the two parts as a plan (step 2's table, Deps `–`) and run `session-status --plan FILE --check`: its `split: yes`
+or `split: no` line covers 2 and 4 to 7; 1 and 3 are yours to judge. On a `no`, run one session and don't ask the user.
+
+**Who checks.** You, before you start an L build whose brief or approved design already names both parts' files (don't
+read code to look for a split); the start ask then says "in 2 parts" and lists both. Or the worker, after its first
+read of the code: it sends you the `split: yes` line and part 2's brief and keeps part 1 itself, so start only the
+`KEY-c2` line of `--next`.
+
+**Join.** Part 1 leads: it owns the task's branch and its only PR. Say so in both briefs.
+- Part 2 commits to its own branch, runs the suites it touched, opens no PR, and reports its branch and commit. Pass
+  those to part 1.
+- Each part appends its `## cN: done` to `KEY-build.md`, part 2 when it reports and part 1 once the PR is open: without
+  it `--next` offers a finished part again.
+- Part 1 takes the commits, runs the suites both parts touch, then the one `/code-review` over the whole diff. Its done
+  report has a line `Seam findings: N`: the review's findings that come from where the two parts meet, 0 included.
+
+**Read-only work** (a retro, a survey, research) splits on 2, 3, 5, 6 and 7 when one session would pass its context
+mark. Write its parts as rows of kind `scan` (Touches `–`, the model they need in Model/effort): `--check` then skips the
+files and the 50K.
+
+This is a trial: `retro.py splits` lists the tasks that ran split and, from the fifth on, recommends keeping or removing
+this section.

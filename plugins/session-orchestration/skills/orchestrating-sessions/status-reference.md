@@ -248,7 +248,9 @@ paths or globs; Est like `60K`, the growth in context the chunk is expected to a
   `plan_models_ok` (a model and an effort up to its top, or a comma list of 2 to 4 distinct models, never for `release`,
   `fable` in a single value only under an account config `fable.accounts` lists), an est
   that isn't like `60K`, a dependency cycle, and two chunks that may run at once (neither depends on the other,
-  directly or not) whose touches overlap.
+  directly or not) whose touches overlap. A plan with no problem prints one line, exit 0: `split: yes · …` with the
+  readings behind it, or `split: no · WHY`, the first condition of [plans.md](plans.md#splitting-a-large-build) that
+  fails or the reading that is missing. It can take 15 s (it runs `retro.py context` for the starting context).
 - **`--next`**: the waves, then a start line per runnable chunk (deps done, own state not done), up to
   `plan.max_parallel` (default 3). It takes 2 at most when chunks share a top-level directory in their touches (the first, then the first in other directories, looking past `plan.max_parallel`), a bare
   file name counting as the directory `.`; it skips a chunk whose touches overlap one already picked. A `running` chunk
