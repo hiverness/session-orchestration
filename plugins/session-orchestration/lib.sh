@@ -1102,14 +1102,14 @@ usage() {
 }
 
 # coord_re [NAMES]: an ERE matching a coordinator's transcript line: a run of session-status (or NAMES, the adapter's
-# status-names alternation) with --start, --changes, --watch, --owner or --successor (a Desktop successor whose first
+# status-names alternation) with --start, --changes, --watch, --owner or --successor, or of swarm (or NAMES) with `coord start|successor` or `status changes|watch|owner` (a Desktop successor whose first
 # prompt didn't classify it runs `--successor --started` first: issue #320), or an open_pane tool use. A plain run (a worker
 # checking its own task) doesn't match, nor a command that only mentions it (`grep 'session-status --watch' f`): it
 # must be a command word, at the start or after ;, &, |, ( or a newline, with optional VAR=value prefixes, `bash `
 # and a path. session-status and hooks/context-watch.sh both read it; context-watch tests a keyed task or a review
 # against coord_pane_re alone (the open_pane branch): one runs session-status --start only to test or measure it.
 coord_pane_re() { echo '"(tool_)?name":"mcp__session-orchestration__open_pane"'; }
-coord_re() { echo "\"command\":\"([^\"]*([;&|(]|\\\\n))? *([A-Za-z_][A-Za-z0-9_]*=[^\" ]* +)*(bash +)?([^\" ;&|]*/)?(session-status${1:+|$1}) +--(start|changes|watch|owner|successor)|$(coord_pane_re)"; }
+coord_re() { echo "\"command\":\"([^\"]*([;&|(]|\\\\n))? *([A-Za-z_][A-Za-z0-9_]*=[^\" ]* +)*(bash +)?([^\" ;&|]*/)?((session-status${1:+|$1}) +--(start|changes|watch|owner|successor)|(swarm${1:+|$1}) +(coord +(start|successor)|status +(changes|watch|owner)))|$(coord_pane_re)"; }
 
 # key_re [ADAPTER]: the task-key ERE, in parentheses: config key_pattern, else ADAPTER's key-pattern, else the default.
 key_re() {
@@ -1440,11 +1440,11 @@ chain_transcripts() {
         case $(jq -rn --arg n "$name" --arg s "$first" --arg nm "${names:+|$names}" --argjson c "${created:-null}" 'def tsec: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null;
             # The starting call, as coord_re takes a run: a command word (at the start or after ; & | ( or a newline,
             # past VAR=value prefixes and bash) that is session-status (by path, bare or quoted), a status-names wrapper
-            # or a $VAR, then --successor, then only `--account DIR`, then the end, a separator or a redirect (`"$SS"
+            # or a $VAR (or swarm), then --successor or `coord successor`, then only `--account DIR`, then the end, a separator or a redirect (`"$SS"
             # --successor 2>&1`). Not its --done or --started, nor the words inside a quoted argument, an echo or a
             # grep: any would let another session claim the chain.
             def succ: .type == "tool_use" and .name == "Bash" and (.input.command? | strings
-              | test("(^|[;&|(\\n])\\s*([A-Za-z_][A-Za-z0-9_]*=[^\\s;&|]*\\s+)*(bash\\s+)?(\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\"?|[\"'"'"']?([^\\s;&|\"'"'"']*/)?(session-status\($nm))[\"'"'"']?)\\s+--successor(\\s+--account\\s+(\"[^\"]*\"|'"'"'[^'"'"']*'"'"'|[^\\s;&|]+))?[ \\t]*($|[;&|)\\n]|[0-9]?>)"));
+              | test("(^|[;&|(\\n])\\s*([A-Za-z_][A-Za-z0-9_]*=[^\\s;&|]*\\s+)*(bash\\s+)?(\"?\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\"?|[\"'"'"']?([^\\s;&|\"'"'"']*/)?(session-status|swarm\($nm))[\"'"'"']?)\\s+(--|coord\\s+)successor(\\s+--account\\s+(\"[^\"]*\"|'"'"'[^'"'"']*'"'"'|[^\\s;&|]+))?[ \\t]*($|[;&|)\\n]|[0-9]?>)"));
             input as $row | ($row.ts | tsec) as $rt
             | reduce inputs as $e ({bg: false, named: false, started: false};
             if $e.sessionKind == "bg" then .bg = true elif $e.type == "agent-name" and $e.agentName == $n then .named = true

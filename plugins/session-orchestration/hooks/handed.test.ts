@@ -46,6 +46,8 @@ test('a handed-over command is one plain line; a file that fails the same checks
   expect(ranText(h, true, 'Source: id /w', blk)).toEndWith(`\nIt was your own session-status --relay; its relay block, whole:\n${blk}`)
   const rel = { ...h, command: "session-status --relay PROJ-1 'merge o/r#1 (s)'" }
   expect(ownRelay(rel, 's1')).toBe(true)
+  expect(ownRelay({ ...h, command: "/p/swarm approval relay PROJ-1 'merge o/r#1 (s)'" }, 's1')).toBe(true)
+  expect(ownRelay({ ...h, command: "docker swarm approval relay PROJ-1 'x'" }, 's1')).toBe(false)
   expect(ownRelay(rel, 's2')).toBe(false) // another session's command
   expect(ownRelay({ ...rel, command: `printf '${blk}'` }, 's1')).toBe(false)
   expect(ownRelay({ ...rel, command: `${rel.command} && echo sent` }, 's1')).toBe(false)

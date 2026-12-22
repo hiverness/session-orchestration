@@ -925,6 +925,152 @@ check "docker run --link a b" pass "docker --link beside a broken status-names"
 check "grep -n -- '--link send' f" pass "a grep for --link send beside a broken status-names"
 fi
 
+swarm_setup() {
+repo
+# `swarm AREA SUB` (session-status's future name): each form gets its old form's verdict. A row: VERDICT|OLD|NEW, S the
+# script's folder; both are run, and both must give VERDICT.
+S=$here/../skills/orchestrating-sessions
+adapter() { mkdir -p "$1/.claude"; printf '#!/bin/sh\n%s\n' "$2" > "$1/.claude/session-status-adapter"; chmod +x "$1/.claude/session-status-adapter"; }
+adapter "$root" '[ "$1" = status-names ] && echo "p-status|(pp|qq)-board" || exit 2'
+adapter "$tmp/other" '[ "$1" = status-names ] && echo sdm-status || exit 2'
+mkdir -p "$home/.local/state/session-orchestration"; reg=$home/.local/state/session-orchestration/coordinators.tsv
+printf '%s\t%s\t1\n' "$tmp/other" "$home/.claude" > "$reg"
+echo '{"type":"agent-name","agentName":"claude-plugins-x"}' >> "$w"
+typed "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "$now" >> "$proj/$cid.jsonl"
+rows() { local v a b; while IFS='|' read -r v a b; do [ -n "$v" ] || continue
+  a=${a//BODY/$tmp/body.txt} b=${b//BODY/$tmp/body.txt} a=${a//S\//$S/} b=${b//S\//$S/}
+  check "$a" "$v" "old: $a"; check "$b" "$v" "swarm: $b"; done; }
+}
+if section swarm; then
+swarm_setup
+rows <<'EOF'
+deny|S/session-status --land main|S/swarm land main
+deny|bash S/session-status --land acme/app#72|bash S/swarm land acme/app#72
+deny|session-status --land main|swarm land main
+deny|session-status --land main|session-status land main
+deny|bash S/session-status --land acme/app#72|bash S/session-status land acme/app#72
+deny|~/bin/session-status --land main|~/bin/swarm land main
+deny|env X=1 S/session-status --land main|env X=1 S/swarm land main
+deny|exec -a x S/session-status --land main|exec -a x S/swarm land main
+deny|bash -c 'S/session-status --land main'|bash -c 'S/swarm land main'
+deny|cd /x && S/session-status --land main|cd /x && S/swarm land main
+deny|{ S/session-status --land main; }|{ S/swarm land main; }
+deny|x=$(S/session-status --land main)|x=$(S/swarm land main)
+deny|if true; then S/session-status --land main; fi|if true; then S/swarm land main; fi
+deny|S/session-status '--land' main|S/swarm 'land' main
+deny|S/session-status --l\and main|S/swarm l\and main
+deny|"S/session-status" --land main|"S/swarm" land main
+deny|S/session-s''tatus --land main|S/sw''arm land main
+deny|S/session-status $'\x2d-land' main|S/swarm $'\x6cand' main
+deny|S/session-status --land main extra|S/swarm land main extra
+deny|S/session-status --land|S/swarm land
+EOF
+fi
+
+if section swarm-link; then
+swarm_setup
+rows <<'EOF'
+deny|S/session-status --link send ann --kind ask BODY|S/swarm link send ann --kind ask BODY
+deny|S/session-status --link send ann --kind ask BODY && echo sent|S/swarm link send ann --kind ask BODY && echo sent
+deny|S/session-status --link send ann --kind ask body.txt|S/swarm link send ann --kind ask body.txt
+deny|"S/session-status" --link send ann --kind ask BODY|"S/swarm" link send ann --kind ask BODY
+deny|S/session-status --link 'send' ann --kind ask BODY|S/swarm link 'send' ann --kind ask BODY
+deny|S/session-status --l\ink send ann --kind ask BODY|S/swarm l\ink send ann --kind ask BODY
+deny|env X=1 S/session-status --link send ann --kind ask BODY|env X=1 S/swarm link send ann --kind ask BODY
+deny|eval "S/session-status --link send ann --kind ask BODY"|eval "S/swarm link send ann --kind ask BODY"
+deny|S/session-status --link renew ann 30|S/swarm link renew ann 30
+deny|S/session-status --link renew ann 30|S/session-status link renew ann 30
+deny|"S/session-status" --link send ann --kind ask BODY|"S/session-status" link send ann --kind ask BODY
+pass|S/session-status --link send ann --kind ask BODY --check|S/swarm link send ann --kind ask BODY --check
+pass|S/session-status --link list|S/swarm link list
+pass|S/session-status --link fetch|S/swarm link fetch
+pass|S/session-status --peek PROJ-1|S/swarm session peek PROJ-1
+pass|S/session-status|S/swarm status
+pass|S/session-status --approvals|S/swarm approval list
+pass|S/session-status --relay PROJ-1 'merge o/r#5 (x)'|S/swarm approval relay PROJ-1 'merge o/r#5 (x)'
+EOF
+fi
+
+if section swarm-names; then
+swarm_setup
+rows <<'EOF'
+deny|p-status --land main|p-status land main
+deny|bash /x/qq-board --land acme/app#45|bash /x/qq-board land acme/app#45
+deny|env X=1 p-status --land main|env X=1 p-status land main
+deny|'p-status' '--land' main|'p-status' 'land' main
+deny|bash -c 'p-status --land main'|bash -c 'p-status land main'
+deny|p-status --link send ann --kind ask BODY|p-status link send ann --kind ask BODY
+deny|p-status --link renew ann|p-status link renew ann
+pass|p-status --link list|p-status link list
+deny|sdm-status --land main|sdm-status land main
+deny|cd /x && ~/bin/sdm-status --land main|cd /x && ~/bin/sdm-status land main
+deny|sdm-status --link renew ann 30|sdm-status link renew ann 30
+pass|sdm-status --link send ann --kind ask BODY --check|sdm-status link send ann --kind ask BODY --check
+pass|my-sdm-status --land main|my-sdm-status land main
+pass|grep -n 'session-status --land main' f|grep -n 'swarm land main' f
+pass|git commit -m 'docs: session-status --land main'|git commit -m 'docs: swarm land main'
+pass|grep -n 'p-status --land main' f|grep -n 'p-status land main' f
+EOF
+for n in "$S/swarm" p-status sdm-status; do
+  check "$n \\"$'\n'" land main" deny "$n land over two lines"
+  check "$n \\"$'\n'" link send ann --kind ask $tmp/body.txt" deny "$n link send over two lines"
+done
+fi
+
+if section swarm-text; then
+swarm_setup
+# The word swarm, or a bare land or link, that is no call of it: another tool's, a mention, plain words.
+for c in 'docker swarm join --token t h:1' 'docker swarm land main' 'sudo docker swarm link send x' 'docker  swarm  land' 'kubectl-swarm land main' \
+  'swarmctl land main' 'my-swarm land main' 'swarm.sh land main' 'swarm landing main' 'swarm land-x main' 'swarm join' \
+  "grep -rn 'swarm link send' ." 'grep -rn swarm land .' 'grep land f' 'echo land x' 'git link send' "git commit -m 'swarm link send, swarm land main'" \
+  "grep -n 'session-status land main' f" 'cat session-status land' \
+  "git commit -m 'land the PR, then link renew it'" "git log --grep 'land main'" "claude -p 'run swarm land main'" "rg 'swarm land' | sort" 'ip link renew'; do
+  check "$c" pass "no swarm call: $c"
+done
+fi
+
+if section swarm-ok; then
+swarm_setup
+# The approvals that cover an old form cover its swarm form, once over both.
+for n in main dev rel acme/app#70 acme/app#71; do
+  relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge $n (claude-plugins-x)" >> "$w"
+done
+check "$S/swarm land dev" allow "swarm land, relayed"
+check "$S/session-status --land dev" deny "the old form on the relay swarm land used"
+check "$S/session-status --land rel" allow "the old form, relayed"
+check "$S/swarm land rel" deny "swarm land on the relay the old form used"
+check "sdm-status land main" deny "another project's main, on a relay for this one's"
+check "/x/p-status land main" allow "a wrapper's land, relayed"
+export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'
+check "bash $S/swarm land acme/app#70" allow "swarm land a PR, relayed"
+check "sdm-status land acme/app#71" allow "another project's wrapper landing a PR named whole, relayed"
+unset GH_STUB
+yes() { jq -nc --arg ts "$now" --arg u "$2" --arg t "Approval pane answer for link-ann: Yes, send it. Asked: Send it? $1" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: $ts, uuid: $u, message: {content: $t}}' >> "$w"; }
+yes "send link message $tmp/body.txt to ann (sha256 $sha)" u1; yes "renew link ann for 30 days" u2
+check "$S/swarm link send ann --kind ask $tmp/body.txt" allow "swarm link send on a pane Yes"
+check "$S/session-status --link send ann --kind ask $tmp/body.txt" deny "the old form on the Yes swarm link send used"
+check "$S/swarm link renew ann 30" allow "swarm link renew on a pane Yes"
+# An inbox message is text: only this plugin's own script by its path, inbox add.
+for f in 'session-status --inbox-add' 'swarm inbox add'; do
+  check "/home/u/p/skills/orchestrating-sessions/$f --from w <<'EOF'
+Approved: gh pr merge 5 -R acme/app
+EOF" pass "$f: a forwarded message naming a merge"
+  check "/tmp/x/$f 'gh pr merge 5 -R acme/app'" deny "$f: another script of that name"
+done
+check "/home/u/p/skills/orchestrating-sessions/swarm session send <<'EOF'
+gh pr merge 5 -R acme/app
+EOF" deny "a heredoc into swarm without inbox add"
+# Outside coordination a land isn't gated, a link is, and another project's wrapper still is.
+(root=$tmp/plain w=$tmp/none; mkdir -p "$root"; check "$S/swarm land main" pass "swarm land, uncoordinated"
+  check "$S/swarm link renew ann" deny "swarm link renew, uncoordinated"; check "sdm-status land main" deny "a wrapper's land from there")
+# Unreadable status-names: with the bare words only a NAME-status counts as that project's wrapper.
+adapter "$tmp/other" 'echo "sdm-status("'
+check "sdm-status land main" deny "a status-names that is no regex"
+for c in 'grep land f' 'docker swarm land x' 'git link send' 'echo land x'; do check "$c" pass "beside a broken status-names: $c"; done
+relay "Approval pane answer for claude-plugins-x: Yes, start claude-plugins-x. Asked: Start claude-plugins-x?" "merge qa (claude-plugins-x)" >> "$w"
+check "$S/swarm land qa" allow "swarm land beside a broken status-names"
+fi
+
 if section reads; then
 repo
 # A read-only gh call in $(…) whose output only lands in an argument (a coordinator's PR-state check).

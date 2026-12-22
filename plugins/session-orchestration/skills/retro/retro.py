@@ -670,7 +670,7 @@ CLI = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|sudo|rtk proxy|n
 REPO = r"(?:(?:-R|--repo)[ =]\S+\s+)?"
 # A GitHub merge through the plugin: session-status --land OWNER/REPO#N. (Its BRANCH form names the target branch,
 # the same for every landing, so it can't key a unit.)
-LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy)\s+)*\S*session-status\s+--land\s+"
+LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy)\s+)*(?:\S*session-status\s+--|(?:\S*/)?swarm\s+)land\s+"
          r"[\"']?([\w.-]+/[\w.-]+#\d+)")
 UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"((?:https?://\S+/)?\d+)|" + LANDS + ")",
          "done": CLI + r"issue transition (\S+) --to \"?Ready for Test",
@@ -1947,7 +1947,8 @@ def triggers_of(f, agg, seen):
 
 CARD = "Coordinated session (session-orchestration)"  # the reply card's first words (hooks/reply-card.txt)
 PLUGIN_MD = re.compile(r"session-orchestration/(?:\S*/)?(skills/[\w-]+|features|messages|terminals)/([\w.-]+\.md)\b")
-STATUS_CMD = re.compile(r"[\w.]-status\b")  # session-status, or a project's own (proj-status); not a --status flag
+STATUS_CMD = re.compile(r"[\w.]-status\b|(?<![\w.-])swarm\s+(?:status|session|approval|coord|inbox|plan|config|pending|report|notices)\b")  # session-status, a project's own (proj-status) or swarm AREA; not a --status flag
+WATCH_RUN = re.compile(r"\s--watch\b|(?:swarm|-status)\s+status\s+watch\b")
 OUTPUT = re.compile(r"/tasks/(\w+)\.output\b")  # a background Bash's output file
 
 
@@ -1983,7 +1984,7 @@ def kind_of(first, name, coord):
 
 
 COORD_NAME = re.compile(r"(?:^|-)coordinator(-prev-\d+|-next)?$")
-COORD_FLAG = re.compile(r"\s--(start|changes|watch|owner|successor)\b")
+COORD_FLAG = re.compile(r"\s--(?:start|changes|watch|owner|successor)\b|(?:swarm|-status)\s+(?:coord\s+(?:start|successor)|status\s+(?:changes|watch|owner))\b")
 
 
 def coord_of(coord, nm, cmd):
@@ -2000,7 +2001,7 @@ def call_label(nm, cmd, path):
     if nm == "Bash":
         w = re.split(r"[\s;&|()]+", re.sub(r"^\s*(\w+=\S*\s+)*", "", cmd).strip())  # env assignments before the program dropped
         prog = os.path.basename(w[0]) if w else ""
-        flag = next((x for x in w[1:] if x.startswith("--")), "") if STATUS_CMD.search(prog) else ""
+        flag = next((x for x in w[1:] if x.startswith("--")), "") if STATUS_CMD.search(prog) else " ".join(w[1:3]) if prog == "swarm" else ""
         return f"Bash {prog} {flag}".strip()
     if nm == "Read":
         return "Read " + ("output" if OUTPUT.search(path) else os.path.basename(path))
@@ -2104,7 +2105,7 @@ def scan(f):
                 if part == "rest" and ((nm == "Bash" and STATUS_CMD.search(cmd)) or (out and out.group(1) in bg)):
                     part = "status"
                 part = "schemas" if nm == "ToolSearch" else part
-                if watch is None and nm == "Bash" and STATUS_CMD.search(cmd) and re.search(r"\s--watch\b", cmd):
+                if watch is None and nm == "Bash" and STATUS_CMD.search(cmd) and WATCH_RUN.search(cmd):
                     watch = len(reqs)  # this call's request is len(reqs) - 1: the next one is the first after it
                 coord = coord_of(coord, nm, cmd)
                 count("worker_md", part == "coord_docs" and what == "worker.md")
@@ -2718,7 +2719,7 @@ def tsv(d, name):
 med = lambda xs: statistics.median(xs) if xs else 0
 ep = lambda s: calendar.timegm(time.strptime(s[:16], "%Y-%m-%dT%H:%M")) + (int(s[17:19]) if s[17:19].isdigit() else 0)
 UTC = lambda s: datetime.fromisoformat(s.replace("Z", "")[:19]).replace(tzinfo=timezone.utc)
-LAND = re.compile(r"gh pr (merge|view|checks)|gh run (watch|list|view)|session-status --land")
+LAND = re.compile(r"gh pr (merge|view|checks)|gh run (watch|list|view)|session-status --land|(?<![\w.-])swarm land\b")
 
 
 def deny_class(d2):
@@ -2870,7 +2871,7 @@ def i_ss(e, flag):
 
 i_merge = lambda e: i_bash(e, lambda s: re.match(r"gh\s+pr\s+merge\b", s))
 i_post = lambda e: i_bash(e, lambda s: I_POST.match(s))
-I_GATED = re.compile(r"gh\s+pr\s+(merge|review)\b|gh\s+(pr|issue)\s+(comment|create)\b|gh\s+api\s.*(comments|reviews)|(\S*/)?session-status\s.*--land\b|"
+I_GATED = re.compile(r"gh\s+pr\s+(merge|review)\b|gh\s+(pr|issue)\s+(comment|create)\b|gh\s+api\s.*(comments|reviews)|(\S*/)?(session-status\s.*--|swarm\s+)land\b|"
                      r"(bitbucketdc-cli|forgejo-cli)\s+pr\s+(comment\s+(create|update)|create)\b|jiradc-cli\s+issue\s+comment\s+(create|update)\b|msgraph\s+(message|mail)\s")
 i_gated = lambda e: i_bash(e, lambda s: I_GATED.match(s)) or i_post(e)   # posting_rules' reach: a merge, a post or a send
 i_pane = lambda e: e[0] == "prompt" and I_PANE.search(e[1]) is not None   # doc-inject.sh greps each line of the prompt
@@ -2885,7 +2886,7 @@ i_msg = lambda e: e[0] == "tool" and (e[1] == "SendMessage" or e[1].endswith("__
 I_SITS = [
     ("coord", "pane.md after a Coordinator pane prompt", "pane.md", i_pane, "after"),
     ("coord", "relaying.md after an Approval pane answer prompt", "relaying.md", i_answer, "after"),
-    ("coord", "relaying.md before the first --relay", "relaying.md", lambda e: i_ss(e, "--relay"), "before"),
+    ("coord", "relaying.md before the first --relay", "relaying.md", lambda e: i_ss(e, "--relay") or i_bash(e, lambda s: re.match(r"(\S*/)?swarm\s+approval\s+relay\b", s)), "before"),
     ("task", "worker.md after a relay block arrives", "worker.md#approvals", i_relay_in, "after"),
     ("task", "worker.md before gh pr merge", "worker.md#posting", i_merge, "before"),
     ("task", "worker.md before a gh comment / --body-file post", "worker.md#posting", i_post, "before"),
@@ -3408,7 +3409,7 @@ CMDPOS = r"(?:^|[;&|(`{\n]|\bthen|\bdo|\bif|\buntil|\bwhile|\$\()\s*(?:\w+=\S+\s
 GH = re.compile(CMDPOS + r"(?:rtk\s+(?:proxy\s+)?)?gh\s+(\w+)(?:\s+(\w[\w-]*))?")
 # A task's --handover, or an old coordinator's --successor (not the successor's own --started, nor --done), run as a
 # command: not the words inside a grep pattern, a commit message or a PR title
-HANDOVER = re.compile(CMDPOS + r"(?:env\s+(?:-u\s+\S+\s+|\w+=\S+\s+)*)?(?:bash\s+)?[\"']?(?:[^\s;&|\"']*-status|\$\{?\w+\}?)[\"']?\s+--(handover|successor)\b(?!\s+--(?:started|done)\b)")
+HANDOVER = re.compile(CMDPOS + r"(?:env\s+(?:-u\s+\S+\s+|\w+=\S+\s+)*)?(?:bash\s+)?[\"']?(?:[^\s;&|\"']*-status|(?:[^\s;&|\"']*/)?swarm|\$\{?\w+\}?)[\"']?\s+(?:--|session\s+(?=h)|coord\s+(?=s))(handover|successor)\b(?!\s+(?:--)?(?:started|done)\b)")
 SUITE = re.compile(r"(?:^|[;&|(){\n]|\bthen|\bdo|\btime|\bexec)\s*(?:\w+=\S+\s+)*(?:(?:bash|sh|zsh)\s+(?:-\w+\s+)*)?[\"']?([^\s=\"']*\.test\.sh)[\"']?([^;&|)\n]*)")
 
 
@@ -3546,7 +3547,7 @@ def spend_extract(d):
                     call, cls = bgids.pop(tid, None), "other"
                     if call:
                         cls = next((c2 for t2, c2 in call["tags"] if t2 == "test"), None)
-                        cls = "test:" + cls if cls else ("watch" if "--watch" in call["cmd"] and "status" in call["full"] else
+                        cls = "test:" + cls if cls else ("watch" if "--watch" in call["cmd"] and "status" in call["full"] or "swarm status watch" in call["full"] else
                                                           "gh-wait" if call["gh"] else "sleep" if re.search(r"\bsleep\b", call["full"]) else "other")
                         for typ, c2 in call["tags"] if not cp and not out_of(call["ts"]) else []:
                             if typ == "test":

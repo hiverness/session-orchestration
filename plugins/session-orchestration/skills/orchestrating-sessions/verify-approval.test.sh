@@ -264,6 +264,8 @@ for bad in "$now#$here/session-status --successor --done" "$now#$here/session-st
            "$now#grep 'session-status --successor' x.md" "$now#echo --successor" \
            "$now#\"\$SS\" --send-when-idle x 'Coordinator: session-status --successor --account fails'" \
            "$now#claude --bg -n x 'Work on y: session-status --successor starts it'" "$now#echo session-status --successor" \
+           "$now#$here/swarm coord successor done" "$now#$here/swarm coord successor started coord" "$now#docker swarm coord successor" \
+           "$now#sdm-status coord successor done" "$now#grep 'swarm coord successor' x.md" "$now#git commit -m 'swarm coord successor'" \
            "$now#git commit -m 'session-status --successor'" "$now#$here/session-status --successor --await name coord" \
            "$(ago 61)#$here/session-status --successor" \
            "2999-01-01T00:00:00.000Z#$here/session-status --successor"; do
@@ -276,7 +278,8 @@ mkdir -p "$root/.claude"; printf '#!/bin/sh\n[ "$1" = status-names ] && echo sdm
 chmod +x "$root/.claude/session-status-adapter"
 for good in "$here/session-status --successor --account $home/.claude-work|false" "\"\$SS\" --successor 2>&1|true" \
             "$here/session-status --successor --account \"\$HOME/.claude-work\"; echo \$?|true" \
-            "~/bin/sdm-status --successor 2>&1|true"; do
+            "$here/swarm coord successor|true" "$here/swarm coord successor --account $home/.claude-work|false" \
+            "~/bin/sdm-status coord successor 2>&1|true" "~/bin/sdm-status --successor 2>&1|true"; do
   cp "$tmp/s.jsonl" "$proj/$cid.jsonl"; IFS='|' read -r b c <<<"$good"; call "$(ago 50)" "$b" "$c" >> "$proj/$cid.jsonl"
   sc ABC-1 yes "verified, answering: Merge ABC-1?" "one hop: $b, error $c, 50 minutes before"
 done

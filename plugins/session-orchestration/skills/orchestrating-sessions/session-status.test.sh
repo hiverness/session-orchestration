@@ -3490,6 +3490,16 @@ out=$(yd 2030-01-02)
   hu 2030-01-03T09:01:00Z 'Work on ABC-62'; as 2030-01-03T09:02:00Z 'Done.'; } > "$tmp/sday.jsonl"
 [ "$(jq -rRn --argjson from 0 --arg keyre '[A-Z]+-[0-9]+' --arg status 'session-status' -f "$here/session-day.jq" "$tmp/sday.jsonl" | cut -f2)" = ABC-62 ] ||
   { echo "yesterday: session-day.jq skips a slash command row"; exit 1; }
+# The watcher column (4): session-status's forms and swarm's, not a mention's or another subcommand's.
+dayc() { jq -nc --arg c "$1" '{type: "assistant", timestamp: "2030-01-03T09:02:00Z", message: {content: [{type: "tool_use", name: "Bash", input: {command: $c}}]}}' > "$tmp/sday2.jsonl"
+  cat "$tmp/sday.jsonl" "$tmp/sday2.jsonl" | jq -rRn --argjson from 0 --arg keyre '[A-Z]+-[0-9]+' --arg status 'session-status|p-status' -f "$here/session-day.jq" | cut -f1-9; }
+none=$(dayc 'ls')
+for c in 'session-status --watch' '/p/swarm status watch' '/p/swarm coord start' 'swarm status changes' 'p-status coord start'; do
+  [ "$(dayc "$c")" != "$none" ] || { echo "yesterday: session-day.jq misses a watcher: $c"; exit 1; }
+done
+for c in 'swarm status ABC-1' 'swarm coord successor' 'docker swarm join'; do
+  [ "$(dayc "$c")" = "$none" ] || { echo "yesterday: session-day.jq takes a non-watcher: $c"; exit 1; }
+done
 fi
 
 if section on-you; then
