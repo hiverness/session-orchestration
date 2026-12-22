@@ -14,23 +14,11 @@
 # `claude attach` doesn't flip it (tested on 2.1.296): an attached --bg session asks in plain text too,
 # which still works.
 # The hivemind app hosts its sessions through the Agent SDK (ATTENDED=0 too) and answers AskUserQuestion itself
-# as a question card, so the question box stays allowed there; plan and worktree don't. An app session: SO_HOST=app,
-# and the CLI running this hook (its first ancestor that isn't a shell) is a child of SO_APP_PID, the app's node
-# process. A claude a session starts from its Bash inherits both, but its parent is that shell: no card answers it,
-# so it is denied. Same check as session-orchestration's approved-action.sh app() (a separate plugin: keep both in step).
+# as a question card, so the question box stays allowed there (app(), app-session.sh); plan and worktree don't.
 # Self-test: bash no-question-box.test.sh
 input=$(cat)
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 0 ] || exit 0
-app() {
-  local p=$PPID c
-  [ "${SO_HOST:-}" = app ] && [[ ${SO_APP_PID:-} =~ ^[0-9]+$ ]] || return 1
-  # Node 24 on Linux names its main thread, so ps shows MainThread there
-  c=$(ps -o comm= -p "$SO_APP_PID" 2>/dev/null) && [[ ${c##*/} =~ ^(node|MainThread)$ ]] || return 1
-  while [[ $p =~ ^[0-9]+$ ]] && [ "$p" -gt 1 ] && c=$(ps -o comm= -p "$p" 2>/dev/null) && [[ ${c##*/} =~ ^-?(sh|bash|zsh|dash)$ ]]; do
-    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
-  done
-  [[ $p =~ ^[0-9]+$ ]] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$SO_APP_PID" ]
-}
+. "$(dirname "$0")/app-session.sh"
 [ "$1" = ask ] && app && exit 0
 how='Ask the user in plain text, naming the task and the exact action (e.g. "force-push PROJ-4668?"). If a coordinator gave you this task, send the same ask to it as a blocked status report. Then end your turn.'
 case "$1" in

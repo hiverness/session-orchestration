@@ -19,9 +19,10 @@ With session-orchestration, a task session also sends the same ask to its coordi
 ## Running commands
 
 A compound command (a pipe, `;`, `&&`, `||`, `$(…)`, backticks, several lines) is not covered by allow rules, which
-match plain commands only, so in a background session it waits on a prompt nobody sees. Run each part as its own
-plain command, one per call. A command that can't be split (a script on stdin) or still needs the user is handed
-over.
+match plain commands only, so in a background session it waits on a prompt nobody sees (a hivemind app session shows
+it, but is refused too: most parts need no prompt). Run each part as its own plain command, one per call. A command
+that can't be split (a script on stdin) or still needs the user is handed over; in an app session, run a plain one
+that needs the user: the app asks them.
 
 ## Handing the user a command
 

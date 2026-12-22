@@ -25,7 +25,8 @@ What one Claude Code session learns, the next one knows. Works in any project, w
   permission prompt are denied with what to do instead ([hooks/background-sessions.md](hooks/background-sessions.md)),
   except the question box in a hivemind app session, which shows it as a question card (session-orchestration's
   `interfaces/app.md`).
-  Each would otherwise wait on a dialog nobody sees. Interactive sessions are never affected
+  Each would otherwise wait on a dialog nobody sees (the app does show a compound command's, but split, most parts
+  never need it). Interactive sessions are never affected
   (`CLAUDE_CODE_SESSION_ATTENDED` is 1 there).
 
 ## Install
