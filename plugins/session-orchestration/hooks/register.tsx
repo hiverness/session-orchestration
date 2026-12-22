@@ -2192,7 +2192,7 @@ export const ranText = (h: Handed, ok: boolean, line: string, block = '') =>
 export const relayBlock = (text: string) =>
   /APPROVAL relayed from the user\nQuote: [\s\S]*?\nAction: [^\n]*\nSource: [^\n]+/.exec(text)?.[0] ?? ''
 export const ownRelay = (h: Handed, me: string) =>
-  h.session === me && /^\s*(?:\S*\/)?session-status\s+--relay\s+\S+\s+(?:'[^']*'|"[^"$`\\]*")\s*$/.test(h.command)
+  h.session === me && /^\s*(?:\S*\/)?(?:session-status\s+--relay|swarm\s+approval\s+relay)\s+\S+\s+(?:'[^']*'|"[^"$`\\]*")\s*$/.test(h.command)
 // The user's own No on the permission prompt; any other refusal (no prompt shown, a rule, the classifier) is retried.
 export const USER_NO = /by the user|user doesn't want to proceed/i
 // A refused Run, for the coordinator's own Bash call, whose permission prompt can ask the user. Not asUser; keep in

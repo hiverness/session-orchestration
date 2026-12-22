@@ -943,6 +943,20 @@ assert not retro.HANDOVER.search("git commit -q -m \"x: a session that runs sess
 assert not retro.HANDOVER.search("grep -n \"session-status --successor\\|--await\" retro.py")
 assert not retro.HANDOVER.search("gh pr create --title \"x: a session running session-status --successor\"")
 assert retro.HANDOVER.search("env -u CLAUDECODE /p/sdm-status --handover KEY")
+H = lambda c: (retro.HANDOVER.search(c) or [None, None])[1]
+assert H("/p/swarm session handover --self -- x") == "handover" and H("bash /p/swarm coord successor --account ~/x") == "successor"
+assert H("sdm-status coord successor") == "successor" and H("cd /p && \"/p/swarm\" session handover KEY") == "handover"
+assert not any(map(H, ("/p/swarm coord successor started boss", "/p/swarm coord successor done", "docker swarm session handover x",
+                       "grep \"swarm coord successor\" retro.py", "swarm session peek handover")))
+U = lambda c: retro.re.search(retro.UNITS["merge"], c)
+assert U("bash /p/swarm land acme/app#24") and U("/p/session-status --land acme/app#24")
+assert not U("docker swarm land acme/app#24") and not U("/p/swarm land main") and not U("grep \"swarm land a/b#1\" f")
+assert retro.LAND.search("/p/swarm land main") and not retro.LAND.search("grep land f")
+assert retro.I_GATED.match("/p/swarm land o/r#5") and not retro.I_GATED.match("docker swarm land x")
+C = lambda c: retro.coord_of("", "Bash", c) == "flags"
+assert C("/p/swarm coord start") and C("swarm status watch --every 9") and C("sdm-status status changes") and C("session-status --owner K")
+assert not C("docker swarm join --watch") and not C("swarm status PROJ-1") and not C("swarm session peek x")
+assert retro.WATCH_RUN.search("/p/swarm status watch") and not retro.WATCH_RUN.search("/p/swarm status changes")
 assert retro.SUP.search("Act as a coordinator. You succeed \"boss\" (0123abcd). First run x").group(1) == "0123abcd"
 assert retro.SUP.search("You succeed \"boss\" (0123abcd).").group(1) == "0123abcd"
 assert not retro.SUP.search("Work on X: test that You succeed \"boss\" (0123abcd) verifies")

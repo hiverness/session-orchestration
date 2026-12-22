@@ -360,6 +360,10 @@ m() { [[ "\"command\":\"$1\"" =~ $cre ]]; }
   m 'a || /p/session-status --owner PROJ-1' && m '/p/session-status --successor --started p' && ! m 'session-status PROJ-1' && m 'X=10 session-status --watch' &&
   m 'cd /p\nsession-status --changes' && m 'out=$(session-status --changes)' && ! m "echo 'x session-status --watch'" &&
   [[ '"name":"mcp__session-orchestration__open_pane"' =~ $cre ]] || fail coord_re
+# swarm's forms, and a status-names wrapper with them
+m 'bash /p/swarm status watch' && m 'cd x && swarm coord start' && m '/p/swarm coord successor started p' && m 'a; swarm status owner PROJ-1' &&
+  m '/p/swarm status changes' && ! m 'swarm status PROJ-1' && ! m "grep 'swarm status watch' x" && ! m 'docker swarm status watch' && ! m 'sdm-status coord start' &&
+  cre=$(cd "$t/proj" && . "$here/../lib.sh" && coord_re sdm-status) && m 'sdm-status coord start' && m 'sdm-status --start' || fail 'coord_re: swarm'
 # A bare `KEY:` start is a task only in a coordinated project (an adapter, or key_pattern).
 expect bare 'PROJ-1: fix it' 126000 ''
 mkdir -p "$t/proj2/.claude"; printf '#!/bin/sh\nexit 0\n' > "$t/proj2/.claude/session-status-adapter"

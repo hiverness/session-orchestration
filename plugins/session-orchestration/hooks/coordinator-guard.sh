@@ -93,7 +93,7 @@ scmds() {
     [ "${#w[@]}" -eq 0 ] || echo "${w[*]}"
   done < <(tr ';&|()`' '\n\n\n\n\n\n' <<<"$nc")
 }
-q="'"; cmdre='"command": *"([^"\\]|\\.)*(claude|session-status|'$q'|\\\\|\\")'
+q="'"; cmdre='"command": *"([^"\\]|\\.)*(claude|session-status|swarm|'$q'|\\\\|\\")'
 if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ $cmdre ]]; then
   gc=$(jq -r '.tool_input.command // ""' <<<"$input") n=
   bs='\'; n=${gc//"$bs"$'\n'/}; n=${n//\'/}; n=${n//\"/}; n=${n//"$bs"/}; nc=$n
@@ -177,8 +177,9 @@ if [[ $input == *coordination.local.json* || $input == *session-orchestration/co
     Bash) c0=$(jq -r '.tool_input.command // ""' <<<"$input") c0=$c0$'\n'${c0//$'\\\n'/ }   # as written and with continuations joined (a `\\` then a newline isn't one)
       hit=$(grep -oE ">[>|]?[[:space:]]*[\"']?[^[:space:];&|\"']*$f|$w(tee|rm|truncate)[[:space:]][^;&|]*$f|$w(mv|cp|ln|install)[[:space:]][^;&|]*$f[\"']?[[:space:]]*(\$|[;&|)])" <<<"$c0" | grep -oE "[^[:space:]\"'>]*$f" | head -1)
       [ -n "$hit" ] || hit=$(sedi_target)
-      # segments end at a ; & | outside quotes, not one in a quoted value or a redirection (2>&1, &>)
-      [ -n "$hit" ] || ! grep -qE "session-(status|init)[[:space:]][^;&|]*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$(perl -pe 's/(\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*")/(my $q = $1) =~ tr|;&\||   |; $q/ge; s/[0-9]*>&[0-9-]*|&>|>&/ /g' <<<"$c0")" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
+      # segments end at a ; & | outside quotes, not one in a quoted value or a redirection (2>&1, &>); each line is
+      # read twice, as written and without its quotes and backslashes (swarm 'init')
+      [ -n "$hit" ] || ! grep -qE "(session-(status|init)|swarm[[:space:]]([^;&|]*[[:space:]])?(--|\\$)?init)[[:space:]][^;&|]*(--(no-)?(delegate|trust)|--apply=m1(3)?([^0-9]|\$)|--decline=m13([^0-9]|\$))" <<<"$(perl -pe 's/(\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*")/(my $q = $1) =~ tr|;&\||   |; $q/ge; s/[0-9]*>&[0-9-]*|&>|>&/ /g; print; tr/\x27"\\//d' <<<"$c0")" || hit="setup's --delegate/--no-delegate/--trust, --apply=m1|m13 or --decline=m13 (.claude/coordination.local.json)" ;;
   esac
   if [ -n "$hit" ]; then
     r="Person config: ${hit/#"$HOME"/\~} holds the user's own settings, approvals among them (approvals.*, feedback.send, start.sidebar, start.handover), so only the user changes it; a session never does, or it could grant itself an approval. Don't route the change another way: give the user the exact change and why (in your report, or hand_command with the command), and go on without it."
@@ -248,6 +249,7 @@ grant_text_only() {
       rg|grep) x=$rgx; [[ ${w##*/} == grep ]] && x=$grx
         [[ ! $d =~ $x && ! $u =~ $x && ! " $u" =~ $rgsh ]] || return 1 ;;
       claude|session-status|feedback) nr=1 ;;
+      swarm) [[ $w == */orchestrating-sessions/swarm ]] || return 1; nr=1 ;;
       cd) cdw=1 ;;
       git) [[ $a =~ $gitro && ! " $d" =~ $gitw ]] || return 1; nr=1 ;;
       gh) [[ $a =~ $ghro ]] || return 1; nr=1 ;;
@@ -324,9 +326,10 @@ esac
 # shortcut: a path given quoted, with ~ or through a symlink isn't matched; it falls through to the classifier
 if [ "$tool" = Bash ] && [ -z "$sa" ] && [ "$kind" != coordinator ] && ss=$(cd "${0%/*}/../skills/orchestrating-sessions" 2>/dev/null && pwd); then
   q=$'\'[^\'\n]+\'|"[^"$`\\\n]+"'
-  re="^[[:blank:]]+--handover[[:blank:]]+--self[[:blank:]]+--[[:blank:]]+($q)[[:blank:]]*\$"
+  re="[[:blank:]]+--self[[:blank:]]+--[[:blank:]]+($q)[[:blank:]]*\$"
   r=${cmd#"${cmd%%[![:blank:]]*}"}
-  [[ $r == "$ss/session-status "* ]] && r=${r#"$ss/session-status"} && [[ $r =~ $re ]] &&
+  [[ $r == "$ss/session-status "* && ${r#"$ss/session-status"} =~ ^[[:blank:]]+--handover$re ||
+     $r == "$ss/swarm "* && ${r#"$ss/swarm"} =~ ^[[:blank:]]+session[[:blank:]]+handover$re ]] &&
     jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "the self-handover at the context mark (session-status --handover --self)"}}' && exit 0
 fi
 # starts CMD: each `claude … --bg` command word in CMD as NAME\x1fRESUME\x1fPROMPT\x1e; `!` for one the guard can't
@@ -383,11 +386,12 @@ if [ -n "$task" ]; then
   # any task, chunk or review session: --set is a coordinator's (features/agent-settings.md); --handover (--self) stays
   # (a `session-status` command word, or bash/sh running it, with a --set word after it in the same simple command)
   while IFS= read -r p; do
-    read -ra w <<<"$p"; b=${w[0]##*/}
+    read -ra w <<<"$p"; b=${w[0]##*/} i=0
     if [[ $b == bash || $b == sh ]]; then i=1; while [[ ${w[i]:-} == -* ]]; do i=$((i + 1)); done; b=${w[i]##*/}; fi
-    [ "$b" = session-status ] || continue
-    [[ " ${w[*]:1} " != *" --set "* ]] ||
-      deny "Only a coordinator changes session settings (--set): ask your coordinator." task-set
+    [[ $b == session-status || $b == swarm ]] || continue
+    j=$((i + 2)); while [[ ${w[j]:-} == -* ]]; do j=$((j + 1)); done
+    [[ " ${w[*]:1} " != *" --set "* && "${w[i+1]:-} ${w[j]:-}" != 'session set' ]] ||
+      deny "Only a coordinator changes session settings (--set, swarm session set): ask your coordinator." task-set
   done < <(scmds)
   # one that answers to a coordinator: a chunk, a review, keyed, or messaged (context-watch.sh's test for the reply
   # card; .card is gone after a compaction until the next PostToolUse, so a review doesn't rely on it)
@@ -408,22 +412,24 @@ if [ "$tool" = Bash ]; then
   [ -n "$sa" ] || [[ ! $cmd =~ $re ]] ||
     deny "Coordinator rule: never cd in your shell, not later in a chain either; use absolute paths or git -C. The Bash tool keeps a cd across calls, and claude --bg then starts the new session in that folder, outside the project's settings. Run it again without the cd." cd
   # except --send-when-idle to a Gemini run (agy-run's record of NAME): that is how its relay goes (features/gemini.md)
-  gre='--send-when-idle[[:blank:]]+([A-Za-z0-9._-]+)'; gem=
-  [[ $cmd =~ $gre ]] && [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/${BASH_REMATCH[1]}.meta" ] &&
+  sws='[^[:space:];&|][[:space:]]+session[[:space:]]+send[[:space:]]'   # swarm (or a project's wrapper) session send, read with quotes dropped and lines joined
+  gre='(--send-when-idle|[[:blank:]]session[[:blank:]]+send)[[:blank:]]+([A-Za-z0-9._-]+)'; gem=
+  [[ $cmd =~ $gre ]] && [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/${BASH_REMATCH[2]}.meta" ] &&
     ! grep -qE -e 'claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" && gem=1
-  [ -z "$gem" ] && grep -q 'APPROVAL relayed from the user' <<<"$cmd" && grep -qE -e '--send-when-idle|claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" &&
+  [ -z "$gem" ] && grep -q 'APPROVAL relayed from the user' <<<"$cmd" && { grep -qE -e '--send-when-idle|claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" || grep -qE "$sws" <<<"${nc:-$cmd}"; } &&
     deny "Coordinator rule: a relay goes as a SendMessage once the session is reachable, never inside a resume prompt or a --send-when-idle text (relaying.md, Relaying): the worker's hook can't verify it there. Resume or wake the session without the relay block, then send the block with SendMessage." relay-resume
   if [ -z "$skey" ]; then
     # A plain relay (relaying.md): this plugin's session-status by its full path, --relay KEY [ACTION], one line, no
     # chain, pipe, redirection or substitution. It only prints a block verify-approval.sh passes, so it skips the
     # classifier, which reads a merge Action as the act.
     # shortcut: a path given quoted, with ~ or through a symlink isn't matched; it falls through to the classifier
-    ss=$(cd "${0%/*}/../skills/orchestrating-sessions" 2>/dev/null && pwd) && ss=$ss/session-status || ss=
+    ss=$(cd "${0%/*}/../skills/orchestrating-sessions" 2>/dev/null && pwd) || ss=
     # [[:blank:]], never [[:space:]]: a newline between words would start a second command
     q=$'\'[^\'\n]*\'|"[^"$`\\\n]*"'
-    re="^[[:blank:]]+--relay[[:blank:]]+[A-Za-z0-9._-]+([[:blank:]]+($q|[A-Za-z0-9._/#:-]+))?[[:blank:]]*\$"
+    re="[[:blank:]]+[A-Za-z0-9._-]+([[:blank:]]+($q|[A-Za-z0-9._/#:-]+))?[[:blank:]]*\$"
     r=${cmd#"${cmd%%[![:blank:]]*}"}
-    [ -n "$ss" ] && [[ $r == "$ss "* ]] && r=${r#"$ss"} && [[ $r =~ $re ]] &&
+    [ -n "$ss" ] && [[ $r == "$ss/session-status "* && ${r#"$ss/session-status"} =~ ^[[:blank:]]+--relay$re ||
+      $r == "$ss/swarm "* && ${r#"$ss/swarm"} =~ ^[[:blank:]]+approval[[:blank:]]+relay$re ]] &&
       jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "a plain session-status --relay (relaying.md)"}}'
     exit 0
   fi
@@ -464,7 +470,7 @@ if [[ $tool =~ ^mcp__ccd_session__(start_session|hand_off_to_session|spawn_task)
   # NAME whole: `--started p` inside `--started p-v2` isn't p's successor; a hand-off is never the successor
   # shortcut: NAME is checked against the title, not this coordinator's own name; upgrade if a task ever carries that exact text
   [ "$tool" = mcp__ccd_session__start_session ] && jq -e '.tool_input | (.title // "" | strings) as $t | ($t | endswith("-next") and length > 5) and
-    (.prompt // "" | strings | split("--successor --started " + ($t | rtrimstr("-next")))[1:] | any(test("^([^A-Za-z0-9._-]|$)")))' <<<"$input" >/dev/null && exit 0
+    (.prompt // "" | strings | ($t | rtrimstr("-next")) as $n | split("--successor --started " + $n)[1:] + split("swarm coord successor started " + $n)[1:] | any(test("^([^A-Za-z0-9._-]|$)")))' <<<"$input" >/dev/null && exit 0
   ( l=$(cd "${0%/*}/.." 2>/dev/null && pwd)/lib.sh; cd "${cwd:-.}" 2>/dev/null && . "$l" && [ "$(config start.sidebar 2>/dev/null)" = true ] ) && exit 0
   deny "Coordinator rule: start a task with claude --bg (SKILL.md, Rules), never as a Desktop sidebar session: a sidebar session gets no status row, no idle notice, no resume after a restart and no stop, so you would lose sight of it (start_session, hand_off_to_session and a spawn_task chip all start one). Only start_session, and only for your successor: if this was your handover, run session-status --successor again and pass the call it prints unchanged. If claude isn't on PATH, hand the user its install: curl -fsSL https://claude.ai/install.sh | bash. Only the user can allow sidebar tasks." sidebar
 fi
