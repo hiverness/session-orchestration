@@ -31,7 +31,7 @@ run() { "$here/retro-run" "$@"; }
 touch -t 202611090900 "$replies/replies/rnd-run-3.md"
 export RETRO_NOW; RETRO_NOW=$(at '2026-11-16 13:00')
 out=$(run "$root" --dry-run)
-grep -q '^due: project' <<<"$out" && grep -q '^due: plugin' <<<"$out" && grep -q 'claude --bg --model opus --effort xhigh --disallowedTools=Agent.*ScheduleWakeup -n retro-plugin-' <<<"$out" &&
+grep -q '^due: project' <<<"$out" && grep -q '^due: plugin' <<<"$out" && grep -q 'claude --bg --model opus --effort xhigh --disallowedTools=Agent.*ScheduleWakeup --settings=[^ ]*PLAYWRIGHT_MCP_HEADLESS[^ ]* -n retro-plugin-' <<<"$out" &&
   [ "$(calls)" = 0 ] && [ ! -e "$replies/retro-project.stamp" ] || fail "--dry-run: both due, nothing started, no stamp" "$out"
 # ... with the run's folder, the group plan, each group's start and the writer's, and no folder made
 grep -qx "run: $replies/replies/retro/project-4 (baseline rnd-run-3.md)" <<<"$out" && grep -qx 'units: units context coordinator' <<<"$out" &&
@@ -41,12 +41,12 @@ grep -qx "run: $replies/replies/retro/project-4 (baseline rnd-run-3.md)" <<<"$ou
 # The dry run shows --kind's --advisor too (plan.advisor.retro), only where it pairs.
 cp "$root/.claude/coordination.local.json" "$tmp/cfg.bak"
 echo '{"features":{"retro":true},"retro":{"scope":"both","schedule":"mon 12:00"},"plan":{"advisor":{"retro":"opus"}}}' > "$root/.claude/coordination.local.json"
-out=$(run "$root" --dry-run); grep -q 'claude --bg --model opus --effort xhigh --advisor opus --disallowedTools=Agent.*ScheduleWakeup -n retro-plugin-' <<<"$out" || fail "--dry-run: the advisor" "$out"
+out=$(run "$root" --dry-run); grep -q 'claude --bg --model opus --effort xhigh --advisor opus --disallowedTools=Agent.*ScheduleWakeup --settings=[^ ]*PLAYWRIGHT_MCP_HEADLESS[^ ]* -n retro-plugin-' <<<"$out" || fail "--dry-run: the advisor" "$out"
 echo '{"features":{"retro":true},"retro":{"scope":"both","schedule":"mon 12:00"},"plan":{"advisor":{"retro":"sonnet"}}}' > "$root/.claude/coordination.local.json"
-out=$(run "$root" --dry-run); grep -q 'claude --bg --model opus --effort xhigh --disallowedTools=Agent.*ScheduleWakeup -n retro-plugin-' <<<"$out" || fail "--dry-run: no advisor below the model" "$out"
+out=$(run "$root" --dry-run); grep -q 'claude --bg --model opus --effort xhigh --disallowedTools=Agent.*ScheduleWakeup --settings=[^ ]*PLAYWRIGHT_MCP_HEADLESS[^ ]* -n retro-plugin-' <<<"$out" || fail "--dry-run: no advisor below the model" "$out"
 cp "$tmp/cfg.bak" "$root/.claude/coordination.local.json"
 run "$root" --scheduled
-[ "$(calls)" = 9 ] && grep -q '^--bg --model opus --effort xhigh --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n retro-project-.*-units Session task: retro run, scope project, section group units, run ' "$tmp/claude.calls" &&
+[ "$(calls)" = 9 ] && grep -q '^--bg --model opus --effort xhigh --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup --settings=[^ ]*PLAYWRIGHT_MCP_HEADLESS[^ ]* -n retro-project-.*-units Session task: retro run, scope project, section group units, run ' "$tmp/claude.calls" &&
   grep -q -- '-n retro-plugin-.*-features .*scope plugin, section group features' "$tmp/claude.calls" || fail "due: one session per group of both scopes" "$(cat "$tmp/claude.calls")"
 [ "$(cat "$replies/retro-project.stamp")" = "$RETRO_NOW" ] && [ "$(cat "$replies/retro-plugin.stamp")" = "$RETRO_NOW" ] || fail "a start stamps its scope" ""
 # Not due: a second call (RunAtLoad, a wake, a leftover cron line) in the same week starts nothing.

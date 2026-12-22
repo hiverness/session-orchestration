@@ -117,6 +117,7 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 fi
 . "$(dirname "$0")/../../lib.sh" || exit 1
 . "$(dirname "$0")/../../hooks/grants.sh" || exit 1   # upstream's pane grants, which --set and --handover take
+unset PLAYWRIGHT_MCP_HEADLESS   # a headless caller's own: only headless_flag (lib.sh) decides it for a session started here
 # In a coordinator-app session no handover starts here: a successor would run outside the app, beside the app's own.
 # set.sh refuses --how fresh with it too, before its --dry-run. app_fresh: what a refusal there names instead.
 app_refuse() {
@@ -305,7 +306,8 @@ bg_cmd() {
 # the ends), M as configured; a size needs NAME, and is logged with it. config plan.advisor.KIND set (the advisor
 # trial): ` --advisor A` too, logged on the start line, only where it pairs with the model (lib.sh advisor_ok); else
 # left off with one stderr line saying why. In Desktop with config start.sidebar true, a stderr line gives the pair as
-# start_session's model and effort too. Then lib.sh denied_tools' flag: the tools a task of KIND goes without.
+# start_session's model and effort too. Then lib.sh denied_tools' flag: the tools a task of KIND goes without, and
+# headless_flag's: its browser opens no window.
 # A plan.models list: lib.sh pick_model takes the entry, its reason one stderr line, its index and rule logged as alt
 # and pick; exit 4 when every pool is used up or can't run KIND. The effort is held at the model's top (effort_cap).
 if [ "${1:-}" = --kind ]; then
@@ -348,7 +350,7 @@ if [ "${1:-}" = --kind ]; then
   elif ! FABLE_ACCT=${acct:-${FABLE_ACCT:-}} advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
   else adv=$a; fi
   [ $# -lt 3 ] || ADVISOR=$adv ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
-  echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")"   # %q: a [1m] model would glob where it's pasted
+  echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")$(headless_flag "$k")"   # %q: a [1m] model would glob where it's pasted
   # Desktop with sidebar tasks: the pair as start_session's arguments too (stderr: stdout stays the flags to paste)
   [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || [ "$(config start.sidebar 2>/dev/null)" != true ] ||
     echo "start_session: model \"$m\", effort \"$e\" (an effort the model doesn't offer, the app moves to one it does)" >&2
@@ -443,7 +445,7 @@ if [ "${1:-}" = --plan ]; then
   fi
   shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
     PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) PLAN_PICKS=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/picks \
-    PLAN_BG=$(bg_cmd claude) PLAN_BGS=$(list_accounts | while IFS=$'\t' read -r d p; do printf '%s\t%s\n' "$d" "$(bg_cmd "$p")"; done) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
+    PLAN_BG=$(bg_cmd claude) PLAN_BGS=$(list_accounts | while IFS=$'\t' read -r d p; do printf '%s\t%s\n' "$d" "$(bg_cmd "$p")"; done) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny PLAN_HEADLESS=$(headless_flag build) python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi
 if [ "${1:-}" = --open ]; then
   case ${2:-} in view) fn=open_view ;; split) fn=open_split ;; *) echo "usage: session-status --open view|split …" >&2; exit 1 ;; esac
@@ -2476,8 +2478,8 @@ launch_start() {
     echo "Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch it) with title \"$1\", model \"$m\", effort \"$e\", prompt: $brief"
     return 0
   fi
-  # CLAIM_RERUN is --kind's only: the started session's own --kind runs would print this start's rerun line
-  out=$(unset CLAIM_RERUN; bash -c "$(bg_cmd "$pre") $flags -n \"\$0\" \"\$1\"" "$1" "$brief" 2>&1)
+  # neither is the started session's: its own --kind runs would print this start's rerun line, its own starts open a browser
+  out=$(unset CLAIM_RERUN VISIBLE_BROWSER; bash -c "$(bg_cmd "$pre") $flags -n \"\$0\" \"\$1\"" "$1" "$brief" 2>&1)
   id=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); id=${id##* }
   [ -n "$id" ] || { echo "\"$1\" didn't start: $(tail -1 <<<"$out")"; return 1; }
   insomniac_mark "$1" "${INSOMNIAC:-}"
@@ -2490,7 +2492,7 @@ launch_fire() {
   n=$(jq -r .name <<<"$e")
   # shortcut: under Desktop+start.sidebar a due entry leaves the queue on the start_session line alone (it reaches
   # the watcher's wake, which may not act on it); keep it queued until started if such starts go missing
-  r=$(INSOMNIAC=$(jq -r '.insomniac // empty' <<<"$e") CLAIM_RERUN="session-status --launch --now $n --anyway" launch_start "$n" "$(jq -r .kind <<<"$e")" "$(jq -r .anyway <<<"$e")" "$(jq -r .what <<<"$e")" "$(jq -r .why <<<"$e")" "$(jq -r .done <<<"$e")" "$(jq -r '.brief // ""' <<<"$e")" 2>&1) &&
+  r=$(INSOMNIAC=$(jq -r '.insomniac // empty' <<<"$e") VISIBLE_BROWSER=$(jq -r '.visible_browser // empty' <<<"$e") CLAIM_RERUN="session-status --launch --now $n --anyway" launch_start "$n" "$(jq -r .kind <<<"$e")" "$(jq -r .anyway <<<"$e")" "$(jq -r .what <<<"$e")" "$(jq -r .why <<<"$e")" "$(jq -r .done <<<"$e")" "$(jq -r '.brief // ""' <<<"$e")" 2>&1) &&
     { tail -1 <<<"$r"; return 0; }
   r=$(tail -1 <<<"$r"); r=${r#"\"$n\" didn't start: "}; r=${r#not started: }; r=${r:-no reason printed}
   # the queue keeps 300 characters of it; the line printed keeps it whole (--claim's ends with the start-anyway command)
@@ -2568,7 +2570,7 @@ if [ "${1:-}" = --overlap ]; then
   if [ "$3" = --brief-file ]; then overlap_lines "$2" "$(cat "$4")"; else overlap_lines "$2" "${*:3}"; fi; exit 0
 fi
 if [ "${1:-}" = --launch ]; then
-  u="usage: session-status --launch NAME --kind KIND[:S|M|L] [--anyway] [--insomniac] [--at 'HH:MM'|'YYYY-MM-DD HH:MM' | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN' | --brief-file FILE | --launch --list | --cancel NAME | --now NAME [--anyway]"
+  u="usage: session-status --launch NAME --kind KIND[:S|M|L] [--anyway] [--insomniac] [--visible-browser] [--at 'HH:MM'|'YYYY-MM-DD HH:MM' | --after-reset [ACCOUNT]] [--] 'WHAT' 'WHY' 'DONE-WHEN' | --brief-file FILE | --launch --list | --cancel NAME | --now NAME [--anyway]"
   lf=$(fwd_file launches); shift
   case ${1:-} in
     --list) [ $# = 1 ] || { echo "$u" >&2; exit 2; }; [ ! -s "$lf" ] || launch_lines < "$lf"; exit 0 ;;
@@ -2586,10 +2588,11 @@ if [ "${1:-}" = --launch ]; then
       launch_fire "$(jq -c --arg a "${3:-}" 'del(.failed) | if $a == "" then . else .anyway = $a end' <<<"$e")"; exit ;;
   esac
   name=${1:-}; [ $# -ge 3 ] && [ "$2" = --kind ] && [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]] || { echo "$u" >&2; exit 2; }
-  kind=$3; shift 3; any= ins= at= acct= label= due= hm= bfile= lbrief=
+  kind=$3; shift 3; any= ins= vis= at= acct= label= due= hm= bfile= lbrief=
   while [ $# -gt 0 ]; do case $1 in
     --anyway) any=--anyway; shift ;;
     --insomniac) ins=1; shift ;;   # keep_awake marked: this worker keeps the machine awake while it works
+    --visible-browser) vis=1; shift ;;   # no headless_flag (lib.sh): the user acts in this worker's browser window
     --brief-file) bfile=${2:-}; [ -n "$bfile" ] || { echo "$u" >&2; exit 2; }; shift 2 ;;
     --at) at=${2:-}; [ -n "$at" ] || { echo "$u" >&2; exit 2; }; shift 2 ;;
     # ACCOUNT is a config dir, so it starts with / or ~ (a WHAT that does goes after --)
@@ -2614,7 +2617,7 @@ if [ "${1:-}" = --launch ]; then
   fi
   if [ -z "$at" ]; then
     rr="-- '<the same three texts>'"; [ -z "$bfile" ] || rr="--brief-file $bfile"
-    INSOMNIAC=$ins CLAIM_RERUN="session-status --launch $name --kind $kind --anyway${ins:+ --insomniac} $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief" || exit
+    INSOMNIAC=$ins VISIBLE_BROWSER=$vis CLAIM_RERUN="session-status --launch $name --kind $kind --anyway${ins:+ --insomniac}${vis:+ --visible-browser} $rr" launch_start "$name" "$kind" "$any" "$1" "$2" "$3" "$lbrief" || exit
     # not after Desktop's start_session line: its prompt runs to the end of the output
     [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ "$(config start.sidebar 2>/dev/null)" = true ] || overlap_lines "$name" "${lbrief:-$1 $2 $3}"; exit 0
   fi
@@ -2634,8 +2637,8 @@ if [ "${1:-}" = --launch ]; then
   fi
   [ ! -s "$lf" ] || ! jq -e --arg n "$name" 'select(.name == $n)' "$lf" >/dev/null 2>&1 ||
     { echo "\"$name\" is scheduled already (session-status --launch --list): --cancel $name first" >&2; exit 2; }
-  jq -cn --argjson due "$due" --arg name "$name" --arg kind "$kind" --arg anyway "$any" --arg what "$1" --arg why "$2" --arg done "$3" --arg label "$label" --arg brief "$lbrief" --arg ins "$ins" \
-    '{due: $due, name: $name, kind: $kind, anyway: $anyway, what: $what, why: $why, done: $done, label: $label} + if $brief == "" then {} else {brief: $brief} end + if $ins == "" then {} else {insomniac: true} end' | locked_append "$lf"
+  jq -cn --argjson due "$due" --arg name "$name" --arg kind "$kind" --arg anyway "$any" --arg what "$1" --arg why "$2" --arg done "$3" --arg label "$label" --arg brief "$lbrief" --arg ins "$ins" --arg vis "$vis" \
+    '{due: $due, name: $name, kind: $kind, anyway: $anyway, what: $what, why: $why, done: $done, label: $label} + if $brief == "" then {} else {brief: $brief} end + if $ins == "" then {} else {insomniac: true} end + if $vis == "" then {} else {visible_browser: true} end' | locked_append "$lf"
   echo "scheduled \"$name\" · $kind · $(epochfmt "$due" '%m-%d %H:%M')${label:+ · $label}: a running watcher (session-status --watch) starts it then; --launch --now $name starts it at once, --cancel $name drops it"
   exit 0
 fi
@@ -3918,6 +3921,8 @@ if [ -n "$HANDOVER" ]; then
   oa=$(last_advisor "$f")
   [ -z "$oa" ] || { [ -n "$model" ] && FABLE_OK=1 advisor_ok "$model" "$oa" && { [ "$oa" != fable ] || ! fable_no "$(pre_dir "$acct")"; }; } || oa=
   pm+=${oa:+ --advisor $oa}
+  # its browser as the old one's was: headless only where its saved options say so (one started --visible-browser has none)
+  [[ $(job_flags "$pre" "$id" | tr '\0' '\n') != *'"PLAYWRIGHT_MCP_HEADLESS":"true"'* ]] || pm+=$(headless_flag task)
   out=$(bash -c "$(bg_cmd "$acct" "${mode:-$hmode}")$pm -n \"\$0\" \"\$1\"" "$new" "$text" 2>&1)
   nid=$(grep -oE 'backgrounded · [0-9a-f]{8}' <<<"$out" | tail -1); nid=${nid##* }
   [ -n "$nid" ] || { settings_undo; echo "${pid:+stopped \"$name\" (${id:0:8}), but }the new session didn't start: $(tail -1 <<<"$out")"; exit 1; }

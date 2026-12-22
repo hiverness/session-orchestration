@@ -526,7 +526,10 @@ ghro='[[:space:]]+((pr|issue)[[:space:]]+(view|checks|list|status|diff)|run[[:sp
 # One line: continuations joined as bash joins them (-\<nl>-exec is --exec; a line ending \\ goes on to no next
 # line), other newlines made command separators.
 # (awk, not ${cmd//"$nl"/ ; }: bash 3.2's replace-all is quadratic, minutes on a 50 KB heredoc.)
-cmd=$(printf '%s\n' "$cmd" | awk 'NR > 1 { printf "%s", (c ? "" : " ; ") } { c = match($0, /\\+$/) && RLENGTH % 2; if (c) sub(/\\$/, ""); printf "%s", $0 }') || exit 1
+# The start lines' own headless-browser setting (lib.sh headless_flag, as %q prints it) runs nothing: read as a harmless
+# word, so the --settings checks below don't refuse a start whose brief names gh. Its quotes and escapes are whole pairs,
+# so the quoting around it reads the same. Only as a whole word: with more after it, it is a path to a settings file.
+cmd=$(printf '%s\n' "$cmd" | awk '{ gsub(/ --settings=\\[{]\\"env\\":\\[{]\\"PLAYWRIGHT_MCP_HEADLESS\\":\\"true\\"\\[}]\\[}]([[:space:]]|$)/, " --name=x ") } NR > 1 { printf "%s", (c ? "" : " ; ") } { c = match($0, /\\+$/) && RLENGTH % 2; if (c) sub(/\\$/, ""); printf "%s", $0 }') || exit 1
 # What the CLI mentions are counted in: the command without its quoted runs of words (a grep pattern, a commit
 # message, a prompt), which are arguments, not calls. A quoted single word stays (gh "pr" merge), and so do a value
 # (X='npx cli', run as $X later) and a "…" holding $( or `, which the shell runs. A command that isn't all safe()

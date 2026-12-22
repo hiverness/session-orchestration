@@ -43,7 +43,8 @@ such a row, and every other start (a handover, a successor, `--set`) refuses a G
    from the remote's default branch, reusing either if it is there;
 3. runs the gate's canary (below); when it fails, the run doesn't start (`didn't start: the approval gate's canary
    failed`, and its row says `NOT STARTED`);
-4. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`.
+4. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`. Its environment
+   has `PLAYWRIGHT_MCP_HEADLESS=true` (no browser window), but not with `--launch --visible-browser`, follow-ups included.
 
 The worker lands its own work as a Claude worker does: it follows the user's global `CLAUDE.md` and the project's
 `CLAUDE.md`, commits on NAME, pushes, opens the PR and merges it once its checks pass, and writes its report to

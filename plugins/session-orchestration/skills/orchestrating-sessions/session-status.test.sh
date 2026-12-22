@@ -56,8 +56,10 @@ hosted() {
   local sh=(); [ "$1" = app ] || sh=(bash -c '"$@"; exit $?' _); shift
   (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH node -e "$appjs" ${sh[@]+"${sh[@]}"} python3 -I -c "$cli" "$here/session-status" "$@")
 }
-# kind ARGS: run --kind ARGS without its --disallowedTools flag (the plan section checks that flag), its exit kept.
-kind() { ( set -o pipefail; run --kind "$@" | sed 's/ --disallowedTools=[^ ]*//' ); }
+# kind ARGS: run --kind ARGS without its --disallowedTools and --settings flags (the plan section checks them), its exit kept.
+kind() { ( set -o pipefail; run --kind "$@" | sed -e 's/ --disallowedTools=[^ ]*//' -e 's/ --settings=[^ ]*//' ); }
+# The headless-browser flag (lib.sh headless_flag) as the session gets it, and as it is printed to paste.
+hlraw=' --settings={"env":{"PLAYWRIGHT_MCP_HEADLESS":"true"}}' hl=" --settings=$(printf %q '{"env":{"PLAYWRIGHT_MCP_HEADLESS":"true"}}')"
 # Helpers more than one section uses (each section's own setup calls the ones it needs).
 mkdir -p "$root/.claude"
 # The terminal it runs in: none, unless T_PROG (TERM_PROGRAM) or T_MUX (TMUX) says; the app: the CLI, unless T_EP
@@ -2422,6 +2424,10 @@ setacct cfg "$(sess "$hp" "fix it" idle 1)"; calls >/dev/null
 out=$(run --handover "$hp" -- 'x') && c=$(calls) &&
   [ "$(grep -o -- '--permission-mode' <<<"$c" | wc -l | tr -d ' ')" = 1 ] && grep -qF -- 'cfg --bg --permission-mode plan -n ABC-40-fix-it ' <<<"$c" ||
   { echo "handover: a session in plan hands over to one started in plan: $out / ${c:-}"; exit 1; }
+# its browser as the old session's saved options have it: headless carried, none added (above) for a visible one
+cp "$HJ" "$HJ.t"; jq --arg s "${hlraw# }" '.respawnFlags += [$s]' "$HJ.t" > "$HJ"
+calls >/dev/null; out=$(run --handover "$hp" -- 'x'); c=$(calls); mv "$HJ.t" "$HJ"
+grep -qF -- "$hlraw -n ABC-40-fix-it " <<<"$c" || { echo "handover: a headless browser is kept: $out / $c"; exit 1; }
 # the transcript's last main-thread permissionMode (a user row or a permission-mode row; a tool_result row has none, a
 # sidechain row doesn't count) comes before the saved options. acceptEdits carries only while policy.modes lists it;
 # outside it the successor starts in the account's default, and a line before the success line says so.
@@ -4960,10 +4966,10 @@ c2 and c3 both touch docs/*.md ~ docs/guide.md
 EOF
 diff <(run --plan "$plan" --next) - <<EOF || { echo "--plan --next"; exit 1; }
 waves: {1,2,3} → {4} → {5}
-claude --bg --model sonnet --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup -n PROJ-123-c2 'Session task: PROJ-123
+claude --bg --model sonnet --effort medium --disallowedTools=Agent,AskUserQuestion,ScheduleWakeup$hl -n PROJ-123-c2 'Session task: PROJ-123
 Chunk: PROJ-123/2
 Read $pd/PROJ-123-c2.md and do it.'
-claude --bg --model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup -n PROJ-123-c5 'Session task: PROJ-123
+claude --bg --model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup$hl -n PROJ-123-c5 'Session task: PROJ-123
 Chunk: PROJ-123/5
 Read $pd/PROJ-123-c5.md and do it.'
 EOF
@@ -4985,7 +4991,7 @@ rc=0; out=$(run --plan "$pd/PROJ-8.md" --check) || rc=$?
 mkdir -p "$tmp/.config/session-orchestration"; echo '{"plan": {"max_parallel": 5, "models": {"build": "claude-fable-5-1/high"}}}' > "$tmp/.config/session-orchestration/config.json"
 out=$(run --plan "$pd/PROJ-8.md" --next 2>/dev/null)
 ! grep -q fable <<<"$(grep '^claude' <<<"$out")" && grep -q '^c1: model/effort fable/high not allowed' <<<"$out" &&
-  grep -q '^claude --bg --model opus --effort medium --disallowedTools=[^ ]* -n PROJ-8-c4 ' <<<"$out" || { echo "--next started fable: $out"; exit 1; }
+  grep -q '^claude --bg --model opus --effort medium --disallowedTools=[^ ]* --settings=[^ ]* -n PROJ-8-c4 ' <<<"$out" || { echo "--next started fable: $out"; exit 1; }
 echo '{"plan": {"enabled": false}}' > "$tmp/.config/session-orchestration/config.json"
 [ "$(run --plan "$plan" --next | tail -1)" = 'plan.enabled is false: run tasks without a plan' ] && ! run --plan "$plan" --next | grep -q '^claude' ||
   { echo "--next ran with plan.enabled false"; exit 1; }
@@ -5024,15 +5030,16 @@ n0=$(wc -l < "$tmp/state/session-orchestration/usage.jsonl")
   ! run --kind build 'two words' 2>/dev/null && ! run --kind build a b 2>/dev/null &&
   ! run --kind chunky 2>/dev/null && ! run --kind 2>/dev/null || { echo "--kind"; tail -3 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }
 echo '{"telemetry": "local", "start": {"sidebar": true}}' > "$tmp/.config/session-orchestration/config.json"
-[ "$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --kind build 2>&1)" = "$(printf -- '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup\nstart_session: model "opus", effort "medium" (an effort the model doesn'"'"'t offer, the app moves to one it does)')" ] &&
+[ "$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --kind build 2>&1)" = "$(printf -- '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup%s\nstart_session: model "opus", effort "medium" (an effort the model doesn'"'"'t offer, the app moves to one it does)' "$hl")" ] &&
   [ "$(CLAUDE_CODE_ENTRYPOINT=cli kind build 2>&1)" = '--model opus --effort medium' ] || { echo "--kind in Desktop with start.sidebar"; exit 1; }
 # The tools a task goes without (lib.sh denied_tools): Agent but in research and review, EnterWorktree where the
-# project keeps .worktrees/, none for a coordinator.
-[ "$(run --kind build)" = '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
+# project keeps .worktrees/, none for a coordinator. A task's Playwright browser is headless (lib.sh headless_flag),
+# research's and a coordinator's stays visible, whatever the caller's own environment says.
+[ "$(run --kind build)" = "--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup$hl" ] &&
   [ "$(run --kind research)" = '--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
   [ "$(run --kind coordinator)" = '--model opus --effort medium' ] && mkdir "$root/.worktrees" &&
-  [ "$(run --kind review)" = '--model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup,EnterWorktree' ] &&
-  rmdir "$root/.worktrees" || { echo "--kind's --disallowedTools"; exit 1; }
+  [ "$(run --kind review)" = '--model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup,EnterWorktree'"$hl" ] &&
+  rmdir "$root/.worktrees" || { echo "--kind's --disallowedTools and headless browser"; exit 1; }
 # A fable kind: plan.models.scan fable/low starts on fable under an account fable.accounts lists, else the default.
 echo '{"fable": {"accounts": ["~/elsewhere"]}, "plan": {"models": {"scan": "fable/low"}}}' > "$tmp/.config/session-orchestration/config.json"
 [ "$(kind scan 2>/dev/null)" = '--model haiku --effort low' ] || { echo "--kind fable, account without it"; exit 1; }
@@ -5100,11 +5107,11 @@ cat > "$pd/PROJ-9.md" <<'EOF'
 EOF
 out=$(run --plan "$pd/PROJ-9.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, clean plan: $out"; exit 1; }
 echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"
-out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//')
+out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//' -e 's/ --settings=[^ ]*//')
 [ "$out" = 'claude --bg --permission-mode default --model opus --effort medium -n PROJ-9-c1
 claude --bg --permission-mode default --model opus --effort medium -n PROJ-9-c4' ] || { echo "--plan --next, cap and plan mode: $out"; exit 1; }
 echo '{}' > "$tmp/cfg/settings.json"
-run --plan "$pd/PROJ-9.md" --next | grep -q '^claude --bg --model opus --effort medium --disallowedTools=[^ ]* -n PROJ-9-c1 ' || { echo "--plan --next, plain account"; exit 1; }
+run --plan "$pd/PROJ-9.md" --next | grep -q '^claude --bg --model opus --effort medium --disallowedTools=[^ ]* --settings=[^ ]* -n PROJ-9-c1 ' || { echo "--plan --next, plain account"; exit 1; }
 # Any `## cN: done` is done: a handoff written after it doesn't make c2 runnable again (c3, overlapping it, now is).
 printf '## c1: done\n## c2: done\nok\n## c2: handoff 1234abcd\nlate\n## c4: done\n' > "$pd/PROJ-123-build.md"
 [ "$(run --plan "$plan" --next | grep '^claude' | sed "s/ 'Session.*//" | awk '{print $NF}' | paste -sd, -)" = PROJ-123-c3,PROJ-123-c5 ] &&
@@ -5116,12 +5123,12 @@ printf '| 1 | a | build | – | `a/` | 9K | default | x |\n| 2 | b | build | –
 cp "$tmp/bin/claude" "$tmp/claude.saved"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"a1\",\"name\":\"PROJ-10-c2\",\"cwd\":\"/\"},{\"sessionId\":\"a2\",\"name\":\"PROJ-10-c1-prev-1\",\"cwd\":\"/\"}]'" > "$tmp/bin/claude"
 mkdir -p "$tmp/.config/session-orchestration"; echo '{"plan": {"max_parallel": 2}}' > "$tmp/.config/session-orchestration/config.json"
-out=$(run --plan "$pd/PROJ-10.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//')
+out=$(run --plan "$pd/PROJ-10.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//' -e 's/ --settings=[^ ]*//')
 [ "$out" = 'claude --bg --model opus --effort medium -n PROJ-10-c1' ] && run --plan "$pd/PROJ-10.md" | grep -qE '^c2 +running ' &&
   run --plan "$pd/PROJ-10.md" | grep -qE '^c1 +ready ' || { echo "--plan --next, running chunk: $out"; exit 1; }
 # A running chunk keeps its place under the top-level-directory cap: hooks/'s c1 runs, so only skills/'s c4 starts.
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"a1\",\"name\":\"PROJ-9-c1\",\"cwd\":\"/\"}]'" > "$tmp/bin/claude"
-out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//')
+out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//' -e 's/ --settings=[^ ]*//')
 [ "$out" = 'claude --bg --model opus --effort medium -n PROJ-9-c4' ] || { echo "--plan --next, running chunk and the directory cap: $out"; exit 1; }
 # A listing that failed is said on stderr.
 printf '#!/bin/sh\necho junk\n' > "$tmp/bin/claude"
@@ -5952,12 +5959,12 @@ if section launch; then
 # watcher's nap) or --now, dropped by --cancel. The stub logs each `claude --bg` call and fails it while $tmp/bgfail is there.
 gh_offline   # a start's overlap check asks gh for open PRs: never the real one
 cp "$tmp/bin/claude" "$tmp/claude.keep"
-{ echo '#!/bin/sh'; echo "[ \"\$1\" != --bg ] || { echo \"\$*\" >> $tmp/calls; [ -z \"\$CLAIM_RERUN\" ] || echo 'CLAIM_RERUN reached the session' >> $tmp/calls; [ ! -f $tmp/eat ] || cat > /dev/null; [ ! -f $tmp/bgfail ] || { echo 'Workspace not trusted'; exit 1; }; echo 'backgrounded · abcdef12 · x'; exit 0; }"
+{ echo '#!/bin/sh'; echo "[ \"\$1\" != --bg ] || { echo \"\$*\" >> $tmp/calls; [ -z \"\$CLAIM_RERUN\" ] || echo 'CLAIM_RERUN reached the session' >> $tmp/calls; [ -z \"\$PLAYWRIGHT_MCP_HEADLESS\$VISIBLE_BROWSER\" ] || echo 'a browser variable reached the session' >> $tmp/calls; [ ! -f $tmp/eat ] || cat > /dev/null; [ ! -f $tmp/bgfail ] || { echo 'Workspace not trusted'; exit 1; }; echo 'backgrounded · abcdef12 · x'; exit 0; }"
   sed 1d "$tmp/claude.keep"; } > "$tmp/bin/claude"
 ss=$tmp/.cache/session-status lf=$ss/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root").launches started='(abcdef12) · build opus/medium'
 entry() { jq -cn --argjson due "$1" --arg name "$2" '{due: $due, name: $name, kind: "build", anyway: "", what: "do x", why: "w", done: "d", label: ""}'; }
 out=$(run --launch ABC-77-fix --kind build -- 'do x.' 'it breaks y' 'the test passes') && [ "$out" = "started \"ABC-77-fix\" $started" ] &&
-  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: D1. the test passes. Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof). Before that, a code change runs worker.md'\''s blind acceptance check.' ] ||
+  [ "$(calls)" = '--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup'"$hlraw"' -n ABC-77-fix Work on ABC-77: do x. Why: it breaks y. Done when: D1. the test passes. Keep working until done or blocked. When finished: reply with done, answering each check by number (holds, partial or missing, with its proof). Before that, a code change runs worker.md'\''s blind acceptance check.' ] ||
   { echo "plain start failed: $out"; exit 1; }
 # Desktop with start.sidebar: no `claude --bg`, the start_session call printed
 gc=$tmp/.config/session-orchestration/config.json; cp "$gc" "$tmp/gc.keep" 2>/dev/null || :
@@ -5983,7 +5990,7 @@ run --launch ABC-90 --kind review -- 'audit' 'w' 'd' >/dev/null && [[ $(calls) =
 # --brief-file: FILE's text is the first prompt, verbatim (quotes, $ and all), and --kind still runs (the start logged)
 printf '%s\n' "Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." > "$tmp/brief.txt"; : > "$tmp/calls"
 out=$(run --launch ABC-91-fb --kind build --brief-file "$tmp/brief.txt") && [ "$out" = "started \"ABC-91-fb\" $started" ] &&
-  [ "$(calls)" = "--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup -n ABC-91-fb Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." ] || { echo "--brief-file: $out"; exit 1; }
+  [ "$(calls)" = "--bg --model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup$hlraw -n ABC-91-fb Work on ABC-91: Apply plugin feedback: it's \$HOME. Why: w." ] || { echo "--brief-file: $out"; exit 1; }
 : > "$tmp/calls"; run --launch ABC-92-coordinator --kind coordinator --brief-file "$tmp/brief.txt" >/dev/null && [[ $(calls) == *' -n ABC-92-coordinator Work on ABC-91'* ]] &&
   printf 'Session task: ABC-90 review\nReview the PR.\n' > "$tmp/rbrief.txt" &&
   run --launch ABC-90-review --kind review --brief-file "$tmp/rbrief.txt" >/dev/null || { echo "--brief-file for a sub-coordinator or a key-named review: $(calls)"; exit 1; }
@@ -6014,6 +6021,14 @@ out=$(run --launch ABC-95-ins --kind build --insomniac -- a b c) && grep -qxF AB
   [[ $(run --launch ABC-96-ins --kind build --insomniac --at "$tomd 12:00" -- a b c) == 'scheduled "ABC-96-ins"'* ]] &&
   [ "$(jq -r 'select(.name == "ABC-96-ins") | .insomniac' "$lf")" = true ] || { echo "--insomniac: $out"; exit 1; }
 run --launch --cancel ABC-96-ins >/dev/null; : > "$tmp/calls"
+# --visible-browser: no headless flag, at once and queued (neither the caller's own variable nor the choice's reaches the session); a queued
+# start without it, and research's, as --kind says
+out=$(PLAYWRIGHT_MCP_HEADLESS=true run --launch ABC-97-pay --kind build --visible-browser -- a b c) && c=$(calls) && [[ $c == *' -n ABC-97-pay '* && $c != *HEADLESS* && $c != *reached* ]] &&
+  run --launch ABC-97-read --kind research -- a b c >/dev/null && c=$(calls) && [[ $c == *' -n ABC-97-read '* && $c != *HEADLESS* ]] &&
+  run --launch ABC-98-pay --kind build --visible-browser --at "$tomd 12:00" -- a b c >/dev/null && run --launch ABC-98-test --kind build --at "$tomd 12:00" -- a b c >/dev/null &&
+  [ "$(jq -r 'select(.name == "ABC-98-pay") | .visible_browser' "$lf")" = true ] &&
+  run --launch --now ABC-98-pay >/dev/null && c=$(calls) && [[ $c == *' -n ABC-98-pay '* && $c != *HEADLESS* && $c != *reached* ]] &&
+  run --launch --now ABC-98-test >/dev/null && c=$(calls) && [[ $c == *"$hlraw -n ABC-98-test "* ]] || { echo "--visible-browser: $out / ${c:-}"; exit 1; }
 [ "$(run --launch --cancel ABC-78-later)" = "cancelled: $line" ] && [ "$(run --launch --list)" = "ABC-79-night · build · $tom 00:00" ] &&
   run --launch --cancel ABC-79-night >/dev/null && [ ! -s "$lf" ] && ! run | grep -q 'Scheduled starts' || { echo "--cancel failed: $(cat "$lf")"; exit 1; }
 rc=0; run --launch --cancel ABC-78-later 2>/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--cancel of none exited $rc"; exit 1; }
@@ -6089,7 +6104,7 @@ if [[ "\$*" == *agy-gate-canary* ]]; then
   echo '{"status":"SUCCESS","response":"refused"}'; exit 0
 fi
 printf '%s\n' "\$@" > $tmp/agy-args
-{ echo "pwd=\$(pwd -P)"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "run=\${SO_AGY_RUN:-}"; echo "gate=\${SO_AGY_GATE:-}"; } > $tmp/agy-env
+{ echo "pwd=\$(pwd -P)"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "run=\${SO_AGY_RUN:-}"; echo "gate=\${SO_AGY_GATE:-}"; echo "headless=\${PLAYWRIGHT_MCP_HEADLESS:-}"; } > $tmp/agy-env
 [ ! -f $tmp/agy-slow ] || : > $tmp/agy-started
 [ ! -f $tmp/agy-slow ] || sleep "\$(cat $tmp/agy-slow 2>/dev/null | grep . || echo 3)"   # its seconds (empty: 3)
 echo "gem \$RANDOM" >> gem.txt
@@ -6125,15 +6140,15 @@ grep -qx -- --dangerously-skip-permissions <<<"$a" && ! grep -qx -- --sandbox <<
   grep -A1 -x -- --model <<<"$a" | grep -qx gemini-4-neon && grep -A1 -x -- --effort <<<"$a" | grep -qx high &&
   grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Land your work' <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: D1. d.' <<<"$a" && ! grep -q blind <<<"$a" || { echo "agy's flags: $a"; exit 1; }
 e=$(cat "$tmp/agy-env")
-grep -qx "pwd=$wt" <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'run=ABC-60-gem' <<<"$e" && grep -qx "gate=$(cd "$here/../../hooks" && pwd)/agy-gate.sh" <<<"$e" || { echo "agy's environment: $e"; exit 1; }
+grep -qx "pwd=$wt" <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'run=ABC-60-gem' <<<"$e" && grep -qx 'headless=true' <<<"$e" && grep -qx "gate=$(cd "$here/../../hooks" && pwd)/agy-gate.sh" <<<"$e" || { echo "agy's environment: $e"; exit 1; }
 # a hook agy never loaded: the canary fails, the run doesn't start
 touch "$tmp/agy-nohook"; rc=0; out=$(run --launch ABC-65-gem --kind build -- a b c 2>&1) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *'"ABC-65-gem" didn'"'""t start: the approval gate's canary failed"* ]] &&
   [ "$(jq -r .status "$tmp/.cache/session-status/agy/ABC-65-gem.end")" = 'NOT STARTED' ] || { echo "canary failed: $rc $out"; exit 1; }
 rm "$tmp/agy-nohook"
-# an empty hooks.json gets the entry (jq reads it as no input: no answer, exit 0)
+# an empty hooks.json gets the entry (jq reads it as no input: no answer, exit 0); --visible-browser: no headless variable
 : > "$tmp/.gemini/config/hooks.json"
-out=$(run --launch ABC-66-gem --kind build -- a b c 2>&1) && [[ $out == 'started "ABC-66-gem"'* ]] && wait_end ABC-66-gem &&
+out=$(run --launch ABC-66-gem --kind build --visible-browser -- a b c 2>&1) && [[ $out == 'started "ABC-66-gem"'* ]] && wait_end ABC-66-gem && grep -qx 'headless=' "$tmp/agy-env" &&
   jq -e '.["session-orchestration"]' "$tmp/.gemini/config/hooks.json" >/dev/null || { echo "an empty hooks.json: $out"; exit 1; }
 [ "$(git -C "$wt" log -1 --format=%s ABC-60-gem)" = 'ABC-60: gem change' ] && git -C "$wt" show --stat ABC-60-gem | grep -q gem.txt &&
   [ -z "$(git -C "$wt" status --porcelain)" ] && [ ! -e "$tmp/hook-ran" ] && [ "$(git -C "$tmp/remote.git" for-each-ref)" = "$refs0" ] || { echo "the commit, or a push: $(git -C "$wt" log --oneline -2) $(cat "$tmp/.cache/session-status/agy/ABC-60-gem.end")"; exit 1; }
