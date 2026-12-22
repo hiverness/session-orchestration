@@ -345,7 +345,7 @@ const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : key === 't'
 // ponytail: one bash + lib.sh config read per press even with telemetry off; presses are human-paced. Cache the
 // setting in pane state if a press ever feels slow.
 // An answer card's buttons take e and k (Archive's and Ask's: what they do there) and log their own names.
-export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now', 'Details']
+export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now', 'Details', 'Withdraw feature', 'Send held answers', 'Nested approval answer', 'Approval answer all', 'Nested answer taken']
 // The sections whose title and row presses are logged as fold-SLUG and card-SLUG (retro.py inventories them); a
 // footer the status command or an adapter adds later isn't logged until it's listed here.
 // The status footer of what this coordinator queued in another project's inbox, until read (session-status).

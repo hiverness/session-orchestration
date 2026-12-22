@@ -31,10 +31,9 @@ waste), waits over 5 minutes, those tagged `sleep` (the
 machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals).
 Tokens and $ (`sessions.tsv`'s and the self-handovers') include the session's subagents (`<session>/subagents/*.jsonl`:
 review agents, Explore, forks), each request once; history a fork copied from its parent (a forked session or a fork
-subagent) counts only in the parent. `turns` and `peak_ctx` stay the main thread's. Earlier runs' reports left
-subagents out and counted a fork's copy again: say so when you compare against one. Not counted yet (a known gap,
-so figures stay comparable run to run): `events.tsv`, `waits.tsv` and the `relays` lines still count the events of
-history a forked session copied (refusals, `!` handoffs, waits) again in the fork. Name it when a figure hinges on it.
+subagent) counts only in the parent, its refusals, `!` handoffs, waits and relays too. `turns` and `peak_ctx` stay the
+main thread's. Earlier runs' reports left subagents out and counted a fork's copy again (its events and waits up to
+0.383): say so when you compare against one.
 
 ## Deep pass (the user runs it)
 

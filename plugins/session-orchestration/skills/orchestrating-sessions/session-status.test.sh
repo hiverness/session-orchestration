@@ -3809,8 +3809,9 @@ have=$(comm -12 <(fns "$here/session-status") <(fns "$here/../../lib.sh") | tr '
 # --help finds every top-level flag (a column-0 `[ "${1:-}" = --X ]` test, under `if` too, or an arm of the mode case)
 # in status-reference.md's Commands, but the coordinator pane's own (internal).
 internal=' --outbox --outbox-done '
-flags=$( { grep -oE '^(if )?\[ "\$\{1:-\}" = --[a-z-]+ \]' "$here/session-status" | grep -oE -- '--[a-z-]+'
-  awk '/^case "\$\{1:-\}" in --activity\)/,/esac/' "$here/session-status" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
+flags=$( { grep -E '^(if |[A-Z]+=; )?\[ "\$\{1:-\}" = --' "$here/session-status" | grep -oE '"\$\{1:-\}" = --[a-z-]+' | grep -oE -- '--[a-z-]+'
+  awk '/^case "?\$\{1:-\}"? in --/,/esac/' "$here/session-status" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
+for f in --relay --pending-done --coordinator --owner; do grep -qx -- "$f" <<<"$flags" || { echo "the flag scan misses $f"; exit 1; }; done
 miss=; for f in $flags; do [[ $internal == *" $f "* ]] || "$here/session-status" --help "$f" >/dev/null 2>&1 || miss+=" $f"; done
 [ "$(wc -l <<<"$flags")" -gt 40 ] && [ -z "$miss" ] ||
   { echo "--help has no row for$miss (of $(wc -l <<<"$flags") flags): add one to status-reference.md's Commands"; exit 1; }

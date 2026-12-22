@@ -11,4 +11,5 @@ measurement: write that line in the report, never a zero.
 The `ratio` per kind (median act/est) from `chunks.tsv`, and a new size multiplier for a kind whose median strays past
 1.0 ± 0.3; `trial.tsv`'s arms week over week against last run's; from `kinds.tsv`, cost per start and done share per
 kind beside last run's, and a plan.models change for a kind that costs more than the next kind up or reaches done less
-than the one below it, or escalates in more than one start in four (its default is too low).
+than the one below it, or escalates in more than one start in four (its default is too low). A `gemini-…>opus` row is
+starts picked for Gemini that a Claude session ran: judge that session's model by it, never Gemini, and report how many.

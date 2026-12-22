@@ -312,7 +312,7 @@ assert f(f(f("", m), "Act as a coordinator"), "later") == "Act as a coordinator"
 assert f(m, "<bash-input>ls</bash-input>") == m and f(r, "go on") == r and f("", m) == m
 assert f(m, "This session is being continued from a previous conversation") == m
 PY
-[ "$(retro units 7 --project nomatch 2>&1 >/dev/null)" = 'usd=0 review_usd=0.0 merge=0 done=0 post=0 merge_ran=0' ] || fail "units: --project filters" "$(retro units 7 --project nomatch 2>&1)"
+[ "$(retro units 7 --project nomatch 2>&1 >/dev/null)" = 'usd=0 review_usd=0.0 merge=0 done=0 post=0 merge_gemini=0 merge_host=0 merge_ran=0' ] || fail "units: --project filters" "$(retro units 7 --project nomatch 2>&1)"
 out=$(retro context 7 2026-10-12T10:30 other)
 grep -q $'^over\thhhhhhhh\t1\t50000\t250000' <<<"$out" || fail "context: the session over 200K" "$out"
 grep -q $'^fork\tiiiiiiii\tjjjjjjjj\t10' <<<"$out" || fail "context: the fork" "$out"
@@ -696,7 +696,7 @@ out=$(retro start 7)
   fail "start: each median against its target" "$out"
 [ "$(grep -E '^(rest|calls)' <<<"$out" | tr '\t\n' ' ;')" = 'rest output 500;rest prompt 0;rest Skill 0;rest unrecorded 0;calls (none) 1.0 1.0;calls Bash session-status --start 1.0 1.0;calls Bash session-status --watch 1.0 1.0;calls Read approvals.md 1.0 1.0;calls Read coordinator.md 1.0 1.0;calls Skill 1.0 1.0;calls ToolSearch 1.0 1.0;' ] ||
   fail "start: rest by tool call and the calls each request made" "$out"
-[ "$(grep -v -e '^session' -e '^target' -e '^rest' -e '^calls' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\tcancelled\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500' ] ||
+[ "$(grep -v -e '^session' -e '^target' -e '^rest' -e '^calls' <<<"$out")" = $'ssssssss\t2026-10-12T17:00\tclaude-desktop\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\t0\tcancelled\nmedian\tn=1\tall\t6\t40000\t53900\t13900\t6000\t2925\t0\t2000\t1000\t1475\t500\t0' ] ||
   fail "start: the coordinator's Start by part, ended by the watcher" "$out"
 # A cli coordinator (base 10K lower): medians per entrypoint too.
 sed 's/"claude-desktop"/"cli"/; s/"input_tokens":\([0-9]*\)/"input_tokens":\1-10000/' "$a/ssssssss-1111.jsonl" |
@@ -1229,6 +1229,14 @@ for x in "before|repeat deny|not	1	1	100%" \
   IFS='|' read -r c s want <<<"$x"
   [ "$(pick outcome "$c" "$s")" = "$want" ] || fail "injections outcome: $c $s" "$out"
 done
+# A post the hook timed out on is no denial: a row of its own, no denial to cover.
+{ printf '{"type":"user","timestamp":"2026-12-12T12:00:00Z","message":{"content":"Work on K-4"}}\n'
+  printf "$B" 2026-12-12T12:01:00Z c5 'gh pr comment 6 --body-file b.md'
+  printf "$R" 2026-12-12T12:01:01Z c5 true "$DENY (hook timed out; blocking because onFailure is block)"
+} > "$i/ii000008-0000.jsonl"
+slow=$(inj --since 2026-11-20 --until 2026-12-13); rm "$i/ii000008-0000.jsonl"
+grep -q $'^outcome\tafter\tgated call blocked by a hook timeout\tall\t3\t1\t33%$' <<<"$slow" &&
+  grep -q $'^coverage\tafter\tworker.md at the first denied gated call\t2\t' <<<"$slow" || fail "injections: a hook timeout isn't a denial" "$slow"
 [ "$(grep -c $'^bytes\tafter\t' <<<"$out")" = 4 ] && [ "$(pick bytes after worker.md#posting | cut -f1,3)" = $'1\t1' ] &&
   [ "$(pick bytes after worker.md#approvals | cut -f1,3)" = $'2\t2' ] &&
   grep -q $'^gate\tposting\t50%\t2\t0%\t-\twait$' <<<"$out" || fail "injections: bytes per doc (the grep isn't one) and a gate under n=30 waits" "$out"
@@ -1267,7 +1275,7 @@ out=$(awk -F'\t' 'NR > 1 {print $1, $2, $8}' "$tmp/sp2/spend-req.tsv" | sort)
 [ "$out" = $'p0000001 0 1000000\np0000001 1 2000000\np0000001 1 500000\np0000002 0 300000' ] || fail "spend: subagents' requests once each, a fork's copy not again" "$out"
 out=$(retro2 context 7)
 grep -q $'^tools\tRead\t1\t5000$' <<<"$out" && grep -q $'^tools\tBash\t1\t300$' <<<"$out" &&
-  [ "$(grep $'^tool\t' <<<"$out")" = $'tool\tp0000001\tRead\t5000\t/p/big.md\ntool\tp0000001\tBash\t300\t/p/session-status --handover --self' ] ||
+  [ "$(grep $'^tool\t' <<<"$out")" = $'tool\tp0000001\tRead\t5000\t/p/big.md\ntool\tp0000001\tBash\t300\tsession-status --handover --self' ] ||
   fail "context: tool results by bytes, per tool and each session's biggest" "$out"
 # app: the coordinator app's own files in a state folder of its own (--state). Release aaaaaaa from before the window,
 # bbbbbbb from 10-10, a rollback to aaaaaaa on 10-12; SECRET stands wherever a file holds text or an input. An unknown
@@ -1363,4 +1371,122 @@ out=$(XDG_STATE_HOME= HIVEMIND_STATE= HIVEMIND_REPLIES= retro app 2>/dev/null) |
 grep -q $'^release\taaaaaaa\t' <<<"$out" && grep -qxF $'feedback\t2026-10-12T13:00\t-\tdocs\tr1\ta' <<<"$out" || fail "app: the default folders" "$out"
 rm -r "$hs/session-orchestration"
 grep -q 'decisions\.jsonl\|ui-feedback\|session-orchestration/app' "$here/waste-batch.py" && fail "waste-batch.py reads the app's files" ""
+
+# A fork's copy of a refused 20-minute gh call and of a verified relay: each counted once, in the parent.
+h4=$tmp/h4; s4=$h4/.claude/projects/-x-proj; mkdir -p "$s4"
+cat > "$s4/k0000001-1111.jsonl" <<'EOF'
+{"uuid":"k1","type":"user","timestamp":"2026-10-12T14:00:00.000Z","message":{"content":"Work on SUB-2"}}
+{"uuid":"k2","type":"assistant","timestamp":"2026-10-12T14:00:01.000Z","requestId":"kr1","message":{"usage":{"output_tokens":10},"content":[{"type":"tool_use","id":"kg","name":"Bash","input":{"command":"gh pr merge 7"}}]}}
+{"uuid":"k3","type":"user","timestamp":"2026-10-12T14:20:01.000Z","permissionDecision":{"decision":"reject","source":"hook","reasonType":"hook"},"message":{"content":[{"type":"tool_result","tool_use_id":"kg","is_error":true,"content":"blocked"}]}}
+{"uuid":"k4","type":"attachment","timestamp":"2026-10-12T14:21:00.000Z","attachment":{"type":"hook_additional_context","content":["relay verified: merge o/r#1 (boss)"]}}
+EOF
+cp "$s4/k0000001-1111.jsonl" "$s4/k0000002-2222.jsonl"
+echo '{"uuid":"k5","type":"user","timestamp":"2026-10-12T15:00:00.000Z","message":{"content":"go on"}}' >> "$s4/k0000002-2222.jsonl"
+touch -t 202610120000 "$s4/k0000001-1111.jsonl"; touch -t 202610120100 "$s4/k0000002-2222.jsonl"
+retro4() { TZ=UTC HOME=$h4 CLAUDE_CONFIG_DIR=$h4/.claude python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 "$@"; }
+mkdir -p "$tmp/w4"; retro4 events 7 > "$tmp/w4/events.tsv" 2>/dev/null; retro4 waits 7 5 > "$tmp/w4/waits.tsv" 2>/dev/null; retro4 sessions 7 > "$tmp/w4/sessions.tsv"
+[ "$(cut -f1,3 "$tmp/w4/events.tsv" | grep deny)" = $'k0000001\tdeny' ] && grep -q $'^k0000002\t.*\thuman\tgo on' "$tmp/w4/events.tsv" ||
+  fail "events: a fork's copied lines count once, its own stay" "$(cat "$tmp/w4/events.tsv")"
+[ "$(grep -c '^k000' "$tmp/w4/waits.tsv")" = 1 ] || fail "waits: a fork's copied wait counts once" "$(cat "$tmp/w4/waits.tsv")"
+out=$(retro4 waste "$tmp/w4" 7)
+grep -q '^relays verified 1 rejected 0 sessions 1 ' <<<"$out" || fail "waste: a fork's copied relay counts once" "$out"
+retro4 spend 7 "$tmp/sp4" > /dev/null
+[ "$(grep -c $'\tgh\t' "$tmp/sp4/spend-ev.tsv")" = 1 ] || fail "spend: a fork's copied gh call counts once" "$(cat "$tmp/sp4/spend-ev.tsv")"
+
+# Gemini runs, a coordinator app's sessions and merges on the host, in a home of their own. Each session costs $4 (1M
+# opus 5.5 input): m made o/proj#1 and o/other#5, r reviewed Gemini's #2, c coordinates in the app, f did a task started
+# as Gemini, a1 and a2 are app builds (one ends on `done:`, one says DONE and has a `done:` line in the middle).
+h3=$tmp/h3; s3=$h3/.claude/projects/-x-proj; g3=$h3/.cache/session-status/agy; mkdir -p "$s3" "$g3" "$h3/state/session-orchestration"
+retro3() { TZ=UTC HOME=$h3 CLAUDE_CONFIG_DIR=$h3/.claude XDG_STATE_HOME=$h3/state python3 -I "$here/retro.py" --until 2026-10-13T12:00:00 "$@"; }
+# ses ID NAME ENTRY PROMPT: a session's name and first prompt; req ID HH:MM TOKENS STOP CONTENT_JSON: a request of it
+ses() { jq -nc --arg n "$2" '{type: "agent-name", agentName: $n}'
+  jq -nc --arg e "$3" --arg p "$4" '{type: "user", entrypoint: $e, cwd: "/x/proj", timestamp: "2026-10-12T12:00:10.000Z", message: {content: $p}}'; } > "$s3/$1-1111.jsonl"
+req() { jq -nc --arg r "$1-$2" --arg t "2026-10-12T$2:00.000Z" --argjson n "$3" --arg s "$4" --argjson c "$5" \
+  '{type: "assistant", timestamp: $t, requestId: $r, effort: "medium", message: {model: "claude-opus-5-5", stop_reason: $s, usage: {input_tokens: $n}, content: $c}}' >> "$s3/$1-1111.jsonl"; }
+res() { jq -nc --arg t "2026-10-12T$2:30.000Z" --arg i "$3" --argjson e "$4" --argjson c "$5" --argjson u "${6:-null}" \
+  '{type: "user", timestamp: $t, toolUseResult: $u, message: {content: [{type: "tool_result", tool_use_id: $i, is_error: $e, content: $c}]}}' >> "$s3/$1-1111.jsonl"; }
+bash_() { jq -nc --arg i "$1" --arg c "$2" '[{type: "tool_use", id: $i, name: "Bash", input: {command: $c}}]'; }
+ses m0000001 proj-fix-thing cli 'Work on ABC-1'
+req m0000001 12:01 1000000 tool_use "$(bash_ m1 'gh pr merge 1 -R o/proj')"; res m0000001 12:01 m1 false '"merged"'
+req m0000001 12:02 0 tool_use "$(bash_ m2 'gh pr merge 5 -R o/other')"; res m0000001 12:02 m2 false '"merged"'
+req m0000001 12:03 0 tool_use "$(bash_ m3 'gh pr view 9 -R o/proj')"; res m0000001 12:03 m3 true '"Exit code 1\nGraphQL: no pull request /home/u/deep/er/x.md"'
+req m0000001 12:04 0 tool_use "$(bash_ m4 'gh pr checks 9 -R o/proj')"; res m0000001 12:04 m4 true '"Exit code 8"'
+req m0000001 12:05 0 tool_use "$(bash_ m5 '/p/session-status --relay ABC-1')"; res m0000001 12:05 m5 false '"ok"'
+req m0000001 12:06 0 tool_use "$(bash_ m6 'cat /home/u/.local/state/session-orchestration/projects/-x-proj/pending.md')"; res m0000001 12:06 m6 false '"oooooooooooooooooooooooooooooo"'
+req m0000001 12:07 0 tool_use '[{"type":"tool_use","id":"m7","name":"Read","input":{"file_path":"/home/u/a/long/folder/of/screenshots/that/fills/sixty/characters/shot-1.png"}}]'
+res m0000001 12:07 m7 false "$(jq -nc --arg d "$(printf 'A%.0s' {1..9000})" '[{type: "image", source: {data: $d}}]')" '{"file":{"dimensions":{"originalWidth":1000,"originalHeight":750}}}'
+ses r0000001 x-review-proj-2-r1-prev-3 cli 'Review the PR'
+req r0000001 12:01 1000000 tool_use '[{"type":"tool_use","id":"r1","name":"mcp__session-orchestration__reply","input":{"text":"approve","done":"report"}}]'; res r0000001 12:01 r1 false '"sent"'
+ses c0000001 boss sdk-ts 'Act as a coordinator'
+jq -nc --arg x "Start context, part 1: $(printf 'c%.0s' {1..2373})" '{type: "attachment", timestamp: "2026-10-12T12:00:11.000Z", attachment: {type: "hook_additional_context", content: [$x]}}' >> "$s3/c0000001-1111.jsonl"
+req c0000001 12:01 400000 tool_use "$(bash_ c1 ls)"; res c0000001 12:01 c1 false '"x"'
+req c0000001 12:02 500000 end_turn '[{"type":"text","text":"Started."}]'
+echo '{"type":"user","timestamp":"2026-10-12T12:03:00.000Z","message":{"content":"Another Claude session sent a message:\n<cross-session-message from=\"m\">hi</cross-session-message>"}}' >> "$s3/c0000001-1111.jsonl"
+req c0000001 12:04 100000 end_turn '[{"type":"text","text":"ok"}]'
+# d's first turn is one request; v reviews another repo's #2, w ours by number alone; e, started in another folder, merges o/proj#9
+ses d0000001 boss2 sdk-ts 'Act as a coordinator'; req d0000001 12:01 0 end_turn '[{"type":"text","text":"Started."}]'
+req d0000001 12:05 0 end_turn '[{"type":"text","text":"ok"}]'
+ses v0000001 x-review-other-2 cli 'Review the PR'; req v0000001 12:01 0 end_turn '[{"type":"text","text":"x"}]'
+ses w0000001 x-review-2-prev-1 cli 'Review the PR'; req w0000001 12:01 0 end_turn '[{"type":"text","text":"x"}]'
+ses e0000001 far cli 'Work on ABC-9'
+sed 's#"/x/proj"#"/x/org"#' "$s3/e0000001-1111.jsonl" > "$tmp/e" && mv "$tmp/e" "$s3/e0000001-1111.jsonl"
+req e0000001 12:01 0 tool_use "$(bash_ e1 'gh pr merge 9 -R o/proj')"; res e0000001 12:01 e1 false '"merged"'
+ses f0000001 gem-fell cli 'Work on ABC-2'; req f0000001 12:01 1000000 end_turn '[{"type":"text","text":"x"}]'
+ses i0000001 gem-idle cli 'Work on ABC-3'
+ses a1000001 app-ok sdk-ts 'Build it'; req a1000001 12:01 1000000 end_turn '[{"type":"text","text":"Merged.\ndone: PR 1"}]'
+ses a2000001 app-no sdk-ts 'Fix the thing'; req a2000001 12:01 1000000 end_turn "$(jq -c '. + [{type: "text", text: "DONE\ndone: tests\nstill open: the fix"}]' <<<"$(bash_ a2 '/p/session-status --start')")"
+# gem-a's report links its PR after another; gem-b's doesn't, its transcript names the merge last (its root is a parent folder); gem-c says merged of the PR m merged.
+# Pool: gem-a 4 to 7 and gem-b 5 to 9 overlap (5 points, not 7); gem-c 1 to 2 after the weekly reset (1 more).
+gem() { printf 'x · branch x · merged\n%s\n' "$2" > "$g3/$1.md"
+  jq -nc --arg n "$1" --arg r "$g3/$1.md" --argjson at "$3" --argjson u "$4" '{name: $n, kind: "build", model: "gemini-4-neon", effort: "high", root: "/x/proj", report: $r, at: $at, u0: $u}' > "$g3/$1.meta"
+  echo "{\"status\":\"SUCCESS\",\"rc\":0,\"at\":$5,\"u1\":$6}" > "$g3/$1.end"; }
+gem gem-a $'Follows https://github.com/o/proj/pull/30\nPR: https://github.com/o/proj/pull/2' 1791806400 4 1791807600 7
+gem gem-b '' 1791807000 5 1791808200 9
+printf '{"type":"assistant","message":{"content":"Approval ask\\nAction: merge o/proj#%s"}}\n' 1 3 > "$g3/gem-b.transcript.jsonl"
+jq -c '.root = "/x" | .wt = "/x/proj/.worktrees/gem-b"' "$g3/gem-b.meta" > "$g3/b" && mv "$g3/b" "$g3/gem-b.meta"
+gem gem-c 'https://github.com/o/proj/pull/1' 1791810000 1 1791811200 2
+echo '{"type":"user","origin":{"kind":"peer","from":"uds:agy-run","name":"coord","body":"yes"},"message":{"content":"yes"}}' > "$g3/gem-c.transcript.jsonl"
+# ABC-1-gem ended on `done`, its PR #10 merged on the host; gem-old was killed long before the window, with no end
+gem ABC-1-gem '' 1791810000 null 1791811200 null; printf 'x · branch x · done\n' > "$g3/ABC-1-gem.md"
+gem gem-old '' 1788000000 null 0 0; rm "$g3/gem-old.end"
+# gem-num's first line numbers its PR (m's #1 too), after a link to another
+gem gem-num 'Follows https://github.com/o/proj/pull/30' 1788000000 null 1791811200 null
+sed 's/· merged$/· PR #1 merged/' "$g3/gem-num.md" > "$g3/b" && mv "$g3/b" "$g3/gem-num.md"
+for x in gem-fell:gemini-4-neon:high gem-idle:gemini-4-neon:high app-ok:opus:low app-no:opus:low; do IFS=: read -r n m e <<<"$x"
+  echo "{\"t\":1791806400,\"k\":\"start\",\"what\":\"build\",\"model\":\"$m\",\"effort\":\"$e\",\"sess\":\"$(h "$n")\"}"; done > "$h3/state/session-orchestration/usage.jsonl"
+# Merged on the host: #4 from m's branch, #5 from its key's; not another branch's (#6), one before the window (#7) or a
+# fork's (#8). #1 to #3 are counted already.
+jq -nc '[[1, "proj-fix-thing"], [2, "gem-a"], [3, "proj-fix-thing"], [4, "proj-fix-thing"], [5, "ABC-1-more"], [6, "other"], [7, "proj-fix-thing", "2026-09-01"], [8, "proj-fix-thing", null, true], [9, "far-off"], [10, "ABC-1-gem"]]
+  | map({number: .[0], headRefName: .[1], title: "t", reviews: [], isCrossRepository: (.[3] // false), createdAt: "2026-08-31T12:00:00Z", mergedAt: "\(.[2] // "2026-10-12")T12:30:00Z"})' > "$tmp/prs3.json"
+mkdir -p "$tmp/w3"; retro3 sessions 7 > "$tmp/w3/sessions.tsv"
+retro3 units 7 --prs "$tmp/prs3.json" --repo o/proj > "$tmp/w3/units.tsv" 2> "$tmp/w3/units.txt" || true
+out=$(cat "$tmp/w3/units.tsv" "$tmp/w3/units.txt")
+[ "$(grep $'^merge\t' <<<"$out" | cut -f2,3 | sort | tr '\t\n' ' ;')" = 'o/other#5 m0000001;o/proj#1 m0000001;o/proj#10 gemini;o/proj#2 gemini;o/proj#3 gemini;o/proj#4 host;o/proj#5 host;o/proj#9 e0000001;' ] ||
+  fail "units: merges a Gemini run's report (or its approval's Action) says, and the host's from a session's branch, each once" "$out"
+grep -q '^usd=24 .*merge=8 per_claude_merge=4.8 .*merge_gemini=3 merge_host=2 merge_ran=3$' <<<"$out" || fail "units: Gemini's merges don't divide the Claude \$" "$out"
+out=$(retro3 merges "$tmp/w3" "$tmp/prs3.json" 7 o/proj 2>&1) || true
+grep -qF 'Claude $ per Claude-merged PR (sessions started in proj): 6.00 ($24.00, n=4, 1 of them in other repos; 1 more merged by sessions started elsewhere, left out with their $)' <<<"$out" &&
+  grep -qF "Gemini, apart: merged 3, runs 5, weekly pool used ~6% (read on 3); its Claude-side overhead, inside the Claude \$ above: reviewing \$4.00 (2 sessions), coordinating a share of the coordinators' \$4.00" <<<"$out" &&
+  grep -q '^quality gemini n=3: ' <<<"$out" || fail "merges: Claude \$ per Claude-merged PR, Gemini apart with its pool share and overhead" "$out"
+out=$(retro3 kinds 7)
+grep -q $'^build\tgemini-4-neon>opus\tmedium\t1\t1\t4.0\t' <<<"$out" && grep -q $'^build\tgemini-4-neon\thigh\t1\t0\t' <<<"$out" && ! grep -qF '>?' <<<"$out" ||
+  fail "kinds: a Gemini start a Claude session did is Claude's; one whose session made no request is unjoined" "$out"
+grep -q $'^build\topus\tlow\t2\t2\t8.0\t4.0\t0.50\t' <<<"$out" || fail "kinds: an app session's done line counts (not DONE)" "$out"
+out=$(retro3 start 7)
+[ "$(grep -v -e '^target' -e '^rest' -e '^calls' <<<"$out" | awk -F'\t' '{print $1, $4, $6, $(NF-1), $NF}' | sed -n '1,/^median/p' | grep -v '^median')" = $'session reqs after_start injected start_ctx\nc0000001 2 500000 1000 injected\nd0000001 1 0 0 none' ] ||
+  fail "start: the injected context's tokens, an app coordinator's Start ends with its first turn (one request too), a named worker is no coordinator" "$out"
+out=$(retro3 context 7)
+grep -q $'^tool\tm0000001\tRead\t2600\t….*/shot-1.png$' <<<"$out" && grep -q $'\tBash\t30\tcat pending.md$' <<<"$out" ||
+  fail "context: an image by its tokens, a path's end kept" "$out"
+out=$(retro3 spend 7 "$tmp/sp3")
+grep -q '^| GraphQL: no pull request x.md | 1' <<<"$out" && grep -q '^| Exit code 8, no output | 1' <<<"$out" || fail "spend: why gh calls failed" "$out"
+out=$(retro3 usage 30)
+grep -q $'^flag\t--relay\t1\t' <<<"$out" && ! grep -q $'^doc\tpending.md\t[1-9]' <<<"$out" || fail "usage: a --relay row; the state folder's files are no docs" "$out"
+# every button name register.tsx logs as a literal (logPress's, or claimAndSubmit's label) has its row
+names=$(grep -E "(logPress|claimAndSubmit)\(\\$" "$here/../../hooks/register.tsx" | sed -E 's/.*(logPress|claimAndSubmit)\(\$//' |
+  grep -oE "'[A-Z][^']*'" | tr -d "'" | sort -u)
+grep -qx 'Withdraw feature' <<<"$names" && grep -qx 'Approval answer all' <<<"$names" || fail "usage: register.tsx's button names not found" "$names"
+while IFS= read -r x; do slug=$(tr 'A-Z ' 'a-z-' <<<"$x")
+  grep -q $'^press\t'"$slug"$'\t' <<<"$out" || fail "usage: no press row for $x (register.tsx USAGE_EXTRA)" "$(grep '^press' <<<"$out")"
+done <<<"$names"
 echo ok
