@@ -859,6 +859,11 @@ grep -q "'task': 0," <<<"$out" && grep -q '^note: 1 sessions .*Pass --project RO
 [ "$(retro sections project | tr '\n' ' ')" = "units context waste feedback coordinator memory " ] || fail "sections project" "$(retro sections project)"
 out=$(retro sections plugin memory units sizing 2>&1)
 [ "$out" = $'skipped: memory (not a plugin section)\nunits\nsizing' ] || fail "sections: the listed ones the scope has" "$out"
+# app: only where retro.sections lists it (the default set above has none), in a group of its own, never in plugin scope
+[ "$(retro sections project units app)" = $'units\napp' ] || fail "sections project: app when listed" "$(retro sections project units app)"
+[ "$(retro sections --groups project units app)" = $'units: units\napp: app' ] || fail "sections --groups project: app's group" "$(retro sections --groups project units app)"
+out=$(retro sections plugin units app 2>&1)
+[ "$out" = $'skipped: app (not a plugin section)\nunits' ] || fail "sections plugin: no app" "$out"
 retro sections both 2>/dev/null && fail "sections: one scope per run" ""
 # sections --groups: the default plan, narrowed like sections; config retro.groups overrides a scope's plan
 [ "$(retro sections --groups project)" = $'units: units context coordinator\nwaste: waste\nfeedback: feedback memory' ] ||
@@ -1325,6 +1330,7 @@ for want in $'card\tall\t2\t1\t310\t600\t1\t1\t1\t10\t10\t0\t1\t0' $'card\tpermi
 done
 grep -q SECRET <<<"$out$(cat "$tmp/app.err")" && fail "app: recorded text printed" "$out"
 grep -q '^size: day files 0.00 MB (3 in .*/appstate/app), decisions.jsonl 0.00 MB$' "$tmp/app.err" || fail "app: the files' sizes" "$(cat "$tmp/app.err")"
+grep -qx "running: aaaaaaa at the window's end" "$tmp/app.err" || fail "app: the running release, after a rollback" "$(cat "$tmp/app.err")"
 # never and unshown need the page's rows for 30 days before: with one from 09-01 they show, in a 7-day window they don't
 echo "{\"t\":$((old + 1)),\"rel\":\"aaaaaaa\",$u,\"k\":\"tab\"}" >> "$as/app/2026-09-01.jsonl"
 for i in 1 2 3 4 5 6 7 8 9 10; do echo "{\"t\":$((d10 + 50000 + i)),\"rel\":\"bbbbbbb\",$u,\"k\":\"visit\",\"view\":\"v\",\"ms\":1,\"shown\":[\"top.idle\"],\"used\":[]}"; done >> "$as/app/2026-10-10.jsonl"

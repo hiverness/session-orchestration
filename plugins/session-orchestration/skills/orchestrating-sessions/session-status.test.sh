@@ -3748,10 +3748,10 @@ echo '{}' > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a" features.retro):$(cfg "$a" retro.scope):$(cfg "$a" retro.schedule):$(cfg "$a" retro.sections)" = 'false:project::' ] &&
   [ "$(cd "$a" && CLAUDE_CONFIG_DIR=$tmp/cfg "$here/session-status" --config retro.account)" = "$tmp/cfg" ] &&
   ! grep -qE 'features=.*retro|^  retro:' <<<"$(init "$a" --check)" || { echo "retro defaults: $(init "$a" --check)"; exit 1; }
-echo "{\"features\":{\"retro\":true},\"feedback\":{\"repo_dir\":\"$a\"},\"retro\":{\"scope\":\"both\",\"schedule\":\"sun 09:30\",\"account\":\"$tmp/cfg\",\"sections\":[\"units\",\"waste\"],\"groups\":{\"plugin\":{\"a\": [\"units\"]}}}}" > "$a/.claude/coordination.local.json"
+echo "{\"features\":{\"retro\":true},\"feedback\":{\"repo_dir\":\"$a\"},\"retro\":{\"scope\":\"both\",\"schedule\":\"sun 09:30\",\"account\":\"$tmp/cfg\",\"sections\":[\"units\",\"app\"],\"groups\":{\"project\":{\"a\": [\"app\"]}}}}" > "$a/.claude/coordination.local.json"
 c=$(init "$a" --check)
 [ "$(cfg "$a" features.retro):$(cfg "$a" retro.scope):$(cfg "$a" retro.schedule):$(cfg "$a" retro.account)" = "true:both:sun 09:30:$tmp/cfg" ] &&
-  [ "$(cfg "$a" retro.sections)" = "$(printf 'units\nwaste')" ] && [ "$(cfg "$a" retro.groups)" = '{"plugin":{"a":["units"]}}' ] && grep -x 'active: .* features=retro,plugin_coordinator' <<<"$c" >/dev/null &&
+  [ "$(cfg "$a" retro.sections)" = "$(printf 'units\napp')" ] && [ "$(cfg "$a" retro.groups)" = '{"project":{"a":["app"]}}' ] && grep -x 'active: .* features=retro,plugin_coordinator' <<<"$c" >/dev/null &&
   grep -x "  retro: nothing to do: a retro run reports to you when it ends\. Read $(cd "$here/../.." && pwd)/features/retro.md when .*" <<<"$c" >/dev/null &&
   ! grep -q 'retro overdue' <<<"$c" || { echo "retro on: $c"; exit 1; }
 # a scheduled retro whose newest report is over 8 days old: --check says so (retro-run --status's line)

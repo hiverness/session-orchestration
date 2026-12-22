@@ -38,8 +38,8 @@ and `retro.py sections plugin` fall back to the project scope with a warning; pu
 
 `python3 -I retro.py sections <scope> $(session-status --config retro.sections)` prints the sections this run
 writes, in order: the scope's own, narrowed to the ones `retro.sections` lists (a listed one the scope lacks is
-named on stderr: say so in the report). Measure and write only those; a section it doesn't print has no data run
-and no heading.
+named on stderr: say so in the report; `app` runs only when listed). Measure and write only those; a section it
+doesn't print has no data run and no heading.
 
 | Section | `project` scope | `plugin` scope |
 |---------|-----------------|----------------|
@@ -53,6 +53,7 @@ and no heading.
 | `protocol` | no | Start cost by part against its targets, skill and card loads, reply cost, the injected docs' gates |
 | `features` | no | feature use over 30 days, unused candidates |
 | `sizing` | no | planner ratio per kind, the trial's arms, cost and done share per kind |
+| `app` | only where `retro.sections` lists it: how the user uses the hivemind app: card waits, controls, views, friction, errors per release | no |
 
 Each section's commands (step 2) and what it measures (step 3) are in `sections/<name>.md` next to this file (their
 paths are relative to this file's folder): read the file of each section this run writes, and no other.
@@ -150,12 +151,15 @@ report lists the headings in that order too. A `retro-run` start splits them: on
      `<R>/research/competitors.tsv` (else `<R>/rnd/competitors.tsv`, its old place; neither: "never"). Over 28 days
      ago or never: propose a research run (`/research other-tools`, started as kind `research`) outside the 5
      ranked proposals.
-4. For each of last run's ranked proposals, say whether it landed (look at the file or setting it targets) and
-   whether its waste count moved. A baseline `rnd-run-<N>`'s "Other tools" proposals: landed or not only.
+4. For each of last run's ranked proposals, and each `Check:` line its "Next run" carries, say whether it landed
+   (look at the file or setting it targets) and whether its waste count moved. One with a `Check:` line: read that row
+   and column again. An `app` proposal landed once a release holding its fix runs, not when it merged
+   (`sections/app.md`, Last run's proposals). A baseline `rnd-run-<N>`'s "Other tools" proposals: landed or not only.
 5. Write `<R>/retro-<scope>-<N>.md`: scope, window and totals (a fallen-back scope's warning line first), a heading
    per section this run writes with its yardstick rows (last run beside this one), landed / not landed, at most 5
    new ranked proposals (problem, evidence with session ids, change, target, gain, risk, and `Section: NAME`, the
-   section whose numbers it moves, which the next run's section checks it by), and a "Next run" section with the
+   section whose numbers it moves, which the next run's section checks it by; an `app` one also `Check: FILE · ROW ·
+   COLUMN · baseline N → TARGET; guards: …`, the exact number the next run reads), and a "Next run" section with the
    baselines to compare against. A section's heading is its name, capitalized (`## Units`).
    - Project scope: the proposals are project fixes (doc, script, setting, memory). A finding whose fix is in the
      plugin itself becomes a plugin feedback case instead (`../orchestrating-sessions/feedback add`, in the plugin's
@@ -196,8 +200,8 @@ its name and `sections`), then starts one session per group and, once every grou
 (`python3 -I retro.py --until <until> <command> …`; anywhere else it is ignored) and its
 data in DIR. Write `DIR/sections/G.md`, in report order: each section's heading and yardstick rows (last run beside
 this one); last run's proposals in its area, landed (with the commit) or not; up to 3 candidate proposals (problem,
-evidence with session ids, change, target, gain, risk, `Section: NAME`); its "Next run" baseline lines; feedback
-drafts, one line each, `feedback add CATEGORY 'TITLE' --where … --found … --evidence …` as it would run (one-line
+evidence with session ids, change, target, gain, risk, `Section: NAME`, an `app` one's `Check:`); its "Next run"
+baseline lines; feedback drafts, one line each, `feedback add CATEGORY 'TITLE' --where … --found … --evidence …` as it would run (one-line
 evidence), never run. It sends no message, writes no report and files no case. Last, write
 `DIR/sections/G.status` (`done`, `done: cut at mark` or `failed: WHY`) and run `retro-run --join DIR` (next to this
 file), then end the turn. At the context mark the hook says to cut it short: write `G.md` from what it has, what's left
@@ -219,7 +223,7 @@ It reads the section files, not their TSVs, and does steps 5 and 6 from them:
    landed".
 4. Rank at most 5 proposals across every section's candidates (up to 3 each), by gain for the cost and risk, never
    by section order; two sections' candidates for one change merge into one, both sections named. Each keeps its
-   `Section:`.
+   `Section:` and `Check:`.
 5. File cases (step 5's rules: plugin scope, the ranked ones; project scope, the plugin-fix drafts) with
    `python3 -I retro.py writer DIR --file K…`: a draft whose open case already exists (same title) gets `feedback
    seen` on it instead of a new file, so a rerun or two sections drafting one case file it once. A `similar K: PATH…`

@@ -88,8 +88,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   view, card (waits, split at first seen; `all` first), unread, friction, api, release,
                                   feedback (where, not the words). `-` is unmeasured. --since-rel: only from that
                                   release's first start on, without a rollback's time. --project doesn't narrow it: the
-                                  app spans projects. stderr: the files' sizes, gaps, totals. No day files, a newer
-                                  schema, or no row or only a pause in the window: `unmeasured: WHY`, exit 2, after the
+                                  app spans projects. stderr: the files' sizes, the release running
+                                  at the end, gaps, totals. No day files, a newer schema, or no row or only a pause in the window: `unmeasured: WHY`, exit 2, after the
                                   card and feedback rows, which don't need them
   chunks [days=7] [--session PREFIX]  one row per chunk (first prompt `Chunk: KEY/N`, successors joined through
                                   Supersedes: and summed) or per session whose id or a name starts with PREFIX: kind/model/effort, est, act growth
@@ -140,7 +140,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   NAME (ID8) · date · who: snippet, masked (emails, credentials, long opaque strings)
                                   and capped at 220 chars; 3 a session, 30 in all (session-status --search)
   sections SCOPE [NAME…]          the report sections a SCOPE run (project or plugin) writes, one per line, in order:
-                                  NAMEs (config retro.sections) keep only those; one the scope lacks is named on stderr
+                                  NAMEs (config retro.sections) keep only those; one the scope lacks is named on stderr;
+                                  `app` only when a NAME asks for it
   sections --groups SCOPE [NAME…] the same sections as a group plan, one `GROUP: SECTION…` line per group with any
                                   (config retro.groups, else GROUPS), then `writer: SECTION…` for those no group lists
   writer DIR [--file [K…]]        a split run's writer, from DIR's run.json and sections/: each group's state, then
@@ -4005,11 +4006,13 @@ def spend(*a):
 # Report sections in order, and the scopes that have each (skills/retro/SKILL.md, Sections).
 BOTH, PROJ, PLUG = {"project", "plugin"}, {"project"}, {"plugin"}
 SECTIONS = {"units": BOTH, "context": BOTH, "waste": BOTH, "spend": PLUG, "feedback": BOTH, "coordinator": PROJ, "memory": PROJ,
-            "protocol": PLUG, "features": PLUG, "sizing": PLUG}
+            "protocol": PLUG, "features": PLUG, "sizing": PLUG, "app": PROJ}
+OPT_IN = {"app"}   # runs only where retro.sections names it: one project is the app's
 
 
 # Default section groups per scope (config retro.groups overrides a scope's): each group is one session's work.
-GROUPS = {"project": {"units": ["units", "context", "coordinator"], "waste": ["waste"], "feedback": ["feedback", "memory"]},
+GROUPS = {"project": {"units": ["units", "context", "coordinator"], "waste": ["waste"], "feedback": ["feedback", "memory"],
+                      "app": ["app"]},
           "plugin": {"units": ["units", "context"], "waste": ["waste"], "spend": ["spend"], "protocol": ["protocol"],
                      "features": ["features"], "sizing": ["sizing"]}}
 
@@ -4035,7 +4038,7 @@ def sections(*args):
     for n in names:
         if scope not in SECTIONS.get(n, set()):
             print(f"skipped: {n} (not a {scope} section)", file=sys.stderr)
-    run = [n for n, scopes in SECTIONS.items() if scope in scopes and (not names or n in names)]
+    run = [n for n, scopes in SECTIONS.items() if scope in scopes and (n in names if names else n not in OPT_IN)]
     if not groups:
         print("\n".join(run))
         return
@@ -4365,6 +4368,9 @@ def app(*args):
           [(r, day(next(h["t"] for h in hellos if name(h.get("rel")) == r)), sum(whys[r].values()), ",".join(f"{w} {n}" for w, n in whys[r].items()) or "-",
             f"{d:.2f}", errs[r], f"{errs[r] / d:.2f}" if d else "-", seen_by[r] if page else "-", perrs[r] if page else "-",
             f"{perrs[r] / seen_by[r]:.2f}" if seen_by[r] else "-") for r, d in ran.items()])
+
+    if ran:   # a release that ran again after a rollback keeps its earlier row, so the last row may not be the running one
+        note(f"running: {name(hellos[-1].get('rel'))} at the window's end")
 
     # feedback: where each entry points, never its words or the element's
     fb, notes = [], glob.glob(f"{glob.escape(state)}/replies/ui-feedback.md" if scratch else f"{glob.escape(STATE)}/projects/*/replies/ui-feedback.md")

@@ -223,8 +223,8 @@ printf '# x\n- session lantern-fix\n- on lantern.local\n- see x/lantern\n- at la
   fail "scrub missed a dictionary-word project or config string: $(FEEDBACK_WORDS=$T/words "$FB" scrub "$dirty")"
 echo '{}' > "$T/lantern/.claude/coordination.local.json"
 # Fixed-set config values are common words, not names; a free string beside them still is, adapter or not.
-echo '{"telemetry":"local","pane":{"sections":{"idle":"line"}},"start":{"kinds":{"feedback_apply":"at_once"}},"trusted":["zorbleco"],"plan":{"models":{"build":"opus/medium"}},"retro":{"groups":{"plugin":{"x":["spend"]}}}}' > "$T/other-proj/.claude/coordination.local.json"
-printf '# x\n- status: local line at_once opus/medium spend\n' > "$dirty"
+echo '{"telemetry":"local","pane":{"sections":{"idle":"line"}},"start":{"kinds":{"feedback_apply":"at_once"}},"trusted":["zorbleco"],"plan":{"models":{"build":"opus/medium"}},"retro":{"groups":{"plugin":{"x":["spend"]},"project":{"x":["app"]}}}}' > "$T/other-proj/.claude/coordination.local.json"
+printf '# x\n- status: local line at_once opus/medium spend app\n' > "$dirty"
 "$FB" scrub "$dirty" >/dev/null || fail "scrub flagged a fixed-set config value"
 printf "# x\n- from zorbleco\n" > "$dirty"
 grep -qF ': names a local name:' <<<"$("$FB" scrub "$dirty")" || fail "scrub missed a free config string"
