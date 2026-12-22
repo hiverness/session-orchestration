@@ -101,7 +101,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | A session's first prompt | As claude-cli.md: `start-inject.sh` |
 | A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md: `section.sh` |
 | Each prompt, and each tool call | As claude-cli.md, but the context mark names no handover command: it says to write the handoff and wait for the app (Handover) |
-| Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`) |
+| Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`). A command that only needs a plainer form, or is chained with others (a reserved action too), is denied with that reason: rewrite it as the reason says and run it again |
 | Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `--launch` rule meets no call |
 | A permission prompt, a notice, a denial | Fired as in the CLI; `blocked.sh` records the call but never waits for a pane grant (it waits only where `CLAUDE_CODE_ENTRYPOINT` is `cli`; SDK sessions are `sdk-cli`, *inferred* from their transcripts' `entrypoint`). The prompt itself is the app's |
 | After an edit or a Bash command | As claude-cli.md |

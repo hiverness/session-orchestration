@@ -34,7 +34,8 @@
 # hook's env. A `--bg` session gets 0 even while `claude attach`ed (tested on 2.1.296: the binary forces 0 for
 # CLAUDE_CODE_SESSION_KIND=bg), so it is denied; unset or any other value is denied too. Wherever this says "asked,
 # when attended", a session the coordinator app hosts is asked too (app(), below): the app's canUseTool holds the ask
-# until the user's click (interfaces/app.md). Fails closed: any error
+# until the user's click (interfaces/app.md); one that only needs a plainer form (plainer(), below), or that is chained
+# with others, is denied there with its reason, for the session to rewrite. Fails closed: any error
 # here exits 2, which blocks (hooks.json also sets onFailure: block, for a timeout). Every other command exits 0 at once, with no decision,
 # and so does every command outside coordinated work (coordinated(), below).
 # A denial of a gated post, merge or create also carries worker.md's Posting and merging, once per context (posting_rules()).
@@ -114,9 +115,39 @@ posting_rules() {
   printf '\n\nThe rules for these commands (worker.md, sent once per context):\n\n'
   awk '$0 == "## Posting and merging" { p = 1; print; next } p && /^## / { exit } p' "$here/../skills/orchestrating-sessions/worker.md"
 }
-attended() { local d=deny; if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ] || app; then d=ask; fi; decide "$d" "$1"; }
+# attended REASON: ask where a user can answer (a CLI session's dialog, the app's Decisions column), else deny. In the
+# app, project-memory's bg-compound.sh refuses the ask of a chained command, hiding REASON: denied here with it instead.
+attended() {
+  [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 1 ] || decide ask "$1"
+  app || decide deny "$1"
+  # a force-push's reason ends in handing it over, which running it alone comes before
+  ! chained || decide deny "${1%% No relay covers *} In this app session, first $runalone"
+  decide ask "$1"
+}
+runalone="run it alone, as one plain command (no pipe, chain, \$(…), < or second line, also inside quotes): if it still needs the user, the app asks them."
+# plainer REASON [on]: attended, for a command that has a plainer form REASON names. The app denies it, so the session
+# rewrites it instead of the user approving text this hook couldn't read. on: a test that the command as typed really
+# has what REASON says; when it fails (a literal '$5', a --label A=B), nothing is left to rewrite, so the app asks.
+plainer() {
+  [ -z "${2:-}" ] || "$2" || attended "$1"
+  local d=deny; [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 1 ] || d=ask; decide "$d" "$1"
+}
+# expands: a $ or backtick the shell expands (not in '…', not escaped). webflag: --web or -w outside quotes.
+# notgh: more than one plain gh call.
+expands() { [[ $(sed -E "s/'[^']*'//g; s/\\\\.//g" <<<"$raw") == *[\$\`]* ]]; }
+webflag() { sed "s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$raw" | grep -qE '[[:space:]](--web|-[A-Za-z]*w[A-Za-z]*)([=[:space:]]|$)'; }
+notgh() { chained || ! [[ $raw =~ ^[[:space:]]*gh[[:space:]] ]]; }
+# chained: the command as typed is one bg-compound.sh refuses (the same test: keep both in step).
+chained() {
+  local b u r
+  b=$(sed "s/'[^']*'//g" <<<"$raw"); u=$(sed 's/"[^"]*"//g' <<<"$b"); r=$(sed 's/<<<*//g' <<<"$u")
+  [[ $b == *'$('* || $b == *'`'* || $b == *$'\n'* || $b == *'<('* || $u == *'|'* || $u == *';'* || $u == *'&&'* || $r == *'<'* ]]
+}
 ask_for() {
-  ! app || decide ask "Reserved: ${hit:+$hit }$1 needs the user's Approve in the coordinator app, naming exactly this: $2."
+  if app; then
+    ! chained || decide deny "Reserved: ${hit:+$hit }$1 needs the user's Approve in the coordinator app, which can't ask for a chained command: $runalone"
+    decide ask "Reserved: ${hit:+$hit }$1 needs the user's Approve in the coordinator app, naming exactly this: $2."
+  fi
   attended "Blocked: ${hit:+$hit }$1 needs the user's approval, relayed by the coordinator and naming exactly this. Don't retry it, and don't route it another way. Send the coordinator your blocked status report with the line: needs your approval: $2. Then end your turn. When the relay arrives (Action naming $3), run the same command again; this hook verifies it."
 }
 # first_prompt TRANSCRIPT: its first prompt as lib.sh first_prompt reads it (not sourced here), and only when it isn't a
@@ -642,7 +673,7 @@ grep -qiE 'forgejo-cli[^[:space:]]*.*[[:space:]]raw[[:space:]].*--method[=[:spac
 grep -qiE "$msw"'[[:space:]](.*[[:space:]])?raw[[:space:]].*--method[=[:space:]]+["'"'"']?(POST|PUT|PATCH|DELETE)' <<<"$uq" &&
   attended "Blocked: a msgraph raw call that writes can't be named as an approved action. Use msgraph message send or mail send|reply|forward, or hand the user the command with hand_command."
 grep -qE "$msind" <<<"$uq" && grep -qiE "(^|[[:space:]])($msv|raw[[:space:]].*--method[=[:space:]]+(POST|PUT|PATCH|DELETE))" <<<"$uq" &&
-  attended "Blocked: msgraph reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (msgraph …, or npx -y <package> …), as one plain command."
+  plainer "Blocked: msgraph reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (msgraph …, or npx -y <package> …), as one plain command." expands
 # claude --settings, --mcp-config, --plugin-dir or --agents (a prefix too) beside gh or a gated CLI: the child runs it as a hook
 # or a server (JSON needs no spaces: "command":"gh","args":["pr","merge"]), which no PreToolUse sees. safe() keeps the
 # JSON in the scan.
@@ -656,7 +687,7 @@ grep -qE '(^|[^A-Za-z0-9_.-])claude[[:space:]](.*[[:space:]])?--(s(e(t(t(i(n(gs?
 gq=$(sed -E 's/\\.|'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/_/g' <<<"$scan")
 { [ "$ghn" -gt 0 ] || [ "$ghcall" = 1 ]; } &&
   grep -qE '(^|[^A-Za-z0-9_.-])git[[:space:]]([^;&|]*[[:space:]])?(-c[[:space:]]*[^-[:space:]=][^[:space:]=]*=|--config-env[=[:space:]]|config([[:space:]]|$))|(^|[^A-Za-z0-9_])GIT_[A-Z0-9_]*=' <<<"$gq" &&
-  attended "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
+  plainer "Blocked: git config set in a command that names gh (git -c, --config-env, git config, a GIT_* variable) can set an alias or pager that runs gh, which the approval hook can't check. Run the gh call alone, as one plain command, and the git call on its own."
 [ -n "$bbops" ] || [ "$ghn" -gt 0 ] || pass
 # a gated post, merge or create (not a read-only gh call): a denial from here on carries Posting and merging
 { [ -n "$bbops" ] || grep -qE "$ghops" <<<"$uq"$'\n'"$uqa"; } && postdoc=1
@@ -694,9 +725,9 @@ ghcp='(^|[;&|({`]|\$\(|[[:space:]](then|do|else|!))[[:space:]]*'
 # (a gh api field, -f path=x/gh/y, is an argument, never an assignment: its value is dropped here)
 mqp=$(sed -E 's/(^|[[:space:]])(-[fF]|--field|--raw-field)([[:space:]]+|=)[^[:space:];&|()]+/\1\2\3_/g' <<<"$mq") || exit 1
 grep -qE '(^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+([^;&|()]*[[:space:]])?([^[:space:];&|()]*/)?gh([^A-Za-z0-9_.-]|$)|([A-Z_][A-Z0-9_]*|path)(\[[^]]*\])?\+?=|[A-Za-z_][A-Za-z0-9_]*\[[^]]*\]\+?=)|'"$ghcp"'((export|declare|typeset|readonly|alias|hash|function|unset)([[:space:]]|$)|for[[:space:]]+([A-Z_][A-Z0-9_]*|path)[[:space:]]|printf[[:space:]]+-v[[:space:]]*([A-Z_]|path)|read[[:space:]][^;&|]*[[:space:]]([A-Z_][A-Z0-9_]*|path)([[:space:];]|$)|gh[[:space:]]*\(\))' <<<"$mqp" &&
-  attended "Blocked: a variable set in a command with gh (PATH=, HOME=, export, a function named gh) can pick another gh or config, so the approval hook can't check it. Run the gh call alone, as one plain command."
+  plainer "Blocked: a variable set in a command with gh (PATH=, HOME=, export, a function named gh) can pick another gh or config, so the approval hook can't check it. Run the gh call alone, as one plain command." notgh
 grep -qE "$ghcp([^[:space:]]*/)?gh([[:space:]]|$)" <<<"$mq" && grep -qE "$ghcp"'(eval|source|\.|sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|xargs|awk|exec|coproc)([[:space:]]|$)' <<<"$mq" &&
-  attended "Blocked: a command that runs or sources text (eval, ., bash, exec) can't share a command with gh: it could run gh's output. Run the gh call alone, as one plain command."
+  plainer "Blocked: a command that runs or sources text (eval, ., bash, exec) can't share a command with gh: it could run gh's output. Run the gh call alone, as one plain command."
 # (a case pattern's | (in A|B), ;; C|D)) is no pipe)
 mp=$(sed -E 's/\|\|/;/g; s/\|&/|/g; s/([[:space:]]in|;;)[[:space:]]+[^;()]*\)/\1 _)/g' <<<"$mq")
 # xargs into one of those filters only hands them words as arguments: grep -l 'gh' * | xargs grep x runs nothing.
@@ -712,17 +743,19 @@ while IFS= read -r s; do
     [[ $filters == *" ${1:-} "* ]] && continue
   fi
   [[ $filters == *" $s "* ]] ||
-    attended "Blocked: in a command with gh, a pipe into ${s:-a command} could run gh's output, so the approval hook can't check it. Pipe only into jq, grep, head, tail, wc, cut, tr, uniq or cat (or xargs into one of them)."
+    plainer "Blocked: in a command with gh, a pipe into ${s:-a command} could run gh's output, so the approval hook can't check it. Pipe only into jq, grep, head, tail, wc, cut, tr, uniq or cat (or xargs into one of them)."
 done < <(grep -oE '\|[[:space:]]*[^|;&)]*' <<<"$mp" | sed -E 's/^\|[[:space:]]*//')
 ghsegs=$(sed -E 's/&&/;/g' <<<"$mp" | grep -oE '(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^;&|)]*)?') || ghsegs=
 while IFS= read -r g; do
   g=" $g "
   [[ $g == *[\<\>=]\(* ]] &&
-    attended "Blocked: gh's output fed to a process substitution could run it, so the approval hook can't check it. Run the gh call alone, as one plain command."
+    plainer "Blocked: gh's output fed to a process substitution could run it, so the approval hook can't check it. Run the gh call alone, as one plain command."
+  web="Blocked: gh --web, gh browse and gh config set open or set the browser gh runs, which the approval hook can't check. Read it with gh pr view, without --web."
+  [[ $g =~ [[:space:]](browse|config[[:space:]]+set)[=[:space:]] ]] && attended "$web"   # no plainer form
   # -w is --web on every read verb but run list (--workflow)
-  [[ $g =~ [[:space:]](--web|browse|config[[:space:]]+set)[=[:space:]] ]] ||
+  [[ $g =~ [[:space:]]--web[=[:space:]] ]] ||
     { [[ $g =~ [[:space:]]-[A-Za-z]*w[A-Za-z]*[=[:space:]] ]] && ! [[ $g =~ [[:space:]]run[[:space:]]+list[[:space:]] ]]; } &&
-    attended "Blocked: gh --web, gh browse and gh config set open or set the browser gh runs, which the approval hook can't check. Read it with gh pr view, without --web."
+    plainer "$web" webflag
 done <<<"$ghsegs"
 fi
 # A backtick or $ inside '…' (a perl or sed program printing `gh pr create`) runs nothing: made `_`; all else stays
@@ -755,7 +788,7 @@ ghe="echo([[:space:]]+(($ghew|$ghv)+|\"([A-Za-z0-9_.,/=:@%+#-]|[[:space:]]|$ghv)
 grep -qE "^[[:space:]]*(for[[:space:]]+[a-z_][a-z0-9_]*[[:space:]]+in([[:space:]]+$ghew+)*[[:space:]]*;[[:space:]]*do[[:space:]]+)?$ghe([[:space:]]*;[[:space:]]*$ghe)*([[:space:]]*;[[:space:]]*done)?[[:space:]]*;?[[:space:]]*\$" <<<"$ghph" &&
   ghi=$ghph
 { grep -qE "$ghind" <<<"$ghi" || grep -qE "$ghind" <<<"$(tr -d "\"'\\\\" <<<"$ghi")"; } &&
-  attended "Blocked: gh reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (gh …), as one plain command."
+  plainer "Blocked: gh reached through a variable or \$(…) can't be checked by the approval hook. Run it by its name (gh …), as one plain command."
 alone="Run that CLI call alone, as one plain command (the CLI, then its subcommand, then the arguments)."
 # Fails closed on anything it can't read as exactly one call: a second CLI call (chained, or glued to a token), a
 # subcommand behind global flags or a variable.
@@ -794,7 +827,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     msgraph|*/msgraph|*msgraph-cli|*msgraph-cli@*) h=ms ;;
     *) [ "${b##*/}" = gh ] || continue
        [ -n "$st" ] || [ "$t" != "$b" ] || continue
-       [ "$prev" != xargs ] || attended "Blocked: gh run through xargs can't be checked by the approval hook. $alone"
+       [ "$prev" != xargs ] || plainer "Blocked: gh run through xargs can't be checked by the approval hook. $alone"
        h=gh ;;
   esac
   cli=$t args=()
@@ -812,7 +845,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
       *) continue ;;
     esac
     # Its words go into the action: a variable or $(…) there could change after the approval.
-    case "${args[*]}" in *'$'*|*'`'*) attended "Blocked: msgraph with a variable or \$(…) in its words can't be checked by the approval hook. Write every recipient and value out. $alone" ;; esac
+    case "${args[*]}" in *'$'*|*'`'*) plainer "Blocked: msgraph with a variable or \$(…) in its words can't be checked by the approval hook. Write every recipient and value out. $alone" expands ;; esac
     calls=$((calls + 1)); host= kind=send target= repo= bodyfile= body= mode= modes=0 cm= fj= att= msx=()
     # Everything the call sends but the body goes into the action word for word, in the command's order; the first
     # plain word is the chat or message id.
@@ -933,9 +966,9 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   # A plain $var past a plain read-only group and verb (a status poll's `for n in …; do gh pr view $n`) reads only.
   case "${pos[*]:-}" in *'$('*|*'`'*) ro= ;; *) ro=1 ;; esac
   [[ -n $ro && "${pos[0]:-}${pos[1]:-}" != *'$'* ]] && grep -qE "^$ghro" <<<" ${pos[0]:-} ${pos[1]:-}" || ro=
-  [ -n "$ro" ] || case "${pos[*]:-}" in *'$'*|*'`'*) attended "Blocked: gh with a variable or \$(…) in its words can't be checked by the approval hook. $alone" ;; esac
+  [ -n "$ro" ] || case "${pos[*]:-}" in *'$'*|*'`'*) plainer "Blocked: gh with a variable or \$(…) in its words can't be checked by the approval hook. $alone" expands ;; esac
   { [[ ${pos[0]:-} != *[[:space:]]* ]] && { [[ ${pos[0]:-} != pr && ${pos[0]:-} != issue ]] || [[ ${pos[1]:-} != *[[:space:]]* ]]; }; } ||
-    attended "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
+    plainer "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
   # new is gh's alias of create, the one alias of a verb gated here. gv: GROUP VERB as gh finds them, where any flag
@@ -947,7 +980,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   done
   case "${gv[*]:0:2}" in 'pr new'|'issue new')
     [ "${pos[1]:-}" = new ] ||
-      attended "Blocked: gh ${gv[0]} with a flag before new can't be checked by the approval hook. Put the flags after: gh ${gv[0]} create -R OWNER/REPO …"
+      plainer "Blocked: gh ${gv[0]} with a flag before new can't be checked by the approval hook. Put the flags after: gh ${gv[0]} create -R OWNER/REPO …"
     pos[1]=create ;;
   # Denied below, as issue artifact create is.
   'issue artifact') [ "${gv[2]:-}" != new ] || pos+=(create) ;;
@@ -983,7 +1016,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
       done ;;
     # A create misread above (a value flag before the verb: gh pr -B main create) still counts.
     'pr '*|'issue '*) [[ " ${pos[*]:2} " != *" create "* ]] || [[ ${pos[1]} =~ ^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$ ]] ||
-        attended "Blocked: gh ${pos[0]} with a flag before create can't be checked by the approval hook. Put the flags after: gh ${pos[0]} create -R OWNER/REPO …"
+        plainer "Blocked: gh ${pos[0]} with a flag before create can't be checked by the approval hook. Put the flags after: gh ${pos[0]} create -R OWNER/REPO …"
       continue ;;
     # gh stack: help, and the verbs that only read or move branches, pass. submit and link open a PR for each branch
     # without one (text from its commits, nothing the approval could name): they pass on approvals.pr_create, but
@@ -992,7 +1025,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     stack|'stack '*) [ -z "$hp" ] || continue
       # A flag before the verb may take a value the walk reads as the verb (gh stack --remote origin merge).
       [ "${args[1]:-}" = "${pos[1]:-}" ] ||
-        attended "Blocked: gh stack with a flag before its subcommand can't be checked by the approval hook. Put the flags after: gh stack SUBCOMMAND …"
+        plainer "Blocked: gh stack with a flag before its subcommand can't be checked by the approval hook. Put the flags after: gh stack SUBCOMMAND …"
       case "${pos[1]:-}" in
         ''|view|push|sync|rebase|init|add|checkout|switch|up|down|top|bottom) ;;
         submit|link)
@@ -1043,7 +1076,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
         [ -z "$ilo" ] || decide deny "Blocked: an inline PR comment (gh api -X POST repos/OWNER/REPO/pulls/N/comments) takes only -F body=@<absolute path> and the plain fields path, line, side, commit_id, start_line, start_side (each once), and -q/--jq; not:$ilo. Drop it and run it again."
         [ -n "$ilp" ] && [[ $iln =~ ^[0-9]+$ ]] && [[ -z $ils || $ils =~ ^[0-9]+$ ]] ||
           decide deny "Blocked: give the inline comment its path and line (and start_line, for a range) as plain fields, so the approval can name PATH:LINE."
-        [[ "$ilp$bf" != *[\$\`]* ]] || attended "Blocked: an inline PR comment with a \$ or backtick in its path or body file: the approval names them as written. Write the values out."
+        [[ "$ilp$bf" != *[\$\`]* ]] || plainer "Blocked: an inline PR comment with a \$ or backtick in its path or body file: the approval names them as written. Write the values out." expands
         # gh -F fills in {owner}, {repo}, {branch}: the action would name the placeholder, not what is sent.
         [[ $ilp != *[{}]* ]] || decide deny "Blocked: write the inline comment's path out, with no {placeholder}, so the approval names what is sent."
         # The action names PATH:LINE and the commit; a LEFT side (the old file's line) would be another line than it says.
@@ -1081,10 +1114,10 @@ if [ "$kind" = create ]; then
   prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
   [ -z "$prc" ] || [ -n "$apply" ] || pass
   [ -z "$bbc" ] || attended "Blocked: $crn can't be named as an approved action (the approval hook doesn't read its flags). Hand the user the command with hand_command."
-  [ -z "$crf" ] || attended "Blocked: gh $crk create $crf fills in text the approval can't name. Give --title and --body-file <absolute path>, or hand the user the command with hand_command."
+  [ -z "$crf" ] || plainer "Blocked: gh $crk create $crf fills in text the approval can't name. Give --title and --body-file <absolute path>, or hand the user the command with hand_command."
   [ -n "$crt" ] || decide deny "Blocked: give $crn its --title, so the approval can name it."
   # the action names the text as written: a variable or $(…) there could hold anything when it runs
-  [[ "${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] || attended "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out."
+  [[ "${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] || plainer "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out." expands
   # the approval puts a value with a space in double quotes, so one holding a " could close them early and name other flags
   [[ "${crx[*]:-}" != *\"* ]] || attended "Blocked: $crn with a double quote in a flag's value: the approval quotes a value with a space in double quotes, so it couldn't name it unambiguously. Write the value without one."
   target=$crk
