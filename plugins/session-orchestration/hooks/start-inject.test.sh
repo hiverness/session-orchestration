@@ -62,6 +62,7 @@ t=$SECONDS; SLEEP=9 START_INJECT_BUDGET=1 run s6 new.jsonl 'Act as a coordinator
 (( SECONDS - t < 7 )) || fail 'a slow --start keeps the hook stdout open past the budget'
 grep -q 'still running after 1 s' "$tmp/out.1" && grep -q 'MEMORY INDEX' "$tmp/out.1" || fail 'a slow --start: the cheap part and what still runs'
 o=$(sed -nE 's/.*writing ([^:]+): .*/\1/p' "$tmp/out.1")
+! grep -q 'not ready' "$tmp"/out.[234] || fail 'a slow --start: parts 2 to 4 wait past the budget'
 i=0; while [ ! -e "$o.rc" ] && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
 grep -q 'sid=s6' "$o" && [ -e "$o.rc" ] || fail 'a slow --start runs on to the end, never killed'
 # an earlier try's text (a first prompt interrupted, then sent again) is never served
@@ -70,4 +71,32 @@ LINES_N=150 run s8 new.jsonl 'Act as a coordinator.'
 ! grep -q STALE "$tmp/out.1" "$tmp/out.2" && grep -q 'part 2 of 2' "$tmp/out.2" || fail 'a stale text from an earlier try'
 run s7 new.jsonl 'Coordinate PROJ-12: run the plan.'
 grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" || fail 'a sub-coordinator: header, no --start'
+# a loaded machine: every sleep takes 2 s longer. The budget is clock time, in part 1 and in the parts that wait for it
+mkdir "$tmp/slow"; printf '#!/bin/sh\n/bin/sleep 2; exec /bin/sleep "$@"\n' > "$tmp/slow/sleep"; chmod +x "$tmp/slow/sleep"
+t=$SECONDS; PATH=$tmp/slow:$PATH SLEEP=20 START_INJECT_BUDGET=4 LINES_N=1 run s15 new.jsonl 'Act as a coordinator.'
+(( SECONDS - t < 15 )) || fail "a slow sleep: the parts took $((SECONDS - t)) s on a 4 s budget"
+grep -q 'still running after 4 s' "$tmp/out.1" && grep -q 'MEMORY INDEX' "$tmp/out.1" || fail 'a slow sleep: part 1 still gives its text'
+# too high a budget is capped so that the longest wait (a part whose part 1 never writes) ends before the hook timeout
+timeout=$(jq '[.hooks.UserPromptSubmit[].hooks[] | select(.command | contains("start-inject.sh")) | .timeout] | min' "$here/hooks.json")
+cp "$root/mem/memory.md" "$tmp/memory.bak"; for i in $(seq 200); do printf 'mem %04d %090d\n' "$i" 0; done >> "$root/mem/memory.md"
+t=$SECONDS; START_INJECT_ELAPSED=107 START_INJECT_BUDGET=9999 SLEEP=12 run s16 new.jsonl 'Act as a coordinator.'
+grep -q 'still running after 110 s' "$tmp/out.1" || fail 'a budget over the cap is capped'
+[ "$(cat "$tmp"/out.[1234] | grep -c '^mem ')" = 200 ] || fail 'a capped budget: no piece dropped'
+mv "$tmp/memory.bak" "$root/mem/memory.md"
+# part SID ELAPSED: part 2 alone, its part 1 never writing; killed after 12 s
+part() {
+  jq -nc --arg s "$1" --arg t "$tmp/new.jsonl" --arg c "$root" '{session_id: $s, transcript_path: $t, prompt: "Act as a coordinator.", cwd: $c}' > "$tmp/in"
+  XDG_CACHE_HOME=$tmp/.cache START_INJECT_ELAPSED=$2 START_INJECT_BUDGET=9999 bash "$here/start-inject.sh" 2 < "$tmp/in" > "$tmp/raw.2" & ends_in 12 $!
+}
+# ends_in SECONDS PID: whether PID ends by then (killed if not)
+ends_in() { local e=$((SECONDS + $1)); while kill -0 "$2" 2>/dev/null; do (( SECONDS < e )) || { kill "$2"; return 1; }; sleep 0.2; done; }
+part s17 137 && (( 140 < timeout )) || fail 'a part with no text from part 1 ends before the hook timeout'
+grep -q 'part 2: not ready after 14[0-9] s.*you have no Start context' "$tmp/raw.2" || fail 'a part with no text from part 1 says so'
+# --start dies with its shell before it writes .rc: the wait the text gives ends all the same
+echo 'echo partial; kill -9 "$PPID"' > "$tmp/ss"
+START_INJECT_BUDGET=1 run s18 new.jsonl 'Act as a coordinator.'
+w=$(sed -nE 's/.*run_in_background: `([^`]+)`.*/\1/p' "$tmp/out.1"); [ -n "$w" ] || fail 'a dead --start: a wait command'
+echo "$w" > "$tmp/wait"; printf 'SECONDS=297\n. "$1"\n' > "$tmp/late"
+bash "$tmp/late" "$tmp/wait" > "$tmp/waited" 2>&1 & ends_in 12 $! || fail 'a dead --start: the wait never ends'
+grep -q partial "$tmp/waited" && grep -q 'No such file' "$tmp/waited" || fail 'a dead --start: its output and the missing .rc show'
 echo ok

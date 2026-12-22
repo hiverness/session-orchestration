@@ -8,14 +8,15 @@
 #   coordinator`, `You succeed "NAME" (ID8)` (a successor), or `Coordinate KEY: …` (a sub-coordinator: the header
 #   alone, no --start). In a project with its own status command (adapter status-names) its Start runs that, as
 #   before: a successor there gets only its role and step.
-# - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds, 120; past it the run goes on, never killed
-#   mid-migration, and the text says how to wait for it) and writes the whole text to start-<sid>.md in the cache
-#   folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file. Text: a header, a successor's
-#   successor.md, --start's output, then the project memory index and its coordinator.md topic (lib.sh
-#   memory_path).
+# - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
+#   run goes on, never killed mid-migration, and the text says how to wait for it) and writes the whole text to
+#   start-<sid>.md in the cache folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file, up
+#   to 30 s past the budget. Text: a header, a successor's successor.md, --start's output, then the project memory
+#   index and its coordinator.md topic (lib.sh memory_path).
 # - Claude Code saves an additionalContext over 10,000 characters to a file and shows a preview, so each part carries
 #   one piece of at most 9,500 bytes, cut at line ends; part 4 points to the file when the text needs more pieces.
 # Self-test: bash start-inject.test.sh
+SECONDS=${START_INJECT_ELAPSED:-0}   # the tests' clock offset
 part=${1:-1} input=$(cat)
 # cheap gate first: this runs on every prompt of every session
 [[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|You\ succeed\ |[[:space:]]*Coordinate\ ) ]] ||
@@ -29,6 +30,9 @@ prompt=$(jq -r '.prompt // ""' <<<"$input"); first=$(grep -m1 . <<<"$prompt")
 here=$(cd "$(dirname "$0")" && pwd); skill=${here%/hooks}/skills/orchestrating-sessions
 ss=${START_INJECT_SS:-$skill/session-status}
 d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 parts=4
+# by the clock, not in rounds of sleep: those stretch on a loaded machine, past the hook timeout (hooks.json, 150 s),
+# which loses every part. The cap leaves part 1 time to write the text and the other parts time to read it
+budget=${START_INJECT_BUDGET:-90}; (( budget <= 110 )) || budget=110
 cd "${cwd:-.}" 2>/dev/null || exit 0
 if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
   . "$here/../lib.sh"; KEYRE=$(key_re "$(adapter_path . 2>/dev/null)"); key=$(sub_key "$prompt") || exit 0
@@ -51,12 +55,12 @@ if [ -n "$a" ] && [ -n "$("$a" status-names 2>/dev/null)" ]; then
   exit 0
 fi
 if [ "$part" = 1 ]; then
-  mkdir -p "$d"; rm -f "$f"; budget=${START_INJECT_BUDGET:-120} out=$d/start-$sid.$$.out   # per run: a retried prompt never reads an older run's files
+  mkdir -p "$d"; rm -f "$f"; out=$d/start-$sid.$$.out   # per run: a retried prompt never reads an older run's files
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
   set -m   # its own process group: a run past the budget (or the hook's end) goes on; --start may be migrating files
   # off the hook's stdout and stderr: Claude Code reads them to their end, so a run holding them times out every part
   (CLAUDE_CODE_SESSION_ID=$sid bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
-  i=0; while [ ! -e "$out.rc" ] && (( i < budget * 2 )); do sleep 0.5; i=$((i + 1)); done
+  while [ ! -e "$out.rc" ] && (( SECONDS < budget )); do sleep 0.5; done
   root=$(find_root)
   mem=$(memory_path "$root")
   {
@@ -68,7 +72,7 @@ if [ "$part" = 1 ]; then
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
       printf '\n## session-status --start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
     else
-      printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ]; do sleep 2; done; cat %s`, and use its output as Start step 3 says)\n' "$budget" "$out" "$out" "$out"
+      printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat %s; ls %s.rc`, and use its output as Start step 3 says; no .rc file after those 5 minutes: that run died or hangs, so run `session-status --start` yourself)\n' "$budget" "$out" "$out" "$out" "$out"
     fi
     if [ -z "$mem" ]; then printf '\n(no project memory found: read the memory files yourself, if the project has any)\n'; fi
     for m in "$mem" "${mem%/*}/memory/coordinator.md"; do
@@ -77,8 +81,10 @@ if [ "$part" = 1 ]; then
   } > "$f.$$"; mv -f "$f.$$" "$f"
 else
   # only a text written since this prompt (a second's grace: part 1 may beat this part's start), not an earlier try's
-  t0=$(( $(date +%s) - 1 )); fresh() { local m; [ -s "$f" ] && m=$(mtime "$f" 2>/dev/null) && (( m >= t0 )); }
-  i=0; while ! fresh && (( i < 280 )); do sleep 0.5; i=$((i + 1)); done; fresh || exit 0
+  t0=$(( $(date +%s) - SECONDS - 1 )); fresh() { local m; [ -s "$f" ] && m=$(mtime "$f" 2>/dev/null) && (( m >= t0 )); }
+  while ! fresh && (( SECONDS < budget + 30 )); do sleep 0.5; done
+  fresh || { jq -nc --arg m "Start context, part $part: not ready after $SECONDS s. If part 1 came and counts $part parts or more, Read $f for the rest; if part 1 is missing too, you have no Start context: do what the orchestrating-sessions skill's Start says for that${succ:+. $role ($skill/successor.md)}." \
+    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'; exit 0; }
 fi
 # piece N of the text, at most lim bytes, cut at line ends (a longer line cut at lim); stderr: the count and the line
 # piece N starts at
