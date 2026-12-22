@@ -17,6 +17,8 @@ each `if section NAME; then` block that runs the option or behaviour you changed
 
 A run with `move`, `init` or `config` (about 10 min) starts with `run_in_background`, its output in `$CLAUDE_JOB_DIR/tmp`; run the other checks in their own response meanwhile, never beside it (each waits for the slowest).
 
+A section whose code calls `gh` stubs it first (`gh_offline`): a real `gh` hung Ubuntu CI for over an hour while macOS passed. While a run is going, don't edit `session-status` or `lib.sh` (each `run` re-reads the script), and keep apostrophes out of comments inside their single-quoted awk programs (one ends the bash quote; `bash -n` catches an odd count only).
+
 In `approved-action.test.sh` the same: `bash approved-action.test.sh NAME…`, picking each section whose checks run the
 gate you changed (`grep -n -e '<a command it gates>' -e '^if section'` shows which). A change to the shared parsing
 (quotes, heredocs, `$(…)`, chains) runs the parsing sections (`reads misc mentions split delimiters heredoc closed

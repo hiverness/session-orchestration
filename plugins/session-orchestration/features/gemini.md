@@ -11,7 +11,8 @@ A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4
 suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is `low` to `xhigh`, `high` for
 `gemini-4-carbon` (agy has no `max`: config and plan rows refuse an effort past the model's top, and `--kind KIND:L`
 stops there).
-It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription.
+It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription. Gemini CLI can't stand in for it: it
+stopped taking AI Pro sign-ins on 2026-06-18.
 
 **Claude models on agy (opt-in pool `agy-claude`)**: `agy` also offers `claude-opus-5-5` and `claude-sonnet-5-5` under
 its separate "Claude and GPT models" weekly and 5-hour quota. Name them with an `agy-` prefix (`agy-claude-opus-5-5`,

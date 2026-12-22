@@ -45,3 +45,6 @@ the dry run (sessions, tokens, $ per model, the first excerpt as sent). Once the
 `report DIR`. `send` and `fetch` read the API key from `~/.config/anthropic/batch-api-key` (mode 600; a key in a
 shell profile would move every session onto API billing). python.org's Python needs its `Install Certificates.command`
 run once, or HTTPS fails. DIR's `sessions.tsv` keeps real session names: keep DIR in the replies folder, never in a repo.
+Before acting on a label in the report, check when its cause was fixed (`git log --all -S'TEXT'`; a ruleset's past
+states are at its `rulesets/ID/history` REST endpoint): the batch reads old transcripts, so its costliest label may be
+fixed already.
