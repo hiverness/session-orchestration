@@ -514,6 +514,9 @@ detect_host() {
 #                       a folder git tracks is skipped (its history is the project's git); person only   default empty
 #   plan.enabled        true | false: the task planner splits big tasks into chunks         default true
 #   plan.max_parallel   integer >= 1: chunk sessions at once                                default 3
+#   plan.split.sessions integer >= 0: a large build may run as two parts only while the task sessions working, both
+#                       parts included, are at most this many (--plan FILE --check); 0 = off   default 3
+#   plan.split.start    integer tokens >= 1: and only while a session's first request is at most this large   default 40000
 #   fable.accounts      JSON list of Claude config dirs (~ expanded) whose account has the fable model (person
 #                       only; no reliable check exists, so the person lists them)          default empty: none
 #   plan.models.KIND    MODEL/EFFORT (effort low|medium|high|xhigh|max; fable only under an account fable.accounts
@@ -851,7 +854,7 @@ config() {
     tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
     features.retro|features.remote|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
-    plan.enabled|plan.max_parallel|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
+    plan.enabled|plan.max_parallel|plan.split.sessions|plan.split.start|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
     plan.advisor.design|plan.advisor.build|plan.advisor.mechanical|plan.advisor.review|plan.advisor.release|plan.advisor.scan|plan.advisor.coordinator|plan.advisor.retro|plan.advisor.research) ;;
     plan.pick.design|plan.pick.build|plan.pick.mechanical|plan.pick.review|plan.pick.scan|plan.pick.research) ;;
     handoff.at.chunk|handoff.at.task|handoff.at.coordinator|handoff.hard_after|handoff.stop_room|compact.window) ;;
@@ -862,7 +865,7 @@ config() {
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -909,6 +912,8 @@ config() {
       done <<<"$l"; [ -z "$ok" ] || v=$l ;;
     policy.max_effort) [[ $v =~ ^(low|medium|high|xhigh|max)$ ]] && ok=1 ;;
     plan.max_parallel) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && ok=1 ;;
+    plan.split.sessions) [[ $v =~ ^(0|[1-9][0-9]{0,2})$ ]] && ok=1 ;;
+    plan.split.start) [[ $v =~ ^[1-9][0-9]{0,6}$ ]] && ok=1 ;;
     # a JSON array is a list, printed normalized ("a/b,c/d")
     plan.models.*) local l; l=$(jq -r 'if type == "array" and all(.[]; type == "string") then join(",") else error end' <<<"$v" 2>/dev/null) || l=$v
       plan_models_ok "${key#plan.models.}" "$l" && v=$l && ok=1 ;;
@@ -941,7 +946,7 @@ config() {
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
     policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
-    plan.enabled) echo true ;; plan.max_parallel) echo 3 ;; plan.pick.*) echo order ;;
+    plan.enabled) echo true ;; plan.max_parallel|plan.split.sessions) echo 3 ;; plan.split.start) echo 40000 ;; plan.pick.*) echo order ;;
     plan.models.*) case ${key#plan.models.} in design|review) v=opus/xhigh ;; build|coordinator) v=opus/medium ;;
         mechanical|release) v=sonnet/medium ;; scan) v=haiku/low ;; retro) v=opus/xhigh ;; research) v=opus/high ;; esac
       # the kinds that default to fable where the account has it (fable_ok), at the same effort; today's model elsewhere

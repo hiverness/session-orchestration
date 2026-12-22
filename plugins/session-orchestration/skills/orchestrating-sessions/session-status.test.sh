@@ -5139,7 +5139,7 @@ cat > "$pd/PROJ-9.md" <<'EOF'
 | 4 | d | build | — | `skills/d.sh` | 9K | default | x |
 | 5 | e | build | 1 | — | 9K | default | x |
 EOF
-out=$(run --plan "$pd/PROJ-9.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, clean plan: $out"; exit 1; }
+out=$(run --plan "$pd/PROJ-9.md" --check 2>&1) && [ "$out" = 'split: no · 5 parts, not 2' ] || { echo "--plan --check, clean plan: $out"; exit 1; }
 echo '{"permissions":{"defaultMode":"plan"}}' > "$tmp/cfg/settings.json"
 out=$(run --plan "$pd/PROJ-9.md" --next | grep '^claude' | sed -e "s/ 'Session.*//" -e 's/ --disallowedTools=[^ ]*//')
 [ "$out" = 'claude --bg --permission-mode default --model opus --effort medium -n PROJ-9-c1
@@ -5169,6 +5169,48 @@ printf '#!/bin/sh\necho junk\n' > "$tmp/bin/claude"
 [ "$(run --plan "$pd/PROJ-10.md" --next 2>&1 >/dev/null)" = "couldn't list an account's sessions: a running chunk may show as not running" ] ||
   { echo "--plan --next, failed listing"; exit 1; }
 mv "$tmp/claude.saved" "$tmp/bin/claude"; rm "$tmp/.config/session-orchestration/config.json"
+# --check's split verdict on a clean plan, exit 0. The backtest: #675 + #674's rows on a quiet machine (one other worker
+# busy; coordinators, an idle one, the caller and a part already running don't count) are a yes, #691's halves, sized S,
+# a no. Then each no, and each reading that is missing, by name.
+cp "$tmp/bin/claude" "$tmp/claude.saved"; mv "$tmp/cfg/projects" "$tmp/projects.saved"; mkdir -p "$proj" "$tmp/.cache/session-status/usage"
+wk=$tmp/.cache/session-status/usage/cfg
+busy() { local n l=; for n; do l+="{\"sessionId\":\"id-$n\",\"name\":\"$n\",\"cwd\":\"/\",\"status\":\"busy\"},"; done
+  printf '#!/bin/sh\necho %s\n' "'[$l{\"sessionId\":\"i1\",\"name\":\"idler\",\"cwd\":\"/\",\"status\":\"idle\"}]'" > "$tmp/bin/claude"; }
+week() { printf '%s\t%s\n' "$1" "$(( $(date +%s) + 302400 ))" > "$wk"; }
+first() { local t; t=$(date -u +%FT%TZ)
+  printf '{"type":"user","cwd":"%s","timestamp":"%s","message":{"content":"Work on X-1"}}\n{"type":"assistant","cwd":"%s","timestamp":"%s","requestId":"r1","message":{"id":"m1","usage":{"input_tokens":%s}}}\n' "$root" "$t" "$root" "$t" "$1" > "$proj/5b111111-1.jsonl"; }
+rows() { cat <(sed -n '1,4p' "$pd/PROJ-9.md") - > "$pd/PROJ-20.md"; }
+verdict() { local o; o=$(CLAUDE_CODE_SESSION_ID=id-me run --plan "$pd/PROJ-20.md" --check 2>&1) && [ "$o" = "split: $1" ] || { echo "--check's split verdict: $o"; echo "wanted: split: $1"; exit 1; }; }
+p=plugins/session-orchestration; o=$p/skills/orchestrating-sessions
+real() { rows <<EOF
+| 1 | Pane: feature asks, grants, Withdraw | build | – | \`$p/hooks/register.tsx\`, \`$p/hooks/register.test.ts\`, \`$p/hooks/nested.test.ts\`, \`$o/asking.md\`, \`$o/pane.md\` | 60K | default | x |
+| 2 | Grants and \`session-status --feature\` | build | – | \`$p/hooks/grants.sh\`, \`$o/session-status\`, \`$o/session-status.test.sh\`, \`$o/relaying.md\`, \`$o/plans.md\`, \`$o/starting.md\`, \`$o/subcoordinator.md\`, \`$o/status-reference.md\` | 50K | default | x |
+EOF
+}
+two() { rows <<<"| 1 | a | build | – | \`a/\` | $1 | default | x |
+| 2 | b | build | $2 | $3 | $4 | default | x |"; }
+busy me worker-1 proj-coordinator proj-coordinator-prev-2 PROJ-20-c2; week 37; first 24500; real
+yes='yes · 2 parts (60K, 50K), no shared file · 3 task sessions working with both parts, limit 3 · start 24K, limit 40K · week'
+verdict "$yes 37% used"
+week 90; verdict "$yes 90% used"
+week 92; verdict 'no · week 92% used, over 90%'
+rm "$wk"; verdict "no · week unknown: no reading of this account's weekly limit"
+week 37; first 45000; verdict 'no · start 45K, over 40K'
+rm "$proj/5b111111-1.jsonl"; verdict 'no · starting context unknown: retro.py context measured none in 7 days'
+busy worker-1 worker-2 worker-3; verdict 'no · 5 task sessions working with both parts, limit 3'
+printf '#!/bin/sh\necho junk\n' > "$tmp/bin/claude"; verdict "no · working sessions unknown: an account's sessions couldn't be listed"
+two 22K – '`b.sh`' 22K; verdict 'no · part c1 is 22K, under 50K'   # #691's two parts, S each
+two 60K – '`b.sh`' 20K; verdict 'no · part c2 is 20K, under 50K'
+two 60K 1 '`a/`' 60K; verdict 'no · c2 waits for c1'
+two 60K – – 60K; verdict 'no · c2 names no files it touches'
+busy worker-1; week 37; first 24500; rows <<<"| 1 | a | scan | – | – | 40K | opus/high | x |
+| 2 | b | scan | – | – | 30K | opus/high | x |"   # read-only parts need no files and no 50K, the other limits hold
+verdict 'yes · 2 parts (40K, 30K), read-only · 3 task sessions working with both parts, limit 3 · start 24K, limit 40K · week 37% used'
+week 95; verdict 'no · week 95% used, over 90%'
+echo '{"plan": {"split": {"sessions": 0}}}' > "$tmp/.config/session-orchestration/config.json"; verdict 'no · splitting is off'
+echo '{"plan": {"max_parallel": 1}}' > "$tmp/.config/session-orchestration/config.json"; verdict 'no · plan.max_parallel is 1'
+rm "$tmp/.config/session-orchestration/config.json"
+rm -r "$tmp/cfg/projects" "$wk"; mv "$tmp/projects.saved" "$tmp/cfg/projects"; mv "$tmp/claude.saved" "$tmp/bin/claude"
 # Model-pool list cells in plan rows: --check takes a list cell and refuses one in a release row (or bad entries);
 # --next picks per runnable row, reading agy once, printing agy-run start when Gemini has room and claude --bg when
 # short, with one stderr reason line per row (cN: …); --done logs the recorded pick, else the row's first entry.
@@ -5198,7 +5240,7 @@ cat > "$pd/PROJ-11.md" <<'EOF'
 | 2 | cli | mechanical | – | `cli/b.sh` | 20K | gemini-4-carbon/medium, sonnet/medium | cli green |
 | 3 | rel | release | 1, 2 | `rel/c.sh` | 10K | sonnet/medium | released |
 EOF
-out=$(run --plan "$pd/PROJ-11.md" --check 2>&1) && [ -z "$out" ] || { echo "--plan --check, list cells: $out"; exit 1; }
+out=$(run --plan "$pd/PROJ-11.md" --check 2>&1) && [ "$out" = 'split: no · 3 parts, not 2' ] || { echo "--plan --check, list cells: $out"; exit 1; }
 # a list in a release row, a trailing comma, or carbon/xhigh fail --check
 sed 's#| sonnet/medium | released#| sonnet/medium, opus/medium | released#' "$pd/PROJ-11.md" > "$pd/PROJ-11-bad.md"
 printf '| 4 | d | build | – | `d/x.sh` | 10K | opus/medium,  | ok |\n| 5 | e | build | – | `e/x.sh` | 10K | gemini-4-carbon/xhigh, opus/medium | ok |\n' >> "$pd/PROJ-11-bad.md"

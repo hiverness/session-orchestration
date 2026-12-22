@@ -394,7 +394,7 @@ fi
 # # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when), with each chunk's state from the
 # `## cN: done|handoff` sections of KEY-build.md beside it (KEY: FILE's name without .md; any done is done) and the
 # live sessions (one named KEY-cN: running). Alone: the waves and each row's state. --check: one line per problem,
-# exit 1. --next: the waves, then a `claude --bg` line per runnable chunk, running ones holding slots and touches.
+# exit 1; none: plan.py split_verdict's `split: yes|no · …`, exit 0. --next: the waves, then a `claude --bg` line per runnable chunk, running ones holding slots and touches.
 # --brief N: a brief skeleton for row N, to finish by hand. --done N: row N's kind, model/effort (default: plan.models)
 # and est, with this session's act_K from `retro.py chunks 7 --session` (summed over the sessions its Supersedes: chain
 # reaches; left out if retro fails), go to lib.sh usage as a
@@ -441,7 +441,13 @@ if [ "${1:-}" = --plan ]; then
   if [ -f "${2:-}" ] && { [ -z "${3:-}" ] || { [ "$3" = --next ] && [ "$(config plan.enabled)" != false ]; }; }; then
     TMP=$(mktemp -d); live=$(list_sessions | cut -f2; bash "$(dirname "$0")/agy-run" running); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
   fi
-  shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
+  work= week=   # --check's split verdict: the sessions working now, less coordinators and the caller (it would run part 1), and this account's week
+  if [ -f "${2:-}" ] && [ "${3:-}" = --check ]; then
+    TMP=$(mktemp -d); work=$(list_sessions | awk -F'\t' -v me="${CLAUDE_CODE_SESSION_ID:-}" '$8 == "busy" && $1 != me && $3 !~ /^(done|failed|stopped)$/ && $2 !~ /-coordinator(-prev-[0-9]+)?$/ { print $2 }'
+      bash "$(dirname "$0")/agy-run" running); [ ! -e "$TMP/ask.failed" ] || lfail=1; rm -rf "$TMP"; unset TMP
+    week=$(weekly_use | awk -F'\t' 'NR == 1 { print $2 }')
+  fi
+  shift; PLAN_LIVE=$live PLAN_LFAIL=$lfail PLAN_WORKING=$work PLAN_WEEK=$week PLAN_SPLIT_SESSIONS=$(config plan.split.sessions) PLAN_SPLIT_START=$(config plan.split.start) PLAN_MAXP=$(config plan.max_parallel) PLAN_MODELS=$models PLAN_LIB=$(dirname "$0")/../../lib.sh PLAN_ON=$(config plan.enabled) \
     PLAN_TELEMETRY=$(config telemetry) PLAN_LOG=$(usage_log) PLAN_PICKS=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/picks \
     PLAN_BG=$(bg_cmd claude) PLAN_BGS=$(list_accounts | while IFS=$'\t' read -r d p; do printf '%s\t%s\n' "$d" "$(bg_cmd "$p")"; done) PLAN_AGY=$(cd "$(dirname "$0")" && pwd)/agy-run PLAN_ROOT=$(find_root) PLAN_DENY=$deny python3 -I "$(dirname "$0")/plan.py" "$@"; exit
 fi

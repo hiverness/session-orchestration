@@ -324,13 +324,17 @@ the coordinator `handoff ready: KEY[ cN]` with why instead, as when the command 
 
 ## Chunk sessions
 
+An L build you find has two halves with no shared file: write them as a two-row plan ([plans.md](plans.md#splitting-a-large-build))
+and run `session-status --plan FILE --check`. `split: yes`: send the coordinator that line and part 2's brief, and go on
+with part 1. `split: no`: go on alone.
+
 A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
 - Your brief's est is a signal, not a limit (past 2× it at your mark: above). Its touches are what the plan runs
   beside you (`--next` keeps chunks with overlapping touches apart): before a change outside them, ask the coordinator,
   since a chunk running at once may change the same file.
 - Keep a clean stop point in reach: everything committed, no background task, no question waiting.
 - At the context mark, hand off as above.
-- After landing, append `## cN: done` to `KEY-build.md` and run `session-status --plan FILE --done N`.
+- After landing (part 2 of a split build: after reporting its commit), append `## cN: done` to `KEY-build.md` and run `session-status --plan FILE --done N`.
 
 ## Handing the user a command
 

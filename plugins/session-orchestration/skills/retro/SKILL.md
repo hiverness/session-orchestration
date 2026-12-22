@@ -52,7 +52,7 @@ doesn't print has no data run and no heading.
 | `memory` | memory size; the graduate pass's Gather and Propose | no |
 | `protocol` | no | Start cost by part against its targets, skill and card loads, reply cost, the injected docs' gates |
 | `features` | no | feature use over 30 days, unused candidates |
-| `sizing` | no | planner ratio per kind, the trial's arms, cost and done share per kind |
+| `sizing` | no | planner ratio per kind, the trial's arms, tasks that ran split, cost and done share per kind |
 | `app` | only where `retro.sections` lists it: how the user uses the hivemind app: card waits, controls, views, friction, errors per release | no |
 
 Each section's commands (step 2) and what it measures (step 3) are in `sections/<name>.md` next to this file (their
@@ -87,9 +87,10 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   is read once) and all projects. **In project scope every call carries `--project <root>`** (the project root's
   absolute path: its transcripts and its worktrees', nothing else); in plugin scope none does. `--until <UTC time>`
   reruns an old window.
-- Two commands read the planner's work: `chunks [days] [--session PREFIX]` (an id or name prefix) gives one row per chunk (growth,
+- Three commands read the planner's work: `chunks [days] [--session PREFIX]` (an id or name prefix) gives one row per chunk (growth,
   peak, cost, compactions, handoff before or after one) and a per-kind `ratio` line; `trial [days=28]` gives the
-  planner arm against the off arm.
+  planner arm against the off arm; `splits [days=90]` gives one row per task that ran as two parts (minutes to the PR,
+  cost, seam findings) and, from 5 on, a `recommend:` line.
 - `tools [days] [--session PREFIX]` gives one row per tool call: start, seconds to its result, outcome (ok, err, deny,
   open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory). It
   shows which calls the hook or classifier refused and which waited on the user.
