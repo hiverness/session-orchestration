@@ -49,9 +49,11 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   its transcript; a `send` to it moves it into the app (Moving into the app).
 - **Messages**: the coordinator's `send` puts text into a role's next turn (or at once, after an interrupt). A
   worker's turn end whose first or last line opens with done, blocked, decision, needs your approval, handoff ready,
-  handing over or error reaches the coordinator at once as a `[digest]` message; any other turn end is held (a newer
-  one of the same worker replaces it, with a count), and so is a handover. With no live app coordinator, a `[digest]`
-  is kept and comes right after the next message the app delivers it, ahead of the held block. A worker's `reply`
+  handing over or error reaches the coordinator at once as a `[digest]` message. No message tells it of any other turn
+  end or of a handover: look in `list_sessions` (Verbs). With no live app coordinator, a `[digest]`
+  is kept and comes right after the next message the app delivers it, ahead of the held block. A `[ui-feedback]`
+  message is the user's page Feedback, which the app also files as a case of the project: don't file it again. A
+  worker's `reply`
   (in the app or outside it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
   `session-status --coordinator` needs. Such a message arrives live and starts a turn by itself; the SDK stream
   doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
@@ -68,7 +70,9 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   with a word Messages lists other than done is never held (a held `send` opening with done is held): it is sent now, the result ending `: not held (it opens with "WORD")`;
   `hold` with `now` is refused. They wait in the app's `held.json` (in its project state folder) and arrive under
   `Held messages (N, oldest first; none needs an action or a reply):` (`; sent alone: the oldest waited M min` when
-  nothing carried them), each `[MM-DD HH:MM FROM] TEXT`, further lines indented two spaces.
+  nothing carried them), each `[MM-DD HH:MM FROM] TEXT`, further lines indented two spaces. An app with
+  hivemind #109 shows the same text from the same sender once, at its latest, ending ` (×N)`. The app itself holds a
+  line for the coordinator when a worker stops on a usage limit, or still runs elsewhere after a restart.
 - **Tabs**: None here: each role's conversation is in the app's page.
 - **App sessions**: every session the app hosts is one (App sessions).
 - **Approvals**: the approval hook runs before each Bash command; a reserved action it can't pass asks (it denies
@@ -84,7 +88,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | Message a session | The coordinator: the app's `send`, to a role wherever it runs; `hold: true` for a note that needs no action (Held messages). A worker: `reply` with `report` (the replies-folder report the app's board reads); `hold: true` on a done with no decision, held for an app coordinator as in a terminal |
 | Wake a session | The app's `send`: an asleep role wakes on a message (the same session id) |
 | Stop a session | The app's `stop` |
-| List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones |
+| List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones. `last`, on a worker awake in the app: the end of its last turn's reply and when that turn ended. It is gone once the app puts the worker to sleep (idle for `HIVEMIND_SLEEP_MIN`, 60 minutes by default), with `all: true` too: read its replies file then. Where the tool takes `all` (hivemind #109), an asleep role a `send` would wake, with nothing held, is only a name under `asleep`; `all: true` gives every role in full |
 | Watch a session | Its conversation in the app's page |
 | Rename yourself | None here: the app names each session by its role |
 | Ask the user | The coordinator: `ask_approval`, a card; where it refuses, AskUserQuestion (Queued asks). A worker: plain text in its report |
@@ -121,6 +125,12 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   keeps its file: its earlier lines say `cli`.
 - The app's own state: `sessions.json` (each name's session id, earlier ids, live or not) and `decisions.jsonl` (every
   answered prompt, with the input's sha256), in its state folder.
+- The coordinator's `app_status`: the release, Update, open cards, asks it can't show, roles mid-turn, server errors.
+  Where it takes `all` (hivemind #109), it is short: your project in full, of the others the cards new since your last
+  call and counts, and the 3 latest errors; `all: true` gives every project in full.
+- The app's journal, what was used in it and what went wrong: `app/YYYY-MM-DD.jsonl` (UTC) beside the plugin's
+  `usage.jsonl`, unless `telemetry` is `off`. `session-status` doesn't read it; `retro.py app` does
+  ([app.md](../skills/retro/sections/app.md)), with `--state FOLDER` for the state folder the app's fake prints.
 - Everything else: as claude-cli.md.
 
 ## Resuming
@@ -252,9 +262,9 @@ asked for the handoff, write it as handover.md says for the handoff text, call t
 give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
 
 The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and end your turn; don't call the
-tool unasked. The app asks only when a turn ends past its own mark, so a worker stopped below it sits idle with the last
-line `waiting for the app's handoff`: the coordinator sends it `go on`, and it works on until the app asks. A worker's
-`handoff ready: KEY` with why (no progress, or a chunk past 2× its est) is the coordinator's to decide: `go on`, or
+tool unasked. The app asks only when a turn ends past its own mark, so a worker stopped below it sits idle, its `last` in
+`list_sessions` ending `waiting for the app's handoff`: the coordinator sends it `go on`, and it works on
+until the app asks. A worker's `handoff ready: KEY` with why (no progress, or a chunk past 2× its est) is the coordinator's to decide: `go on`, or
 `stop` and `start_session` on a higher model or effort. A coordinator, sub or not, coordinates on until the app asks.
 
 ### Moving the coordinator
