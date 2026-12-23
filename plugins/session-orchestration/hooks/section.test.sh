@@ -92,6 +92,18 @@ printf -- '- Email: ask me.\n' >> "$root/CLAUDE.local.md"
 printf '## Cross-session messages\n\n- **Reserved**: merging into main.\n' > "$root/CLAUDE.local.md"
 echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
 
+# Rules in AGENTS.md: a line there counts when CLAUDE.md imports it or is a symlink to it, and not otherwise
+mv "$root/CLAUDE.local.md" "$tmp/cl.keep"; [ ! -e "$root/CLAUDE.md" ] || mv "$root/CLAUDE.md" "$tmp/c.keep"
+{ cat "$tmp/cl.keep"; echo '- Parent coordinator: `org-coordinator`, by hand.'; } > "$root/AGENTS.md"
+echo '{"approvals":{"delegate":false},"coordinator":{"parent":"org-coordinator"}}' > "$root/.claude/coordination.local.json"
+printf '@AGENTS.md' > "$root/CLAUDE.md"; o1=$(fire SessionStart ag1 compact "$work")
+[ -n "$o1" ] && ! grep -q 'Parent coordinator' <<<"$o1" || fail "an imported AGENTS.md: $o1"
+ln -sf AGENTS.md "$root/CLAUDE.md"; [ "$(fire SessionStart ag2 compact "$work")" = "$o1" ] || fail 'a CLAUDE.md linked to AGENTS.md'
+rm "$root/CLAUDE.md"; cp "$tmp/cl.keep" "$root/CLAUDE.md"
+grep -q 'Parent coordinator' <<<"$(fire SessionStart ag3 compact "$work")" || fail 'an AGENTS.md that CLAUDE.md does not name was read'
+rm "$root/CLAUDE.md" "$root/AGENTS.md"; mv "$tmp/cl.keep" "$root/CLAUDE.local.md"; [ ! -e "$tmp/c.keep" ] || mv "$tmp/c.keep" "$root/CLAUDE.md"
+echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
+
 # resume: the section's hook row since the last compaction means a plain resume, whose startup text is sent again
 w=$(jq -nc --arg p 'Work on PROJ-1: fix the bug.' '{type: "user", message: {role: "user", content: $p}}')
 row() { jq -nc --arg m "$o" --arg e "$1" '{attachment: {type: "hook_additional_context", content: [$m], hookEvent: $e}, type: "attachment"}'; }

@@ -4,7 +4,7 @@
 > about to write, commit or trust a file a collaborator will read. Setting one up: SKILL.md "Shared mode".
 
 One rule: **team files are reviewed artifacts, personal files are runtime state.** Team files live in
-`.claude/coordination/` (the team folder, T) and the `## Coordinated sessions (team)` section of `CLAUDE.md`; they
+`.claude/coordination/` (the team folder, T) and the `## Coordinated sessions (team)` section of `CLAUDE.md` (or the `AGENTS.md` it imports); they
 reach the repo only through a PR from a worktree and never hold a path, a name, a session or a permission. Everything
 a session writes while it works (replies, memory inbox, handoff, asks, approvals, history, cases, deferred tasks)
 is personal: it lives in the person's state folder (P, `${XDG_STATE_HOME:-~/.local/state}/session-orchestration/projects/<root>/`),

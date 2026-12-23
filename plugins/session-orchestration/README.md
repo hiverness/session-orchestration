@@ -68,7 +68,7 @@ remotes (no tracker call) and asks, in one round, with what it detected preselec
 
 The terminal isn't asked: setup detects one the plugin can open tabs in (otherwise commands are printed for you to
 copy). On your yes it writes a small adapter for your tracker, `.claude/coordination.local.json` and a short section
-(its heading and the Reserved list) in `CLAUDE.local.md` (or `CLAUDE.md` when that isn't tracked), all kept out of
+(its heading and the Reserved list) in `CLAUDE.local.md` (or `CLAUDE.md`, or the `AGENTS.md` it imports, when that isn't tracked), all kept out of
 git; the rest of the coordination lines are added at session start (`hooks/section.sh`). The replies, project memory, handoff file
 and briefs go in the project's state folder, `~/.local/state/session-orchestration/projects/<project path, encoded>/`,
 outside the checkout; a project set up before that moves them there with `session-status --init --write --move`.
