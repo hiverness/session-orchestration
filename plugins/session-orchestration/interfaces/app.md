@@ -9,7 +9,7 @@
 > hook asks about waits for the user's click in the app's Decisions column, with no relay. A session the app moved in
 > is an app session from then on: the same rules hold for it.
 > **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`,
-> `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, you hand over, you were moved into the app, or a
+> `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, a report page is ready for the user, you hand over, you were moved into the app, or a
 > project's coordinator moves to the app.
 
 The coordinator app (a separate project, `hivemind`): one local Node process that hosts every session through the
@@ -209,6 +209,13 @@ Every role the app hosts is an app session: named by its role, with an SDK sessi
 %, its PR and CI by branch, and its report's first line. A worker in the app isn't a `claude --bg` job, so
 `session-status --launch`, `--send-when-idle` and the watcher's stops don't reach it; the coordinator uses the app's
 tools for those.
+
+### Report pages
+
+No session here runs `open` on a report page: the user reads it in the app, not in a browser. The coordinator (or a
+worker whose page no coordinator gets) tells the user the report's file name and that it is in the project's Docs
+view, which lists the replies folder. A page in a subfolder or elsewhere doesn't open there: show it with the app's
+`files_send`, and give its path only where that refuses.
 
 ### Moving into the app
 
