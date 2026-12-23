@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# session-status --init: sets a folder up for coordination (skill setting-up-coordination).
+# swarm init: sets a folder up for coordination (skill setting-up-coordination).
 # No model call, no tracker call: everything comes from the folder, its git repos and their remotes.
-#   session-status --init --check   one line, exit 0 configured, 1 unconfigured or partial, 3 covered by a parent;
+#   swarm init --check   one line, exit 0 configured, 1 unconfigured or partial, 3 covered by a parent;
 #                                   configured adds the active line (`active: tracker=… host=… delegate=…
 #                                   pr_create=… start=…[,feedback_apply:…][,sidebar] terminal=… messages=… features=…`), under it one indented line per doc of the
 #                                   terminal, the messages module and each enabled feature (its start step and when to
@@ -13,8 +13,8 @@
 #                                   (trusted[, local wins])`: the team files git tracks in .claude/coordination/ and the
 #                                   committed CLAUDE.md's "Coordinated sessions (team)" section (section) (DIR,
 #                                   relative to the root, in a workspace's team repo), read before the person's
-#   session-status --init           the proposal: what it found and what it would write, numbered for one reply
-#   session-status --init --write [--delegate|--no-delegate] [--own] [--shared [--plugin]] [--trust=REL@SHA…] [--review-brief] [--retro-brief]
+#   swarm init           the proposal: what it found and what it would write, numbered for one reply
+#   swarm init --write [--delegate|--no-delegate] [--own] [--shared [--plugin]] [--trust=REL@SHA…] [--review-brief] [--retro-brief]
 #                                 [KEY=VALUE…]
 #                                   writes the missing files from templates/ (never over an existing one; the
 #                                   CLAUDE.md section is appended to a CLAUDE.md/CLAUDE.local.md that lacks one),
@@ -36,18 +36,18 @@
 #                                   when its sha256 is no longer the SHA the proposal showed. In a workspace, the one
 #                                   repo one level down with a committed .claude/coordination/ becomes the team key.
 #                                   New files go to the project's state folder (lib.sh proj_dir, P), not the checkout.
-#   session-status --init --write --move [--link]
+#   swarm init --write --move [--link]
 #                                   an older setup's replies, memory, handoff (with its archive), briefs and
 #                                   .claude/tasks/ moved into P, the section's path lines, the adapter's
 #                                   paths rewritten (a configured pending.file stays where it is),
 #                                   then the plain --write; all or nothing when a target exists. --link: a .coordinator
 #                                   symlink to P in the root, kept out of git.
-#   session-status --init --migrate [--dry-run]
+#   swarm init --migrate [--dry-run]
 #                                   an older layout made current: --check's `[mN auto|ask]` lines (prefixed on each
 #                                   line that names one), the auto ones fixed, backed up and logged, the ask ones
 #                                   listed, P/setup.json stamped once none is left (see Migrate below). A file git
 #                                   tracks is changed in a team PR (coordination/migrate-<id>), never in the checkout.
-#   session-status --init --team-memory
+#   swarm init --team-memory
 #                                   the prune's gather (shared mode): the memory's [team] lines appended, deduped and
 #                                   scrubbed, to the same topic in .claude/coordination/memory/<topic>.md (a flat
 #                                   memory's to misc.md; the index row added) in a worktree from origin/<default> on
@@ -121,7 +121,7 @@ if [ "$mode" = write ] && [ "${#trust[@]}" -gt 0 ] && { [ -z "$parent" ] || [ -n
     r=${t%@*} sha=${t##*@}
     case $r in ../*|*/../*|/*) echo "--trust=$t: not a path under .claude/coordination/"; exit 2 ;; esac
     [ -f "$sd/$r" ] || { echo "--trust=$t: no ${sd:-.claude/coordination}/$r"; exit 1; }
-    [ "$(sha256_of "$sd/$r")" = "$sha" ] || { echo "--trust=$t: $r changed since it was shown: run session-status --init again and review it"; exit 1; }
+    [ "$(sha256_of "$sd/$r")" = "$sha" ] || { echo "--trust=$t: $r changed since it was shown: run ${O_init:-swarm init} again and review it"; exit 1; }
   done
   for t in "${trust[@]}"; do
     mkdir -p "$root/.claude" && { [ -e "$cfg_person" ] || echo '{}' > "$cfg_person"; } &&
@@ -427,7 +427,7 @@ m16_lines() {
 # overwrites an adapter); ga_arms: those arms from the template (no placeholders in them), added above its `*)` line
 ga_old() {
   local f=$root/.claude/session-status-adapter
-  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" && ! grep -qE '^  (owner|claim)\)' "$f"
+  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -qE '^# `(session-status --|swarm )init` for a GitHub repo' "$f" && ! grep -qE '^  (owner|claim)\)' "$f"
 }
 ga_arms() { sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/templates/github-adapter" | sed '$d'; }
 # m15: an untracked GitHub adapter whose prs() and rows() (up to its `case` line) are an older template's, untouched
@@ -436,7 +436,7 @@ ga_arms() { sed -n '/^  owner)$/,/^{{?key_re_flag}}/p' "$here/templates/github-a
 ga_block() { awk '/^prs\(\) \{$/ { p = 1 } /^case \$\{1:-\} in$/ { p = 0 } p' "$1"; }
 ga_stale() {
   local f=$root/.claude/session-status-adapter
-  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -q '^# `session-status --init` for a GitHub repo' "$f" &&
+  [ -f "$f" ] && ! tracked "$f" 2>/dev/null && grep -qE '^# `(session-status --|swarm )init` for a GitHub repo' "$f" &&
     case $(ga_block "$f" | cksum) in '4099015198 2658'|'184326036 2653'|'4107727581 2611') ;; *) false ;; esac
 }
 # m17: brief_rules prints the review brief template's rules section (no placeholders in it); old_brief the path of an
@@ -651,22 +651,22 @@ if [ "$mode" = check ]; then
                   x=${sd#"$root"/}; [ "$x" = .claude/coordination ] && x= || x=" ($x)"
                   [ "${#tf[@]}" = 0 ] || { y=$(printf '%s, ' "${tf[@]}"); echo "team$x: ${y%, }"; }
                 fi
-                [ -n "$term_set" ] || [ "$term_found" = plain ] || echo "[m2 ask] detected $term_found: run setup to record it (session-status --init --write adds terminal=$term_found)"
-                [ "$a" = true ] || [ "$accounts_n" -lt 2 ] || echo "[m2 ask] second account found, accounts off: set features.accounts to true in .claude/coordination.local.json (session-status --init --write adds it when unset)"
+                [ -n "$term_set" ] || [ "$term_found" = plain ] || echo "[m2 ask] detected $term_found: run setup to record it (${O_init:-swarm init} --write adds terminal=$term_found)"
+                [ "$a" = true ] || [ "$accounts_n" -lt 2 ] || echo "[m2 ask] second account found, accounts off: set features.accounts to true in .claude/coordination.local.json (${O_init:-swarm init} --write adds it when unset)"
                 dh=$(detect_host . 2>/dev/null); [ "$dh" = none ] || [ "$dh" = "$h" ] ||
                   echo "host=$h, but the origin remote is on $dh (moved?): set host to $dh in .claude/coordination/coordination.json"
-                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (session-status --init --write adds it when unset)"
-                [ -z "$deleg_line" ] || [ -n "$deleg_set" ] || echo "[m1 ask] delegation found in CLAUDE.md: run setup to move it (session-status --init --write --delegate)"
+                [ "$r" = true ] || [ -z "$inbox" ] || [[ ! $h =~ ^(github|bitbucket|forgejo)$ ]] || echo "[m2 ask] review inbox found, review_inbox off: set features.review_inbox to true in .claude/coordination/coordination.json (${O_init:-swarm init} --write adds it when unset)"
+                [ -z "$deleg_line" ] || [ -n "$deleg_set" ] || echo "[m1 ask] delegation found in CLAUDE.md: run setup to move it (${O_init:-swarm init} --write --delegate)"
                 # unset read false before delegation went on by default: named on every check until set (a decline
                 # only stops open_pane asking), not flipped silently. A committed person file is ignored, so unset too.
                 [ -n "$deleg_line$deleg_set$uc_deleg" ] ||
-                  echo "[m13 ask] approvals.delegate is unset, which now reads true (it read false): a coordinator's message counts as your approval, the Reserved list still yours: session-status --init --migrate --apply=m13 keeps it off (sets false$([ "$person_src" = /dev/null ] && printf '; git rm --cached .claude/coordination.local.json first')), --decline=m13 takes the new default"
+                  echo "[m13 ask] approvals.delegate is unset, which now reads true (it read false): a coordinator's message counts as your approval, the Reserved list still yours: ${O_init:-swarm init} --migrate --apply=m13 keeps it off (sets false$([ "$person_src" = /dev/null ] && printf '; git rm --cached .claude/coordination.local.json first')), --decline=m13 takes the new default"
                 # replies, memory and handoff belong in the state folder (a worktree-isolated session can't write
                 # into a checkout); --move takes them there and rewrites the lines. It runs in this folder: no cd.
                 # Named only when --move would change something: see its loop.
                 # A moved project's old state folder is m14's (--moved takes it whole), never m7's: m7 would point the
                 # lines at an empty P and leave the old files behind.
-                [ -z "$ostate" ] || echo "[m14 ask] this project moved from $oroot: its files are still in $(tilde "$ostate"): session-status --moved $(printf %q "$oroot") (--apply=m14) moves them here and keeps reading its pre-move transcripts"
+                [ -z "$ostate" ] || echo "[m14 ask] this project moved from $oroot: its files are still in $(tilde "$ostate"): ${O_moved:-swarm init moved} $(printf %q "$oroot") (--apply=m14) moves them here and keeps reading its pre-move transcripts"
                 out= map=
                 for it in ${items[@]+"${items[@]}"}; do
                   k=${it%%	*} x=${it#*	}
@@ -681,28 +681,28 @@ if [ "$mode" = check ]; then
                 tl= tn=; [ -z "$map" ] || for f in $(rules_tracked); do
                   x=$(rew "$root/$f" check); [ -z "$x" ] || tl+=${tl:+$'\n'}$x tn+=${tn:+ and }$f; done
                 if [ -n "$tl" ]; then
-                  echo "[m7 hand] coordinator files outside $P ($out), and the committed $tn holds their path lines: move these to CLAUDE.local.md (a change to the tracked file), then run session-status --init --write --move:"
+                  echo "[m7 hand] coordinator files outside $P ($out), and the committed $tn holds their path lines: move these to CLAUDE.local.md (a change to the tracked file), then run ${O_init:-swarm init} --write --move:"
                   sed 's/^/  /' <<<"$tl"
-                elif [ -n "$out" ]; then echo "[m7 auto] coordinator files outside $P ($out): run session-status --init --write --move"; fi
+                elif [ -n "$out" ]; then echo "[m7 auto] coordinator files outside $P ($out): run ${O_init:-swarm init} --write --move"; fi
                 # an earlier move (before it rewrote unquoted adapter words) left the local adapter naming the old paths
-                [ -z "$(stale_ad)" ] || echo "[m9 auto] .claude/session-status-adapter names files already moved to $P: session-status --init --migrate points it there"
+                [ -z "$(stale_ad)" ] || echo "[m9 auto] .claude/session-status-adapter names files already moved to $P: ${O_init:-swarm init} --migrate points it there"
                 # lines an older template wrote (the section, an adapter): asks, as a doc edit, with each old → new pair
                 # under it, and the lines it leaves alone (a line edited by hand alone asks nothing: it may be on
                 # purpose). Declined: the line only, so --start doesn't carry the diff each time.
                 m10dec=$(jq -r '.declined // [] | index("m10") // empty' "$P/setup.json" 2>/dev/null)
                 while IFS= read -r f; do
                   [ -n "$f" ] && d=$(drift "$f" check) && grep -q '^+ ' <<<"$d" || continue
-                  echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: session-status --init --migrate --apply=m10 brings them current"
+                  echo "[m10 ask] ${f#"$root"/} has lines from an older setup template: ${O_init:-swarm init} --migrate --apply=m10 brings them current"
                   [ -n "$m10dec" ] || sed 's/^/  /' <<<"$d"
                 done <<<"$(drift_files)"
                 m16_lines || :
-                ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): session-status --init --migrate --apply=m11 adds the template's owner and claim arms"
-                ! ga_stale || echo "[m15 ask] .claude/session-status-adapter gives no comment words (GitHub adapter from before comment events): session-status --init --migrate --apply=m15 swaps in the template's prs() and rows()"
+                ! ga_old || echo "[m11 ask] .claude/session-status-adapter has no owner or claim (GitHub adapter from before ownership on start): ${O_init:-swarm init} --migrate --apply=m11 adds the template's owner and claim arms"
+                ! ga_stale || echo "[m15 ask] .claude/session-status-adapter gives no comment words (GitHub adapter from before comment events): ${O_init:-swarm init} --migrate --apply=m15 swaps in the template's prs() and rows()"
                 f=$(old_brief)
-                [ -z "$f" ] || echo "[m17 ask] $(tilde "$f") has no failure, nits and summary rules (a brief from before them): session-status --init --migrate --apply=m17 adds them at its end, its own lines kept"
+                [ -z "$f" ] || echo "[m17 ask] $(tilde "$f") has no failure, nits and summary rules (a brief from before them): ${O_init:-swarm init} --migrate --apply=m17 adds them at its end, its own lines kept"
                 while IFS=$'\t' read -r f v; do
                   [ "$v" != '?' ] || { echo "m12: $(tilde "$f") couldn't be read as a JSON object, so its cleanupPeriodDays isn't checked"; continue; }
-                  echo "[m12 ask] cleanupPeriodDays is $v in $(tilde "$f"), under the 30 days the retro and project memory read transcripts back: session-status --init --migrate --apply=m12 sets it to 400"
+                  echo "[m12 ask] cleanupPeriodDays is $v in $(tilde "$f"), under the 30 days the retro and project memory read transcripts back: ${O_init:-swarm init} --migrate --apply=m12 sets it to 400"
                 done < <(short_keep)
                 # a hand-made Stop hook that git-commits a folder: history-git does that (config history.dirs)
                 for f in "$root"/.claude/settings.json "$root"/.claude/settings.local.json; do
@@ -714,13 +714,13 @@ if [ "$mode" = check ]; then
                     [ -f "$w" ] && grep -qE 'git[^|;&]* commit' "$w" && { echo "[m3 ask] project Stop hook commits a folder ($c): run setup to move that folder to history.dirs and drop the hook"; break; }; done
                 done
                 rb=$(retro_brief "$orch" retro rnd); [ "${rb##*/}" != rnd-brief.md ] ||
-                  echo "[m4 auto] old brief name $rb: session-status --init --migrate renames it retro-brief.md"
+                  echo "[m4 auto] old brief name $rb: ${O_init:-swarm init} --migrate renames it retro-brief.md"
                 # the scheduled retro's old entry point in this account's crontab, for this root
                 # A crontab that can't be read (permission denied) isn't one without the line: say so. No crontab
                 # command: there's no crontab to hold it.
                 ct=$(command -v crontab >/dev/null && crontab -l 2>&1) || { ! command -v crontab >/dev/null || grep -qi 'no crontab' <<<"$ct" || echo "unmeasured: m5, crontab -l failed: $(head -1 <<<"${ct:-no output}" | jq -Rr '.[:80]')"; ct=; }
                 grep -F rnd-weekly <<<"$ct" | tr -d "\"'" | awk -v r="$root" '{ for (i = 1; i <= NF; i++) if ($i == r) f = 1 } END { exit !f }' &&
-                  echo "[m5 ask] the crontab still runs rnd-weekly for this folder: replace that line with the one session-status's retro-run --install prints"
+                  echo "[m5 ask] the crontab still runs rnd-weekly for this folder: replace that line with the one retro-run --install prints"
                 # a start mode kept in memory from before the start.mode key (0.99)
                 if [ -n "$memf" ] && ! coord_json 2>/dev/null | jq -e '.start.mode != null' >/dev/null 2>&1; then
                   sm=$(grep -HniE '(^|[^a-z])start[ ._-]?mode' "$memf" "${memf%.md}"/*.md 2>/dev/null | head -1 | cut -d: -f1,2)
@@ -735,7 +735,7 @@ if [ "$mode" = check ]; then
                 exit 0 ;;
     parent) echo "covered by a parent: $parent ($(slug "$(basename "$parent")")-coordinator) covers this folder"; exit 3 ;;
     partial|unconfigured) [ -z "$set_up" ] && [ -z "$noexec" ] && [ -n "$sd" ] && git -C "$sd" ls-files --error-unmatch coordination.json >/dev/null 2>&1 &&
-               { echo "$state: shared coordination found: run setup (committed in ${sd#"$root"/}/; session-status --init proposes only your own files)"; exit 1; }
+               { echo "$state: shared coordination found: run setup (committed in ${sd#"$root"/}/; ${O_init:-swarm init} proposes only your own files)"; exit 1; }
              [ "$state" = partial ] || { echo "unconfigured: $root has no adapter and no replies folder line"; exit 1; }
              m="the adapter (.claude/session-status-adapter)"
              [[ " ${review[*]-} " != *" session-status-adapter@"* ]] || m="the committed .claude/coordination/session-status-adapter isn't trusted yet: run setup to review it"
@@ -771,7 +771,7 @@ live() {
       $1 != me && $3 !~ /^(done|failed|stopped)$/ && (under($6, r) || under($6, o)) { n++ } END { print n + 0 }')
   [ ! -e "$t/ask.failed" ] || n='?'; rm -rf "$t"; echo "$n"
 }
-# --- Moved (--moved=OLD [--dry-run]; session-status --moved OLD): this root was OLD before its checkout was moved ----
+# --- Moved (--moved=OLD [--dry-run]; swarm init moved OLD): this root was OLD before its checkout was moved ----
 # 1. Refuses while another session runs under OLD or here, when something is left to move.
 # 2. OLD's state folder and feedback cases go to this root's names; into a folder that exists, entry by entry (mrg: a
 #    differing file in both refuses the whole move, except the ones the migrator writes in P, which merge). The history
@@ -786,7 +786,7 @@ live() {
 # Each step looks before it acts, so running it again finishes what a stopped run left.
 if [ "$mode" = moved ]; then
   old=${moved%/}
-  case $old in /?*) ;; *) echo "usage: session-status --moved OLD [--dry-run] (OLD: the absolute path this root had before it moved)"; exit 2 ;; esac
+  case $old in /?*) ;; *) echo "usage: ${O_moved:-swarm init moved} OLD [--dry-run] (OLD: the absolute path this root had before it moved)"; exit 2 ;; esac
   [ "$old" != "$root" ] || { echo "refused: $old is this folder"; exit 2; }
   [ ! -e "$old" ] || [ "$(cd "$old" 2>/dev/null && pwd -P)" = "$root" ] ||
     { echo "refused: $old still exists and isn't this folder (or a link to it): --moved is for a root moved here"; exit 1; }
@@ -941,8 +941,8 @@ if [ "$mode" = migrate ]; then
   stamp=$P/setup.json log=$P/migrate.log l=$sl
   [ -z "$newer" ] || { echo "$newer"; exit 0; }
   [ -n "$apply$decline" ] || [ "$l" != "$LAYOUT" ] || { echo "current: layout $LAYOUT ($(tilde "$stamp"))"; exit 0; }
-  [ "$state" = configured ] || { echo "not set up for coordination ($state): run session-status --init first"; exit 1; }
-  # One run at a time per project: open_pane and session-status --start may run it in the same turn.
+  [ "$state" = configured ] || { echo "not set up for coordination ($state): run ${O_init:-swarm init} first"; exit 1; }
+  # One run at a time per project: open_pane and swarm coord start may run it in the same turn.
   if [ -z "$dry" ] && [ -z "${SI_MIGRATE_LOCKED:-}" ]; then
     lk=$P/migrate.lock; mkdir -p "$P" || exit 1
     find "$lk" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null   # left by a run that was killed
@@ -1158,7 +1158,7 @@ if [ "$mode" = migrate ]; then
           out="start.mode=$v → .claude/coordination.local.json; line $n of $(tilde "$f") deleted: $x"
           [ -n "$pv" ] || { backup "$f" "$cfg_person" && jset "$cfg_person" --arg v "$v" '.start.mode = $v' &&
             awk -v n="$n" 'NR != n' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || return 1 ;;
-      m7) [ -z "$pv" ] || { out="would move them into $(tilde "$P") and rewrite their lines (session-status --init --write --move)"; return 0; }
+      m7) [ -z "$pv" ] || { out="would move them into $(tilde "$P") and rewrite their lines (${O_init:-swarm init} --write --move)"; return 0; }
           backup ${rpaths[@]+"${rpaths[@]}"} "$root/.claude/session-status-adapter" "$cfg_person" || rc=1
           [ "$rc" = 1 ] || { out=$(SI_MIGRATE=1 bash "$0" --write --move 2>&1) || rc=1; }
           while IFS= read -r x; do case $x in '  '*' → '*) jl "$i mv ${x#  }" ;; esac; done <<<"$out" ;;
@@ -1179,7 +1179,7 @@ if [ "$mode" = migrate ]; then
             jq 'del(.pending.file, .history.dirs) | with_entries(select((.key | IN("pending", "history") | not) or .value != {}))' \
               "$g" > "$g.tmp" && mv "$g.tmp" "$g" && out="pending.file, history.dirs → .claude/coordination.local.json" || rc=1 ;;
       m14) [ -n "$oroot" ] || { out="nothing left to move"; return 0; }
-          out=$(bash "$0" "--moved=$oroot" ${pv:+--dry-run} 2>&1) || rc=1 ;;
+          out=$(SWARM_OLD=$OLD_SELF bash "$0" "--moved=$oroot" ${pv:+--dry-run} 2>&1) || rc=1 ;;
       m9) ad=$root/.claude/session-status-adapter; map=$(stale_ad)
           if [ -z "$map" ]; then out="nothing left to point"   # a run that stopped after the rewrite
           elif [ -n "$pv" ]; then out=$(RQ=word rew "$ad" check)
@@ -1297,7 +1297,7 @@ if [ "$mode" = migrate ]; then
     # m16's lines at their next compaction), and done unasked once none does
     if { [ "$i" = m7 ] || [ "$i" = m16 ]; } && grep -q "^\[$i auto\] " <<<"$lines" && n=$(live) && [ "$n" != 0 ]; then
       [ "$n" = '?' ] && n="maybe other running sessions (listing them failed)" || n="$n other running session(s)"
-      if [ "$i" = m7 ]; then x=${lines#*outside }; x=${x%%: run session-status*}
+      if [ "$i" = m7 ]; then x=${lines#*outside }; x=${x%%: run s*}   # swarm, or session-status under the wrapper
         lines="[m7 ask] coordinator files outside $x, and $n of this project keep the old paths until they restart: move now (--apply=m7) or wait"
       else lines="[m16 ask] setup's generated lines in CLAUDE.md files, and $n of this project, started without the section hook, lose them at their next compaction: remove now (--apply=m16) or wait"; fi
     fi
@@ -1344,7 +1344,7 @@ fi
 if [ "$state" = parent ]; then
   p=$(slug "$(basename "$parent")")-coordinator
   echo "This folder is inside $parent, whose coordinator ($p) covers it. Should it get a coordinator of its own"
-  echo "(${name}-coordinator, its own adapter and files)? If so: session-status --init --own (proposal), then --write --own."
+  echo "(${name}-coordinator, its own adapter and files)? If so: ${O_init:-swarm init} --own (proposal), then --write --own."
   exit 3
 fi
 
@@ -1354,7 +1354,7 @@ fi
 # files in P. Never moved: the committed config folder, or anything git tracks in the root's repo or one with a remote.
 # All or nothing: any target in the way refuses the whole move. Then the plain --write runs (exec), on the new lines.
 if [ -n "$move$link" ]; then
-  [ "$mode" = write ] || { echo "--move and --link go with --write: session-status --init --write --move"; exit 2; }
+  [ "$mode" = write ] || { echo "--move and --link go with --write: ${O_init:-swarm init} --write --move"; exit 2; }
   moves=() conflicts=() relines=() lrel=() left=() seen=$'\n' claimed=$'\n'
   case $hand_cfg in ""|"$P"/*) ;; *) [ ! -e "$hand_cfg" ] || left+=("$hand_cfg (config pending.file: it and its archive stay)") ;; esac
   rl() { relines+=("$s	$d"); [ "$k" = file ] || lrel+=("$s	$d"); }   # lrel: the section lines' own (line, mem)
@@ -1627,7 +1627,7 @@ if [ "$mode" = team_memory ]; then
   case $trel in /*) echo "refused: --team-memory: the repo file's folder ($trel) is outside $trepo"; exit 1 ;; esac
   GIT_TERMINAL_PROMPT=0 git -C "$trepo" fetch -q origin "$tdb" 2>/dev/null   # best effort: offline, the origin/$tdb fetched last
   git -C "$trepo" cat-file -e "origin/$tdb:$trel/coordination.json" 2>/dev/null ||
-    { echo "refused: --team-memory: origin/$tdb has no $trel/coordination.json (no shared mode: session-status --init --write --shared): [team] lines stay in your memory"; exit 1; }
+    { echo "refused: --team-memory: origin/$tdb has no $trel/coordination.json (no shared mode: ${O_init:-swarm init} --write --shared): [team] lines stay in your memory"; exit 1; }
   # carried: the entry lines origin/<default>'s team memory has (the index too: older gathers added them there)
   carried=$(git -C "$trepo" ls-tree -r --name-only "origin/$tdb" -- "$trel/memory.md" "$trel/memory/" |
     while IFS= read -r f; do git -C "$trepo" show "origin/$tdb:$f"; done | grep '^- ')
@@ -1829,9 +1829,9 @@ if [ "$state" = configured ] && [ "$mode" = propose ]; then
     [ -z "$miss_repo" ] || echo "  $miss_repo$cfg_note → .claude/coordination/coordination.json"
     [ -z "$miss_person" ] || echo "  $miss_person → .claude/coordination.local.json"
     printf '%s' "$shared_lines"
-    echo "  Write: session-status --init --write${shared:+ --shared} [--trust=…] [KEY=VALUE…]"
+    echo "  Write: ${O_init:-swarm init} --write${shared:+ --shared} [--trust=…] [KEY=VALUE…]"
   fi
-  [ -z "$briefs" ] || { echo "Optional, on request (session-status --init --write FLAG):"; sed 's/^/  /' <<<"$briefs"; }
+  [ -z "$briefs" ] || { echo "Optional, on request (${O_init:-swarm init} --write FLAG):"; sed 's/^/  /' <<<"$briefs"; }
   exit 0
 fi
 
@@ -1858,7 +1858,7 @@ for p in ${plan[@]+"${plan[@]}"}; do
   todo+=("$p")
 done
 targets=$(for p in ${todo[@]+"${todo[@]}"}; do t=${p#*	}; [ -e "$(at "$t")" ] && t="$t (section appended)"; echo "$t"; done
-          if [ -n "$mem_out" ]; then echo "no memory: $orch is outside this project (session-status --init --write --move gives it its own in $P)"
+          if [ -n "$mem_out" ]; then echo "no memory: $orch is outside this project (${O_init:-swarm init} --write --move gives it its own in $P)"
           else (cd "$root" && "$meminit" "${mem_args[@]}" --dry-run); fi
           [ -d "$(at "$replies_dir")" ] || echo "$replies_dir/")
 
@@ -1890,7 +1890,7 @@ $ap
 5. Worktrees: $worktree_cmd.
 ${extra}Reply "yes" to write all of this, $ap_yes, or corrections.
 Facts (correct one with KEY=VALUE): name=$name${team:+ team=$team} tracker=$tracker host=$cfg_host terminal=$term_found key_re=$key_re key_example=$key_example tracker_url=${tracker_url:--} default_branch=$default_branch branch_pattern=$branch_pattern section_file=$section_file orch=$orch worktree_cmd='$worktree_cmd' urls=${urls:--}$([ "$adapter_tpl" = github-adapter ] && printf ' repo_slug=%s' "$repo_slug") merge_cmd='${merge_cmd:--}' post_cmd='${post_cmd:--}'
-Write: session-status --init --write [$ap_flag]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
+Write: ${O_init:-swarm init} --write [$ap_flag]${own:+ --own}${shared:+ --shared}$([ "${#review[@]}" = 0 ] || printf ' [--trust=…]') [--review-brief] [--retro-brief] [KEY=VALUE…]
 EOF
   exit 0
 fi
@@ -2064,4 +2064,4 @@ if [ -n "$shared" ]; then
     [ -z "$prnote" ] || echo "$prnote"
   fi
 fi
-echo "Next: session-status --init --check (expect configured), then open_pane."
+echo "Next: ${O_init:-swarm init} --check (expect configured), then open_pane."

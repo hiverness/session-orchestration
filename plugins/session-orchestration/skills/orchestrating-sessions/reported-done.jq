@@ -1,5 +1,5 @@
 # A session's last `done` reply for task $k (its `key` $k, or none) the reply tool let through (its result `Sent to …`
-# or `Queued …`), from its transcript slurped (`jq -rs --arg k KEY`; session-status's reported_done greps it to reply
+# or `Queued …`), from its transcript slurped (`jq -rs --arg k KEY`; swarm's reported_done greps it to reply
 # calls and user lines first): DONE \037 WORKTREE (the reply's absolute worktree, else its cwd, as the tool does) \037
 # PROMPTS (the user's or a session's prompts since, a background task's notification aside). \037, not a tab: `read`
 # merges empty tab fields. Nothing when it sent none.

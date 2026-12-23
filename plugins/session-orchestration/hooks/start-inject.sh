@@ -2,7 +2,7 @@
 # UserPromptSubmit, part N of 4 (hooks.json runs one entry per part, in parallel): a coordinator's Start context in its
 # first prompt, as gastown's `gt prime` does, so Start needs no --start in the background, no wait for it and no
 # memory reads (orchestrating-sessions SKILL.md, Start). A successor's (first line `You succeed "NAME" (ID8)`, all
-# session-status --successor puts in its prompt) gets its coordinator role and the successor step from here, carries
+# swarm coord successor puts in its prompt) gets its coordinator role and the successor step from here, carries
 # successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
 # - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is `Act as a
 #   coordinator`, `You succeed "NAME" (ID8)` (a successor), `Coordinate KEY: …` (a sub-coordinator: the header
@@ -11,7 +11,7 @@
 #   no successor step, the app keeps the name; --start then only names the handover note, which that handoff replaces:
 #   SS_HANDOFF_IN_PROMPT). In a project with its own status command (adapter status-names) its Start runs that, as
 #   before: a successor there gets only its role and step.
-# - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
+# - Part 1 runs `swarm coord start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
 #   run goes on, never killed mid-migration, and the text says how to wait for it) and writes the whole text to
 #   start-<sid>.md in the cache folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file, up
 #   to 30 s past the budget. Text: a header, a successor's successor.md, --start's output, then the project memory
@@ -31,7 +31,7 @@ part=${1:-1} input=$(cat)
 ! grep -q -m1 '"type":"assistant"' "$tp" 2>/dev/null || exit 0   # a resumed session: its Start is done
 prompt=$(jq -r '.prompt // ""' <<<"$input"); first=$(grep -m1 . <<<"$prompt")
 here=$(cd "$(dirname "$0")" && pwd); skill=${here%/hooks}/skills/orchestrating-sessions
-ss=${START_INJECT_SS:-$skill/session-status}
+ss=${START_INJECT_SS:-$skill/swarm}
 d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 parts=4
 # by the clock, not in rounds of sleep: those stretch on a loaded machine, past the hook timeout (hooks.json, 150 s),
 # which loses every part. The cap leaves part 1 time to write the text and the other parts time to read it
@@ -68,7 +68,7 @@ if [ "$part" = 1 ]; then
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
   set -m   # its own process group: a run past the budget (or the hook's end) goes on; --start may be migrating files
   # off the hook's stdout and stderr: Claude Code reads them to their end, so a run holding them times out every part
-  (CLAUDE_CODE_SESSION_ID=$sid SS_HANDOFF_IN_PROMPT=${named:+1} bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
+  (CLAUDE_CODE_SESSION_ID=$sid SS_HANDOFF_IN_PROMPT=${named:+1} bash "$ss" coord start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
   while [ ! -e "$out.rc" ] && (( SECONDS < budget )); do sleep 0.5; done
   root=$(find_root)
   mem=$(memory_path "$root")
@@ -76,12 +76,12 @@ if [ "$part" = 1 ]; then
     echo "# Start context (session-orchestration hook)"
     if [ -z "$succ" ]; then ts='ToolSearch mcp__session-orchestration__open_pane'
     else ts='one ToolSearch select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session (your name wake calls name_session)'; fi
-    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below. It holds the handoff file and the handover note: Read neither.${succ:+ $role: successor.md is below, no Read of it.}"
+    echo "Injected at your first prompt so your Start needs no swarm coord start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below. It holds the handoff file and the handover note: Read neither.${succ:+ $role: successor.md is below, no Read of it.}"
     [ -z "$succ" ] || printf '\n## %s\n%s\n' "$skill/successor.md" "$(cat "$skill/successor.md")"
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
-      printf '\n## session-status --start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
+      printf '\n## swarm coord start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
     else
-      printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat %s; ls %s.rc`, and use its output as Start step 3 says: it prints the handoff file and the handover note, so Read neither meanwhile; no .rc file after those 5 minutes: that run died or hangs, so run `session-status --start` yourself)\n' "$budget" "$out" "$out" "$out" "$out"
+      printf '\n## swarm coord start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat %s; ls %s.rc`, and use its output as Start step 3 says: it prints the handoff file and the handover note, so Read neither meanwhile; no .rc file after those 5 minutes: that run died or hangs, so run `swarm coord start` yourself)\n' "$budget" "$out" "$out" "$out" "$out"
     fi
     if [ -z "$mem" ]; then printf '\n(no project memory found: read the memory files yourself, if the project has any)\n'; fi
     for m in "$mem" "${mem%/*}/memory/coordinator.md"; do

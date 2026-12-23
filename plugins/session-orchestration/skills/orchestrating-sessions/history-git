@@ -192,7 +192,7 @@ case ${1:-} in
     case ${2:-} in
       replies) d=$(replies_path "$ROOT") ;;
       handoff) d=$(pending_path "$ROOT") ;;
-      *) echo "usage: session-status --git-history replies|handoff [GIT ARGS…]"; exit 2 ;;
+      *) echo "usage: ${O_git_history:-swarm pending git} replies|handoff [GIT ARGS…]"; exit 2 ;;
     esac
     [ -n "${d:-}" ] || { echo "no $2 folder configured for $ROOT"; exit 2; }
     IFS=$'\t' read -r gd t < <(owner "$d") && [ -n "${gd:-}" ] ||

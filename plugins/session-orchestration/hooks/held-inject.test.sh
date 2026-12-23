@@ -22,12 +22,12 @@ fire() {
 }
 calls() { cat "$tmp/calls" 2>/dev/null || :; }
 printf '# Coordinator inbox\n\n## 1 · unread · 12-17 14:00 · from w (12345678)\nnot held\n' > "$ib"
-[ -z "$(fire c1)" ] && [ -z "$(calls)" ] || fail 'nothing held: no output, no session-status call'
+[ -z "$(fire c1)" ] && [ -z "$(calls)" ] || fail 'nothing held: no output, no swarm call'
 printf '\n## 2 · unread · 12-17 14:02 · from "w" (12345678) · held\nPROJ-1 · done\n' >> "$ib"
 mkdir -p "$tmp/.cache/session-status"; echo 'task PROJ-1 - 0 0 -' > "$tmp/.cache/session-status/handoff-w1.kind"
 [ -z "$(fire w1)" ] && [ -z "$(calls)" ] || fail 'a worker (its .kind a task): nothing, no call'
 [ -z "$(fire c1 sub1)" ] && [ -z "$(calls)" ] || fail 'a subagent: nothing, no call'
-[ -z "$(fire w2)" ] && [ "$(calls)" = 'w2 --inbox --take-held --max-bytes 9000' ] || fail "an unclassified non-coordinator: refused by session-status: $(calls)"
+[ -z "$(fire w2)" ] && [ "$(calls)" = 'w2 inbox take-held --max-bytes 9000' ] || fail "an unclassified non-coordinator: refused by swarm: $(calls)"
 echo 'coordinator - - 0 0 -' > "$tmp/.cache/session-status/handoff-c1.kind"
 out=$(fire c1)
 [[ $out == 'Held messages (1, oldest first; none needs an action or a reply):'* ]] && grep -q '^## 2 · read · ' "$ib" ||

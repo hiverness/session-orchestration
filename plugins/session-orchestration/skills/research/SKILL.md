@@ -7,7 +7,7 @@ description: Answer a question from outside sources, changing nothing. Use for /
 
 A run answers one question from outside sources and writes a report. It differs from a `scan` (local state only) by
 the judgement: which sources are reliable, and what of it applies to this project. Start a research session with
-`session-status --launch <name> --kind research …` ([choosing-model-effort](../choosing-model-effort/SKILL.md)).
+`swarm session launch <name> --kind research …` ([choosing-model-effort](../choosing-model-effort/SKILL.md)).
 
 ## Rules
 
@@ -26,10 +26,10 @@ the judgement: which sources are reliable, and what of it applies to this projec
 - Replies folder: the one your session-start context names (its "Replies folder" line); none named: stop and say so.
   Below, `<R>` is that folder, and `<KEY>` the session's name (by hand, with no name: `research-<YYYY-MM-DD>-<2-4 word slug of the question>`).
 - The report: `<R>/<KEY>.md`, then `python3 -I <S>/../retro/retro.py html <R>/<KEY>.md <R>/<KEY>.html`, `<S>` being this skill's folder (an absolute path): the one renderer (worker.md, A report for the user to read).
-  When `session-status --config features.report_artifacts` lists `research`, publish it as a private page by
+  When `swarm config get features.report_artifacts` lists `research`, publish it as a private page by
   [report-artifacts.md](../../features/report-artifacts.md) (check, publish, `reply`'s `artifact`) and write home paths as `~/…`.
 - The other-tools list: `<P>/research/competitors.tsv`, where `<P>` is the plugin repo's replies folder (in config `feedback.repo_dir`: the
-  "Replies folder" line of its `CLAUDE.md` or `CLAUDE.local.md`, else the one `session-status --section` prints there;
+  "Replies folder" line of its `CLAUDE.md` or `CLAUDE.local.md`, else the one `swarm config section` prints there;
   key unset or neither: `<R>`). It is about the plugin,
   not the project a run happened to start in.
 

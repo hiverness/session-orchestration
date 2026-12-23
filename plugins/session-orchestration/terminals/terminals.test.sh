@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Terminal modules through `session-status --open` and lib.sh's module lookup: plain, ghostty (osascript and ps
+# Terminal modules through `swarm session open` and lib.sh's module lookup: plain, ghostty (osascript and ps
 # stubbed, so nothing opens), and a person's own modules, and committed ones trusted by hash. Prints "ok" or the failures.
 set -u
 P=$(cd "$(dirname "$0")/.." && pwd)

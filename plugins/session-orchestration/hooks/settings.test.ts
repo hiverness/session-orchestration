@@ -100,7 +100,7 @@ const press = async ($: Engine, on: On, key: string, exitCode: number, out: stri
     const args = e.argv.slice(2)
     calls.push({ args, env: e.init?.env })
     const dry = args.includes('--dry-run')
-    const stdout = dry ? out : args[0] === '--activity' ? ACT : args.length === 0 ? STATUS : ''
+    const stdout = dry ? out : args[1] === 'activity' ? ACT : args.length === 1 ? STATUS : ''
     return { value: { exitCode: dry ? exitCode : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))

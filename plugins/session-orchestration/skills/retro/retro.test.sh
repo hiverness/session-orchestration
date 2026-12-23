@@ -354,18 +354,21 @@ grep -qF '<p>run <code>a **b** c</code></p>' "$tmp/m.html" \
   || fail "html: code, quote, pipe, image, link" "$(cat "$tmp/m.html")"
 
 # usage: a press in the window counts; one there since 09-01 with none is unused; a 2026-01-01 line is trimmed; a
-# session-status error's --land:2345 counts with --land.
+# session-status error's --land:2345 counts with --land, and swarm's swarm/land:9 with swarm/land; an old snapshot's
+# --overlap is `session overlap` now, so it keeps its first-seen date; both spellings of a command count for one row.
 st=$tmp/state/session-orchestration; mkdir -p "$st/inventory"
-echo '[["press","attach"],["press","compact"]]' > "$st/inventory/2026-09-01.json"
+echo '[["press","attach"],["press","compact"],["flag","--peek"],["flag","--overlap"]]' > "$st/inventory/2026-09-01.json"
 printf '%s\n' '{"t":1791799200,"k":"press","what":"attach"}' '{"t":1767225600,"k":"press","what":"compact"}' 'junk' \
   '{"t":1791799200,"k":"error","what":"session-status","v":"1.0","n":2,"at":"--land"}' \
   '{"t":1791799300,"k":"error","what":"session-status","v":"1.0","n":2,"at":"--land"}' '{"t":1791799200,"k":"refuse","what":"bash","v":"1.0"}' \
-  '{"t":1791799400,"k":"error","what":"session-status","v":"1.0","n":2,"at":"--land:2345"}' > "$st/usage.jsonl"
+  '{"t":1791799400,"k":"error","what":"session-status","v":"1.0","n":2,"at":"--land:2345"}' \
+  '{"t":1791799500,"k":"error","what":"swarm","v":"1.0","n":2,"at":"swarm/land"}' '{"t":1791799600,"k":"error","what":"swarm","v":"1.0","n":2,"at":"swarm/land:9"}' > "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro usage)
 grep -qx $'press\tattach\t1\t2026-09-01\t' <<<"$out" && grep -qx $'press\tcompact\t0\t2026-09-01\tunused' <<<"$out" \
-  && grep -q $'^press\tcopy-command\t0\t'"$(date -u +%F)"$'\t$' <<<"$out" && grep -q $'^flag\t--peek\t.*[0-9-]\t$' <<<"$out" \
+  && grep -q $'^press\tcopy-command\t0\t'"$(date -u +%F)"$'\t$' <<<"$out" && grep -q $'^flag\tsession peek\t.*\t2026-09-01\t$' <<<"$out" \
+  && grep -qx $'flag\tsession overlap\t0\t2026-09-01\tunused' <<<"$out" && grep -qx $'error\tswarm swarm/land 2\t2\t-\t' <<<"$out" \
   && grep -qx $'error\tsession-status --land 2\t3\t-\t' <<<"$out" && grep -qx $'refuse\tbash\t1\t-\t' <<<"$out" \
-  && [ "$(wc -l < "$st/usage.jsonl" | tr -d ' ')" = 5 ] && [ -e "$st/inventory/$(date -u +%F).json" ] || fail "usage" "$out"
+  && [ "$(wc -l < "$st/usage.jsonl" | tr -d ' ')" = 7 ] && [ -e "$st/inventory/$(date -u +%F).json" ] || fail "usage" "$out"
 grep -q $'^tool\treply\t' <<<"$out" && grep -q $'^tool\tphone_answers\t' <<<"$out" || fail "usage: the TOOLS array's tools" "$(grep '^tool' <<<"$out")"
 # --project ROOT: a row per skill of ROOT's .claude/skills, loaded by the Skill tool or its slash command
 ps=$tmp/ps; pd=$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$ps")
@@ -961,6 +964,11 @@ assert H("sdm-status coord successor") == "successor" and H("cd /p && \"/p/swarm
 assert not any(map(H, ("/p/swarm coord successor started boss", "/p/swarm coord successor done", "docker swarm session handover x",
                        "grep \"swarm coord successor\" retro.py", "swarm session peek handover")))
 U = lambda c: retro.re.search(retro.UNITS["merge"], c)
+T_ = retro.swarm_map()
+assert retro.swarm_uses("x=$(/p/swarm session queue list) && swarm status PROJ-1; bash \"/p/swarm\" plan done /r/a.md", T_) == {"session queue list", "status", "plan done"}
+assert retro.swarm_uses("/p/session-status --launch --list | head; session-status --plan /r/a.md --done; session-status --kind chunk x", T_) == {"session queue list", "plan done", "model pick"}
+assert not retro.swarm_uses("cat swarm.tsv session-status.test.sh; echo swarms land", T_)
+assert retro.PLAN_CHECK.search("/p/swarm plan check /r/PROJ-1.md")[2] == "PROJ-1" and retro.PLAN_DONE.search("swarm plan done /r/a.md") and retro.PLAN_DONE.search("\"$SS\" plan done /r/a.md 3") and not retro.PLAN_DONE.search("swarm plan next a.md")
 assert U("bash /p/swarm land acme/app#24") and U("/p/session-status --land acme/app#24")
 assert not U("docker swarm land acme/app#24") and not U("/p/swarm land main") and not U("grep \"swarm land a/b#1\" f")
 assert retro.LAND.search("/p/swarm land main") and not retro.LAND.search("grep land f")
@@ -1542,7 +1550,7 @@ grep -q $'^tool\tm0000001\tRead\t2600\t….*/shot-1.png$' <<<"$out" && grep -q $
 out=$(retro3 spend 7 "$tmp/sp3")
 grep -q '^| GraphQL: no pull request x.md | 1' <<<"$out" && grep -q '^| Exit code 8, no output | 1' <<<"$out" || fail "spend: why gh calls failed" "$out"
 out=$(retro3 usage 30)
-grep -q $'^flag\t--relay\t1\t' <<<"$out" && ! grep -q $'^doc\tpending.md\t[1-9]' <<<"$out" || fail "usage: a --relay row; the state folder's files are no docs" "$out"
+grep -q $'^flag\tapproval relay\t1\t' <<<"$out" && ! grep -q $'^doc\tpending.md\t[1-9]' <<<"$out" || fail "usage: an approval relay row; the state folder's files are no docs" "$out"
 # every button name register.tsx logs as a literal (logPress's, or claimAndSubmit's label) has its row
 names=$(grep -E "(logPress|claimAndSubmit)\(\\$" "$here/../../hooks/register.tsx" | sed -E 's/.*(logPress|claimAndSubmit)\(\$//' |
   grep -oE "'[A-Z][^']*'" | tr -d "'" | sort -u)

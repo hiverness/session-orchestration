@@ -1,19 +1,19 @@
 # Terminal: ghostty
 
 > **Start**: nothing to do.
-> **Read when**: you hand the user a running view (`session-status --open`), or a card's Open fails.
+> **Read when**: you hand the user a running view (`swarm session open`), or a card's Open fails.
 
 On when `terminal` is `ghostty` in `.claude/coordination.local.json` (a person key). Setup proposes it when it runs
-inside Ghostty (`TERM_PROGRAM=ghostty`); `session-status --init --check` names it while it is unset there. macOS only:
+inside Ghostty (`TERM_PROGRAM=ghostty`); `swarm init --check` names it while it is unset there. macOS only:
 it drives Ghostty through AppleScript (`osascript`).
 
 **What it changes.** A session card's **Open** (`t`) opens the session's attach command in a Ghostty tab titled
 `<name> attach`, under the session's account (its prefix) and in its folder (`$HOME` when the folder is
 gone); a tab with that title is reused rather than opened twice. It doesn't show on an interactive session. It goes through
-`session-status --open view …`; a session can run that itself to hand the user a running view, or `--open split …`
+`swarm session open view …`; a session can run that itself to hand the user a running view, or `swarm session open split …`
 for a split to the right of the front window.
 
-**Coordinator handover.** `session-status --successor` opens the successor coordinator in a split right of the old
+**Coordinator handover.** `swarm coord successor` opens the successor coordinator in a split right of the old
 coordinator's own terminal, in its tab (found by its tty; in the background, the tab it was moved out of), so no tab
 opens. That tab not found (the old one runs in another terminal app, or has no terminal): a new tab titled
 `<name>-next` instead. Either way the user's screen stays put: Ghostty brings itself to the front on any new split or

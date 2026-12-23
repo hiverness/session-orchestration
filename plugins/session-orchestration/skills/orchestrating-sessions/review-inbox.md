@@ -4,7 +4,7 @@ A pinned claude.ai page where the user acts on PR review findings directly: appr
 comment (with or without editing its text), reject it, or leave a note. Each card is one proposed
 comment. Posting then needs no review context: a small script posts exactly what the user approved.
 
-Used when `features.review_inbox` is on (`session-status --config features.review_inbox` prints `true`) and the project
+Used when `features.review_inbox` is on (`swarm config get features.review_inbox` prints `true`) and the project
 names the inbox's URL in its `CLAUDE.md`, or in the project memory index itself, not a
 topic file a reviewer might skip ("Review inbox: <url>"). No
 URL named, or the feature off: there is no inbox, and reviews go through the replies folder and relayed approvals as
@@ -66,7 +66,7 @@ above is the guard.
 
 ## Posting
 
-A fresh session, started for the job (`session-status --launch NAME --kind mechanical --brief-file FILE`, FILE
+A fresh session, started for the job (`swarm session launch NAME --kind mechanical --brief-file FILE`, FILE
 holding `Post the approved review-inbox rows for <project> <repo> #<pr>: <inbox url>. Per <this skill's
 folder>/review-inbox.md (Posting).`, the folder as an absolute path):
 
@@ -98,14 +98,14 @@ Never post a row the script skipped, and never post by hand what the script woul
 wants a relayed approval: the script is the inbox's only way to post.
 
 **Known gap.** Auto mode may deny the post in a background session (it publishes under the user's
-name) unless the account allows it: `session-status --init --check` prints the rule to add when it's missing.
+name) unless the account allows it: `swarm init --check` prints the rule to add when it's missing.
 Without it, a denied post shows `blocked`; the user attaches and allows it.
 
 ## Notes
 
 A row with status `noted` carries a question or an instruction. It never goes back to the
 reviewer (its context is 100k+ tokens). The coordinator starts a fresh session per PR:
-`session-status --launch NAME --kind build --brief-file FILE`, FILE holding `Answer the review-inbox notes
+`swarm session launch NAME --kind build --brief-file FILE`, FILE holding `Answer the review-inbox notes
 for <repo> #<pr>: <inbox url>. Read only <report file> and the noted rows. Per <this skill's
 folder>/review-inbox.md (Notes).` It reads that
 report and the rows, may read the PR's diff for the lines in question, and per row:

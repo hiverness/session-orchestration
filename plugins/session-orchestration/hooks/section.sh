@@ -16,7 +16,7 @@
 #   hook, whose CLAUDE.md lines m16 took out meanwhile, has none).
 # - Nothing for a subagent (agent_id set) or a folder that isn't set up.
 # - The project is CLAUDE_PROJECT_DIR, else .cwd: a resume's or compaction's .cwd follows the shell's cd.
-# - No session-status and no git scan: it runs inside a compaction's wait.
+# - No swarm and no git scan: it runs inside a compaction's wait.
 # Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.section (context-watch.sh's folder).
 # Self-test: bash section.test.sh
 input=$(cat)

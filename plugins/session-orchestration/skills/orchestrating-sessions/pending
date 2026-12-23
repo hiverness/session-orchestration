@@ -41,7 +41,8 @@
 ends='^##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$'
 case $0 in /*) here=${0%/*} ;; *) here=$(cd "$(dirname "$0")" && pwd) ;; esac
 if [ "${1:-}" = brief ]; then
-  LC_ALL=C exec awk -v ends="$ends" -v skip="${2:-0}" -v each=300 -v max=10000 '
+  show='swarm pending show' drop='swarm pending done'; [ -z "${SWARM_OLD:-}" ] || show='session-status --pending' drop=--pending-done   # lib.sh, not sourced yet
+  LC_ALL=C exec awk -v show="$show" -v drop="$drop" -v ends="$ends" -v skip="${2:-0}" -v each=300 -v max=10000 '
     # at most n bytes, back to a character start (no UTF-8 continuation byte after the cut)
     function clip(s, n) { if (length(s) <= n) return s
       while (n > 0 && substr(s, n + 1, 1) ~ /^[\200-\277]/) n--; cuts++; return substr(s, 1, n) "…" }
@@ -56,14 +57,14 @@ if [ "${1:-}" = brief ]; then
     { c = 0 } /^[[:space:]]*$/ { next }
     !n && !h && pre < 5 { P[++pre] = $0; next } { other++; if (!(top in T)) { T[top]; under = under (under == "" ? "" : ", ") "\"" clip(top, 60) "\"" } }
     END {
-      if (!n && !logs) { printf "%s", substr(all, 1, max); if (length(all) > max) print "\n(cut at " max " bytes: session-status --pending prints it whole)"; exit }
+      if (!n && !logs) { printf "%s", substr(all, 1, max); if (length(all) > max) print "\n(cut at " max " bytes: " show " prints it whole)"; exit }
       for (i = 1; i <= n; i++) K[i] = (tolower(E[i]) ~ /(^|[^a-z0-9_])(the user|on you|your call)([^a-z0-9_]|$)/ ? "1" : "0") K[i]
       for (i = 1; i <= n; i++) { for (j = i; j > 1 && K[O[j - 1]] <= K[i]; j--) O[j] = O[j - 1]; O[j] = i }
       if (!skip) for (i = 1; i <= pre; i++) print clip(P[i], each)
       for (i = skip + 1; i <= n; i++) { s = clip(E[O[i]], each); if (sum && sum + length(s) > max) break; print s; sum += length(s) + 1 }
-      if (i <= n) printf "(%d of %d entries not shown: session-status --pending --brief %d prints the next)\n", n - i + 1, n, i - 1
+      if (i <= n) printf "(%d of %d entries not shown: %s --brief %d prints the next)\n", n - i + 1, n, show, i - 1
       if (cuts) print "(… ends a line cut at " each " bytes: grep its label in the file when you need the rest)"
-      if (below && !skip) print "(an entry headed [HEADING] is below a later heading, where --pending-done, its Drop words and the pane miss it: move it up to the others)"
+      if (below && !skip) print "(an entry headed [HEADING] is below a later heading, where " drop ", its Drop words and the pane miss it: move it up to the others)"
       if (other) printf "(%d more lines that are no entry, under %s: a log or notes in the file)\n", other, clip(under, each) }'
 fi
 C=${XDG_CACHE_HOME:-$HOME/.cache}/session-status
@@ -301,7 +302,7 @@ case ${1:-} in
     shift; rep=; [ "${1:-}" != --replace ] || { rep=1; shift; }
     new=${1:-}; new=${new#- }; [[ $new =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\  ]] || new="$(date +%Y-%m-%d) $new"
     [ $# = 1 ] && [[ $new != *$'\n'* && $new != *$'\t'* && ${new:11} =~ ^[^:\ ][^:]*:\ *[^\ ] ]] ||
-      { echo "usage: session-status --pending-add [--replace] 'LABEL: what waits, on whom' (one line)"; exit 2; }
+      { echo "usage: ${O_pending_add:-swarm pending add} [--replace] 'LABEL: what waits, on whom' (one line)"; exit 2; }
     b=$(printf %s "$new" | wc -c | tr -d ' ')
     [ "$b" -le 298 ] || { echo "not added: $b bytes, over 298: cut it to what waits and on whom (detail goes in a replies file it names)"; exit 2; }
     l=$(entries <(printf -- '- %s\n' "$new") | cut -f1)
@@ -319,13 +320,13 @@ case ${1:-} in
       retire "$l" "$sl" "$line" replaced "$new" || { echo "couldn't archive the old $l, so it stays; not added"; exit 1; }
     else
       echo "not added: $rel has $n open under \"$l\":"; cut -f3- <<<"$hits" | sed 's/^/  /'
-      if [ "$n" = 1 ]; then echo "The same matter: --pending-add --replace. Another one: give it its own LABEL."
-      else echo "Give it its own LABEL, or resolve the one it replaces first (--pending-done)."; fi; exit 2
+      if [ "$n" = 1 ]; then echo "The same matter: ${o_pending_add:-swarm pending add} --replace. Another one: give it its own LABEL."
+      else echo "Give it its own LABEL, or resolve the one it replaces first (${o_pending_done:-swarm pending done})."; fi; exit 2
     fi
     update; echo "added: $new" ;;
   done)
     shift; label=${1:-}; shift; [ "${1:-}" = -- ] && shift; reason=$(tr '\n\t' '  ' <<<"$*" | sed 's/ *$//')
-    [ -n "$label" ] && [ -n "$reason" ] || { echo "usage: session-status --pending-done LABEL [--] REASON"; exit 2; }
+    [ -n "$label" ] && [ -n "$reason" ] || { echo "usage: ${O_pending_done:-swarm pending done} LABEL [--] REASON"; exit 2; }
     lock || { echo "$rel is locked by another writer; try again"; exit 1; }
     update   # catch up first, so the history has the current wording
     sl=$(sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g' <<<"$label" | cut -c1-60)
@@ -353,7 +354,7 @@ case ${1:-} in
     shift
     case ${1:-} in
       --find)
-        [ -n "${2:-}" ] || { echo "usage: session-status --pending-history --find KEY"; exit 2; }
+        [ -n "${2:-}" ] || { echo "usage: ${O_pending_history:-swarm pending history} --find KEY"; exit 2; }
         for f in "$D"/*.history.md "$A"/*.history.md; do
           [ -f "$f" ] && head -1 "$f" | grep -qw -- "$2" && { echo "${f#"$ROOT"/}"; exit 0; }
         done; exit 1 ;;
@@ -402,7 +403,7 @@ case ${1:-} in
         snapshot; rm -f "$s.cur" "$s.one" "$s.events.$$"
         echo "seeded from $src: $opened open entries' histories, $closed resolved entries archived (${AI#"$ROOT"/})"
         [ "$gaps" = 0 ] || echo "$gaps Bash write(s) to $rel seen only through later versions: --scan lists them as gap" ;;
-      ''|--*) echo "usage: session-status --pending-history LABEL [--last N] | --find KEY | --scan | --seed"; exit 2 ;;
+      ''|--*) echo "usage: ${O_pending_history:-swarm pending history} LABEL [--last N] | --find KEY | --scan | --seed"; exit 2 ;;
       *)
         sl=$(sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g' <<<"$1" | cut -c1-60)
         f=$D/$sl.history.md; [ -f "$f" ] || f=$A/$sl.history.md

@@ -7,7 +7,7 @@ sessions reply to it in short, structured status reports, so its context stays s
 What you get:
 - a reply protocol for sessions that receive cross-session messages, put in their context by a hook as a short card
   and enforced by hooks, with a `reply` tool that finds the project's live coordinator;
-- a playbook for the coordinator, with a status command (`session-status`) and a pane beside the chat: tasks,
+- a playbook for the coordinator, with a status command (`swarm`) and a pane beside the chat: tasks,
   their sessions, PRs and pending decisions, and approvals as buttons;
 - a hook that lets a PR merge or a comment post through only with your approval (see [Hooks](#hooks));
 - through [project-memory](../project-memory/README.md), installed with it: project memory read by every session,
@@ -35,7 +35,7 @@ installs; the review inbox posts only through the command you set in `BITBUCKETD
 ### Hosts
 
 The coordinator runs in each host [interfaces/](interfaces/README.md) has a doc for, which says what that host needs
-and changes: what to install beside it, how tasks start and show, how a handover goes. `session-status --start` names
+and changes: what to install beside it, how tasks start and show, how a handover goes. `swarm coord start` names
 the docs of the host it runs in.
 
 ## Install and update
@@ -71,7 +71,7 @@ copy). On your yes it writes a small adapter for your tracker, `.claude/coordina
 (its heading and the Reserved list) in `CLAUDE.local.md` (or `CLAUDE.md`, or the `AGENTS.md` it imports, when that isn't tracked), all kept out of
 git; the rest of the coordination lines are added at session start (`hooks/section.sh`). The replies, project memory, handoff file
 and briefs go in the project's state folder, `~/.local/state/session-orchestration/projects/<project path, encoded>/`,
-outside the checkout; a project set up before that moves them there with `session-status --init --write --move`.
+outside the checkout; a project set up before that moves them there with `swarm init --write --move`.
 Then the session is your coordinator:
 ask it to start a task (`work on #12: …`), what's going on, or to pass on an answer.
 
@@ -80,7 +80,7 @@ ask it to start a task (`work on #12: …`), what's going on, or to pass on an a
 **Solo** (the default): nothing setup writes is visible to anyone else. Each person who uses the plugin on a
 project runs their own coordinator.
 
-**Shared**: a repo's owner can commit `.claude/coordination/` (`session-status --init --write --shared` commits the
+**Shared**: a repo's owner can commit `.claude/coordination/` (`swarm init --write --shared` commits the
 repo's tracker settings and a `merge=union` line for team memory in a worktree of its own, for one team PR the user
 approves; personal files stay out of git): the repo's tracker settings, team memory (lines a session tags `[team]`,
 carried by the coordinator's prune in one team PR per prune), and optionally a shared adapter or terminal modules. Each collaborator's setup reads
@@ -94,7 +94,7 @@ Installing the plugin adds these to every session, in every project:
 - **Approval gate** (`hooks/approved-action.sh`, its header lists each command): a PR merge, review or comment post,
   a PR or issue opened (`gh stack submit` or `link` too, for every branch of the stack; unless `approvals.pr_create` lets a PR through) and an issue or Jira comment (gh and the
   Bitbucket, Forgejo and Jira CLIs named above), a Teams or mail send, and a
-  `--link send` to another person's coordinator need your approval, relayed by the coordinator or granted to that
+  `swarm link send` to another person's coordinator need your approval, relayed by the coordinator or granted to that
   session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. So is a call it can't
   name as one action (a writing `gh api` call, but an inline PR comment, which is a post; msgraph calendar, mail rule and file grant writes; a `gh stack` verb but view, push, sync, rebase, submit, link and branch moves: `merge` lands a whole stack; a `gh release` or `gh workflow` verb that isn't a read, and `gh run rerun`), and a read-only gh call
   that could run code: `--web` or `gh browse`, `gh config set`, a variable set in its command (`PATH=…`, `export`),
@@ -111,7 +111,7 @@ Installing the plugin adds these to every session, in every project:
   worker.md's Approvals with a relayed approval, pane.md with a pane prompt, relaying.md's Answers with an approval
   pane answer. The approval gate does the same on a denied post, merge or create: worker.md's Posting and merging.
 - **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (`Act as a coordinator`, or a successor's `You succeed "NAME" (ID8).`), runs
-  `session-status --start` and puts its output and the project memory in the session's context, so its Start doesn't
+  `swarm coord start` and puts its output and the project memory in the session's context, so its Start doesn't
   run and wait for them itself; a successor's carries its coordinator role, the successor step and successor.md too. It is injected in four parts. The first prompt waits for it (up to about 90 seconds; a slower run goes on, and
   the coordinator waits for it). A sub-coordinator's first prompt (`Coordinate KEY: …`) gets a one-line pointer.
 - **Coordinator guard** (`hooks/coordinator-guard.sh`): in a coordinator session only, refuses a Bash command that
@@ -132,12 +132,12 @@ Installing the plugin adds these to every session, in every project:
   the session. A folder's git dir sits outside it, unless the folder (or its parent) is the top of a repo with no
   remote, which is adopted with its history (so it replaces a hand-made auto-commit hook); a folder inside another
   is committed only to the outer repo, unless a repo of its own lies between them; a folder git tracks (the team
-  folder; one tracked file is enough) is skipped. Never pushed, files over 1 MB left out. `session-status --git-history replies|handoff` reads it.
+  folder; one tracked file is enough) is skipped. Never pushed, files over 1 MB left out. `swarm pending git replies|handoff` reads it.
   A project with none of them configured gets nothing.
 - **Reply due** (`hooks/reply-due.sh`, Stop): holds each turn end of a background keyed task or chunk session that
   hasn't reported yet (no `reply` call), asking it to send its report (done, blocked, or the decision it waits on) or,
   when it waits on a background task, to end the turn again. Once it has reported, and in any other session, nothing.
-- **Coordination section** (`hooks/section.sh`): puts the project's coordination lines (what `session-status
+- **Coordination section** (`hooks/section.sh`): puts the project's coordination lines (what `swarm
   --section` prints) in a coordinated session's context once per context: at its first prompt or first message, and
   again after a clear, resume or compaction. A plain session gets none.
 - **Blocked prompts** (`hooks/blocked.sh`): records what a session's permission prompt or notice waits on, its
@@ -160,7 +160,7 @@ plugin depends on.
   for a session that receives messages (`hooks/reply-card.txt` is its short form); `status-reference.md`: the status
   command, the adapter contract, writing your own terminal module.
 - `features/`, `terminals/` and `messages/`: one doc per optional feature, terminal module and messages module, each
-  named by `session-status --start` when it's on; `interfaces/`: one doc per host (the contract in its README), the
+  named by `swarm coord start` when it's on; `interfaces/`: one doc per host (the contract in its README), the
   one your session runs on always named.
 - `skills/retro/SKILL.md` and `skills/research/SKILL.md`: the retro run and the research run.
 - `skills/choosing-model-effort/SKILL.md`: sizing work into a `plan.models` kind, for a session start, a subagent or

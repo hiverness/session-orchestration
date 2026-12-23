@@ -9,13 +9,13 @@
 #          transcript gets a new user entry (answered in the tab).
 #  notify  (Notification: permission_prompt|agent_needs_input|elicitation_dialog) writes
 #          ~/.cache/session-status/blocked/<session_id>.json: time, type, message, and, for a permission prompt,
-#          that call (tool, input's first 300 chars; used up) when it's from the last 2 minutes. session-status
+#          that call (tool, input's first 300 chars; used up) when it's from the last 2 minutes. swarm
 #          shows it while the session waits (status waiting, or not idle and its transcript no newer).
 #  denied  (PermissionDenied: an auto-mode denial) appends time, session, cwd, tool, input, reason to
 #          ~/.cache/session-status/denied.jsonl.
 #  interrupt (Interrupt: an interrupt ended the main turn) writes ~/.cache/session-status/blocked/<session_id>.stop:
 #          time and who stopped it (source: user, session or system; reason, via), pruning records a week old.
-#          session-status reads a system stop (reason stop) as stalled (stalled_of), a person's or another session's
+#          swarm reads a system stop (reason stop) as stalled (stalled_of), a person's or another session's
 #          as their choice.
 d=~/.cache/session-status; mkdir -p "$d/blocked" 2>/dev/null
 in=$(cat)

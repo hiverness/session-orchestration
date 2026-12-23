@@ -7,7 +7,7 @@ reply card among it) names their calls, as the docs here do.
 
 ## Which doc is yours
 
-`session-status --start` (and `session-status --init --check`) prints an `interface <host>:` line for each host doc
+`swarm coord start` (and `swarm init --check`) prints an `interface <host>:` line for each host doc
 that applies, built from the doc's header the way the terminal line is: its Start step always on, its Read when
 naming the events that send you into it.
 
@@ -25,19 +25,19 @@ verbs of this contract: the core docs name them, and each host doc says whether 
 
 | Verb | Plugin call | What the host must give | Without it, or when it fails |
 |------|-------------|-------------------------|-------------------------------|
-| Start a worker | `session-status --launch NAME --kind KIND …` (`--kind` alone prints the flags) | a background session started with a name, model, effort and first prompt, in the status's listing until it ends | `didn't start: …` (exit 1), or exit 2 or 3 with nothing started ([starting.md](../skills/orchestrating-sessions/starting.md)) |
-| Message a session | a worker: `reply`; the coordinator: the host's message call, by name or `uds:` address (`session-status --address`) | delivery into the session's next turn, marked as from another session | the call errs: look the session up in the status; asleep or closed: wake it |
-| Wake a session | message it; a closed one: `session-status --send-when-idle ID TEXT` (resumes it) | a resume of a closed session by its id | a resume refused over 200K tokens: `--handover` |
-| Stop a session | `session-status --stop ID` | a stop by id that ends its process | it says why (not listed, mid-turn, the stop failed) |
-| List sessions | `session-status` | a listing of each session's id, name, state and folder, per account | a failed listing is said so, never read as "not listed" |
-| Watch a session | `session-status --open view\|split`, `--peek ID`, the pane's Attach and Open | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
+| Start a worker | `swarm session launch NAME --kind KIND …` (`swarm model pick` alone prints the flags) | a background session started with a name, model, effort and first prompt, in the status's listing until it ends | `didn't start: …` (exit 1), or exit 2 or 3 with nothing started ([starting.md](../skills/orchestrating-sessions/starting.md)) |
+| Message a session | a worker: `reply`; the coordinator: the host's message call, by name or `uds:` address (`swarm session address`) | delivery into the session's next turn, marked as from another session | the call errs: look the session up in the status; asleep or closed: wake it |
+| Wake a session | message it; a closed one: `swarm session send ID TEXT` (resumes it) | a resume of a closed session by its id | a resume refused over 200K tokens: `swarm session handover` |
+| Stop a session | `swarm session stop ID` | a stop by id that ends its process | it says why (not listed, mid-turn, the stop failed) |
+| List sessions | `swarm` | a listing of each session's id, name, state and folder, per account | a failed listing is said so, never read as "not listed" |
+| Watch a session | `swarm session open view\|split`, `swarm session peek ID`, the pane's Attach and Open | an attach and a log command for a session id | no terminal module: the command is copied, for the user to run |
 | Rename yourself | `name_session` | a title the listing shows, set from inside the session | no plugin tools: the host doc says how |
 | Ask the user | `ask_approval` (the pane) | the plugin's pane | ask in plain text; a background session never opens a blocking question box |
 | Hand the user a command | `hand_command`, plus a `! <command>` line in chat | a way for the user to run a command in the session | the `! <command>` line alone (not in Desktop: it goes to the model, so paste the command in a terminal) |
 | Reload | `reload_plugins` | a plugin reload between turns | only a new session has the new version: hand over |
-| Run in the background | the host's background run of a Bash command (a watcher, an `--await`); stop it before you end | a command that runs on and wakes the session when it exits | no wait: check by hand on each turn |
+| Run in the background | the host's background run of a Bash command (a watcher, an `swarm coord await`); stop it before you end | a command that runs on and wakes the session when it exits | no wait: check by hand on each turn |
 | Load a tool | the host's tool search | deferred tools loaded by name | the tool is missing: its fallback in the doc that names it |
-| Hand over | `session-status --handover`, `--successor` (both refuse in the coordinator app, which does its own) | an interactive successor started in a terminal, or as an app session | nothing opened: hand the user the command it prints |
+| Hand over | `swarm session handover`, `swarm coord successor` (both refuse in the coordinator app, which does its own) | an interactive successor started in a terminal, or as an app session | nothing opened: hand the user the command it prints |
 | Isolate work | `git worktree add`, as the project's CLAUDE.md says | nothing: git does it | — |
 
 ## Events
@@ -46,11 +46,11 @@ What the hooks run on each event the host fires, and what is lost on a host that
 
 | Event | What runs | Without it |
 |-------|-----------|------------|
-| A session's first prompt | `start-inject.sh`: a coordinator's Start context (`--start`'s output and the project memory) | the coordinator runs `session-status --start` and reads the memory itself |
-| A coordinated session's first prompt or message, clear, resume or compaction | `section.sh`: a configured project's coordination lines (coordinator, approvals in effect, task names, branches, worktrees, the replies, memory and handoff paths), from config and the state folder, to a coordinated session only (its first prompt classifies as context-watch's do, or it got a message); once per context; on a resume only when none follows its last compaction | the session reads none of them: it runs `session-status --section` itself |
+| A session's first prompt | `start-inject.sh`: a coordinator's Start context (`swarm coord start`'s output and the project memory) | the coordinator runs `swarm coord start` and reads the memory itself |
+| A coordinated session's first prompt or message, clear, resume or compaction | `section.sh`: a configured project's coordination lines (coordinator, approvals in effect, task names, branches, worktrees, the replies, memory and handoff paths), from config and the state folder, to a coordinated session only (its first prompt classifies as context-watch's do, or it got a message); once per context; on a resume only when none follows its last compaction | the session reads none of them: it runs `swarm config section` itself |
 | Each prompt, and each tool call | `context-watch.sh`: the reply card in a coordinated session, and the context mark (the handover ask); `doc-inject.sh`: the doc a relayed approval, a pane prompt or a pane answer calls for, once per context | no card and no mark: the session reads worker.md itself and watches its own context; it reads each doc where a pointer names it |
 | Before a Bash command | `approved-action.sh`: the approval gate (a denied post, merge or create carries worker.md's Posting and merging, once per context) | nothing enforces the reserved actions ([Approvals](#approvals)) |
-| Before a session start, an edit or a message | `coordinator-guard.sh`: a coordinator edits no project file and starts tasks only by `--launch`; a task starts no session | its refusals are rules the session keeps itself |
+| Before a session start, an edit or a message | `coordinator-guard.sh`: a coordinator edits no project file and starts tasks only by `swarm session launch`; a task starts no session | its refusals are rules the session keeps itself |
 | Before a browser tool call | `live-app-guard.sh`: a call naming the live coordinator app's address (`SO_APP_PORT`) is refused, naming its fake | the session keeps its browser off the live app itself |
 | A permission prompt, a notice, a denial | `blocked.sh`: what a session waits on, and who stopped its turn, for the status and the pane's Allow this call | a waiting session shows only as idle; a turn the system stopped is caught only when it ended on an API error |
 | After an edit or a Bash command | `pending hook`: the handoff file's per-entry history and archive, when it changed | the handoff file keeps no history of its entries |
@@ -71,8 +71,8 @@ What a host has, and what is lost without each. A host doc lists its own.
 - **Tabs**: a terminal the plugin can open a view or a successor in (a module in `terminals/`). Without them each
   command is copied for the user to run.
 - **App sessions**: sessions the host app itself starts, titles, pins and archives with its own tools, with ids of its
-  own; the status lists a worker only as a background session. Where the host has them, `--successor` prints the
-  host's call to start the successor as one, its first prompt saying to run `session-status --successor --started NAME`
+  own; the status lists a worker only as a background session. Where the host has them, `swarm coord successor` prints the
+  host's call to start the successor as one, its first prompt saying to run `swarm coord successor started NAME`
   first, and config `start.sidebar` lets a task start as one, outside the status's view.
 - **Approvals**: the approval event before each Bash command ([Approvals](#approvals)).
 

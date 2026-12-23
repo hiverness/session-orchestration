@@ -1,6 +1,6 @@
-# session-status --set ID [--model M] [--effort E] [--mode P] [--up|--down] [--how auto|live|resume|fresh]
+# swarm session set ID [--model M] [--effort E] [--mode P] [--up|--down] [--how auto|live|resume|fresh]
 #   [--why TEXT] [--dry-run] [-- 'NEXT'], or --set ID --clear [--why TEXT]: changes a session's model, effort or
-#   permission mode, its conversation kept (features/agent-settings.md). Sourced by session-status (its find_session
+#   permission mode, its conversation kept (features/agent-settings.md). Sourced by swarm (its find_session
 #   read_row stop_session resume_copy supersedes mid_turn transcript_of activity_fields pre_dir acct_mode job_flags cur_mode own_mode, the
 #   settings_* helpers, TMP, SELF and TRANSCRIPTS), and exits with --set's code: 0 done; 1 a listing, stop or start failed, or no
 #   job state; 2 usage, no such session, a bad value, or superseded; 3 busy, waiting, not idle, locked or interactive;
@@ -31,7 +31,7 @@
 # Who: ACTION names the change (`set ID8 to CHANGES`, `clear the live override of ID8`; fresh: its handover's, `hand
 # over ID8 with CHANGES`). A backed pane grant for exactly ACTION to the caller, written by the user's Yes on the ask
 # exit 5 says how to queue, makes it the user's (by pane); else a lead may make it within the person's policy (by
-# lead); else exit 5, nothing changed (session-status settings_who). A lead's change that would write or remove an
+# lead); else exit 5, nothing changed (swarm settings_who). A lead's change that would write or remove an
 # override file whose by is pane needs that grant too (settings_over_pane; fresh: --handover's check). The grant is taken once nothing else refuses,
 # just before the first write or stop, and put back when the change fails after that. --dry-run: `action: ACTION`
 # last, exit 0 within the policy and (live or resume) with no pane override, else 5; nothing changed, no grant taken.
@@ -43,7 +43,7 @@
 LIVE=on   # off: --how auto resumes for every change
 
 set_usage() {
-  echo "usage: session-status --set ID [--model M] [--effort E] [--mode P] [--up|--down] [--how auto|live|resume|fresh] [--why TEXT] [--dry-run] [-- 'NEXT'] | --set ID --clear [--why TEXT] (ID: 8+ characters)"
+  echo "usage: ${O_set:-swarm session set} ID [--model M] [--effort E] [--mode P] [--up|--down] [--how auto|live|resume|fresh] [--why TEXT] [--dry-run] [-- 'NEXT'] | ${o_set:-swarm session set} ID --clear [--why TEXT] (ID: 8+ characters)"
   exit 2
 }
 want=${1:-}; [ $# = 0 ] || shift
@@ -64,15 +64,15 @@ done
 case $how in auto|live|resume|fresh) ;; *) set_usage ;; esac
 [ -z "$clear" ] || { [ -z "$model$effort$mode$step$next$dry" ] && [[ $how == auto || $how == live ]]; } ||
   { echo "--set --clear removes the live override, alone: leave out --model, --effort, --mode, --up, --down, --how, --dry-run and -- 'NEXT'"; exit 2; }
-[ -z "$step" ] || [ -z "$model$effort" ] || { echo "--set: $step moves the model and effort a rung together: leave out --model and --effort"; exit 2; }
+[ -z "$step" ] || [ -z "$model$effort" ] || { echo "${o_set:-session set}: $step moves the model and effort a rung together: leave out --model and --effort"; exit 2; }
 fable_msg="not a model name like opus (fable only under an account config fable.accounts lists, and not while its Fable limit is reached)"
 [ -z "$model" ] || FABLE_OK=1 model_ok "$model" || { echo "--model $model: $fable_msg"; exit 2; }   # its syntax; fable waits for the target's account
 [ -z "$effort" ] || effort_step "$effort" 0 >/dev/null || { echo "--effort $effort: one of low medium high xhigh max"; exit 2; }
 [ -z "$mode" ] || mode_ok "$mode" || { echo "--mode $mode: one of default manual acceptEdits auto dontAsk plan bypassPermissions"; exit 2; }
 if [ "$how" = auto ]; then if [ -n "$mode" ] || [ "$LIVE" != on ]; then how=resume; else how=live; fi; fi
-[ "$how" != live ] || [ -z "$mode" ] || { echo "--set: a mode changes on a resume (--how resume) or a fresh session (--how fresh), never live"; exit 2; }
+[ "$how" != live ] || [ -z "$mode" ] || { echo "${o_set:-session set}: a mode changes on a resume (--how resume) or a fresh session (--how fresh), never live"; exit 2; }
 if [ "$how" = fresh ]; then [ -n "$next" ] || { echo "--set --how fresh: the fresh session's brief goes last: -- 'WHAT NEXT'"; exit 2; }
-elif [ -n "$next" ]; then echo "--set: -- 'NEXT' is the brief of --how fresh's new session, and this is --how $how"; exit 2; fi
+elif [ -n "$next" ]; then echo "${o_set:-session set}: -- 'NEXT' is the brief of --how fresh's new session, and this is --how $how"; exit 2; fi
 
 settings_caller --set sub   # a task, chunk, review or sub-coordinator session may not call it: exit 6
 
@@ -183,7 +183,7 @@ fi
 # when it used that grant up, and an --up's escalate line with it.
 if [ "$how" = fresh ]; then
   settings_grant "$action" || :
-  bash "$SELF" --handover "$id" ${cm:+--model "$cm"} ${ce:+--effort "$ce"} ${mode:+--mode "$mode"} -- "$next"; rc=$?
+  bash "$SELF" ${o_handover:-session handover} "$id" ${cm:+--model "$cm"} ${ce:+--effort "$ce"} ${mode:+--mode "$mode"} -- "$next"; rc=$?
   if [ "$rc" = 0 ]; then by=lead; [ -z "$grant" ] || [ -e "${grant%%$'\t'*}" ] || by=pane; set_log fresh; usage_up; fi
   exit "$rc"
 fi

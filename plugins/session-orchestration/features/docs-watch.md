@@ -1,6 +1,6 @@
 # Feature: docs watch
 
-Used when `features.docs_watch` is on (`session-status --config features.docs_watch` prints `true`). It is on by
+Used when `features.docs_watch` is on (`swarm config get features.docs_watch` prints `true`). It is on by
 default wherever `docs_watch.files` names a doc, and the plugin repo's own project watches the plugin's
 [writing-instructions.md](../writing-instructions.md) without any config.
 
@@ -36,7 +36,7 @@ prompting pages, since only the current models' pages are reviewed.
 ## Acting on a notice (the coordinator)
 
 Pass the line to the user and offer a review-kind session for it, one per doc, started on a yes with
-`session-status --launch <name> --kind review -- …`, the name built from DOC's file name without its folder or
+`swarm session launch <name> --kind review -- …`, the name built from DOC's file name without its folder or
 extension (`docs/prompting.md`: `docs-prompting-review`, or in a project whose task keys are session names, that
 project's prefix before it). A name that isn't a task key plus more owns its own task.
 That session reads the new page (a platform page's URL plus `.md` gives its Markdown), updates the doc's rules
@@ -50,4 +50,4 @@ re-reads the rules that work around an older model's habits: some may no longer 
 |-----|-------|---------|
 | `features.docs_watch` | `true` \| `false` | `true` when `docs_watch.files` names a doc, else `false` |
 | `docs_watch.files` | JSON list of doc paths (relative to the root, or `~/…`); a person key, so in the project's `.claude/coordination.local.json`, never the committed file | the plugin's `writing-instructions.md` in the plugin repo's project (`feedback.repo_dir`), else unset |
-| `docs_watch.pattern` | an extended regex over slugs: which pages are watched | `DOCS_WATCH_PATTERN` in `lib.sh` (`session-status --config docs_watch.pattern` prints it) |
+| `docs_watch.pattern` | an extended regex over slugs: which pages are watched | `DOCS_WATCH_PATTERN` in `lib.sh` (`swarm config get docs_watch.pattern` prints it) |

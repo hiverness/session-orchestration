@@ -39,7 +39,7 @@ Read this before your first commit on a plugin change, and before you install or
    (`mergeStateStatus` already `CLEAN`: `gh pr merge <N> -R OWNER/REPO --rebase`, no `--auto`, which gh refuses there;
    a refused merge leaves the relay usable while the PR stays open with no auto-merge).
    The steps below are one command on the same relay:
-   `session-status --land OWNER/REPO#N`, alone, in the background (worker.md "Posting and merging"); it ends with
+   `swarm land OWNER/REPO#N`, alone, in the background (worker.md "Posting and merging"); it ends with
    `merged and green: SHA` or what failed. The steps stay for a run lost midway and for landing by hand.
    In a coordinated session, approved means the coordinator's relay naming that PR (`merge OWNER/REPO#N`): send the
    done report first (`reply` with `done: pr` and `key`), then merge once the relay arrives. An approval in the start

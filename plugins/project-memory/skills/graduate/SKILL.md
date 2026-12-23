@@ -20,7 +20,7 @@ where each one goes, applies what the user approves, and empties what it resolve
 - **Deferred tasks** ([defer-task](../defer-task/SKILL.md)): every file in `bugfixes/`, `features/` and
   `refactorings/` of the tasks folder `cases tasks` prints (`${XDG_STATE_HOME:-~/.local/state}/session-orchestration/projects/<root, encoded>/tasks/`).
   Older setups kept them in `.claude/tasks/` of the main checkout or a worktree: sweep those too (with
-  session-orchestration, `session-status --init --write --move` moves them).
+  session-orchestration, `swarm init --write --move` moves them).
 - **Skill drafts** ([project-memory](../project-memory/SKILL.md#skill-drafts)): `skill-drafts sweep` (beside the
   project-memory skill), then `skill-drafts list`. The sweep is the one move without a yes: it archives the drafts no
   session saw in 30 days and names them. Name them in the proposal too, so the user can ask for one back (`restore`).
@@ -100,7 +100,7 @@ Plugin
      case, at once. **doc** (works as designed, no doc says to use it so): an `upstream` row, a `features` case naming
      the owning doc in `--suggested`, once past the index's thresholds, or at once when the user stated the rule. A
      missing template line is a doc row naming `templates/claude-section.md`. **setting** (restates a config value,
-     `session-status --config KEY`): **drop**. A mixed line is split; the general half is the row.
+     `swarm config get KEY`): **drop**. A mixed line is split; the general half is the row.
   - Before an `upstream` row, `feedback list --plugin` for an open case that is the same: **link** it (`feedback
     seen`) instead of filing.
   - **Re-check** the ledger's rows: `grep -H '^- status' CASE…`. `fixed`, `sent` or open, the question-1 test on the
@@ -141,7 +141,7 @@ Only the numbers the user approved; ask again for anything new you find on the w
     [--suggested TEXT]` (`--found` may say `a CLAUDE.local.md line` or `a project case`), with the approved text;
     exit 3 on the same case: `feedback seen FILE`. A misfiled project case: `feedback mark FILE dropped` once its
     plugin case is filed.
-  - In the plugin's own repo (`cd "$(session-status --config feedback.repo_dir)" && pwd -P` is the root `cases root`
+  - In the plugin's own repo (`cd "$(swarm config get feedback.repo_dir)" && pwd -P` is the root `cases root`
     prints), a doc `upstream` row files no case: it is the approved edit to the doc it names, all of them in one PR
     from a worktree on a new branch off `origin/main` (the branch and landing as that repo's `CLAUDE.md` says, under
     its checks). Its ledger row names the PR (`#N`) in the case column. Bug rows stay cases.

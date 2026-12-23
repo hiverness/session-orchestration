@@ -23,6 +23,8 @@ S=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy U=${XDG_CACHE_HOME:-$HOME/.
 AGY=${AGY:-$(command -v agy || echo "$HOME/.local/bin/agy")}
 GATE=$(cd "$(dirname "$0")/../../hooks" && pwd)/agy-gate.sh HOOKS=$HOME/.gemini/config/hooks.json
 mkdir -p "$S" "$U"
+[ -z "${SWARM_OLD:-}" ] || O_launch='session-status --launch' O_send_when_idle='session-status --send-when-idle'   # lib.sh, not sourced here
+unset SWARM_OLD
 # The rules agy checks before each command (prefix rules, Deny over Allow): raw HTTP and ssh, which could post or merge
 # around the gate (a Claude worker has auto mode's classifier there; agy has none).
 DENY='{"permissions":{"deny":["command(curl)","command(wget)","command(ssh)"]}}'
@@ -196,7 +198,7 @@ start)
   [ -n "$rd" ] && mkdir -p "$rd" || die "\"$n\" didn't start: no replies folder"
   # its report: REPLIES/NAME.md, or NAME-report.md where NAME.md is there already (a chunk's brief); a restart keeps it
   rp=$(meta "$n" report); [ -n "$rp" ] || { rp=$rd/$n.md; [ ! -e "$rp" ] || rp=$rd/$n-report.md; }
-  # the project root the sweep lists it under (session-status's ROOT, AGY_ROOT), and the repo its worktree comes from
+  # the project root the sweep lists it under (swarm's ROOT, AGY_ROOT), and the repo its worktree comes from
   root=${AGY_ROOT:-$(pwd -P)}; top=$(git rev-parse --show-toplevel 2>/dev/null) || die "\"$n\" didn't start: $(pwd -P) is no git repository (a project of several repos: start it from the repo's folder)"
   if [ -d "$top/.worktrees" ]; then wt=$top/.worktrees/$n; else wt=$top/.claude/worktrees/$n; fi
   if [ ! -d "$wt" ]; then
@@ -236,11 +238,11 @@ send)
   t=$(( SECONDS + ${SESSION_STATUS_WAIT_S:-86400} )); while alive "$2" && [ $SECONDS -lt $t ]; do sleep 30; done
   alive "$2" && die "\"$2\" is still running (agy pid $(cat "$S/$2.pid")): nothing sent"
   c=$(jq -r '.conv // empty' "$S/$2.end" 2>/dev/null)
-  [ -n "$c" ] || die "\"$2\": its last run left no conversation id: start it again with session-status --launch"
+  [ -n "$c" ] || die "\"$2\": its last run left no conversation id: start it again with ${O_launch:-swarm session launch}"
   # a relay counts only from a named session (verify-approval.sh checks the sender is the relay's source):
-  # session-status --send-when-idle passes the caller's name as AGY_FROM
+  # swarm session send passes the caller's name as AGY_FROM
   [[ $3 != *'APPROVAL relayed from the user'* ]] || [ -n "${AGY_FROM:-}" ] ||
-    { echo "a relay to a Gemini run goes through session-status --send-when-idle from the coordinator's session (its name unknown here): nothing sent" >&2; exit 6; }
+    { echo "a relay to a Gemini run goes through ${O_send_when_idle:-swarm session send} from the coordinator's session (its name unknown here): nothing sent" >&2; exit 6; }
   why=$(canary "$2") || die "\"$2\": nothing sent: $why"
   printf '%s\n\n(Same rules as before: update %s, and never open a CLAUDE.local.md.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
   # every text it gets is a peer message in its transcript, as a Claude session receives one (from: no socket, agy-run)
@@ -303,17 +305,17 @@ list)
     [ "$(jq -r .at "$e")" -ge "$old" ] || continue
     r=$(jq -r '"\(.status)\(if .rc != 0 then " (exit \(.rc))" else "" end)\(if .sha != "" then ", committed \(.sha) \"\(.msg)\"" else ", no changes" end)\(if .note != "" then " · " + .note else "" end)"' "$e")
     rp=$(meta "$n" report); [ -f "$rp" ] && r+=" · report ${rp##*/}"
-    echo "$l · $r — session-status --send-when-idle $n 'TEXT' continues it"
+    echo "$l · $r — ${O_send_when_idle:-swarm session send} $n 'TEXT' continues it"
   done ;;
 
-running)   # the names of the runs going now (session-status --plan counts them live)
+running)   # the names of the runs going now (swarm plan show counts them live)
   for f in "$S"/*.meta; do [ -f "$f" ] || continue; n=$(basename "$f" .meta); ! alive "$n" || echo "$n"; done ;;
 
 forget)    # NAME starts as a Claude session now: its ended run's record goes, so --send-when-idle NAME reaches that session
   [ $# = 2 ] || die "usage: agy-run forget NAME"
   alive "$2" || rm -f "$S/$2".{meta,end,pid,agypid,prompt,stopped,transcript.jsonl} ;;
 
-deny)      # any kind session-status --kind takes, with its :S|M|L
+deny)      # any kind swarm model pick takes, with its :S|M|L
   [ $# = 2 ] && [[ $2 =~ ^(design|build|mechanical|review|release|scan|coordinator|retro|research)(:[SML])?$ ]] || die "usage: agy-run deny KIND"
   [ -n "$RO_DENY" ] || die "no deny rules (jq failed)"
   deny_of "$2" ;;

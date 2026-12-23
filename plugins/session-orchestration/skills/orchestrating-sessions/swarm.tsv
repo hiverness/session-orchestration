@@ -1,0 +1,90 @@
+status	
+status changes	--changes
+status watch	--watch
+status stale	--stale
+status owner	--owner
+status activity	--activity
+status agents	--agents
+status urls	--urls
+status ci-settled	--ci-settled
+status brief	--yesterday
+session launch	--launch
+session queue list	--launch --list
+session queue cancel	--launch --cancel
+session queue now	--launch --now
+session queue due	--launch --due
+session stop	--stop
+session compact	--compact
+session send	--send-when-idle
+session handover	--handover
+session set	--set
+session resume-ended	--resume-ended
+session peek	--peek
+session dir	--dir
+session diff	--diff
+session address	--address
+session search	--search
+session claim	--claim
+session overlap	--overlap
+session remove-worktree	--remove-worktree
+session open	--open
+session prev-name	--prev-name
+model pick	--kind
+land	--land
+approval list	--approvals
+approval relay	--relay
+approval feature	--feature
+coord start	--start
+coord live	--coordinator
+coord list	--coordinators
+coord of	--coordinator-of
+coord nested	--nested-roots
+coord successor	--successor
+coord successor started	--successor --started
+coord successor done	--successor --done
+coord await	--await
+coord name-check	--name-check
+coord remote	--remote
+link	--link
+link create	--link create
+link join	--link join
+link send	--link send
+link list	--link list
+link fetch	--link fetch
+link renew	--link renew
+link remove	--link remove
+link kind	--link kind
+inbox	--inbox
+inbox read	--inbox --read
+inbox take-held	--inbox --take-held
+inbox sent	--inbox --sent
+inbox add	--inbox-add
+inbox outbox	--outbox
+inbox outbox-done	--outbox-done
+notices dismiss	--dismiss
+notices file	--messages-file
+notices forward	--messages-forward
+report file	--report-file
+report publish	--report-publish
+report artifact	--report-artifact
+report answers	--answers
+report answers read	--answers --read
+pending show	--pending
+pending add	--pending-add
+pending done	--pending-done
+pending history	--pending-history
+pending git	--git-history
+plan show	--plan FILE
+plan check	--plan FILE --check
+plan next	--plan FILE --next
+plan brief	--plan FILE --brief
+plan done	--plan FILE --done
+config get	--config
+config purpose	--purpose
+config parent	--parent
+config pane-section	--pane-section
+config section	--section
+config root	--root
+init	--init
+init moved	--moved
+help	--help

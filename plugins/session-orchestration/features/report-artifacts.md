@@ -2,7 +2,7 @@
 
 > **Start**: nothing to do until the person file lists report kinds; then a session that finishes a report of a
 > listed kind runs the check below before its done report.
-> **Read when**: you finish a research, retro, design or review report and `session-status --config
+> **Read when**: you finish a research, retro, design or review report and `swarm config get
 > features.report_artifacts` prints anything; the user asks to publish reports as pages, or about a report page, its
 > comments or the `Report pages` footer.
 
@@ -30,7 +30,7 @@ Two keys, in the project's own person file (`.claude/coordination.local.json`) o
   account when a session runs there as a fallback.
 - **Never from a committed file, and never person-wide.** The repo file's copies of both keys are dropped, as every
   person key's are. The person-wide `~/.config/session-orchestration/config.json` doesn't set them either: what may
-  leave the machine differs between a work project and a personal one. `session-status --config KEY` prints either.
+  leave the machine differs between a work project and a personal one. `swarm config get KEY` prints either.
 - **Turning it off** stops new publishes. Pages already published stay until the user deletes them.
 
 ## Publishing a report
@@ -39,7 +39,7 @@ The session that wrote the report publishes it, since the text is already in its
 
 1. Write the report's `.md` in the replies folder and run the HTML script, as you do today. Write home paths as
    `~/…`: the done check accepts them, and a home path blocks the publish.
-2. Run `session-status --report-publish FILE --kind KIND`, FILE an absolute path. It prints `publish: yes`, or `publish: no (<why>)` and
+2. Run `swarm report publish FILE --kind KIND`, FILE an absolute path. It prints `publish: yes`, or `publish: no (<why>)` and
    exits 1. The script decides, not you. Each `no`:
    - `off in this project` or `kind K isn't in config features.report_artifacts`: keep the report local and say
      nothing about a page.
@@ -80,7 +80,7 @@ personal state in the replies folder, never committed.
 
 The coordinator's status sweep lists the open rows published in the last 14 days under a `Report pages` footer, and the pane shows each as a card
 with an **Open the page** link: `KEY · KIND · TITLE · URL · ~ACCOUNT`, plus `· page behind the file` when the `.md`
-changed since its publish, or `· file gone`. The footer isn't news, so `--changes` never reports it.
+changed since its publish, or `· file gone`. The footer isn't news, so `swarm status changes` never reports it.
 
 ## What to know about the pages
 

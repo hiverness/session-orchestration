@@ -19,7 +19,7 @@ chmod +x "$t/bin/claude"
 export XDG_CACHE_HOME=$t/cache PATH=$t/bin:$PATH TZ=UTC
 sum() { bash "$s"; }
 runs() { grep -c . "$t/runs"; }
-# A brief (session-status --yesterday --json): its day, its session item's text, more items.
+# A brief (swarm status brief --json): its day, its session item's text, more items.
 brief() { jq -nc --arg day "${1:-2030-01-03}" --arg stext "${2:-session \"a\" (09:00–10:00): working on it}" --argjson more "${3:-[]}" '
   {since: $day, from: 1893628800, how: "last working day", notes: ["Staging is down by design."], failed: [],
    template: "Yesterday I worked on <tasks>, discussed <tasks> with <people>. Today I will work on <tasks>.",
@@ -48,7 +48,7 @@ grep -q 'rate limited' <<<"$out" || { echo "failure reason missing: $out"; exit 
 [ "$(sed -n 2p "$t/cache/session-orchestration/standup/2030-01-03.txt")" = "Yesterday I finished ABC-1." ] ||
   { echo "a failure changed the cache"; exit 1; }
 out=$(sum <<<"not a brief") && { echo "an input that is no brief exited 0"; exit 1; }
-[ "$out" = "not a brief on stdin (session-status --yesterday --json)" ] || { echo "no brief: $out"; exit 1; }
+[ "$out" = "not a brief on stdin (swarm status brief --json)" ] || { echo "no brief: $out"; exit 1; }
 # A hung call: killed at the cap, not waited out.
 st=$SECONDS
 out=$(brief '' '' "$(item 1893679200 'Jira: B → C')" | STUB_HANG=1 STANDUP_SUMMARY_CAP_S=1 sum) && { echo "a hung call exited 0"; exit 1; }

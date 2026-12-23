@@ -1,15 +1,15 @@
 # Feature: Gemini workers
 
 > **Start**: nothing to do. A `gemini-*` or `agy-*` model in config `plan.models.<kind>` or a plan row starts that work on
-> Google's Antigravity CLI (`agy`) instead of the host's background start: start it with `session-status --launch
-> NAME --kind KIND …` or the line `--plan --next` prints, never by hand.
-> **Read when**: `--kind` says a kind "runs on the Antigravity CLI"; a `Gemini runs:` section or an `AI Pro`
+> Google's Antigravity CLI (`agy`) instead of the host's background start: start it with `swarm session launch
+> NAME --kind KIND …` or the line `swarm plan next` prints, never by hand.
+> **Read when**: `swarm model pick` says a kind "runs on the Antigravity CLI"; a `Gemini runs:` section or an `AI Pro`
 > limit line shows in the sweep; an agy run asks for an approval.
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
 suffix (`gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, and the older `gemini-4-hydrogen`). Its top effort is the highest agy
-lists it with (`high` for `gemini-4-carbon`, `xhigh` for the other three): config and plan rows refuse one past it, and `--kind KIND:L`
+lists it with (`high` for `gemini-4-carbon`, `xhigh` for the other three): config and plan rows refuse one past it, and `swarm model pick KIND:L`
 stops there. `gemini-pro-orchestrator` and `gemini-pro-orchestrator-neon` are listed with no effort: still write one
 (`gemini-pro-orchestrator/high`), which `agy-run` leaves out, since agy refuses `--effort` for them.
 `agy-run` keeps the listing in `~/.cache/session-status/usage/agy-models` (read at each start, and once a day by a list's
@@ -41,12 +41,12 @@ reset ([choosing-model-effort](../skills/choosing-model-effort/SKILL.md)); signe
 
 **Never for** `coordinator`, `release` or `retro`: a coordinator relays approvals and reads the host's transcripts, a
 retro reads them too, and a release deploys, which the approval gate doesn't cover (a Claude worker has auto mode's
-classifier there; agy has none). Config refuses such a value (the kind's default instead), `--plan --check` refuses
-such a row, and every other start (a handover, a successor, `--set`) refuses a Gemini model.
+classifier there; agy has none). Config refuses such a value (the kind's default instead), `swarm plan check` refuses
+such a row, and every other start (a handover, a successor, `swarm session set`) refuses a Gemini model.
 
 ## What starts
 
-`session-status --launch NAME --kind KIND -- WHAT WHY DONE` (and a plan chunk's line) runs `agy-run start`, which:
+`swarm session launch NAME --kind KIND -- WHAT WHY DONE` (and a plan chunk's line) runs `agy-run start`, which:
 
 1. refuses when `agy` is missing or signed out, agy doesn't list the model, a run of NAME is still going, or the model's AI Pro group (Gemini or
    Claude) weekly or 5-hour limit is used up;
@@ -68,8 +68,8 @@ hard to undo, as the Reserved list would). The start prompt forbids opening one,
 deny rules refuse agy's file tool the ones in the worktree, the project root and the folders above. Only the prompt
 stops a shell read (`cat`) or one in a subfolder.
 
-`session-status --send-when-idle NAME 'TEXT'` continues the run's conversation in a new run once the last one ended
-(it waits while one is going), relays included (below). `session-status --stop NAME` stops a running Gemini run,
+`swarm session send NAME 'TEXT'` continues the run's conversation in a new run once the last one ended
+(it waits while one is going), relays included (below). `swarm session stop NAME` stops a running Gemini run,
 keeping what it changed as the launcher's commit, and its row then says `stopped`. A name later started as a host
 session drops its Gemini record, so messages reach that session. A running Gemini chunk counts toward the plan's
 `max_parallel` and its touches, like a running session.
@@ -89,7 +89,7 @@ worker's: `approved-action.sh`, run as agy's hook on each `run_command` call, th
   `agy-run send` gave it as a peer message). So a merge, a post, a PR or issue create (unless `approvals.pr_create`)
   or a force-push needs the user's Yes relayed by the coordinator, exactly as for a Claude worker. A refusal tells
   the worker to write its report with `blocked` and `needs your approval: ACTION`, and end the run.
-- **A relay.** Send it from the coordinator's session as any message: `session-status --send-when-idle NAME
+- **A relay.** Send it from the coordinator's session as any message: `swarm session send NAME
   '<relay block>'`. It goes in as a peer message named for the sending session (its name from the host's session
   list), which verify-approval.sh checks as the relay's source; sent from anywhere else (no session name) it is
   refused, exit 6.
@@ -115,7 +115,7 @@ worker's: `approved-action.sh`, run as agy's hook on each `run_command` call, th
 **A role the coordinator app runs** (over `agy acp`: [app.md](../interfaces/app.md), Permission prompts and trust) has
 none of this: no hook, canary, transcript or relay, which belong to `agy-run`'s runs. agy asks the app before each
 command, and the app calls the gate itself, once per command, with agy's tool call on stdin:
-`hooks/agy-gate.sh --host NAME WORKTREE KIND` (WORKTREE absolute; KIND any kind `session-status --kind` takes). It
+`hooks/agy-gate.sh --host NAME WORKTREE KIND` (WORKTREE absolute; KIND any kind `swarm model pick` takes). It
 prints one line, `{"decision": "allow"|"ask"|"deny", "reason": "…"}`, exit 0:
 
 - `ask`: a reserved action, its reason naming it for the user's Approve. No relay or grant is read or spent, so it asks
@@ -178,10 +178,10 @@ Below the sessions, `Gemini runs:` lists each run of this project (running, or e
 `running (agy pid P, since …)` or its status, the commit it made or `no changes`, its report, and how to continue it.
 The `AI Pro Gemini limit:` and `AI Pro Claude limit:` lines follow: each group's weekly and 5-hour use and resets, read
 by `agy usage --json` at each run's start and end (`~/.cache/session-status/usage/agy{,.five}` and
-`agy-claude{,.five}`). `--changes` shows a group only once it is used up.
+`agy-claude{,.five}`). `swarm status changes` shows a group only once it is used up.
 
 ## Not yet
 
 - A Gemini session has no pane and no reply tool: it asks only through its report, read when the run ends.
-- A project of several repos (an adapter with `repos`): start a Gemini run from the repo's own folder; `--launch`
+- A project of several repos (an adapter with `repos`): start a Gemini run from the repo's own folder; `swarm session launch`
   from the project root refuses.

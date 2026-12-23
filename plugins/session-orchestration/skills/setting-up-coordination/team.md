@@ -8,7 +8,7 @@ One rule: **team files are reviewed artifacts, personal files are runtime state.
 reach the repo only through a PR from a worktree and never hold a path, a name, a session or a permission. Everything
 a session writes while it works (replies, memory inbox, handoff, asks, approvals, history, cases, deferred tasks)
 is personal: it lives in the person's state folder (P, `${XDG_STATE_HOME:-~/.local/state}/session-orchestration/projects/<root>/`),
-the cache, or an excluded file in the checkout, never committed. Nothing is shared by default; `--init --write --shared`
+the cache, or an excluded file in the checkout, never committed. Nothing is shared by default; `swarm init --write --shared`
 opts a project in, and from then on a team file is on by its presence in T.
 
 ## What two people share, and what they never do

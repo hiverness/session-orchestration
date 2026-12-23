@@ -33,12 +33,12 @@ test('a card peeks; all projects lists the others', async ($, on) => {
     calls.push([...e.argv])
     const args = e.argv.slice(2)
     const out = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-    switch (args[0] ?? '') {
-      case '': return out(STATUS)
-      case '--activity': return out(args[1] === '--all-projects' ? `${here}\n${there}` : here)
-      case '--agents': return out('1111aaaa-1\tfix it\tworking\tclaude')
+    switch (args.slice(0, 2).join(' ')) {
+      case 'status': return out(STATUS)
+      case 'status activity': return out(args[2] === '--all-projects' ? `${here}\n${there}` : here)
+      case 'status agents': return out('1111aaaa-1\tfix it\tworking\tclaude')
 
-      case '--peek': return out('**claude** · 11:55\n\nRan the tests: 3 failed.\n→ Bash: npm test  \n\n_Now: Running the tests_')
+      case 'session peek': return out('**claude** · 11:55\n\nRan the tests: 3 failed.\n→ Bash: npm test  \n\n_Now: Running the tests_')
       default: return out('')
     }
   })
@@ -49,7 +49,7 @@ test('a card peeks; all projects lists the others', async ($, on) => {
 
   await ui.press({ key: 'task-PROJ-4157' })
   await ui.press({ key: 'act-p' })
-  expect(calls).toContainEqual(expect.arrayContaining(['--peek', '1111aaaa-1']))
+  expect(calls).toContainEqual(expect.arrayContaining(['session', 'peek', '1111aaaa-1']))
   expect(await ui.find({ type: 'Markdown', text: /Ran the tests: 3 failed/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'act-p' }))?.text).toBe('Hide peek')
 
@@ -78,6 +78,6 @@ test('a card peeks; all projects lists the others', async ($, on) => {
   await ui.press({ key: 'details' })
   expect(await ui.find({ type: 'Text', text: 'CLAUDE_CONFIG_DIR=~/.claude-work claude attach 9999bbbb' })).toBeDefined()
   await ui.press({ key: 'act-p' })
-  expect(calls).toContainEqual(expect.arrayContaining(['--peek', '9999bbbb-2']))
+  expect(calls).toContainEqual(expect.arrayContaining(['session', 'peek', '9999bbbb-2']))
   await ui.unmount()
 })

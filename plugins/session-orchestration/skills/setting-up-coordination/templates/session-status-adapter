@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # session-status adapter for {{name}} (interface: session-orchestration status-reference.md). Written by
-# `session-status --init`; edit freely. Unanswered calls exit 2 and session-status uses its defaults.
+# `swarm init`; edit freely. Unanswered calls exit 2 and swarm uses its defaults.
 case ${1:-} in
   pending) cat '{{handoff}}' ;;
 {{?key_re_flag}}  key-pattern) echo '{{key_re}}' ;;

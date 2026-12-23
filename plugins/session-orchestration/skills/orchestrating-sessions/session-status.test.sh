@@ -476,7 +476,7 @@ rc=0; (cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/
   perl -e '$p = fork // die; if (!$p) { setpgrp(0, 0); exec @ARGV } $SIG{ALRM} = sub { kill "KILL", -$p; exit 142 };
     alarm 120; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' /bin/bash "$here/session-status") 2>/dev/null | head -1 >/dev/null || rc=${PIPESTATUS[0]}
 [ "$rc" != 142 ] || { echo "a closed reader hangs the exit"; exit 1; }
-eval "$(sed -n '/^killtree() {/,/^}/p' "$here/session-status")"
+eval "$(sed -n '/^killtree() {/,/^}/p' "$here/swarm")"
 bash -c 'sleep 300 & bash -c "sleep 300 & wait" & wait' & tree=$!
 below=; for _ in $(seq 100); do below=$(pgrep -P "$tree" | xargs -n1 pgrep -P || true); [ -z "$below" ] || break; sleep 0.1; done   # the inner bash's sleep, once the tree is up
 [ -n "$below" ] || { echo "the killtree test's process tree never came up"; exit 1; }
@@ -1832,7 +1832,7 @@ U=$tmp/state/session-orchestration/usage.jsonl
 run --send-when-idle x >/dev/null || true
 l=$(sed -nE 's/.*"n":2,"at":"--send-when-idle:([0-9]+)".*/\1/p' "$U" | head -1)
 grep -q '"n":1,"at":"--set"' "$U" && ! grep -qE '"n":5,"at":"--(set|send-when-idle)' "$U" &&
-  [ -n "$l" ] && sed -n "${l}p" "$here/session-status" | grep -q 'usage: session-status --send-when-idle' || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
+  [ -n "$l" ] && sed -n "${l}p" "$here/swarm" | grep -q 'usage: ${O_send_when_idle:-' || { echo "set telemetry: $(cat "$U" 2>&1)"; exit 1; }
 paneyes "$CID" "$(ptext 'set 22222222 to mode bypassPermissions')"; grantf 'set 22222222 to mode bypassPermissions'
 out=$(CLAUDE_CODE_SESSION_ID=$CID run --set "$rid" --mode bypassPermissions) && c=$(calls | grep -v ' agents ') &&
   [[ $c == *"cfg --bg --resume $rid "*" --permission-mode bypassPermissions -n rev Settings changed by the user: mode bypassPermissions. You are a copy of "* ]] &&
@@ -2346,7 +2346,7 @@ mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
 # e2's name is taken by a copy resumed by hand that has retired since (no process): still a duplicate.
 setacct cfg "$(failed "$e1" one),$(failed "$e2" ABC-62-x),$(sess "$e5" ABC-62-x '' null),$(sess "$e3" three idle 1)"; calls >/dev/null
 out=$(run --resume-ended --pause 0 "${e1:0:8}" "${e2:0:8}" "${e3:0:8}" ffffffff) && rc=0 || rc=$?
-[ "$rc" = 2 ] && [ "$(calls | grep -v ' agents ')" = "cfg --bg --resume $e1 $(sed -n 's/^  text=.\(The background service stopped.*\).$/\1/p' "$here/session-status")" ] &&
+[ "$rc" = 2 ] && [ "$(calls | grep -v ' agents ')" = "cfg --bg --resume $e1 $(sed -n 's/^  text=.\(The background service stopped.*\).$/\1/p' "$here/swarm")" ] &&
   grep -q '^woke "one" (e1e1e1e1, was failed)' <<<"$out" && grep -qx '"ABC-62-x" (e2e2e2e2): another session has that name or supersedes it: not resumed' <<<"$out" &&
   grep -qx '"three" (e3e3e3e3) is blocked now, not ended: not resumed' <<<"$out" && grep -qx 'ffffffff: not listed in any account: not resumed' <<<"$out" ||
   { echo "--resume-ended: $rc $out"; exit 1; }
@@ -2741,6 +2741,8 @@ setacct cfg "$(sess "$kid" "PROJ-9-c3b" busy 1)"
 printf '## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 3b | x | build | – | `a` | 60K | sonnet/low | y |\n' > "$root/replies/PROJ-9.md"
 c=$(CLAUDE_CODE_SESSION_ID=$kid run --handover --self --effort high -- 'Go on.' >/dev/null; calls)
 grep -q '^cfg --bg --model sonnet --effort high -n PROJ-9-c3b ' <<<"$c" || { echo "self handover took no plan model: $c"; exit 1; }
+c=$(cd "$root" && CLAUDE_CODE_SESSION_ID=$kid HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/swarm" session handover --self -- 'Go on.' >/dev/null; calls)
+grep -q '^cfg --bg --model sonnet --effort low -n PROJ-9-c3b ' <<<"$c" || { echo "swarm session handover took no plan model: $c"; exit 1; }
 # The plan row wins over the transcript (it may have been re-planned).
 cp "$proj/$kid.jsonl" "$tmp/kid.jsonl"
 echo '{"type":"assistant","effort":"xhigh","message":{"model":"claude-opus-5-5"}}' >> "$proj/$kid.jsonl"
@@ -3286,7 +3288,7 @@ again=$(as "$o" --successor; echo $?)
 setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
 as "$o" --await started --timeout 4 > "$tmp/aout" 2>&1 & w=$!
 # broken only once it's armed (sleeping between polls): arming needs a good listing
-for _ in $(seq 50); do p=$(pgrep -f "$here/session-status --await started --timeout 4" || true)
+for _ in $(seq 50); do p=$(pgrep -f "$here/swarm coord await started --timeout 4" || true)
   [ -z "$p" ] || ! pgrep -P "$(head -1 <<<"$p")" sleep >/dev/null || break; sleep 0.1; done
 echo 'not json' > "$tmp/agents-cfg.json"; wait "$w" && rc=0 || rc=$?
 [ "$rc" = 1 ] && grep -q '^not handed over: no session took "p-coordinator" in 4s' "$tmp/aout" ||
@@ -3299,7 +3301,7 @@ for t in 1 2 3 4; do echo 1000 > "$tmp/clock"; out=$(as "$o" --await started --t
     { echo "--await started, a second ticking over between its checks: $t $rc $out"; exit 1; }; done
 setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-coordinator idle 1 interactive)"
 (as "$o" --await started --timeout 2 > "$tmp/aout" 2>&1; echo "exit $?" >> "$tmp/aout") & w=$!
-sleep 4; p=$(pgrep -f "$here/session-status --await started --timeout 2" || true)
+sleep 4; p=$(pgrep -f "$here/swarm coord await started --timeout 2" || true)
 said=$(cat "$tmp/aout"); alive=; kill -0 "$w" 2>/dev/null && alive=1   # read before the kill, whose notices land there
 read -r si sp < "$hd/p-coordinator.started" || si=
 for q in $p; do pkill -P "$q" || true; kill "$q" 2>/dev/null || true; done; wait "$w" 2>/dev/null || true
@@ -3796,7 +3798,7 @@ echo '{"features":{"accounts":true}}' > "$a/.claude/coordination.local.json"
 # Its doc's start step and when to read it, the wrapped lines of each joined.
 c=$(init "$a" --check); grep -x 'active: .* features=accounts' <<<"$c" >/dev/null &&
   grep -x "  accounts: nothing to do\. Workers .*\. Before resuming .* Read $(cd "$here/../.." && pwd)/features/accounts.md when a session under .* \"no live-channel credential\"\." <<<"$c" >/dev/null &&
-  grep -qF 'takes a message by its name (the plugin sends it to its socket) or at its `uds:` address (`session-status --address NAME|ID`)' <<<"$c" &&
+  grep -qF 'takes a message by its name (the plugin sends it to its socket) or at its `uds:` address (`swarm session address NAME|ID`)' <<<"$c" &&
   ! grep -q 'second account' <<<"$(init "$a" --check)" || { echo "check accounts on: $(init "$a" --check)"; exit 1; }
 b=$(mkdir -p "$tmp/init/bb" && cd "$tmp/init/bb" && pwd -P); git -C "$b" init -q && git -C "$b" remote add origin ssh://git@bitbucket.example.com/x/y.git
 echo 'Review inbox: https://claude.ai/artifact/abc' > "$b/CLAUDE.md"
@@ -3961,13 +3963,13 @@ have=$(. "$here/../../lib.sh" && tr ' ' '\n' <<<"$PANE_ON_YOU" | grep . | sort |
 # session-status redefines no lib.sh function: bash functions are global, so every later lib.sh caller would get the
 # copy (a tracked() without lib.sh's "is committed" warning did that).
 fns() { grep -oE '^[a-z_][a-z0-9_]*\(\)' "$1" | sort -u; }
-have=$(comm -12 <(fns "$here/session-status") <(fns "$here/../../lib.sh") | tr '\n' ' ')
+have=$(comm -12 <(fns "$here/swarm") <(fns "$here/../../lib.sh") | tr '\n' ' ')
 [ -z "$have" ] || { echo "session-status redefines lib.sh's $have"; exit 1; }
 # --help finds every top-level flag (a column-0 `[ "${1:-}" = --X ]` test, under `if` too, or an arm of the mode case)
 # in status-reference.md's Commands, but the coordinator pane's own (internal).
 internal=' --outbox --outbox-done '
-flags=$( { grep -E '^(if |[A-Z]+=; )?\[ "\$\{1:-\}" = --' "$here/session-status" | grep -oE '"\$\{1:-\}" = --[a-z-]+' | grep -oE -- '--[a-z-]+'
-  awk '/^case "?\$\{1:-\}"? in --/,/esac/' "$here/session-status" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
+flags=$( { grep -E '^(if |[A-Z]+=; )?\[ "\$\{1:-\}" = --' "$here/swarm" | grep -oE '"\$\{1:-\}" = --[a-z-]+' | grep -oE -- '--[a-z-]+'
+  awk '/^case "?\$\{1:-\}"? in --/,/esac/' "$here/swarm" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
 for f in --relay --pending-done --coordinator --owner; do grep -qx -- "$f" <<<"$flags" || { echo "the flag scan misses $f"; exit 1; }; done
 miss=; for f in $flags; do [[ $internal == *" $f "* ]] || "$here/session-status" --help "$f" >/dev/null 2>&1 || miss+=" $f"; done
 [ "$(wc -l <<<"$flags")" -gt 40 ] && [ -z "$miss" ] ||
@@ -3999,7 +4001,7 @@ rc=0; pss "$pc" --pane-section idle line 2>/dev/null || rc=$?
 # plugin coordinator: on in the root feedback.repo_dir names, with its doc line; off in any other root.
 echo "{\"feedback\":{\"repo_dir\":\"$a\"}}" > "$a/.claude/coordination.local.json"
 c=$(init "$a" --check); grep -x 'active: .* pr_create=on .* features=.*plugin_coordinator' <<<"$c" >/dev/null &&
-  grep -x "  plugin_coordinator: triage the open cases and issues \`--start\` lists under Feedback and Issues,.* Read $(cd "$here/../.." && pwd)/features/plugin-coordinator.md when .*" <<<"$c" >/dev/null &&
+  grep -x "  plugin_coordinator: triage the open cases and issues \`swarm coord start\` lists under Feedback and Issues,.* Read $(cd "$here/../.." && pwd)/features/plugin-coordinator.md when .*" <<<"$c" >/dev/null &&
   echo "{\"feedback\":{\"repo_dir\":\"$b\"}}" > "$a/.claude/coordination.local.json" && c=$(init "$a" --check) &&
   ! grep -q plugin_coordinator <<<"$c" && grep -q ' pr_create=off ' <<<"$c" ||
   { echo "check plugin coordinator: $c"; exit 1; }
@@ -7029,7 +7031,7 @@ lx() { local rc=0 o w=$1 c=$2; shift 2; o=$(lk "$@") || rc=$?; [ "$rc" = "$c" ] 
 rc=0; out=$(LK_NAME='fix it' lk a --link create bob --github bob --purpose 'debug the plugin') || rc=$?
 [ "$rc" = 2 ] && [[ $out == *"only this project's coordinator opens a link"* ]] || { echo "--link create, not the coordinator: rc=$rc $out"; exit 1; }
 # its exit runs in a function (coord_me): telemetry logs that line, not the call's (issue 390)
-l=$(grep -nF "*) echo \"only this project's coordinator \$1" "$here/session-status" | cut -d: -f1)
+l=$(grep -nF "*) echo \"only this project's coordinator \$1" "$here/swarm" | cut -d: -f1)
 grep -q '"n":2,"at":"--link:'"$l"'"' "$tmp/sa/session-orchestration/usage.jsonl" || { echo "--link telemetry, line $l: $(cat "$tmp/sa/session-orchestration/usage.jsonl" 2>&1)"; exit 1; }
 # a self link is your own GitHub login on both sides, and its join line says --self
 lx "bob is someone else's" 2 a --link create me --self --github bob --purpose x
@@ -7409,7 +7411,7 @@ out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#2) && [ -z "$out" ]
 printf '#!/bin/sh\nexec perl -e "\\$SIG{ALRM} = q(IGNORE); sleep 40"\n' > "$cs/gh"; s=$SECONDS
 out=$(PATH=$cs:$PATH "$here/session-status" --ci-settled a/b#2) && [ -z "$out" ] && [ $(( SECONDS - s )) -lt 30 ] ||
   { echo "--ci-settled, a hung gh: $(( SECONDS - s )) s: $out"; exit 1; }
-! grep -nE "alarm [^;]*; exec @ARGV[^']*' ([0-9]+ )?gh " "$here/session-status" "$here/feedback" "$here"/../../features/*.sh ||
+! grep -nE "alarm [^;]*; exec @ARGV[^']*' ([0-9]+ )?gh " "$here/swarm" "$here/feedback" "$here"/../../features/*.sh ||
   { echo "a gh call capped by alarm alone: use capped"; exit 1; }
 fi
 

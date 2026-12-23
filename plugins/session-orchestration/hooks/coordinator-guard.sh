@@ -272,7 +272,7 @@ fi
 if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ session-status/settings ]] &&
      jq -e '.tool_input.command // "" | test("session-status/settings")' <<<"$input" >/dev/null 2>&1 ||
    [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*session-status/settings ]]; then
-  deny "A pane's settings override (~/.cache/session-status/settings/ID.json) is written only by session-status --set, which a coordinator runs; a tool call that writes it would change a session's model or effort around that check." session-settings
+  deny "A pane's settings override (~/.cache/session-status/settings/ID.json) is written only by swarm session set, which a coordinator runs; a tool call that writes it would change a session's model or effort around that check." session-settings
 fi
 # the session kind cache (~/.cache/session-status/handoff-ID.kind and its stamps): the same shape, plus a
 # handoff-….kind file name wherever its folder is (or isn't) named, so a `cd` into the cache first doesn't get past it
@@ -280,7 +280,7 @@ kre='session-status/handoff-|handoff-[^[:space:]/]*\.kind'
 if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ $kre ]] &&
      jq -e '.tool_input.command // "" | test("session-status/handoff-|handoff-[^\\s/]*\\.kind")' <<<"$input" >/dev/null 2>&1 ||
    [[ $input =~ \"(file_path|notebook_path)\":\ *\"[^\"]*(session-status/handoff-|handoff-[^\"/]*\.kind) ]]; then
-  deny "The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what --set, --handover and this guard take the session for." session-kind
+  deny "The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what swarm session set and handover and this guard take the session for." session-kind
 fi
 if [[ $input =~ \"tool_name\":\ *\"Bash\" && $input =~ plugins/store && $input =~ session-orchestration ]] &&
      jq -e '.tool_input.command // "" | test("plugins/store") and test("session-orchestration")' <<<"$input" >/dev/null 2>&1 ||
@@ -326,7 +326,7 @@ if [ "$tool" = Bash ] && [ -z "$sa" ] && [ "$kind" != coordinator ] && ss=$(cd "
   r=${cmd#"${cmd%%[![:blank:]]*}"}
   [[ $r == "$ss/session-status "* && ${r#"$ss/session-status"} =~ ^[[:blank:]]+--handover$re ||
      $r == "$ss/swarm "* && ${r#"$ss/swarm"} =~ ^[[:blank:]]+session[[:blank:]]+handover$re ]] &&
-    jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "the self-handover at the context mark (session-status --handover --self)"}}' && exit 0
+    jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "the self-handover at the context mark (swarm session handover --self)"}}' && exit 0
 fi
 # starts CMD: each `claude … --bg` command word in CMD as NAME\x1fRESUME\x1fPROMPT\x1e; `!` for one the guard can't
 # read (an unclosed quote, or one inside sh -c / eval). Its -n NAME, its --resume ID, its prompt (the last plain
@@ -387,7 +387,7 @@ if [ -n "$task" ]; then
     [[ $b == session-status || $b == swarm ]] || continue
     j=$((i + 2)); while [[ ${w[j]:-} == -* ]]; do j=$((j + 1)); done
     [[ " ${w[*]:1} " != *" --set "* && "${w[i+1]:-} ${w[j]:-}" != 'session set' ]] ||
-      deny "Only a coordinator changes session settings (--set, swarm session set): ask your coordinator." task-set
+      deny "Only a coordinator changes session settings (swarm session set): ask your coordinator." task-set
   done < <(scmds)
   # one that answers to a coordinator: a chunk, a review, keyed, or messaged (context-watch.sh's test for the reply
   # card; .card is gone after a compaction until the next PostToolUse, so a review doesn't rely on it)
@@ -413,7 +413,7 @@ if [ "$tool" = Bash ]; then
   [[ $cmd =~ $gre ]] && [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/${BASH_REMATCH[2]}.meta" ] &&
     ! grep -qE -e 'claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" && gem=1
   [ -z "$gem" ] && grep -q 'APPROVAL relayed from the user' <<<"$cmd" && { grep -qE -e '--send-when-idle|claude[^;&|]*[[:space:]](--resume|-r)[[:space:]]' <<<"$cmd" || grep -qE "$sws" <<<"${nc:-$cmd}"; } &&
-    deny "Coordinator rule: a relay goes as a SendMessage once the session is reachable, never inside a resume prompt or a --send-when-idle text (relaying.md, Relaying): the worker's hook can't verify it there. Resume or wake the session without the relay block, then send the block with SendMessage." relay-resume
+    deny "Coordinator rule: a relay goes as a SendMessage once the session is reachable, never inside a resume prompt or a swarm session send text (relaying.md, Relaying): the worker's hook can't verify it there. Resume or wake the session without the relay block, then send the block with SendMessage." relay-resume
   if [ -z "$skey" ]; then
     # A plain relay (relaying.md): this plugin's session-status by its full path, --relay KEY [ACTION], one line, no
     # chain, pipe, redirection or substitution. It only prints a block verify-approval.sh passes, so it skips the
@@ -426,7 +426,7 @@ if [ "$tool" = Bash ]; then
     r=${cmd#"${cmd%%[![:blank:]]*}"}
     [ -n "$ss" ] && [[ $r == "$ss/session-status "* && ${r#"$ss/session-status"} =~ ^[[:blank:]]+--relay$re ||
       $r == "$ss/swarm "* && ${r#"$ss/swarm"} =~ ^[[:blank:]]+approval[[:blank:]]+relay$re ]] &&
-      jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "a plain session-status --relay (relaying.md)"}}'
+      jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "a plain swarm approval relay (relaying.md)"}}'
     exit 0
   fi
   # A sub stops no other key's session: a `claude stop` whose target names another key.
@@ -468,7 +468,7 @@ if [[ $tool =~ ^mcp__ccd_session__(start_session|hand_off_to_session|spawn_task)
   [ "$tool" = mcp__ccd_session__start_session ] && jq -e '.tool_input | (.title // "" | strings) as $t | ($t | endswith("-next") and length > 5) and
     (.prompt // "" | strings | ($t | rtrimstr("-next")) as $n | split("--successor --started " + $n)[1:] + split("swarm coord successor started " + $n)[1:] | any(test("^([^A-Za-z0-9._-]|$)")))' <<<"$input" >/dev/null && exit 0
   ( l=$(cd "${0%/*}/.." 2>/dev/null && pwd)/lib.sh; cd "${cwd:-.}" 2>/dev/null && . "$l" && [ "$(config start.sidebar 2>/dev/null)" = true ] ) && exit 0
-  deny "Coordinator rule: start a task with claude --bg (SKILL.md, Rules), never as a Desktop sidebar session: a sidebar session gets no status row, no idle notice, no resume after a restart and no stop, so you would lose sight of it (start_session, hand_off_to_session and a spawn_task chip all start one). Only start_session, and only for your successor: if this was your handover, run session-status --successor again and pass the call it prints unchanged. If claude isn't on PATH, hand the user its install: curl -fsSL https://claude.ai/install.sh | bash. Only the user can allow sidebar tasks." sidebar
+  deny "Coordinator rule: start a task with claude --bg (SKILL.md, Rules), never as a Desktop sidebar session: a sidebar session gets no status row, no idle notice, no resume after a restart and no stop, so you would lose sight of it (start_session, hand_off_to_session and a spawn_task chip all start one). Only start_session, and only for your successor: if this was your handover, run swarm coord successor again and pass the call it prints unchanged. If claude isn't on PATH, hand the user its install: curl -fsSL https://claude.ai/install.sh | bash. Only the user can allow sidebar tasks." sidebar
 fi
 [ -n "$path" ] || exit 0
 here=$(cd "$(dirname "$0")" && pwd)

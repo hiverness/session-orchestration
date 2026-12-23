@@ -94,13 +94,13 @@ echo '{"feedback": {"mode": "local"}}' > .claude/coordination.local.json
 [[ $(cd "${a%/*}" && "$FB" brief fix-x why "${a##*/}") == *"Apply plugin feedback: $a. Follow"* ]] || fail "brief, a relative case path"
 echo '{"approvals": {"pr_create": true}, "feedback": {"send": "auto"}}' > .claude/coordination.local.json
 
-# apply: the brief goes to session-status --launch as its --brief-file (a copy beside a stub); bad args start nothing.
+# apply: the brief goes to swarm session launch as its --brief-file (a copy beside a stub); bad args start nothing.
 mkdir -p "$T/plug/skills/o"; cp "$FB" "$T/plug/skills/o/"; cp "${FB%/*}/../../lib.sh" "$T/plug/"
-printf '#!/bin/sh\necho "$*" > "%s/launched"; cat "$6" >> "%s/launched"; exit ${RC:-0}\n' "$T" "$T" > "$T/plug/skills/o/session-status"
-chmod +x "$T/plug/skills/o/session-status"
+printf '#!/bin/sh\necho "$*" > "%s/launched"; cat "$7" >> "%s/launched"; exit ${RC:-0}\n' "$T" "$T" > "$T/plug/skills/o/swarm"
+chmod +x "$T/plug/skills/o/swarm"
 "$T/plug/skills/o/feedback" apply fix-x 'it breaks.' "$a" || fail "apply exit"
-[[ $(head -1 "$T/launched") == "--launch fix-x --kind build --brief-file "* ]] && [ "$(tail -n +2 "$T/launched")" = "$("$FB" brief fix-x 'it breaks.' "$a")" ] || fail "apply launch: $(cat "$T/launched")"
-"$T/plug/skills/o/feedback" apply --kind mechanical fix-x 'it breaks.' "$a" && [[ $(head -1 "$T/launched") == "--launch fix-x --kind mechanical "* ]] || fail "apply --kind: $(head -1 "$T/launched")"
+[[ $(head -1 "$T/launched") == "session launch fix-x --kind build --brief-file "* ]] && [ "$(tail -n +2 "$T/launched")" = "$("$FB" brief fix-x 'it breaks.' "$a")" ] || fail "apply launch: $(cat "$T/launched")"
+"$T/plug/skills/o/feedback" apply --kind mechanical fix-x 'it breaks.' "$a" && [[ $(head -1 "$T/launched") == "session launch fix-x --kind mechanical "* ]] || fail "apply --kind: $(head -1 "$T/launched")"
 # exit 3 (another owner): the start-anyway line it printed names the brief file, so that file stays
 RC=3 "$T/plug/skills/o/feedback" apply fix-x 'it breaks.' "$a"; rc=$?; bf=$(head -1 "$T/launched"); bf=${bf##* }
 [ "$rc" = 3 ] && [ -s "$bf" ] || fail "apply, exit 3 keeps the brief: $rc $bf"; rm -f "$bf"
@@ -210,6 +210,10 @@ mkdir -p "$T/other-proj/.claude" && echo '{}' > "$T/other-proj/.claude/coordinat
 (cd "$T/other-proj" && "$FB" add features 'Привіт' --where lib.sh --found f --evidence e --new) | grep -q -- '-case\.md$' || fail "empty slug"
 printf '# x\n- in other-proj\n' > "$dirty"
 grep -qF ': names a local name:' <<<"$("$FB" scrub "$dirty")" || fail "scrub missed a project a case was added in"
+# the plugin's own `swarm` is no name, and hides none that holds the word
+mkdir -p "$T/docker-swarm-acme"; (cd "$T/docker-swarm-acme" && "$FB" add features 'Swarm name' --where lib.sh --found f --evidence e --new) >/dev/null
+printf '# x\n- `swarm session peek` failed, not swarm.\n- in docker-swarm-acme\n' > "$dirty"
+o=$("$FB" scrub "$dirty"); grep -qF ':3: names a local name:' <<<"$o" && ! grep -qF ':2: ' <<<"$o" || fail "scrub of names holding swarm: $o"
 # A project named a dictionary word hits only as a path, host or session-name part, not in prose (#463).
 # A config string that is a dictionary word (a colleague, an employer) still hits in prose; so does the folder with no word list.
 printf 'lantern\nsquare\n' > "$T/words"
@@ -286,7 +290,7 @@ jq -nc --arg c "$T/other-proj" '{session_id: "s1", cwd: $c, tool_name: "Bash", t
   bash "${LIB%/*}/hooks/coordinator-guard.sh" | grep -q '"deny"' || fail "guard didn't deny the cd"
 jq -nc --arg c "$T/other-proj" '{session_id: "s1", cwd: $c, tool_name: "mcp__acme-jira__get", tool_input: {}, reason: "r"}' |
   bash "${LIB%/*}/hooks/blocked.sh" denied
-cl=$(grep -nF '[ "${1:-}" = --config ] && { config' "$SS" | cut -d: -f1)   # the line --config exits at
+cl=$(grep -nF '[ "${1:-}" = --config ] && { config' "${FB%/feedback}/swarm" | cut -d: -f1)   # the line --config exits at
 want='{"t":T,"k":"press","what":"peek"}
 {"t":T,"k":"block","what":"x-deny","v":"V","at":"hooks/x.sh:3"}
 {"t":T,"k":"wake","what":"wake","v":"V","n":4}

@@ -243,7 +243,7 @@ CFG=$home/.claude check ABC-1 yes "verified, answering: Merge ABC-1?"           
 # before, and that one went by the name the prompt gives and never ran in the background. A later prompt, a peer's
 # message, another name, a bg predecessor, or the same prompt with no such call (any session can be started with it:
 # claude -n x 'You succeed …', issue 379) doesn't count.
-grep -qF "You succeed \\\"\$n\\\" (\${id:0:8})" "$here/session-status" || { echo "FAIL session-status no longer starts a successor with 'You succeed \"NAME\" (ID8)'"; exit 1; }
+grep -qF "You succeed \\\"\$n\\\" (\${id:0:8})" "$here/swarm" || { echo "FAIL swarm no longer starts a successor with 'You succeed \"NAME\" (ID8)'"; exit 1; }
 sid=88888888-2222-3333-4444-555555555555 mid=77777777-2222-3333-4444-555555555555
 chain="$no ABC-1 in it or in the message it answers; the predecessor chain stopped:"
 printf '#!/bin/sh\necho %s\n' "'[{\"sessionId\":\"$sid\",\"name\":\"coord-next\",\"cwd\":\"$root\",\"kind\":\"interactive\"}]'" > "$tmp/bin/claude"
@@ -252,7 +252,7 @@ first() { jq -nc --arg t "$1" --arg ts "$now" --arg k "${2:-human}" '{type: "use
 sc() { [ "$(sv "$1" "$2")" = "$3" ] || { echo "FAIL successor ($4): got '$(sv "$1" "$2")'"; exit 1; }; }
 echo '{"type":"agent-name","agentName":"coord"}' >> "$proj/$cid.jsonl"
 first 'You succeed "coord" (99999999).' > "$proj/$sid.jsonl"
-unsent="$chain no successor call of \"coord\" (99999999)'s (session-status --successor, or a Desktop start_session) started this session"
+unsent="$chain no successor call of \"coord\" (99999999)'s (swarm coord successor, or a Desktop start_session) started this session"
 sc ABC-1 yes "$unsent" "no --successor call: a session started with the prompt by anyone"
 # call TS [COMMAND] [IS_ERROR]: the predecessor's Bash call and its result.
 call() { jq -nc --arg ts "$1" --arg c "${2:-$here/session-status --successor}" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "su1", name: "Bash", input: {command: $c}}]}}'
@@ -350,8 +350,8 @@ rm -rf "$op" "$forged" "$tmp/p"
 # session-status --successor prints) sent it before the prompt arrived, and the app's record of this session was
 # created at or after that call. A peer's message, a session with no such record (claude -p) or one the app made
 # before the call, another call quoting the line, or an older line in the app's text before it never does.
-grep -qF 'prompt: You succeed \"$n\" (${id:0:8})' "$here/session-status" &&
-  grep -qF 'title `NAME-next`' "$here/../../interfaces/claude-desktop.md" || { echo "FAIL session-status no longer prints the Desktop successor call this checks"; exit 1; }
+grep -qF 'prompt: You succeed \"$n\" (${id:0:8})' "$here/swarm" &&
+  grep -qF 'title `NAME-next`' "$here/../../interfaces/claude-desktop.md" || { echo "FAIL swarm no longer prints the Desktop successor call this checks"; exit 1; }
 sp='You succeed "coord" (99999999).'
 { first 'Background: the app'"'"'s context.' sdk; first "$sp" sdk; } > "$proj/$sid.jsonl"
 sc ABC-1 yes "$unsent" "Desktop successor, no start_session"

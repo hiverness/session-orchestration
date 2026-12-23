@@ -1,4 +1,4 @@
-# stale.jq: the sweep's Stale section (session-status): queued asks and handoff entries whose facts moved on, and
+# stale.jq: the sweep's Stale section (swarm): queued asks and handoff entries whose facts moved on, and
 # sessions asking the user with no ask queued. One line per item, its reasons joined by "; ":
 #   ask ID KEY: REASONS            a queued ask (the pane's Cancel)
 #   pending "LABEL": REASONS       a handoff entry (the pane's Archive: --pending-done LABEL)

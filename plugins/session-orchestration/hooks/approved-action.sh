@@ -331,23 +331,23 @@ pone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:b
 # user's click only. A PR named whole (OWNER/REPO#N) is the same from anywhere, and --check sends nothing.
 if [[ $ojoined =~ ${cpre}other-status[[:space:]]+$gopt ]] && ! [[ $sraw =~ $pone ]] &&
    ! { [[ $sraw =~ $kone ]] && [ -n "${BASH_REMATCH[6]}" ]; }; then
-  attended "Blocked: this runs another project's status wrapper, whose --land BRANCH or --link acts on that project, so no approval given here covers it. Run it from that project's folder, or land a PR as --land OWNER/REPO#N, alone.${badn:+ (status-names unreadable, so any command counts as a wrapper of:$badn. Fix that adapter.)}"
+  attended "Blocked: this runs another project's status wrapper, whose land BRANCH or link acts on that project, so no approval given here covers it. Run it from that project's folder, or land a PR as swarm land OWNER/REPO#N, alone.${badn:+ (status-names unreadable, so any command counts as a wrapper of:$badn. Fix that adapter.)}"
 fi
 if [[ $raw =~ $kpre || $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:space:]]+--link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$) ]]; then
   if [[ $sraw =~ $kone ]]; then
     peer=${BASH_REMATCH[3]} file=${BASH_REMATCH[5]}
     [ -z "${BASH_REMATCH[6]}" ] || pass
-    [ "$(cd "${cwd:-.}" 2>/dev/null && "$here/../skills/orchestrating-sessions/session-status" --link kind "$peer" 2>/dev/null)" != self ] || pass
+    [ "$(cd "${cwd:-.}" 2>/dev/null && "$here/../skills/orchestrating-sessions/swarm" link kind "$peer" 2>/dev/null)" != self ] || pass
     [ -f "$file" ] || decide deny "Blocked: no file $file."
     lsha=$(sha256_of "$file"); [ "${#lsha}" = 64 ] || exit 1
     action="send link message $file to $peer (sha256 $lsha)"
-    how="ask your user on your pane: ask_approval with key link-$peer, body_file $file, the question naming exactly \"$action\" (session-status --link send … --check prints it) and a first option starting Yes; on their Yes, run the same command again"
+    how="ask your user on your pane: ask_approval with key link-$peer, body_file $file, the question naming exactly \"$action\" (swarm link send … --check prints it) and a first option starting Yes; on their Yes, run the same command again"
   elif [[ $sraw =~ $rone ]]; then
     peer=${BASH_REMATCH[3]}
     action="renew link $peer for $((10#${BASH_REMATCH[5]:-14})) days"
     how="ask your user on your pane: ask_approval with key link-$peer, the question naming exactly \"$action\" and a first option starting Yes; on their Yes, run the same command again"
   else
-    decide deny "Blocked: run session-status --link send PEER --kind K [--re N] /abs/FILE (or --link renew PEER [DAYS]) alone, as its own plain command, so the approval hook can name it."
+    decide deny "Blocked: run swarm link send PEER --kind K [--re N] /abs/FILE (or swarm link renew PEER [DAYS]) alone, as its own plain command, so the approval hook can name it."
   fi
   # The pane's click (pane_texts), its option a yes, its question naming the action.
   row=$([ -f "$tp" ] && jq -rn --arg a "$action" --argjson since "$(( $(date +%s) - 86400 ))" "$pane_def"'
@@ -590,7 +590,7 @@ lany+='([^[:space:]]*/)?session-status[[:space:]]+--land'$vend
 lone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+([A-Za-z0-9._/#-]+)[[:blank:]]*$'
 landing=
 if [[ $(sa "$cmd") =~ $lpre || $(sa "$alld") =~ $lpre ]]; then
-  [[ $sraw =~ $lone ]] || decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
+  [[ $sraw =~ $lone ]] || decide deny "Blocked: run swarm land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
   landing=${BASH_REMATCH[3]}
 fi
 if [ -z "$landing$fpush" ]; then   # (not indented: the rest of the command parsing, up to the relays)
@@ -858,7 +858,7 @@ ghop=; { grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" || grep -qE "$ghopsg" <<<"$rerun"
 lsa=$(sa "$rerun") || exit 1
 { [[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre || $lsa =~ $lany ]] ||
   { [[ $lsa =~ $lvar ]] && named; }; } &&
-  decide deny "Blocked: run session-status --land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
+  decide deny "Blocked: run swarm land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
 [ -z "$bare" ] || pass   # its land was text: nothing else in it is gated
 # The same for a force flag ('-f', \-f, $'\x2df', '+main', -\<newline>f); one written plainly was decided above.
 ! [[ $uq =~ $fpre || $uqa =~ $fpre ]] ||
@@ -1680,7 +1680,7 @@ while IFS= read -r r; do
       [ "$nm" != "$me" ] || key=${under:-$me}
     elif [ -z "$key" ] && [ "$kind" = merge ] && [[ $act =~ \([A-Za-z0-9][^\)]*\)[^\)]*[^[:space:].\)][^\)]*$ ]]; then
       # A hand-written Action with words after its bracket (a merge instruction) isn't the landing form: say which is.
-      hint=" (its Action has text after the closing bracket: relay exactly \"merge $what (<session name>)\", or \"merge $what (<session name>, approved under KEY)\", with nothing after it: session-status --relay KEY writes that)"
+      hint=" (its Action has text after the closing bracket: relay exactly \"merge $what (<session name>)\", or \"merge $what (<session name>, approved under KEY)\", with nothing after it: swarm approval relay KEY writes that)"
     fi
     # No tracker key (session-name keys): the user's words must name the target itself (REPO#ID; OWNER/ may precede).
     [ -n "$key" ] || key=$short

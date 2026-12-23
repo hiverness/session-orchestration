@@ -1,5 +1,5 @@
 # approvals.jq: the approval answers clicked in the coordinator pane, and the coordinator's relays of them, for
-# session-status --approvals and --relay. Input (jq -Rn): rows of a coordinator's transcript and its predecessors' that
+# swarm approval list and --relay. Input (jq -Rn): rows of a coordinator's transcript and its predecessors' that
 # name a pane answer or a relay, in any order (a row of held answers gives one per line). Output: one object per distinct answer, newest first,
 # {key, ts, quote, relays: [{to, action, ts}]}: quote is the answer as verify-approval.sh matches it, relays the
 # SendMessage relays of that quote sent since it (one sent before a later click of the same answer doesn't count).

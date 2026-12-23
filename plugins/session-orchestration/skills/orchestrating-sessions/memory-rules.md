@@ -9,20 +9,20 @@ or act on a retro's approved proposals.
   drafted but haven't sent, and open requests to sessions. Nothing the status or the pane holds: no ask queued on
   the pane restated (the pane keeps it across handovers), no copied status or quoted approvals. Name the session's id
   when there is one. A landing waiting on its relay names the key, the session and the PR, never a ready relay command
-  or block: the successor runs `session-status --relay` itself. Write "on you", "the user" or "your call" in an
+  or block: the successor runs `swarm approval relay` itself. Write "on you", "the user" or "your call" in an
   entry that waits on the user: that puts it at the top of the pane.
-- **`--start` prints the file, so don't Read it**: what waits on the user first, then the newest, each cut at 300
-  bytes; `session-status --pending --brief N` prints the next ones, a grep of the label one whole.
-- Add an entry with `session-status --pending-add 'LABEL: what waits, on whom'`: it dates the line, puts it where the
+- **`swarm coord start` prints the file, so don't Read it**: what waits on the user first, then the newest, each cut at 300
+  bytes; `swarm pending show --brief N` prints the next ones, a grep of the label one whole.
+- Add an entry with `swarm pending add 'LABEL: what waits, on whom'`: it dates the line, puts it where the
   pane reads it (above any heading after the entries) and refuses one over 298 bytes or a LABEL in use, whose
-  entry it shows. The same matter in new words: `--pending-add --replace`. An Edit costs a Read of the whole file first.
+  entry it shows. The same matter in new words: `swarm pending add --replace`. An Edit costs a Read of the whole file first.
 - Say in the entry when it ends, as its last sentence (after a word and a full stop: `LABEL: ask ops. Drop after …`), and a script takes it out (an entry of one line only):
   - `Drop after 2026-12-31`: the first look after that day.
   - `Drop once OWNER/REPO#12 merged` (`#12` alone: this project's repo): the first Start after the merge.
-- Any other entry: `session-status --pending-done LABEL -- REASON` once it's done (PR merged, session replied,
+- Any other entry: `swarm pending done LABEL -- REASON` once it's done (PR merged, session replied,
   ticket moved). One reworded to just `KEY: done` leaves too, but one with anything more in it, a label of several
   words, or a PR it doesn't call merged, stays. At Start, check
-  each entry against the status and the replies, and fix each one `--start` lists under "Handoff entries past one short
+  each entry against the status and the replies, and fix each one `swarm coord start` lists under "Handoff entries past one short
   line". A decision still waiting on the user stays.
 - A card is on the Inbox or the pane already: never copy it into an entry, not its text nor its key.
 - **A PR waiting for a human reviewer is "waiting on review", not "on you"**, until a human approved it and the
@@ -34,12 +34,12 @@ or act on a retro's approved proposals.
   a `CLAUDE.md` line puts in the checkout has no archive: delete its finished entries by hand.
 - Whatever way an entry leaves, it moves to the archive (`NAME-archive.md`, one line each, with its dates and REASON)
   with its files, so nothing is lost. LABEL is the entry's text after its date, up to the first ` (` or `:`
-  (`PROJ-12 (abc): …` → `PROJ-12`); where two entries share one, `--pending-done` takes the start of the text. A
+  (`PROJ-12 (abc): …` → `PROJ-12`); where two entries share one, `swarm pending done` takes the start of the text. A
   reworded entry keeps its LABEL: a new LABEL is a new entry, and the old one is archived with reason `unknown`.
 - Detail that doesn't fit the line goes in `NAME/SLUG.md` beside the file. SLUG is LABEL with each run of characters
   other than `A-Za-z0-9._-` turned into `-` (`deploy window` → `deploy-window`). Keep it under 4 KB, with only
   what's current (Notices says when it grows past).
-- A hook records every wording of every entry in `NAME/SLUG.history.md` as the file changes. `--pending-history
+- A hook records every wording of every entry in `NAME/SLUG.history.md` as the file changes. `swarm pending history
   LABEL [--last N]` prints it. It's for retro and for the rare entry whose past you need: don't read history files by
   default.
 
@@ -74,7 +74,7 @@ Sessions append to it; you prune it.
 - **Team memory** (shared mode): a line true and useful to a collaborator on another machine, with another account
   and coordinator, is tagged `[team]` (`- <date> <TASK>: [team] …`); in doubt, it's personal. Sessions read the repo's
   `.claude/coordination/memory.md` (and its `memory/<topic>.md`, P's topic names) before yours ([worker.md](worker.md),
-  Project memory). `[team]` lines never go into it directly: when you prune, run `session-status --init
+  Project memory). `[team]` lines never go into it directly: when you prune, run `swarm init
   --team-memory` (the gather) and put its `Team PR:` line on the pane as one ask with its diff, as `--shared`'s.
   `[team]` lines leave your memory on the first gather after that PR merges: don't delete them by hand. What it
   commits: [setting-up-coordination's Shared mode](../setting-up-coordination/SKILL.md#shared-mode). Without shared mode
@@ -86,7 +86,7 @@ Sessions append to it; you prune it.
   deferred task files (in the folder `cases tasks` prints) and skill drafts (`skill-drafts list`). Its report's
   `Person-file edits` pairs are yours to apply, each with Edit.
 - **A retro only measures and proposes** (the `retro` skill). When the user approves some of its proposals, start a
-  fresh followups session for them (`session-status --launch retro-<scope>-<N>-followups --kind build --brief-file
+  fresh followups session for them (`swarm session launch retro-<scope>-<N>-followups --kind build --brief-file
   FILE`, from the report's name `retro-<scope>-<N>`; FILE's brief: that report in the replies folder plus the approved numbers, reporting in
   `replies/retro-<scope>-<N>-followups.md`; a proposal that edits an untracked person file is yours to
   make, since no background session may edit the main checkout: its isolation guard refuses it). Never resume the

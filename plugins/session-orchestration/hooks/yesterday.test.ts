@@ -6,7 +6,7 @@ const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'c
 const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 160, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } as const
 const NOW = Date.UTC(2026, 9, 22, 7, 0) // a Thursday
 const AT = Date.UTC(2026, 9, 21, 10) / 1000
-// A brief as session-status --yesterday --json prints it: each item its kind, task key, people, source, time, text.
+// A brief as swarm status brief --json prints it: each item its kind, task key, people, source, time, text.
 const BRIEF = (since: string, how: string, more: object = {}) => JSON.stringify({
   since, from: AT, how, notes: [], template: '', failed: [],
   tasks: { 'PROJ-1': { status: 'In Review', title: 'Fix it' } },
@@ -60,15 +60,15 @@ test('y opens the brief on the last working day: a section per kind, a row per t
   on('process.run', async (_, e) => {
     const args = e.argv.slice(2)
     runs.push(e.argv.slice(1))
-    const stdout = args[0] === '--yesterday' ? BRIEF(args[2] ?? '2026-10-21', args[2] ? 'picked' : 'last working day') : ''
+    const stdout = args[1] === 'brief' ? BRIEF(args[3] ?? '2026-10-21', args[3] ? 'picked' : 'last working day') : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  const reads = () => runs.filter(r => r[1] === '--yesterday').map(r => r.slice(1))
+  const reads = () => runs.filter(r => r[2] === 'brief').map(r => r.slice(1))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'yesterday' })
-  expect(reads()).toEqual([['--yesterday', '--json']])
+  expect(reads()).toEqual([['status', 'brief', '--json']])
   expect(await ui.find({ type: 'Text', text: /Since 2026-10-21 Wed \(last working day\)/ })).toBeDefined()
   for (const title of ['MOVED', 'WAITS ON YOU', 'YOU WAIT ON', 'NEW FOR YOU', 'WORKED ON'])
     expect(await ui.find({ type: 'Text', text: new RegExp(`^${title}$`) })).toBeDefined()
@@ -95,13 +95,13 @@ test('y opens the brief on the last working day: a section per kind, a row per t
   expect(await ui.find({ type: 'Text', text: /^MOVED$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'yd-later' })).toBeUndefined()
   await ui.press({ key: 'yd-earlier' })
-  expect(reads().at(-1)).toEqual(['--yesterday', '--json', '2026-10-20'])
+  expect(reads().at(-1)).toEqual(['status', 'brief', '--json', '2026-10-20'])
   expect(await ui.find({ type: 'Text', text: /Since 2026-10-20 Tue \(picked\)/ })).toBeDefined()
   await ui.press({ key: 'yd-later' })
-  expect(reads().at(-1)).toEqual(['--yesterday', '--json', '2026-10-21'])
+  expect(reads().at(-1)).toEqual(['status', 'brief', '--json', '2026-10-21'])
   // On to today: back to the last working day.
   await ui.press({ key: 'yd-later' })
-  expect(reads().at(-1)).toEqual(['--yesterday', '--json'])
+  expect(reads().at(-1)).toEqual(['status', 'brief', '--json'])
   expect(await ui.find({ type: 'Button', key: 'yd-later' })).toBeUndefined()
   // No template in the brief: no standup is written.
   expect(runs.some(r => r[0]?.endsWith('/standup-summary'))).toBe(false)
@@ -119,7 +119,7 @@ test('a brief with a template: the standup is written from the brief on stdin an
     const summary = String(e.argv[1]).endsWith('/standup-summary')
     if (summary) stdins.push(e.init?.stdin ?? '')
     const stdout = summary ? (fail ? 'model call failed: rate limited' : 'Yesterday I worked on the fix.\n')
-      : e.argv[2] === '--yesterday' ? BRIEF('2026-10-21', 'last working day', { template: 'Yesterday I worked on <tasks>.' }) : ''
+      : e.argv[3] === 'brief' ? BRIEF('2026-10-21', 'last working day', { template: 'Yesterday I worked on <tasks>.' }) : ''
     return { value: { exitCode: summary && fail ? 1 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))

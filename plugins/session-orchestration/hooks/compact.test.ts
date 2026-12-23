@@ -31,7 +31,7 @@ const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | no-wt
 Other sessions:
   "busy one" working 8m — Reading (claude attach 22222222)`
 
-test('rows show ctx; an idle session\'s card offers Compact, which runs session-status --compact and says how it went', async ($, on) => {
+test('rows show ctx; an idle session\'s card offers Compact, which runs swarm session compact and says how it went', async ($, on) => {
   mock.clock(on, { now: NOW })
   const runs: string[][] = []
   const toasts: string[] = []
@@ -42,10 +42,10 @@ test('rows show ctx; an idle session\'s card offers Compact, which runs session-
   on('process.run', async (_, e) => {
     const args = e.argv.slice(2)
     runs.push(args)
-    const stdout = args[0] === '--activity'
+    const stdout = args[1] === 'activity'
       ? [line('11111111-aaaa', 'fix it', 'blocked', 870_000, 1_000_000, 'idle'), line('22222222-bbbb', 'busy one', 'working', 300_000, 1_000_000, 'busy')].join('\n')
-      : args[0] === '--compact' ? '"fix it" (11111111) is compacting: stopped while idle, resumed with /compact\n'
-      : args.length === 0 ? STATUS : ''
+      : args[1] === 'compact' ? '"fix it" (11111111) is compacting: stopped while idle, resumed with /compact\n'
+      : args.length === 1 ? STATUS : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -62,7 +62,7 @@ test('rows show ctx; an idle session\'s card offers Compact, which runs session-
   // The idle one: Compact, which runs the command and toasts its line.
   await ui.press({ key: 'task-PROJ-4157' })
   await ui.press({ key: 'act-z' })
-  expect(runs).toContainEqual(['--compact', '11111111-aaaa'])
+  expect(runs).toContainEqual(['session', 'compact', '11111111-aaaa'])
   expect(toasts.some(t => /is compacting/.test(t))).toBe(true)
   await ui.unmount()
 })
@@ -82,12 +82,12 @@ test('a second Compact press while one runs does nothing but say so; the button 
   on('process.run', async (_, e) => {
     const args = e.argv.slice(2)
     runs.push(args)
-    if (args[0] === '--compact') {
+    if (args[1] === 'compact') {
       started = true
       await held // still stopping and resuming
     }
-    const stdout = args[0] === '--activity' ? line('11111111-aaaa', 'fix it', 'blocked', 870_000, 1_000_000, started && !done ? 'busy' : 'idle')
-      : args[0] === '--compact' ? '"fix it" (11111111) is compacting\n' : args.length === 0 ? STATUS : ''
+    const stdout = args[1] === 'activity' ? line('11111111-aaaa', 'fix it', 'blocked', 870_000, 1_000_000, started && !done ? 'busy' : 'idle')
+      : args[1] === 'compact' ? '"fix it" (11111111) is compacting\n' : args.length === 1 ? STATUS : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -108,7 +108,7 @@ test('a second Compact press while one runs does nothing but say so; the button 
   done = true
   release()
   await first
-  expect(runs.filter(r => r[0] === '--compact')).toHaveLength(1)
+  expect(runs.filter(r => r[1] === 'compact')).toHaveLength(1)
   expect((await ui.find({ type: 'Button', key: 'act-z' }))?.text).toMatch(/Compact$/)
   await ui.unmount()
 })

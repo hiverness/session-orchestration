@@ -385,7 +385,7 @@ while [ -n "$n" ]; do run brief "$n" < "$tmp/big" > "$tmp/b2"; cat "$tmp/b2" >> 
 # entries under a later heading show too (Start prints this in place of the file), a log's don't, whatever is below it;
 # a title that starts with a log's word hides nothing
 printf '# Log in and history work\n\n- 2026-10-02 a: x\n\n## Waiting on the user\nnote\n- 2026-10-01 b: y\n  z\n\n## Handoff log\n- l1\n### 2026-10\n- l2\n\n## Later\n- 2026-10-03 c: w\n' > "$tmp/sec"
-[ "$(run brief < "$tmp/sec")" = "$(printf -- '- [Waiting on the user] 2026-10-01 b: y z\n- [Later] 2026-10-03 c: w\n- 2026-10-02 a: x\n(an entry headed [HEADING] is below a later heading, where --pending-done, its Drop words and the pane miss it: move it up to the others)\n(3 more lines that are no entry, under "Waiting on the user", "Handoff log": a log or notes in the file)')" ] ||
+[ "$(run brief < "$tmp/sec")" = "$(printf -- '- [Waiting on the user] 2026-10-01 b: y z\n- [Later] 2026-10-03 c: w\n- 2026-10-02 a: x\n(an entry headed [HEADING] is below a later heading, where swarm pending done, its Drop words and the pane miss it: move it up to the others)\n(3 more lines that are no entry, under "Waiting on the user", "Handoff log": a log or notes in the file)')" ] ||
   fail "brief's later headings: $(run brief < "$tmp/sec")"
 for t in Backlog 'Browser history' 'Fix the login dialog' 'Done when ops confirm' 'Resolved? ask the user'; do
   grep -qF -- "- [$t] 2026-10-01 b: y" <<<"$(printf -- '- 2026-10-02 a: x\n\n## %s\n- 2026-10-01 b: y\n' "$t" | run brief)" || fail "brief hides what is under ## $t"; done

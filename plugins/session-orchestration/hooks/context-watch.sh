@@ -11,10 +11,10 @@
 #   name_kind: the app's `Handoff from your predecessor`, a free-text brief; the coordinator's name makes a coordinator,
 #   KEY-coordinator a sub, any other a task keyed by the whole name, N `named` in .kind); a session with none isn't coordinated: no messages. Either
 #   takes the key of a later `Session task: KEY` line in its tail at its name_session call). A task
-#   or review whose tail matches lib.sh's coord_re (session-status's coordinator test; a keyed task or a review:
+#   or review whose tail matches lib.sh's coord_re (swarm's coordinator test; a keyed task or a review:
 #   coord_pane_re, its open_pane branch alone) is a coordinator from then on;
 #   one without messages tests this call's own stdin instead, so it never reads the transcript.
-# - Chunk and task texts end with the self-handover (session-status --handover --self), coordinator or not; they message
+# - Chunk and task texts end with the self-handover (swarm session handover --self), coordinator or not; they message
 #   the coordinator only when it fails or makes no progress. In a coordinator-app session (grants.sh app_hosted) every
 #   text names no handover command: the app hands over (interfaces/app.md, Handover).
 # - Window: lib.sh compact_window (env, the project's settings, the user's, else the expected one:
@@ -148,7 +148,7 @@ else
   # ponytail: the adapter at the session's cwd (the project root as a rule); a subfolder session misses its status-names
   a=$(adapter_path . 2>/dev/null)
   classify "$first" "$tp" "$a"   # lib.sh: sets kind, key and n
-  # a keyed task or a review runs session-status --start/--watch only to test or measure it: only open_pane counts
+  # a keyed task or a review runs swarm coord start or status watch only to test or measure it: only open_pane counts
   case "$kind $key" in 'task -') [ -z "$a" ] || names=$("$a" status-names 2>/dev/null); re=$(coord_re "${names:-}") ;;
     task*|review*) re=$(coord_pane_re) ;; esac
 fi
@@ -250,9 +250,9 @@ say() {
 }$1"; card=
 }
 texts() {   # where the handoff goes, the -prev-K rename, whom to tell, and (chunk and task) the self-handover
-  printf -v ss %q "${here%/hooks}/skills/orchestrating-sessions/session-status"
+  printf -v ss %q "${here%/hooks}/skills/orchestrating-sessions/swarm"
   # The exceptions come first: a coordinator's --escalate is refused once --self has superseded the session.
-  local hs=" Then, unless this handoff makes no progress on the one your first prompt's \`Supersedes:\` continued$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), hand yourself over: \`$ss --handover --self -- '<next step>'\` (the plugin's own continuation of this task, which a brief's \"start no session\" allows: worker.md, Work a message gives you), and do what it prints (rename yourself, end your turn); the coordinator needs no message. In those cases, or when that command fails, don't hand over: message it \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (it decides whether to escalate)."
+  local hs=" Then, unless this handoff makes no progress on the one your first prompt's \`Supersedes:\` continued$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), hand yourself over: \`$ss session handover --self -- '<next step>'\` (the plugin's own continuation of this task, which a brief's \"start no session\" allows: worker.md, Work a message gives you), and do what it prints (rename yourself, end your turn); the coordinator needs no message. In those cases, or when that command fails, don't hand over: message it \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (it decides whether to escalate)."
   # A handoff naming only files and lines makes the successor re-read them, up to the mark again with nothing edited.
   # Conditional: the hook can't tell a task that changes nothing (research, a plan awaiting sign-off). Indented: the handoff files are parsed by their `## ` lines.
   edits=; case $kind in chunk|task) edits=" If your task changes files and you have edited none yet, write the edits you decided on into it as text (per file, the text to replace and the new text, indented so no line of it starts with \`## \`): your successor applies them instead of re-reading what you read." ;; esac
@@ -262,7 +262,7 @@ texts() {   # where the handoff goes, the -prev-K rename, whom to tell, and (chu
     subcoordinator) where="\`## Handoff\` in $key-coordinator.md in the replies folder, with the status report at its top brought up to date"; tell=$hs ;;
     task) where="\`## Handoff\` in your replies file, with the status report at its top brought up to date (older handoffs and drafts move to $key-archive.md: worker.md, Replying)"; tell=$hs ;;
     *) where="coordinator-handover.md in the replies folder, the handover file: overwrite it with the state in no file, as ${here%/hooks}/skills/orchestrating-sessions/handover.md says"
-       tell=" Then start your successor with \`$ss --successor\` and do what it prints (that file has the steps)." ;;
+       tell=" Then start your successor with \`$ss coord successor\` and do what it prints (that file has the steps)." ;;
   esac
   . "$here/grants.sh"; app=; app_hosted || return 0
   app=1 tell=" The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks, which it does when a turn ends past its own mark."
@@ -288,7 +288,7 @@ fi
 # Subagent (sidechain) lines and all-zero usage (a synthetic or failed reply) don't count. A line with
 # usage.iterations counts its last `message` one: the totals add up every iteration (an advisor call splits the turn
 # in two, each re-reading the context) and leave the advisor's own read out.
-# The same pass tests a task session's tail (one with messages) against coord_re (lib.sh: session-status's definition): a match makes it
+# The same pass tests a task session's tail (one with messages) against coord_re (lib.sh: swarm's definition): a match makes it
 # a coordinator from then on, `Session task:` line or not, with its own at and text. Each extra process costs ~10 ms.
 # A compact_boundary resets it: a manual /compact writes no assistant line before the next prompt, so the usage
 # before it is stale (none after it: no ctx yet).

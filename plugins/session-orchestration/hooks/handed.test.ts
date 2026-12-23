@@ -43,8 +43,8 @@ test('a handed-over command is one plain line; a file that fails the same checks
   const blk = 'APPROVAL relayed from the user\nQuote: q\nAction: merge o/r#1 (s)\nSource: id /w'
   expect(relayBlock(`note\n${blk}\nsent\n`)).toBe(blk) // up to the Source line, not what follows
   expect(relayBlock('released 1.0')).toBe('')
-  expect(ranText(h, true, 'Source: id /w', blk)).toEndWith(`\nIt was your own session-status --relay; its relay block, whole:\n${blk}`)
-  const rel = { ...h, command: "session-status --relay PROJ-1 'merge o/r#1 (s)'" }
+  expect(ranText(h, true, 'Source: id /w', blk)).toEndWith(`\nIt was your own swarm approval relay; its relay block, whole:\n${blk}`)
+  const rel = { ...h, command: "swarm approval relay PROJ-1 'merge o/r#1 (s)'" }
   expect(ownRelay(rel, 's1')).toBe(true)
   expect(ownRelay({ ...h, command: "/p/swarm approval relay PROJ-1 'merge o/r#1 (s)'" }, 's1')).toBe(true)
   expect(ownRelay({ ...h, command: "docker swarm approval relay PROJ-1 'x'" }, 's1')).toBe(false)
@@ -103,7 +103,7 @@ test('a command the pane has as an action (a sign-in button) is refused, pointin
   on('session.id', async () => ({ value: 'sess-1' }))
   on('session.cwd', async () => ({ value: '/w/tree' }))
   const acts = '/w/.claude/coordinator-actions.json'
-  on('process.run', async (_, e) => ({ value: { ...ok, stdout: e.argv.includes('--root') ? '/w\n' : '' } }))
+  on('process.run', async (_, e) => ({ value: { ...ok, stdout: e.argv.includes('root') ? '/w\n' : '' } }))
   on('fs.exists', async (_, e) => ({ value: e.path === acts }))
   on('fs.read', async () => ({ value: JSON.stringify([{ label: 'Tool login', hotkey: 'g', command: 'npx -y @x/tool-cli@latest login' }]) }))
   const wrote: string[] = []
@@ -131,7 +131,7 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
   })
   on('process.run', async (_, e) => {
     if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String))
-    const out = e.argv.includes('--root') ? '/w\n' : e.argv.includes('--agents') ? 'sess-9\tplugin-x\tworking\tclaude\t1\t/repo\tbackground\n' : ''
+    const out = e.argv.includes('root') ? '/w\n' : e.argv.includes('agents') ? 'sess-9\tplugin-x\tworking\tclaude\t1\t/repo\tbackground\n' : ''
     return { value: { ...ok, stdout: out } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))

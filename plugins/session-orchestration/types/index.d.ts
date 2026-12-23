@@ -9,7 +9,7 @@ export type AskBody = { path: string; sha256: string; text: string; cut: number 
 export type Ask = {
   id: string; key: string; question: string; options: string[]; at: number
   details?: string; target?: string; body?: AskBody; kind?: AskKind; seen?: true; sending?: number
-  // A GitHub PR, OWNER/REPO#N: the ask applies while it is open (session-status's Stale section looks it up).
+  // A GitHub PR, OWNER/REPO#N: the ask applies while it is open (swarm status's Stale section looks it up).
   still_applies?: string
   // The Action a relay of the yes carries (asking.md): the answer prompt ends with `Action: <it>`.
   action?: string
@@ -22,7 +22,7 @@ export type Ask = {
   // Why the last such answer was put back (it didn't verify, or wasn't taken within 24 hours), drawn on both panes.
   bounced?: string
   // A feature ask (asking.md, Feature asks): the slices (session names) one Yes covers, what it covers of each, for how
-  // many days. Its Yes writes a feature grant (feat-*.json) the slices' hooks and session-status --feature read.
+  // many days. Its Yes writes a feature grant (feat-*.json) the slices' hooks and swarm approval feature read.
   feature?: AskFeature
 }
 export type FeatureCover = 'start' | 'land' | 'release'
@@ -31,7 +31,7 @@ export type AskFeature = { slices: string[]; covers: FeatureCover[]; days: numbe
 export type FeatureGrant = { file: string; key: string; root: string; slices: string[]; covers: FeatureCover[]; until: number; quote: string; at: number; by: string; landed: string[]; row?: string }
 export type AskAnswered = { option: string; by: string; cwd: string; name: string; at: number }
 // The project state the pane shows: the status command's output, the adapter's `pending` and `urls` text, and
-// the sessions the sweep saw (session-status --agents).
+// the sessions the sweep saw (swarm status agents).
 export type Board = { status: string; pending: string; urls: string; agents: string; at: string }
 // A project action (.claude/coordinator-actions.json, or a status `fix:` line): a command run in the project root.
 export type PaneAction = { label: string; hotkey?: string; command: string; when?: string }
@@ -69,7 +69,7 @@ export type SectionState = 'open' | 'line' | 'hidden'
 // `reset` the 5-hour limit resets, `time`) and the time (ms): when it was put off, or for reset and time when it returns.
 export type Snooze = { id: string; key?: string; until: string; at: number }
 
-// A card's Peek view: the row it shows under (its base id) and session-status --peek's text; loading while that runs.
+// A card's Peek view: the row it shows under (its base id) and swarm session peek's text; loading while that runs.
 export type Peek = { row: string; text: string; loading?: true }
 
 // The phone inbox as the pane shows it: the page's url, the devices paired and those asking to pair (their code to
@@ -94,11 +94,11 @@ declare module 'claude-code' {
       seenItems: Record<string, string[]> | null
       selected: string | null; dismissed: string[]
       actions: Actions | null; actionResult: ActionResult | null; actionBusy: string | null
-      // session-status --activity's text: what each live session is doing (refreshed every minute).
+      // swarm status activity's text: what each live session is doing (refreshed every minute).
       activity: string
       // Session ids a Compact press is running for: one at a time per session.
       compacting: string[]
-      // Session ids an Up or Down a rung press (session-status --set) is running for: one at a time per session.
+      // Session ids an Up or Down a rung press (swarm session set) is running for: one at a time per session.
       setting: string[]
       // The coordinator's stable name, set by /rename once the turn that called open_pane ends.
       naming: string | null
@@ -115,7 +115,7 @@ declare module 'claude-code' {
       // The brief tab is showing; the start day picked in it (null: the last working day).
       yesterday: boolean
       ydDay: string | null
-      // session-status --yesterday --json's text (the daily brief) for that day, when it was read (HH:MM); loading while it runs.
+      // swarm status brief --json's text (the daily brief) for that day, when it was read (HH:MM); loading while it runs.
       ydText: { day: string | null; text: string; at: string; loading?: true } | null
       // The standup (standup-summary) written from the reading `of` (its text); loading, or failed with the reason.
       ydSum: { of: string; text: string; loading?: true; failed?: string } | null
@@ -130,9 +130,9 @@ declare module 'claude-code' {
       perms: Perm[]
       // The unread answers in the answers folder (features.answers), newest first, read each minute.
       answers: Answer[]
-      // The configured terminal (session-status --config terminal), read each sweep: plain shows no tab or split.
+      // The configured terminal (swarm config get terminal), read each sweep: plain shows no tab or split.
       terminal: string
-      // The pane's label language (session-status --config ui.language: en | uk), read each sweep.
+      // The pane's label language (swarm config get ui.language: en | uk), read each sweep.
       uiLang: string
       // The header's details toggle (no hotkey): the cards' raw lines (commands, folders, status·extra·wt·session).
       details: boolean
@@ -140,7 +140,7 @@ declare module 'claude-code' {
       inboxWatched: string | null
       // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).
       heldAnswers: number
-      // The asks of nested projects that opted in (session-status --nested-roots), read each minute: each project's
+      // The asks of nested projects that opted in (swarm coord nested), read each minute: each project's
       // root, coordinator name, whether it set "all", hex16 of the root, asks store file and the asks this pane lists
       // (register.tsx nestedListed), and how many answered here wait for that project's own pane to take (Ask.answered).
       nested: { root: string; name: string; all?: true; hex: string; file: string; asks: Ask[]; waiting: number }[]

@@ -35,7 +35,7 @@ click.
   write is refused.
 - **A phone answer is a pane click.** It arrives as `Approval pane answer for KEY: OPTION. Asked: QUESTION`, with the click's
   ` Action: …` or ` Starts: …` ending. Treat it exactly like a pane click: it is the Quote for a relay
-  ([relaying.md](relaying.md)). It writes no grant, so `--relay` prints the relay block, not the go note
+  ([relaying.md](relaying.md)). It writes no grant, so `swarm approval relay` prints the relay block, not the go note
   (relaying.md, Grants). That covers land grants too: a phone Yes on a start ask writes no land grant, so the started
   session's landing needs a relay.
 - **Turning it off**: `phone_setup` with `""`. Unpairing a phone is the user's press on its Unpair button in the pane.

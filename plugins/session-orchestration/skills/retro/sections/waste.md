@@ -3,7 +3,7 @@
 ## Gather
 
 `sessions 7 P > sessions.tsv`, `events 7 P > events.tsv 2> events.txt`, `waits 7 5 P > waits.tsv 2> waits.txt`,
-`bgtasks 'session-status.*--watch' 7 P > bg-watch.tsv`, plus any `bgtasks` regex the project brief names (project
+`bgtasks 'swarm.*--watch' 7 P > bg-watch.tsv`, plus any `bgtasks` regex the project brief names (project
 scope), `replies 7 P > replies.tsv` (lost reports), and once they are written `waste <dir> 7 P > waste.txt` (the counts
 below, tallied from them and `denied.jsonl`). Refusals: count them from `denied.jsonl` for the window when it covers it
 (project scope: the lines whose `cwd` is the root or under it), else from `deny` rows in `events.tsv` whose `test`
@@ -24,7 +24,7 @@ wrong relayed claims (`self` rows plus corrections), lost reports (bg tasks SILE
 (`waste.txt`'s `relays` lines: by reason and per session, from the hook's `relay verified:`/`relay rejected:` lines; a
 session that rejected one asked the user again), edits refused because the file wasn't read yet (`waste.txt`'s
 `edits refused as unread` line: each, plus the Read of that file and the repeated edit after it), self-handovers
-before any edit (`waste.txt`'s `self-handovers before any edit` line: sessions that ran `session-status --handover
+before any edit (`waste.txt`'s `self-handovers before any edit` line: sessions that ran `swarm session handover
 --self` with no Edit or Write before it, their tokens and $: broad reads or a multi-case batch filled the context
 first; a review or research session edits nothing by design and counts too, so check the listed ids before you call it
 waste), waits over 5 minutes, those tagged `sleep` (the

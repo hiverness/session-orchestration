@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # session-status adapter for {{name}} (interface: session-orchestration status-reference.md). Written by
-# `session-status --init` for a GitHub repo; edit freely. Unanswered calls exit 2 and session-status uses its defaults.
-# session-status finds the task keys (session names, first prompts, worktree branches), asks `done` which are
+# `swarm init` for a GitHub repo; edit freely. Unanswered calls exit 2 and swarm uses its defaults.
+# swarm finds the task keys (session names, first prompts, worktree branches), asks `done` which are
 # finished (a merged PR, none open: they show under Leftovers) and looks the rest up with `tasks KEY…`, which adds
 # each key's PR words from GitHub. A PR belongs to the key in its branch name. An open PR's words end with the newest
 # comment by an owner, member or collaborator other than you on it or on an issue it fixes (~NAME@TIME[@issueN]), a
 # #N key's with its issue's. The PR lists (open, then merged), the open issues and your login (four gh queries) are cached for a minute; when gh fails, it isn't retried for a minute and the last good lists are used,
 # marked `(PRs as of HH:MM)`. `mine` lists the tasks you own (shared mode: a coordinator forwards notices only for
 # these): your open PRs' keys, and #N of the open issues assigned to you or, unassigned, closed by one of your PRs.
-# `owner KEY…` (ownership on start: session-status --claim) prints KEY<TAB>me|other|none: #N by the issue's
+# `owner KEY…` (ownership on start: swarm session claim) prints KEY<TAB>me|other|none: #N by the issue's
 # assignees, any other key by the authors of its open PRs (none open: none). `claim #N` assigns the issue to you;
 # any other key has no assignee to set (exit 2).
 set -uo pipefail
@@ -78,7 +78,7 @@ rows() {
 case ${1:-} in
   tasks)
     shift
-    [ $# -gt 0 ] || exit 2   # the sweep: session-status finds the keys and looks them up
+    [ $# -gt 0 ] || exit 2   # the sweep: swarm finds the keys and looks them up
     p=$(prs) || exit 1
     rows "$@" <<<"$p" ;;
   done)

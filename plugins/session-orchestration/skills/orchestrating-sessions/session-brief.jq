@@ -1,5 +1,5 @@
-# The daily brief, session-status --yesterday's data: built, checked against its format, drawn as text. By --arg mode:
-#   build  jq -n, session-status's parts as named arguments (below) → the brief
+# The daily brief, swarm status brief's data: built, checked against its format, drawn as text. By --arg mode:
+#   build  jq -n, swarm's parts as named arguments (below) → the brief
 #   check  a brief → nothing; its violations on stderr and exit 1
 #   text   a brief → the text view (jq -r): what moved, what waits on you, whom you wait on, what is new, what you
 #          worked on. discussed items aren't in it: they are for the list and the standup.
@@ -32,7 +32,7 @@ def old_rows: reduce lines[] as $l ({k: "", out: []};
         .out += [{kind: "moved", key: .k, source: "tracker", at: ($p[0] | sub("^ +"; "") | tonumber), text: ($p[1:] | join("\t"))}]
       elif $l | test("^[^ \t]") then .k = $p[0] | .out += [{task: $p[0], status: ($p[1] // ""), title: ($p[2:] | join("\t"))}]
       else . end) | .out;
-# Named arguments: since, from, how; and as raw text: events (session-status's own, `KIND<TAB>SOURCE<TAB>KEY<TAB>EPOCH<TAB>TEXT`),
+# Named arguments: since, from, how; and as raw text: events (swarm's own, `KIND<TAB>SOURCE<TAB>KEY<TAB>EPOCH<TAB>TEXT`),
 # adapter (its `brief` lines: an item or a task's head `{task, status, title}` as JSON, anything else a failure
 # message), old (its `yesterday` rows), notices (the messages module's notices.jsonl), notes, template.
 def build: $ARGS.named as $a

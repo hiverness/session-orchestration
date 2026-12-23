@@ -44,7 +44,7 @@ test('open_pane says when the folder is not set up for coordination', async ($, 
   let rootDir = '/work'
   on('session.id', async () => ({ value: 'sess-c' }))
   on('process.run', async (_, e) => ({ value: {
-    ...(e.argv.includes('--check') ? check : { exitCode: 0, stdout: e.argv.includes('--root') ? rootDir : e.argv.includes('--name-check') ? 'free other\n' : '' }),
+    ...(e.argv.includes('--check') ? check : { exitCode: 0, stdout: e.argv.includes('root') ? rootDir : e.argv.includes('name-check') ? 'free other\n' : '' }),
     stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -53,7 +53,7 @@ test('open_pane says when the folder is not set up for coordination', async ($, 
   expect(c.result).toBe(`Coordinator pane open. ${kept} This folder is covered by a parent: /work (work-coordinator) covers this folder. Tell the user, and ask whether this folder gets a coordinator of its own; if they meant the parent's project, its coordinator runs from there (skill setting-up-coordination).`)
   check = { exitCode: 1, stdout: 'unconfigured: /work/scratch has no adapter and no replies folder line\n' }
   const r = await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
-  expect(r.result).toBe(`Coordinator pane open. ${kept} Not set up for coordination (unconfigured: /work/scratch has no adapter and no replies folder line): run session-status --init and propose the setup (skill setting-up-coordination).`)
+  expect(r.result).toBe(`Coordinator pane open. ${kept} Not set up for coordination (unconfigured: /work/scratch has no adapter and no replies folder line): run swarm init and propose the setup (skill setting-up-coordination).`)
   // set up (--write --own): the root moved to the folder, and open_pane names it after the folder, not the parent
   check = { exitCode: 0, stdout: 'configured: /work/scratch (scratch-coordinator)\nactive: tracker=none host=github delegate=off\n' }
   rootDir = '/work/scratch'
@@ -80,9 +80,9 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
   let held = 'held other 0c0c0c0c-0000\n'
   const checked: unknown[] = []
   on('process.run', async (_, e) => {
-    if (e.argv.includes('--name-check')) checked.push([e.argv.slice(2), e.init?.cwd, e.init?.env?.CLAUDE_CODE_SESSION_ID])
+    if (e.argv.includes('name-check')) checked.push([e.argv.slice(2), e.init?.cwd, e.init?.env?.CLAUDE_CODE_SESSION_ID])
     return { value: {
-      exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--name-check') ? held : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      exitCode: 0, stdout: e.argv.includes('root') ? '/work/myproj' : e.argv.includes('name-check') ? held : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -91,7 +91,7 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
   const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' } as const
   // another coordinator runs: keep the name and ask
   expect(await open()).toBe('Coordinator pane open. Another live session (0c0c0c0c) holds "myproj-coordinator": a coordinator already runs. Stop here and ask the user which session coordinates; don\'t coordinate beside it.')
-  expect(checked).toEqual([[['--name-check', 'myproj-coordinator', '--named'], '/work/myproj', 'sess-c']])
+  expect(checked).toEqual([[['coord', 'name-check', 'myproj-coordinator', '--named'], '/work/myproj', 'sess-c']])
   // a successor: the old one still holds it
   held = 'held next 0a0a0a0a-0000\n'
   expect(await open()).toBe('Coordinator pane open. "myproj-coordinator" is still held by 0a0a0a0a, the coordinator you succeed: keep your name until it renames itself (successor.md next to the coordinator skill).')
@@ -119,7 +119,7 @@ test('open_pane watches the review inbox once and says whether its decisions wak
   const check = () => `configured: /work/p (p-coordinator)\nactive: tracker=none host=github delegate=off\n  review_inbox: start step\n  review_inbox url: ${url}\n`
   on('session.id', async () => ({ value: 'sess-c' }))
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--check') ? check() : e.argv.includes('--root') ? '/work/p' : e.argv.includes('--name-check') ? 'free other\n' : '',
+    exitCode: 0, stdout: e.argv.includes('--check') ? check() : e.argv.includes('root') ? '/work/p' : e.argv.includes('name-check') ? 'free other\n' : '',
     stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -207,7 +207,7 @@ test('a queued approval becomes buttons; a click submits the answer once and cle
     return { text: e.text }
   })
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--pending') ? 'PENDING TEXT' : 'STATUS TEXT', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('show') ? 'PENDING TEXT' : 'STATUS TEXT', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -284,7 +284,7 @@ test('a pane in a session not holding the coordinator name sends no answer: the 
   on('session.id', async () => ({ value: 'sess-t' }))
   let held = 'held other 0c0c0c0c-0000\n' // /coordinator run in a task session, its coordinator live elsewhere
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--name-check') ? held : '', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('root') ? '/work/myproj' : e.argv.includes('name-check') ? held : '', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -321,7 +321,7 @@ test('a click returns before the coordinator-name check ends; the answer is held
   const hold = () => { check = new Promise<string>(r => { release = r }) } // the name check waits until the test lets it answer
   hold()
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--name-check') ? await check : '', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('root') ? '/work/myproj' : e.argv.includes('name-check') ? await check : '', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -383,8 +383,8 @@ test('the asks sweep keeps a passing coordinator-name check; a rename or any oth
   let answer = 'free other\n' // a fresh session: open_pane names it at turn end
   let checks = 0
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--root') ? '/work/myproj' : e.argv.includes('--check') ? 'configured: /work/myproj (myproj-coordinator)\n'
-      : e.argv.includes('--name-check') ? (checks++, answer) : '', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('root') ? '/work/myproj' : e.argv.includes('--check') ? 'configured: /work/myproj (myproj-coordinator)\n'
+      : e.argv.includes('name-check') ? (checks++, answer) : '', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -706,7 +706,7 @@ test('Approve all merges counts and answers a nested project\'s merge asks with 
     return { value: undefined }
   })
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? 'free other' : '', stderr: '',
+    exitCode: 0, stdout: e.argv.includes('nested') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('root') ? '/w/proj' : e.argv.includes('name-check') ? 'free other' : '', stderr: '',
     isStdoutTruncated: false, isStderrTruncated: false },
   }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -772,9 +772,9 @@ test('Approve all merges does what each click would: answer times, full-key void
   const removed: string[] = []
   on('process.run', async (_, e) => {
     if (e.argv.join(' ').includes('rm -f')) removed.push(...e.argv.slice(3))
-    const out = e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator'
+    const out = e.argv.includes('nested') ? '/w/hivemind\thivemind-coordinator'
       : e.argv.includes('--check') ? 'configured: /w/proj (proj-coordinator)\nactive: tracker=none host=github delegate=off features=phone_inbox\n'
-      : e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? held : ''
+      : e.argv.includes('root') ? '/w/proj' : e.argv.includes('name-check') ? held : ''
     return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -976,7 +976,7 @@ test('a feature ask: the card draws its scope from the fields; its Yes writes fe
     if (e.argv.includes('mkdir -p "${1%/*}" && : > "$1"')) files.set(e.argv.at(-1) ?? '', '')
     // grants.sh's row lookup: the Yes row once it was submitted
     if (e.argv.some(x => x.endsWith('/hooks/grants.sh'))) return out(submits.includes(e.argv.at(-2) ?? '') ? 'row-1\n' : '')
-    return out(e.argv.includes('--root') ? '/w/proj' : e.argv.includes('--name-check') ? 'free other' : '')
+    return out(e.argv.includes('root') ? '/w/proj' : e.argv.includes('name-check') ? 'free other' : '')
   })
   on('fs.write', async (_, e) => { files.set(e.path, e.text); return { value: undefined } })
   on('fs.exists', async (_, e) => ({ value: files.has(e.path) || [...files.keys()].some(p => p.startsWith(`${e.path}/`)) }))
@@ -1059,8 +1059,8 @@ function sweep(on: On, status: string | (() => string) = STATUS, sections = '{}'
   const runs: string[][] = []
   on('process.run', async (_, e) => {
     runs.push(e.argv.slice(2))
-    const arg = e.argv[2]
-    const stdout = arg === '--dismiss' ? '' : arg === '--stop' ? `stopped "probe" (${e.argv[3]})` : arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : e.argv[3] === 'pane.sections' ? sections : e.argv[3] === 'ui.language' ? lang : typeof status === 'string' ? status : status()
+    const arg = e.argv.slice(2, 4).join(' ')
+    const stdout = arg === 'notices dismiss' ? '' : arg === 'session stop' ? `stopped "probe" (${e.argv[4]})` : arg === 'pending show' ? PENDING : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : e.argv[4] === 'pane.sections' ? sections : e.argv[4] === 'ui.language' ? lang : typeof status === 'string' ? status : status()
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1091,7 +1091,7 @@ test('rows say what they wait on in plain words; a section title folds it', asyn
   // a plain entry (not stale, not on the user) archives too, in the user's words
   await ui.press({ key: 'pend-PROJ-4842 all done.' })
   await ui.press({ key: 'act-e' })
-  expect(runs).toContainEqual(['--pending-done', 'PROJ-4842 all done.', '--', 'archived from the pane'])
+  expect(runs).toContainEqual(['pending', 'done', 'PROJ-4842 all done.', '--', 'archived from the pane'])
   await ui.press({ key: 'sec-Pending' })
   expect((await ui.find({ type: 'Button', key: 'sec-Pending' }))?.text).toMatch(/PENDING 2 ▸/)
   expect(await ui.find({ type: 'Button', key: 'pend-PROJ-4842 all done.' })).toBeUndefined()
@@ -1127,7 +1127,7 @@ test('pane.sections: a section open, one line or hidden; a title press writes it
   expect(await ui.find({ type: 'Button', key: notice })).toBeDefined()
   await ui.press({ key: 'sec-In review' })
   expect((await ui.find({ type: 'Button', key: 'sec-In review' }))?.text).toMatch(/IN REVIEW \d+ ▸/)
-  expect(runs.filter(r => r[0] === '--pane-section')).toEqual([['--pane-section', 'notices', 'open'], ['--pane-section', 'in-review', 'line']])
+  expect(runs.filter(r => r[1] === 'pane-section')).toEqual([['config', 'pane-section', 'notices', 'open'], ['config', 'pane-section', 'in-review', 'line']])
   await ui.unmount()
 })
 
@@ -1152,8 +1152,8 @@ test('Pending leaves out the on-you entries shown above; each title or row press
       used.push(`${e.argv.at(-1)}`)
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    const arg = e.argv[2]
-    const stdout = arg === '--pending' ? pending : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : STATUS
+    const arg = e.argv.slice(2, 4).join(' ')
+    const stdout = arg === 'pending show' ? pending : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : STATUS
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1276,7 +1276,7 @@ test('the Answers section lists the folder\'s files; Mark as read archives one, 
   on('process.run', async (_, e) => {
     const args = e.argv.slice(2)
     runs.push(args)
-    const stdout = args[0] !== '--answers' ? '' : args[1] === '--read' ? `archived ${args[2]}` : '/h/answers\n'
+    const stdout = args[1] !== 'answers' ? '' : args[2] === 'read' ? `archived ${args[3]}` : '/h/answers\n'
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1308,7 +1308,7 @@ test('the Answers section lists the folder\'s files; Mark as read archives one, 
   await ui.press({ key: 'act-k' })
   expect(submitted).toEqual([explainText(parseAnswer('2026-11-25-why.md', 'Why is the build slow?', 0), '/h/answers/2026-11-25-why.md')])
   await ui.press({ key: 'act-e' })
-  expect(runs).toContainEqual(['--answers', '--read', '2026-11-25-why.md'])
+  expect(runs).toContainEqual(['report', 'answers', 'read', '2026-11-25-why.md'])
   expect(await ui.find({ type: 'Button', key: 'answer-2026-11-25-why.md' })).toBeUndefined()
   await ui.unmount()
 })
@@ -1331,7 +1331,7 @@ test('a notice can be dismissed; a leftover\'s command copied', async ($, on) =>
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'Notices-mail      Accountant: pay the levy' })
   await ui.press({ key: 'act-x' })
-  expect(runs).toContainEqual(['--dismiss', 'mail      Accountant: pay the levy']) // kept on disk, for every session
+  expect(runs).toContainEqual(['notices', 'dismiss', 'mail      Accountant: pay the levy']) // kept on disk, for every session
   expect(toasts).toEqual([]) // silent when it's kept
   expect(await ui.find({ type: 'Text', text: /pay the levy/ })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'sec-Notices' })).toBeUndefined()
@@ -1346,12 +1346,12 @@ test('a full sweep gets 7 minutes; one that fails keeps the last good rows under
   let fail = false
   const caps: (number | undefined)[] = []
   on('process.run', async (_, e) => {
-    const arg = e.argv[2]
-    if (arg === undefined) {
+    const arg = e.argv.slice(2, 4).join(' ')
+    if (arg === 'status') {
       caps.push(e.init?.timeoutMs)
       if (fail) throw new Error('aborted: still running after 600000ms')
     }
-    const stdout = arg === '--pending' ? PENDING : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : STATUS
+    const stdout = arg === 'pending show' ? PENDING : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : STATUS
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1392,8 +1392,8 @@ test('a stale prompt is listed apart, not counted on you, with Stop', async ($, 
   const before = runs.length
   await ui.press({ key: 'act-s' })
   // it stops the session itself, then sweeps again
-  const stop = runs.findIndex((r, i) => i >= before && r[0] === '--stop')
-  expect(runs[stop]).toEqual(['--stop', '91d21a06'])
+  const stop = runs.findIndex((r, i) => i >= before && r[1] === 'stop')
+  expect(runs[stop]).toEqual(['session', 'stop', '91d21a06'])
   expect(runs.length).toBeGreaterThan(stop + 1)
   expect(toasts).toEqual(['stopped "probe" (91d21a06)'])
   expect(copied).toEqual([])
@@ -1511,8 +1511,8 @@ test('WAITING ON YOU lists what the header counts: sessions, pending items on yo
   mock.clock(on)
   const pending = '- 2026-10-05 PROJ-3849 (#224): on you: reply to a review.\n- 2026-10-05 PROJ-4679 your call: prod data.\n- 2026-10-06 docs-audit (61c8fb76): on you: pick findings.'
   on('process.run', async (_, e) => {
-    const arg = e.argv[2]
-    const stdout = arg === '--pending' ? pending : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS : STATUS
+    const arg = e.argv.slice(2, 4).join(' ')
+    const stdout = arg === 'pending show' ? pending : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : STATUS
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1861,7 +1861,7 @@ test('features.notify: an ask waiting unseen N minutes shows one local notificat
   let check = 'configured: /work (work-coordinator)\nactive: tracker=none host=github delegate=off features=notify\n  notify: nothing to do.\n  notify after: 5 min\n'
   on('process.run', async (_, e) => {
     if (e.argv[0] === 'osascript') shown.push([...e.argv])
-    const stdout = e.argv.includes('--check') ? check : e.argv.includes('--root') ? '/work' : ''
+    const stdout = e.argv.includes('--check') ? check : e.argv.includes('root') ? '/work' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1919,7 +1919,7 @@ test('open_pane queues each migration ask once, by its key, and drops one the ru
   const runs: unknown[] = []
   on('process.run', async (_, e) => {
     if (e.argv.includes('--migrate')) runs.push([e.init?.cwd, e.init?.env?.CLAUDE_CODE_SESSION_ID])
-    const stdout = e.argv.includes('--check') ? check : e.argv.includes('--root') ? '/work' : e.argv.includes('--migrate') ? migrate : ''
+    const stdout = e.argv.includes('--check') ? check : e.argv.includes('root') ? '/work' : e.argv.includes('--migrate') ? migrate : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1934,7 +1934,7 @@ test('open_pane queues each migration ask once, by its key, and drops one the ru
     ['migrate-m2', 'm2: detected ghostty: run setup to record it; second account found, accounts off', ['Apply', 'Decline']],
     ['migrate-h1', 'h1: project memory is one flat file (~/m.md): a session splits it', ['Start a session', 'Not now']],
   ])
-  expect(asks()[0]?.details).toBe('What it changes:\napprovals.delegate=true → .claude/coordination.local.json\n\nApply: session-status --init --migrate --apply=m1. Decline: session-status --init --migrate --decline=m1 (open_pane stops asking; --check still names it).')
+  expect(asks()[0]?.details).toBe('What it changes:\napprovals.delegate=true → .claude/coordination.local.json\n\nApply: swarm init --migrate --apply=m1. Decline: swarm init --migrate --decline=m1 (open_pane stops asking; --check still names it).')
   const ids = asks().map(a => a.id)
   // a reopen whose text changed re-queues in place; a finished run that no longer lists m2 drops its ask
   migrate = ['[m1 ask] delegation found in CLAUDE.local.md: run setup to move it', '[h1 hand] project memory is one flat file (~/m.md): a session splits it', 'stamp: not yet (open: m1 h1)'].join('\n')
@@ -1974,7 +1974,7 @@ test('queued asks live in a store per project root: a new coordinator finds them
     store = e.text
     return { value: undefined }
   })
-  on('process.run', async (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('--root') ? '/work' : e.argv.includes('--name-check') ? 'free other' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', async (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('root') ? '/work' : e.argv.includes('name-check') ? 'free other' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   const submitted: string[] = []
   const toasts: string[] = []
@@ -2182,7 +2182,7 @@ test('reply answers the from it is given, else tries the live coordinators the p
   let inbox = { exitCode: 3, stdout: '', stderr: '' } // no replies folder: the inbox takes nothing
   const ran: unknown[] = [], queued: unknown[] = []
   on('process.run', async (_, e) => {
-    if (e.argv[2] === '--inbox-add') {
+    if (e.argv[3] === 'add') {
       queued.push([e.argv.slice(2), e.init?.cwd, e.init?.stdin, e.init?.env?.CLAUDE_CODE_SESSION_ID])
       return { value: { ...inbox, isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -2200,7 +2200,7 @@ test('reply answers the from it is given, else tries the live coordinators the p
   expect((await reply({ text: 'PROJ-1 accepted', to: 'uds:/tmp/w.sock' })).result).toBe('Sent to uds:/tmp/w.sock.')
   expect(ran).toEqual([]) // an answer needs no lookup
   expect((await reply({ text: 'PROJ-1 · b · coding' })).result).toBe('Sent to old-coordinator.')
-  expect(ran).toEqual([[['--coordinator'], '/work/proj', 'sess-3']]) // the worker itself left out
+  expect(ran).toEqual([[['coord', 'live'], '/work/proj', 'sess-3']]) // the worker itself left out
   live = []
   expect((await reply({ text: 'PROJ-1 · b · blocked' })).deny).toBe('reply: not delivered (proj-coordinator: no session by that name; old-coordinator: no session by that name). The replies file is your report.')
   coords = ''
@@ -2214,7 +2214,7 @@ test('reply answers the from it is given, else tries the live coordinators the p
   // another project's coordinator, asleep: session-status --to queues it in that project's inbox, or says why not
   inbox = { exitCode: 2, stdout: '', stderr: 'only this project\'s coordinator writes to another project\'s inbox\n' }
   expect((await reply({ text: 'ask', to: 'other-coordinator' })).deny).toBe('reply: not delivered (other-coordinator: no session by that name; not queued: only this project\'s coordinator writes to another project\'s inbox). The replies file is your report.')
-  const add = (to?: string) => ['--inbox-add', ...(to ? ['--to', to] : []), 'sess-3']
+  const add = (to?: string) => ['inbox', 'add', ...(to ? ['--to', to] : []), 'sess-3']
   expect(queued).toEqual([[add(), '/work/proj', 'PROJ-1 · b · blocked', 'sess-3'], [add(), '/work/proj', 'PROJ-1 · b · idle', 'sess-3'],
     [add(), '/work/proj', 'PROJ-1 · b · idle', 'sess-3'], [add('proj-coordinator'), '/work/proj', 'PROJ-1 · b · done', 'sess-3'],
     [add('other-coordinator'), '/work/proj', 'ask', 'sess-3']])
@@ -2228,7 +2228,7 @@ test('reply with hold waits in the inbox for the coordinator\'s watcher, and goe
   let held = { exitCode: 0, stdout: '/work/docs/replies/coordinator-inbox.md #4\n', stderr: '' }
   const added: unknown[] = []
   on('process.run', async (_, e) => {
-    if (e.argv[2] === '--inbox-add') {
+    if (e.argv[3] === 'add') {
       added.push([e.argv.slice(2), e.init?.stdin])
       return { value: { ...held, isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -2264,9 +2264,9 @@ test('reply with hold waits in the inbox for the coordinator\'s watcher, and goe
   // no watcher running (exit 4): sent now
   held = { exitCode: 4, stdout: '', stderr: 'no coordinator watcher running: send it now' }
   expect((await reply({ text: 'PROJ-1 · b · done', hold: true })).result).toBe('Sent to proj-coordinator.')
-  expect(added).toEqual([[['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · idle'], [['--inbox-add', '--hold', 'sess-3'], 'Done: PR #3 merged.\nBlocker: none.'],
-    [['--inbox-add', '--hold', 'sess-3'], 'Done: PR #3 merged.\n**Blocker:** _none_'],
-    [['--inbox-add', '--hold', 'sess-3'], 'PROJ-1 · b · done']])
+  expect(added).toEqual([[['inbox', 'add', '--hold', 'sess-3'], 'PROJ-1 · b · idle'], [['inbox', 'add', '--hold', 'sess-3'], 'Done: PR #3 merged.\nBlocker: none.'],
+    [['inbox', 'add', '--hold', 'sess-3'], 'Done: PR #3 merged.\n**Blocker:** _none_'],
+    [['inbox', 'add', '--hold', 'sess-3'], 'PROJ-1 · b · done']])
   expect(sent).toEqual(['proj-coordinator: PROJ-1 · b · done'])
 })
 
@@ -2280,7 +2280,7 @@ test('the model\'s SendMessage by a name the engine refused goes to the socket o
     'lap-coordinator': [5, 'lap-coordinator is your coordinator on another computer: SendMessage reaches it only while this session is connected to Remote Control (/remote-control)'] }
   on('process.run', async (_, e) => {
     asked.push([e.argv.slice(2), e.init?.cwd])
-    const [rc, err] = exits[String(e.argv[3])] ?? [2, `no live session ${e.argv[3]} in any listed account`]
+    const [rc, err] = exits[String(e.argv[4])] ?? [2, `no live session ${e.argv[4]} in any listed account`]
     return { value: { exitCode: rc, stdout: rc ? '' : 'uds:/tmp/cc-socks/42.sock\n', stderr: `${err}\n`, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -2295,7 +2295,7 @@ test('the model\'s SendMessage by a name the engine refused goes to the socket o
   expect(await send('mine')).toEqual({ isDelivered: true }) // delivered by name: nothing asked
   expect(asked).toEqual([])
   expect(await send('other-coord')).toEqual({ isDelivered: true })
-  expect(asked).toEqual([[['--address', 'other-coord', '--other'], '/work/proj']])
+  expect(asked).toEqual([[['session', 'address', 'other-coord', '--other'], '/work/proj']])
   expect(await send('here-coord')).toEqual({ isDelivered: false, reason: 'nobody by that name' })
   expect(await send('nobody')).toEqual({ isDelivered: false, reason: 'nobody by that name' })
   expect(await send('down')).toEqual({ isDelivered: false, reason: 'nobody by that name; under another account: an account\'s session listing failed, so who carries down is unknown: try again' })
@@ -2320,8 +2320,8 @@ test('reply with report writes it to the replies file first; not written, nothin
   let checked: string[] = []
   on('process.run', async (_, e) => {
     if (e.argv[1] === '-c') checked = e.argv.slice(4)
-    if (e.argv[2] === '--report-file') filed.push([e.argv.slice(2), e.init?.cwd, e.init?.stdin])
-    const r = e.argv[2] === '--report-file' ? file : { exitCode: 0, stdout: 'proj-coordinator\n', stderr: '' }
+    if (e.argv[3] === 'file') filed.push([e.argv.slice(2), e.init?.cwd, e.init?.stdin])
+    const r = e.argv[3] === 'file' ? file : { exitCode: 0, stdout: 'proj-coordinator\n', stderr: '' }
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -2330,9 +2330,9 @@ test('reply with report writes it to the replies file first; not written, nothin
   expect((await reply({ text: 'PROJ-1 · b · coding', report: ' ' })).deny).toBe('reply: report, when given, is the report text.')
   expect((await reply({ text: 'PROJ-1 · b · coding', report: '# PROJ-1\nfull report' })).result)
     .toBe('Sent to proj-coordinator. Report written to /work/docs/replies/PROJ-1-fix.md.')
-  expect(filed).toEqual([[['--report-file', 'sess-3'], '/work/proj', '# PROJ-1\nfull report']])
+  expect(filed).toEqual([[['report', 'file', 'sess-3'], '/work/proj', '# PROJ-1\nfull report']])
   await reply({ text: 'PROJ-1 · b · coding', report: 'r', key: 'PROJ-1' })
-  expect(filed.at(-1)).toEqual([['--report-file', 'sess-3', 'PROJ-1'], '/work/proj', 'r'])
+  expect(filed.at(-1)).toEqual([['report', 'file', 'sess-3', 'PROJ-1'], '/work/proj', 'r'])
   file = { exitCode: 3, stdout: '', stderr: 'no replies folder' }
   expect((await reply({ text: 'PROJ-1 · b · coding', report: 'r' })).result).toBe('Sent to proj-coordinator. No replies folder, so the report went with the message.')
   file = { exitCode: 2, stdout: '', stderr: 'session sess-3 has no name to file the report under: name_session first\n' }
@@ -2346,7 +2346,7 @@ test('reply with report writes it to the replies file first; not written, nothin
   // done with key and no report: the text is the report, so a new coordinator finds <KEY>.md
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })).result)
     .toBe('Sent to proj-coordinator. Report written to /work/docs/replies/PROJ-1-fix.md.')
-  expect(filed.at(-1)).toEqual([['--report-file', '--if-none', 'sess-3', 'PROJ-1'], '/work/proj', 'PROJ-1 · b · done'])
+  expect(filed.at(-1)).toEqual([['report', 'file', '--if-none', 'sess-3', 'PROJ-1'], '/work/proj', 'PROJ-1 · b · done'])
   // a report already there is kept (exit 4); no replies folder: the text isn't sent twice; a failed filing still sends
   file = { exitCode: 4, stdout: '/work/docs/replies/PROJ-1.md\n', stderr: '' }
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'report', key: 'PROJ-1' })).result).toBe('Sent to proj-coordinator.')
@@ -2385,7 +2385,7 @@ test('reply done report refuses a report page retro.py didn\'t render, and opens
       const h = v === undefined ? { exitCode: 1, stdout: '', stderr: 'No such file or directory' } : { exitCode: 0, stdout: v.slice(0, 4096), stderr: '' }
       return { value: { ...h, isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    const r = { exitCode: 0, stdout: e.argv[2] === '--coordinator' ? 'proj-coordinator\n' : '', stderr: '' }
+    const r = { exitCode: 0, stdout: e.argv[3] === 'live' ? 'proj-coordinator\n' : '', stderr: '' }
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -2417,8 +2417,8 @@ test('reply with artifact records the page first and links it; not recorded, not
   let rec = { exitCode: 0, stdout: '/work/docs/replies/report-artifacts.tsv\n', stderr: '' }
   const ran: unknown[] = []
   on('process.run', async (_, e) => {
-    if (e.argv[2] === '--report-artifact') ran.push([e.argv.slice(2), e.init?.cwd])
-    const r = e.argv[2] === '--report-artifact' ? rec : { exitCode: 0, stdout: 'proj-coordinator\n', stderr: '' }
+    if (e.argv[3] === 'artifact') ran.push([e.argv.slice(2), e.init?.cwd])
+    const r = e.argv[3] === 'artifact' ? rec : { exitCode: 0, stdout: 'proj-coordinator\n', stderr: '' }
     return { value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -2429,7 +2429,7 @@ test('reply with artifact records the page first and links it; not recorded, not
   expect((await reply({ text: 'PROJ-1 done', artifact })).deny).toBe('reply: artifact needs key, the report\'s task key.')
   expect((await reply({ text: 'PROJ-1 done', key: 'PROJ-1', artifact: { url } })).deny).toBe('reply: artifact needs url, version_id, file and kind.')
   expect((await reply({ text: 'PROJ-1 done', key: 'PROJ-1', artifact })).result).toBe('Sent to proj-coordinator. Page recorded.')
-  expect(ran).toEqual([[['--report-artifact', 'sess-3', 'PROJ-1', 'research', '/work/docs/replies/PROJ-1.md', url, 'v-2'], '/work/proj']])
+  expect(ran).toEqual([[['report', 'artifact', 'sess-3', 'PROJ-1', 'research', '/work/docs/replies/PROJ-1.md', url, 'v-2'], '/work/proj']])
   await reply({ text: `PROJ-1 done: ${url}`, key: 'PROJ-1', artifact })
   rec = { exitCode: 2, stdout: '', stderr: '--report-artifact: x isn\'t a claude.ai artifact link\n' }
   expect((await reply({ text: 'PROJ-1 done', key: 'PROJ-1', artifact })).deny)
@@ -2469,7 +2469,7 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
       : a[0] === 'gh' ? { exitCode: 0, stdout: `${forkHead}\n` }
       : a[2] === LINK_FREE ? { exitCode: 0, stdout: a.slice(4).filter(p => p === 'node_modules').map(p => `${p}\n`).join('') }
       : a[1] === '-c' ? { exitCode: 0, stdout: a.slice(4).filter(p => p.includes('gone')).map(p => `${p}\n`).join('') }
-      : { exitCode: 0, stdout: a.includes('--coordinator') ? 'proj-coordinator\n' : board }
+      : { exitCode: 0, stdout: a.includes('live') ? 'proj-coordinator\n' : board }
     return { value: { ...r, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []
@@ -2496,8 +2496,8 @@ test('a done reply is sent only once its kind holds: clean, pushed, a PR on the 
   forkHead = ''; board = row('-')
   ahead = { exitCode: 0, stdout: '0\n' }
   expect((await reply({ text: 'PROJ-1 · b · done', done: 'pushed' })).result).toBe('Sent to proj-coordinator.')
-  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).deny).toContain('the board shows no PR for PROJ-1 (session-status PROJ-1)')
-  expect(ran).toContainEqual([['PROJ-1'], '/work/proj']) // the board from the project root
+  expect((await reply({ text: 'PROJ-1 · b · done', done: 'pr', key: 'PROJ-1' })).deny).toContain('the board shows no PR for PROJ-1 (swarm status PROJ-1)')
+  expect(ran).toContainEqual([['status', 'PROJ-1'], '/work/proj']) // the board from the project root
   // worktree: git runs there, for a session whose cwd isn't the task's worktree
   ran.length = 0
   await reply({ text: 'PROJ-1 · b · done', done: 'pushed', worktree: '/work/proj/.worktrees/PROJ-1' })
@@ -2550,7 +2550,7 @@ test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, n
   on('session.cwd', async () => ({ value: '/work' }))
   let hosted = true
   on('process.run', async (_, e) => {
-    const stdout = e.argv.includes('--check') ? 'configured: /work (work-coordinator)\n' : e.argv.includes('--root') ? '/work' : ''
+    const stdout = e.argv.includes('--check') ? 'configured: /work (work-coordinator)\n' : e.argv.includes('root') ? '/work' : ''
     const exitCode = !hosted && e.argv.some(a => a.includes('app_hosted')) ? 1 : 0
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -2594,7 +2594,7 @@ test('the app\'s answer line voids the grants of earlier answers for its key and
   on('prompt.submit', async (_, e) => { got.push(e.text); return { text: e.text } })
   on('process.run', async (_, e) => {
     if (e.argv.includes('rm -f "$@"')) e.argv.slice(e.argv.indexOf('_') + 1).forEach(p => grants.delete(p))
-    return { value: { exitCode: !hosted && e.argv.some(a => a.includes('app_hosted')) ? 1 : 0, stdout: e.argv.includes('--root') ? '/x/work' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: !hosted && e.argv.some(a => a.includes('app_hosted')) ? 1 : 0, stdout: e.argv.includes('root') ? '/x/work' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.write', async (_, e) => { wrote.push(e.path); return { value: undefined } })
   on('fs.exists', async (_, e) => ({ value: e.path === dir }))
@@ -2642,7 +2642,7 @@ test('ask_approval stores still_applies trimmed on the ask, and refuses one that
   })
   on('session.id', async () => ({ value: 'sess-c' }))
   on('process.run', async (_, e) => {
-    const stdout = e.argv.includes('--check') ? 'configured: /work (work-coordinator)\n' : e.argv.includes('--root') ? '/work' : ''
+    const stdout = e.argv.includes('--check') ? 'configured: /work (work-coordinator)\n' : e.argv.includes('root') ? '/work' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -2760,7 +2760,7 @@ Stale:
   expect((await ui.find({ type: 'Button', key: 'pend-PROJ-4842 all done.' }))?.text).toMatch(/STALE · ticket done/)
   await ui.press({ key: 'pend-PROJ-4842 all done.' })
   await ui.press({ key: 'act-e' })
-  expect(runs).toContainEqual(['--pending-done', 'PROJ-4842 all done.', '--', 'stale: ticket done'])
+  expect(runs).toContainEqual(['pending', 'done', 'PROJ-4842 all done.', '--', 'stale: ticket done'])
   // the folds: one row each, a press copies every command
   expect((await ui.find({ type: 'Button', key: 'fold-Leftovers (task finished)' }))?.text).toBe('2 worktrees clean+merged')
   await ui.press({ key: 'fold-Leftovers (task finished)' })
@@ -2836,7 +2836,7 @@ Other sessions:
   expect(await labels()).not.toContain('Archive')
   await ui.press({ key: 'other-dddddddd' })
   await ui.press({ key: 'act-e' })
-  expect(runs).toContainEqual(['--stop', 'dddddddd'])
+  expect(runs).toContainEqual(['session', 'stop', 'dddddddd'])
   await ui.unmount()
 })
 
@@ -2861,9 +2861,9 @@ function seenPane(on: On, pending: string, store: Record<string, string>) {
   const writes: string[] = []
   mock.env(on, { HOME: '/h' })
   on('process.run', async (_, e) => {
-    const arg = e.argv[2]
-    const stdout = arg === '--root' ? '/work' : arg === '--pending' ? pending : arg === '--urls' ? URLS : arg === '--agents' ? AGENTS
-      : e.argv[3] === 'pane.sections' ? '{"decisions":"line","waiting-on-you":"line","needs-action":"line"}' : arg === '--pane-section' ? '' : STATUS
+    const arg = e.argv.slice(2, 4).join(' ')
+    const stdout = arg === 'config root' ? '/work' : arg === 'pending show' ? pending : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS
+      : e.argv[4] === 'pane.sections' ? '{"decisions":"line","waiting-on-you":"line","needs-action":"line"}' : arg === 'config pane-section' ? '' : STATUS
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.read', async (_, e) => {
@@ -2949,7 +2949,7 @@ const windows = (on: On, gitBash: boolean) => {
     if (e.init?.cwd) ran.push(`cwd ${e.init.cwd}`)
     if (a[0] === 'git' && !gitBash) return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     const stdout = a[0] === 'git' ? 'C:\\Program Files\\Git\\mingw64\\libexec\\git-core\n'
-      : a.includes('--check') ? 'configured: /c/u/proj (proj-coordinator)\n' : a.includes('--root') ? '/c/u/proj' : a.includes('--name-check') ? 'free other\n' : ''
+      : a.includes('--check') ? 'configured: /c/u/proj (proj-coordinator)\n' : a.includes('root') ? '/c/u/proj' : a.includes('name-check') ? 'free other\n' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   return ran
@@ -2980,10 +2980,10 @@ test('open_pane names what --root answered when it isn\'t one Git Bash path, ins
   on('session.id', async () => ({ value: 'sess-r' }))
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   on('process.run', async (_, e) => ({ value: {
-    exitCode: 0, stdout: e.argv.includes('--check') ? 'configured: /c/u/proj (proj-coordinator)\n' : e.argv.includes('--root') ? 'C:/u/proj\n' : '',
+    exitCode: 0, stdout: e.argv.includes('--check') ? 'configured: /c/u/proj (proj-coordinator)\n' : e.argv.includes('root') ? 'C:/u/proj\n' : '',
     stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   const r = await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
-  expect(String(r.result)).toContain('Couldn\'t find the project root, so this session keeps its name: session-status --root answered "C:/u/proj", not one Git Bash path (/…).')
+  expect(String(r.result)).toContain('Couldn\'t find the project root, so this session keeps its name: swarm config root answered "C:/u/proj", not one Git Bash path (/…).')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'refresh' })
   await ui.unmount()

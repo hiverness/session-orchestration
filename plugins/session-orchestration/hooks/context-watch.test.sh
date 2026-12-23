@@ -64,12 +64,12 @@ expect task "$task" 171000 'Stop now.*you have edited none yet, write the edits 
 expect task "$task" 180000 ''
 grep -q 'handoff ready: PROJ-123 c2' <<<"$(fire chunk2 "$chunk" 126000)" || fail 'chunk message names PROJ-123 c2'
 grep -q '## c2: handoff chunklon' <<<"$(fire chunklong9 "$chunk" 126000)" || fail 'chunk message names its build section'
-grep -qE "unless .*past 2× your brief's est, hand yourself over: \`.*session-status --handover --self -- '<next step>'\` \(the plugin's own continuation of this task, which a brief's .start no session. allows[^)]*\), and do what it prints.*needs no message\. In those cases, or when that command fails, don't hand over: message it \"handoff ready: PROJ-123 c2\"" <<<"$(fire chunk5 "$chunk" 151000)" ||
+grep -qE "unless .*past 2× your brief's est, hand yourself over: \`.*swarm session handover --self -- '<next step>'\` \(the plugin's own continuation of this task, which a brief's .start no session. allows[^)]*\), and do what it prints.*needs no message\. In those cases, or when that command fails, don't hand over: message it \"handoff ready: PROJ-123 c2\"" <<<"$(fire chunk5 "$chunk" 151000)" ||
   fail 'chunk hard text: the self-handover, the coordinator message only on a failure'
 out=$(fire task2 "$task" 146000); grep -q 'handoff ready: PROJ-123"' <<<"$out" && grep -q '## Handoff' <<<"$out" || fail "task message: $out"
 expect coord "$coord" 144000 ''
 out=$(fire coord "$coord" 146000); grep -q 'handover file' <<<"$out" && ! grep -q 'handoff ready' <<<"$out" &&
-  grep -q 'session-status --successor` and do what it prints' <<<"$out" || fail "coordinator soft: $out"
+  grep -q 'swarm coord successor` and do what it prints' <<<"$out" || fail "coordinator soft: $out"
 expect coord "$coord" 171000 'Stop now'
 # a coordinator's ctx is cached for reply-due.sh's handover note check (issue 508), a task's not; a compaction clears it
 expect coordctx "$coord" 120000 ''; x=$XDG_CACHE_HOME/session-status/handoff-coordctx.ctx
@@ -85,10 +85,10 @@ EXTRA='{"tool_name": "mcp__session-orchestration__open_pane", "tool_input": {}}'
 out=$(LINE=$pane fire pane1 'Fix the bug.' 146000); grep -q 'handover file' <<<"$out" && ! grep -qF -- '--self' <<<"$out" || fail "open_pane session: $out"
 LINE=$pane expect pane2 "$task" 130000 ''
 out=$(fire pane3 "$task" 146000); grep -q 'handover file' <<<"$(LINE=$pane fire pane3 "$task" 150000)" || fail 'task turned coordinator'
-grep -qF -- "orchestrating-sessions/session-status --handover --self -- '<next step>'" <<<"$out" || fail "task self-handover: $out"
+grep -qF -- "orchestrating-sessions/swarm session handover --self -- '<next step>'" <<<"$out" || fail "task self-handover: $out"
 # A keyed task running session-status --start (testing or measuring it) stays a task; a keyless one turns coordinator.
 start='{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"bash ./session-status --start"}}]}}'
-out=$(LINE=$start fire start1 "$task" 146000); grep -qF -- '--handover --self' <<<"$out" && ! grep -q 'handover file' <<<"$out" ||
+out=$(LINE=$start fire start1 "$task" 146000); grep -qF -- 'session handover --self' <<<"$out" && ! grep -q 'handover file' <<<"$out" ||
   fail "keyed task turned coordinator by --start: $out"
 grep -q '^task PROJ-123 ' "$t/cache/session-status/handoff-start1.kind" || fail "keyed task .kind: $(cat "$t/cache/session-status/handoff-start1.kind")"
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash ./session-status --start"}}' expect start2 'Fix the bug.' 144000 ''
@@ -98,7 +98,7 @@ EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash /p/session-status -
 grep -q '^coordinator ' "$t/cache/session-status/handoff-succ1.kind" || fail "--successor --started: not a coordinator: $(cat "$t/cache/session-status/handoff-succ1.kind")"
 expect succ2 'You succeed "proj-coordinator" (12345678).' 144000 ''
 grep -q '^coordinator ' "$t/cache/session-status/handoff-succ2.kind" || fail "a successor's short first prompt: not a coordinator: $(cat "$t/cache/session-status/handoff-succ2.kind")"
-out=$(fire chunk4 "$chunk" 151000); grep -qF -- '--handover --self' <<<"$out" && ! grep -qF -- '--coordinator' <<<"$out" || fail "chunk hard self-handover: $out"
+out=$(fire chunk4 "$chunk" 151000); grep -qF -- 'session handover --self' <<<"$out" && ! grep -qE -- '--coordinator|coord live' <<<"$out" || fail "chunk hard self-handover: $out"
 [ -z "$(grep -l window "$t"/cache/session-status/* 2>/dev/null)" ] || fail 'window line under the expected window'
 
 # A sub-coordinator (`Coordinate KEY`): the coordinator's mark, a worker's self-handover from KEY-coordinator.md, and
@@ -107,19 +107,19 @@ sc='Coordinate PROJ-123: run the plan.'
 watch='{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"session-status --watch PROJ-123"}}]}}'
 LINE=$watch expect subc "$sc" 144000 ''
 out=$(LINE=$watch fire subc "$sc" 146000)
-grep -q '## Handoff` in PROJ-123-coordinator.md' <<<"$out" && grep -qF -- '--handover --self' <<<"$out" &&
+grep -q '## Handoff` in PROJ-123-coordinator.md' <<<"$out" && grep -qF -- 'session handover --self' <<<"$out" &&
   grep -q 'handoff ready: PROJ-123"' <<<"$out" && ! grep -q 'handover file' <<<"$out" || fail "sub-coordinator soft: $out"
 grep -q '^subcoordinator PROJ-123 ' "$t/cache/session-status/handoff-subc.kind" || fail "sub-coordinator .kind: $(cat "$t/cache/session-status/handoff-subc.kind")"
 EXTRA='{"tool_name": "mcp__session-orchestration__open_pane", "tool_input": {}}' LINE=$pane expect subc "$sc" 171000 'Stop now.*PROJ-123-coordinator.md'
 # In a coordinator-app session no text, soft or hard, names a handover command: the app hands over. A CLI nested in one
 # isn't an app session: today's text.
 for k in chunk task coord sc; do
-  p=${!k} own='--handover --self'; [ "$k" != coord ] || own='--successor`'
+  p=${!k} own='session handover --self'; [ "$k" != coord ] || own='coord successor`'
   for at in 146000:'hand off' 171000:'Stop now'; do
     [[ $k != coord && $k != sc ]] || at=${at%%:*}:'bring your handoff up to date'
     out=$(HOST=app fire "app-$k" "$p" "${at%%:*}")
     grep -qF "${at#*:}" <<<"$out" && grep -qF "The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks" <<<"$out" &&
-      ! grep -qE -- '--(handover|successor)|session-status' <<<"$out" || fail "$k in the app at $at: $out"
+      ! grep -qE -- '--(handover|successor)|session-status|swarm (session|coord)' <<<"$out" || fail "$k in the app at $at: $out"
     case $k in   # a coordinator, sub or not, works on until the app asks; a worker stops, its last line saying why
       coord|sc) grep -qE '(coordinator-handover|PROJ-123-coordinator)\.md' <<<"$out" && grep -qF 'go on coordinating' <<<"$out" &&
         ! grep -qE 'last line|Stop now|no new step' <<<"$out" ;;
@@ -130,7 +130,7 @@ for k in chunk task coord sc; do
   done
 done
 out=$(HOST=app fire app-cc "$chunk" 1000 SessionStart)
-grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && ! grep -q -- '--handover' <<<"$out" || fail "a compacted chunk in the app: $out"
+grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" || fail "a compacted chunk in the app: $out"
 # Window 200000 from env: the mismatch line once, and a lower hard (ceiling 167K - 15K = 152K; at 142K).
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000
 expect cw "$coord" 143000 "at 143K: hand off.*window is 200000 from env; expected 220000"
@@ -408,7 +408,7 @@ read -r _ k _ < "$t/cache/session-status/handoff-rp.kind"; read -r _ k2 _ < "$t/
 # A retro section: keyed by scope and group, a task's mark, its own text: cut the section short, no handover.
 sec='Session task: retro run, scope project, section group units, run /r/retro/project-7. Use the retro skill.'
 out=$(fire rs "$sec" 146000); read -r kd k _ < "$t/cache/session-status/handoff-rs.kind"
-[ "$kd $k" = 'section retro-project-units' ] && grep -q 'at 146K: your retro section ends here.*done: cut at mark' <<<"$out" && ! grep -q -- --handover <<<"$out" && ! grep -q 'cross-session-message' <<<"$out" ||
+[ "$kd $k" = 'section retro-project-units' ] && grep -q 'at 146K: your retro section ends here.*done: cut at mark' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" && ! grep -q 'cross-session-message' <<<"$out" ||
   fail "retro section: $kd $k $out"
 expect rs2 "$sec" 999000 'past the hard stop. Stop now: your retro section ends here'
 # A coordinator's .kind: no key (`-`), a `Coordinate …` that names none isn't a sub.
