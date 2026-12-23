@@ -168,5 +168,6 @@ The user's click there is theirs, on your pane, so a reserved action's yes holds
   under (`--relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
   allows and its time limit: [worker.md](worker.md#posting-and-merging), the one home.
 - Never relay an approval for something that was denied or blocked in your own session.
+- A mail request (`features/mail.py`) can't be relayed: only the user's finger and click on the Mac approve it.
 - A review-inbox decision isn't relayed: the user's click on the inbox page is their approval to post that row
   ([review-inbox.md](review-inbox.md)).
