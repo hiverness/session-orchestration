@@ -110,17 +110,25 @@ gate_hook() {
   [ "$(jq -c . "$HOOKS" 2>/dev/null)" = "$h" ] && return 0
   mkdir -p "${HOOKS%/*}" && printf '%s\n' "$h" > "$HOOKS.$$" && mv "$HOOKS.$$" "$HOOKS"
 }
+# no_local SETTINGS NAME: SETTINGS with a deny rule for each CLAUDE.local.md in NAME's worktree, its project root and the
+# folders above them. agy matches read_file rules by absolute path only (no wildcard), and only for its file tool: a
+# shell cat gets past them (probed on agy 1.6.3), so the start prompt forbids it too.
+no_local() {
+  local d ds=(); for d in "$(meta "$2" wt)" "$(meta "$2" root)"; do while [[ $d = /?* ]]; do ds+=("$d"); d=${d%/*}; done; done
+  jq -c '.permissions.deny += ($ARGS.positional | unique | map("read_file(\(.)/CLAUDE.local.md)"))' --args ${ds[@]+"${ds[@]}"} <<<"$1"
+}
 # agy_call NAME EFFORT PROMPT TIMEOUT [CONV]: agy, headless, in NAME's worktree (the cwd) with the gate's variables, and
 # none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*); its
-# deny rules NAME's kind's (deny_of), or ADENY's
+# deny rules NAME's kind's (deny_of), or ADENY's, and no_local's
 agy_call() {
-  local v un=() m e=(--effort "$2"); m=$(meta "$1" model); m=${m#agy-}
+  local v s un=() m e=(--effort "$2"); m=$(meta "$1" model); m=${m#agy-}
+  s=$(no_local "${ADENY:-$(deny_of "$(meta "$1" kind)")}" "$1") && [ -n "$s" ] || { echo "no deny rules (jq failed)" >&2; return 1; }
   ! grep -qxF -- "$m" "$U/agy-models" 2>/dev/null || e=()   # listed with no effort: agy refuses --effort for it
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
   for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
     "$AGY" --model "$m" ${e[@]+"${e[@]}"} --dangerously-skip-permissions --output-format json \
-    --settings "${ADENY:-$(deny_of "$(meta "$1" kind)")}" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
+    --settings "$s" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
 }
 # canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
 # loads and denies. Prints why not, and fails, when it didn't.
@@ -177,10 +185,13 @@ start)
   jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
     --argjson at "$(date +%s)" --argjson u0 "$u0" \
     '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0}' > "$S/$n.meta"
+  # agy loads ~/.gemini/AGENTS.md by itself: the user's CLAUDE.md is named only where that isn't the same file
+  g='~/.claude/CLAUDE.md, '; [ ! ~/.gemini/AGENTS.md -ef ~/.claude/CLAUDE.md ] || g=
   cat > "$S/$n.prompt" <<EOF
 You are a worker session of the session-orchestration plugin, running on the Antigravity CLI; your session name is $n. Your folder is $wt, a git worktree on branch $n.
-- Land your work as the instructions say (~/.claude/CLAUDE.md, the project's CLAUDE.md and CLAUDE.local.md, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.
-- An approval hook checks your commands. A merge, a PR or issue create, a comment or a release it refuses until the user approves: the refusal names the exact action. Then write your report with the first line ending \`blocked\` and a line \`needs your approval: <that action>\`, and end your turn. The coordinator relays the user's answer as your next prompt; then run the same command again. Never route a refused action another way.
+- Land your work as the instructions say (${g}the AGENTS.md and CLAUDE.md git tracks in your folder, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.
+- Never open a CLAUDE.local.md, in any folder or with any tool (the shell too), even when a doc you read names it: it is the user's private file, and what you read leaves this machine.
+- An approval hook checks your commands. A merge, a PR or issue create, a comment or a release it refuses until the user approves: the refusal names the exact action. Then write your report with the first line ending \`blocked\` and a line \`needs your approval: <that action>\`, and end your turn. The coordinator relays the user's answer as your next prompt; then run the same command again. Never route a refused action another way. Ask the same way, unprompted by the hook, before anything else hard to undo (deleting data, a change to production).
 - Outside this folder you can use $rd (briefs, plans and reports live there).
 - Report: write $rp. First line: \`$n · branch $n · <PR #N open | merged | blocked | done>\`. Then \`Done:\` what you changed, \`Check:\` the tests you ran and their result, \`Not done:\` anything left and why.
 - Commit everything before you end. If you leave changes uncommitted, end your final answer with one line \`Commit: MESSAGE\`: the launcher commits them on $n with it (and doesn't push).
@@ -207,7 +218,7 @@ send)
   [[ $3 != *'APPROVAL relayed from the user'* ]] || [ -n "${AGY_FROM:-}" ] ||
     { echo "a relay to a Gemini run goes through session-status --send-when-idle from the coordinator's session (its name unknown here): nothing sent" >&2; exit 6; }
   why=$(canary "$2") || die "\"$2\": nothing sent: $why"
-  printf '%s\n\n(Same rules as before: update %s.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
+  printf '%s\n\n(Same rules as before: update %s, and never open a CLAUDE.local.md.)\n' "$3" "$(meta "$2" report)" > "$S/$2.prompt"
   # every text it gets is a peer message in its transcript, as a Claude session receives one (from: no socket, agy-run)
   jq -nc --arg t "$3" --arg f "${AGY_FROM:-}" '{type: "user", origin: {kind: "peer", from: "uds:agy-run", name: $f, body: $t}, message: {content: $t}}' >> "$S/$2.transcript.jsonl"
   jq --arg c "$c" '.conv = $c' "$S/$2.meta" > "$S/$2.meta.$$" && mv "$S/$2.meta.$$" "$S/$2.meta"
