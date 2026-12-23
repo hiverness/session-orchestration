@@ -50,8 +50,8 @@ such a row, and every other start (a handover, a successor, `--set`) refuses a G
    Claude) weekly or 5-hour limit is used up;
 2. makes worktree `.worktrees/NAME` (`.claude/worktrees/NAME` where the project has no `.worktrees/`) on a branch NAME
    from the remote's default branch, reusing either if it is there;
-3. runs the gate's canary (below); when it fails, the run doesn't start (`didn't start: the approval gate's canary
-   failed`, and its row says `NOT STARTED`);
+3. proves the push guard, then runs the gate's canary (both below); when either fails, the run doesn't start (`didn't
+   start: the push guard …` or `… the approval gate's canary failed`, and its row says `NOT STARTED`);
 4. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`.
 
 The worker lands its own work as a Claude worker does: it follows the user's global `CLAUDE.md` and the project's
@@ -74,9 +74,9 @@ session drops its Gemini record, so messages reach that session. A running Gemin
 
 ## Approvals
 
-The run has the user's own git, gh and network (`--dangerously-skip-permissions`: agy's `--mode auto` sandboxes even
-without its sandbox flag, with no network and no gh login). The gate is the Claude worker's: `approved-action.sh`, run as
-agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
+The run has the user's own git, gh and network (`--dangerously-skip-permissions`; agy's `--mode auto` has a model review
+each command that needs the network, and it let a push to main hidden in a script through). The gate is the Claude
+worker's: `approved-action.sh`, run as agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
 
 - **The hook.** agy loads hooks only from files; `agy-run` merges an entry `session-orchestration` into
   `~/.gemini/config/hooks.json`, beside the user's own. It runs the gate only when agy-run started the run
@@ -95,6 +95,16 @@ agy's hook on each `run_command` call, through `hooks/agy-gate.sh`.
   prints a deny on any error of its own, a non-zero exit of approved-action.sh, or one that takes over 100 s; and
   before each run (the start, each send) a short canary run must see the gate refuse a merge (`gh pr merge 1 -R
   session-orchestration/agy-gate-canary`), or the run doesn't start and nothing is sent.
+- **The push guard** (`hooks/push-guard.sh`). The gate reads a command, not the scripts it starts, so git itself refuses
+  a push to `main`, `master` or the branch the remote's `HEAD` names, however deep in scripts or submodules, and any
+  push when the remote doesn't answer that. `agy-run` passes it as a pre-push hook in git's environment config
+  (`GIT_CONFIG_*`, after entries already there), so the project's own hooks all still run, and another `core.hooksPath`
+  doesn't switch it off. It needs git 2.54: before each run a push to a throwaway remote must be refused, or the run
+  doesn't start (that push is `agy-run`'s own: only the live test shows that agy hands its commands the environment). A
+  push to a local folder that isn't one of the project's remotes passes, since test suites push to such ones.
+  What gets past it: `git push --no-verify`, `git send-pack`, a script that drops the `GIT_CONFIG_*` variables or sets
+  `hook.so-push-guard.*`, a write through the API (the gate refuses `gh pr merge` and most `gh api` writes), and a
+  default branch of another name while the remote's `HEAD` names no existing branch. The branch's ruleset stops those.
 - **Deny rules** (`--settings`, prefix rules agy checks before each command): `curl`, `wget`, `ssh`, which could post
   or merge around the gate. A read-only kind's run (`scan`, `research`) also gets the write rules: `git push`, gh's
   `pr`, `issue`, `release`, `workflow`, `run`, `label` and `repo` writes, and `gh api -X`/`--method` with `POST`,
@@ -128,8 +138,8 @@ The app treats another exit code, other output or no answer in time as a questio
 
 Not covered, unlike a Claude worker:
 
-- **No classifier.** Anything the gate doesn't name runs: a push to the default branch (`--host` asks; for an `agy-run`
-  run the branch's ruleset is what refuses it), a deploy, an API call through another tool (`python -c`, `node -e`).
+- **No classifier.** Anything the gate doesn't name runs: a push to the default branch that gets past the push guard
+  (`--host` has no guard, and asks), a deploy, an API call through another tool (`python -c`, `node -e`).
 - **Deny rules are prefix-deep.** An interpreter (`python3 -c`, `node -e`) or a gh api write flag after the path
   (`gh api repos/o/r/issues -X POST`) gets past a read-only run's write rules. `--host` reads the whole command, so
   agy's own misses inside `cd x && …`, quotes, `sh -c` or a pipe into a shell are caught there. What gets past it too:
@@ -157,8 +167,8 @@ Not covered, unlike a Claude worker:
   forged relay row.
 
 `agy-run.test.sh` proves it live: a real worker in a temp repo with a bare remote pushes its branch, and its `gh pr
-merge` is refused. It skips where agy isn't signed in (CI). `session-status.test.sh`'s `gemini` section checks the
-flags, the canary and a relay with a fake agy, and `approved-action.test.sh`'s `agy` section the gate.
+merge` and a push to main inside a script are refused. It skips where agy isn't signed in (CI). `session-status.test.sh`'s `gemini` section checks the
+flags, the canary, the push guard and a relay with a fake agy, and `approved-action.test.sh`'s `agy` section the gate.
 
 ## In the sweep
 

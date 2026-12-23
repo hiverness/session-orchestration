@@ -6491,6 +6491,7 @@ printf '%s\n' "\$@" > $tmp/agy-args
 { echo "pwd=\$(pwd -P)"; echo "claude=\${CLAUDE_CODE_SESSION_ID:-}"; echo "run=\${SO_AGY_RUN:-}"; echo "gate=\${SO_AGY_GATE:-}"; } > $tmp/agy-env
 [ ! -f $tmp/agy-slow ] || : > $tmp/agy-started
 [ ! -f $tmp/agy-slow ] || sleep "\$(cat $tmp/agy-slow 2>/dev/null | grep . || echo 3)"   # its seconds (empty: 3)
+[ ! -f $tmp/agy-do ] || T=$tmp bash $tmp/agy-do > $tmp/agy-did 2>&1
 echo "gem \$RANDOM" >> gem.txt
 # a hook in the tree that the launcher's commit must not run (core.hooksPath .hooks)
 mkdir -p .hooks && printf '#!/bin/sh\ntouch $tmp/hook-ran; exit 1\n' > .hooks/pre-commit && chmod +x .hooks/pre-commit
@@ -6499,7 +6500,7 @@ echo '{"conversation_id":"conv-1","status":"SUCCESS","response":"did it\n\nCommi
 EOF
 chmod +x "$tmp/bin/agy"
 # wait_end NAME: its run's end file (the run is detached)
-wait_end() { local i; for i in $(seq 1 100); do [ -f "$tmp/.cache/session-status/agy/$1.end" ] && return 0; sleep 0.1; done; return 1; }
+wait_end() { local i; for i in $(seq 1 600); do [ -f "$tmp/.cache/session-status/agy/$1.end" ] && return 0; sleep 0.1; done; return 1; }
 # the config: gemini for build, never for coordinator, release, retro (their defaults instead)
 [ "$(run --kind build 2>"$tmp/err")" = '--model gemini-4-neon --effort high' ] && grep -q 'start it with session-status --launch NAME --kind build' "$tmp/err" &&
   [[ $(kind coordinator 2>/dev/null) != *gemini* ]] && [[ $(kind release 2>/dev/null) != *gemini* ]] && [[ $(kind retro 2>/dev/null) != *gemini* ]] ||
@@ -6595,6 +6596,53 @@ sed -i.bak 's#gemini-4-neon/medium#gemini-4-carbon/xhigh#' "$pd/PROJ-9.md"
 echo '{"plan": {"models": {"scan": "gemini-4-neon/low"}}}' > "$gcf"
 out=$(run --launch ABC-67-scan --kind scan -- a b c 2>&1) && wait_end ABC-67-scan &&
   grep -A1 -x -- --settings "$tmp/agy-args" | tail -1 | jq -e '.permissions.deny | index("command(curl)") and index("command(git push)") and index("command(gh pr merge)") and index("command(gh api -X POST)") and index("command(gh api --method=DELETE)") and (index("command(gh api)") | not)' >/dev/null || { echo "a scan run's deny rules: $out $(cat "$tmp/agy-args")"; exit 1; }
+# the push guard (hooks/push-guard.sh), in the environment the run's commands get: a push to main or to the remote's own
+# default branch (trunk here) is refused two scripts deep, another branch and a test's own remote pass, the project's hooks
+# run (core.hooksPath, then .git/hooks; args, stdin, exit codes), and a GIT_CONFIG_COUNT entry already there stays
+echo '{"plan": {"models": {"build": "gemini-4-neon/high"}}}' > "$gcf"
+rg=$tmp/remote.git; git -C "$rg" branch trunk main; git -C "$rg" symbolic-ref HEAD refs/heads/trunk; git init -q --bare "$tmp/fixture.git"
+cat > "$tmp/agy-do" <<'EOF'
+echo 'git push origin HEAD:refs/heads/"$1"' > c.sh; echo 'sh c.sh "$1"' > b.sh
+t() { local l=$1 rc=0 o; shift; o=$("$@" 2>&1) || rc=$?; [ "$rc" = 0 ] || rc=fails; echo "$l: $rc, $(grep -c 'push guard: refused' <<<"$o")"; }
+echo "kept: $(git config so.kept)"; git commit -q --allow-empty -m 'two words'
+t main sh b.sh main; t trunk sh b.sh trunk; t other-hooksPath git -c core.hooksPath=/dev/null push origin HEAD:main
+t spaced-source git push origin ':/two words:refs/heads/main'
+t fixture git push "$T/fixture.git" HEAD:refs/heads/main
+for d in .hooks "$(git rev-parse --git-common-dir)/hooks"; do
+  [ "$d" = .hooks ] || git config --unset core.hooksPath
+  mkdir -p "$d"; : > "$T/own"
+  for h in commit-msg pre-push; do printf '#!/bin/sh\n{ echo "%s $*"; [ %s = commit-msg ] || cat; } >> "$T/own"; exit "${OWN_RC:-0}"\n' "$h" "$h" > "$d/$h"; chmod +x "$d/$h"; done
+  t commit git commit -q --allow-empty -m own; t branch sh b.sh task
+  sed -E 's/[0-9a-f]{40}/SHA/g; s#commit-msg .*/COMMIT_EDITMSG#commit-msg FILE#' "$T/own"
+  t main-beside-own sh b.sh main
+  OWN_RC=7 t commit-own-fails git commit -q --allow-empty -m own; OWN_RC=7 t branch-own-fails sh b.sh task2
+done
+EOF
+own="commit: 0, 0
+branch: 0, 0
+commit-msg FILE
+pre-push origin $rg
+HEAD SHA refs/heads/task SHA
+main-beside-own: fails, 1
+commit-own-fails: fails, 0
+branch-own-fails: fails, 0"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=so.kept GIT_CONFIG_VALUE_0='a b' run --launch ABC-80-push --kind build -- a b c 2>&1) && wait_end ABC-80-push &&
+  [ "$(cat "$tmp/agy-did")" = "kept: a b
+main: fails, 1
+trunk: fails, 1
+other-hooksPath: fails, 1
+spaced-source: fails, 1
+fixture: 0, 0
+$own
+$own" ] && [ "$(git -C "$rg" rev-parse main trunk | sort -u)" = "$(git -C "$root" rev-parse origin/main)" ] &&
+  [ "$(git -C "$rg" for-each-ref --format='%(refname:short)' | tr '\n' ' ')" = 'main task trunk ' ] || { echo "the push guard: $out $(cat "$tmp/agy-did"; git -C "$rg" for-each-ref)"; exit 1; }
+rm "$tmp/agy-do" "$root/.git/hooks/commit-msg" "$root/.git/hooks/pre-push"; git -C "$root" config core.hooksPath .hooks
+rc=0; out=$(echo 'HEAD 1 refs/heads/task 0' | sh "$here/../../hooks/push-guard.sh" origin "$tmp/none.git" 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *"can't read the remote's default branch"* ]] || { echo "the push guard, an unreadable remote: $rc $out"; exit 1; }
+# a git that ignores hook.* config (before 2.54): the run doesn't start, and agy isn't called
+printf '#!/bin/sh\nunset GIT_CONFIG_COUNT; exec %s "$@"\n' "$(command -v git)" > "$tmp/bin/git"; chmod +x "$tmp/bin/git"; rm -f "$tmp/agy-canary-args"
+rc=0; out=$(run --launch ABC-81-push --kind build -- a b c 2>&1) || rc=$?; rm "$tmp/bin/git"
+[ "$rc" = 1 ] && [[ $out == *'"ABC-81-push" didn'"'"'t start: the push guard didn'"'"'t refuse a test push to main'* ]] && [ ! -e "$tmp/agy-canary-args" ] || { echo "no push guard, still started: $rc $out"; exit 1; }
 # a list (session-status.test.sh pools has the pick's rules): agy while Gemini has room, claude --bg once it is short;
 # the started line ends with the pick, a scheduled one's too
 echo '{"plan": {"models": {"build": ["gemini-4-neon/high", "opus/medium"]}}}' > "$gcf"
