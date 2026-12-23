@@ -29,6 +29,8 @@ before any edit (`waste.txt`'s `self-handovers before any edit` line: sessions t
 first; a review or research session edits nothing by design and counts too, so check the listed ids before you call it
 waste), waits over 5 minutes, those tagged `sleep` (the
 machine slept through half the wait, by macOS's power log; past that log, the same end minute in 3+ sessions) counted apart (`waits.txt` totals).
+A user click is a `waits.tsv` (or `tools`) row whose `clicked` is `yes`, never any `user_*` source: `user_permanent/rule` is an
+allow rule in the user's settings, which asked nobody.
 Tokens and $ (`sessions.tsv`'s and the self-handovers') include the session's subagents (`<session>/subagents/*.jsonl`:
 review agents, Explore, forks), each request once; history a fork copied from its parent (a forked session or a fork
 subagent) counts only in the parent, its refusals, `!` handoffs, waits and relays too. `turns` and `peak_ctx` stay the

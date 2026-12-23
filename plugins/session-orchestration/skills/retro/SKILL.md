@@ -92,8 +92,8 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   planner arm against the off arm; `splits [days=90]` gives one row per task that ran as two parts (minutes to the PR,
   cost, seam findings) and, from 5 on, a `recommend:` line.
 - `tools [days] [--session PREFIX]` gives one row per tool call: start, seconds to its result, outcome (ok, err, deny,
-  open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory). It
-  shows which calls the hook or classifier refused and which waited on the user.
+  open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory;
+  `clicked`: the user answered a prompt). It shows which calls the hook or classifier refused and which waited on the user.
 - `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
   by hashed name (and the successors it handed over to; agy runs join `agy/NAME.meta`, `.end`, report and transcript),
   and gives per kind, model and effort: starts, joined, cost (`-` for flat-pool agy runs), share reaching `reply … done`
@@ -156,12 +156,13 @@ report lists the headings in that order too. A `retro-run` start splits them: on
    (look at the file or setting it targets) and whether its waste count moved. One with a `Check:` line: read that row
    and column again. An `app` proposal landed once a release holding its fix runs, not when it merged
    (`sections/app.md`, Last run's proposals). A baseline `rnd-run-<N>`'s "Other tools" proposals: landed or not only.
-5. Write `<R>/retro-<scope>-<N>.md`: scope, window and totals (a fallen-back scope's warning line first), a heading
-   per section this run writes with its yardstick rows (last run beside this one), landed / not landed, at most 5
-   new ranked proposals (problem, evidence with session ids, change, target, gain, risk, and `Section: NAME`, the
+5. Write `<R>/retro-<scope>-<N>.md`: scope, window and totals, their $ with its `rates` stamp (a fallen-back
+   scope's warning line first), a heading per section this run writes with its yardstick rows (last run beside this
+   one), landed / not landed, at most 5 new ranked proposals (problem, evidence with session ids, change, target, gain, risk, and `Section: NAME`, the
    section whose numbers it moves, which the next run's section checks it by; an `app` one also `Check: FILE · ROW ·
    COLUMN · baseline N → TARGET; guards: …`, the exact number the next run reads), and a "Next run" section with the
-   baselines to compare against. A section's heading is its name, capitalized (`## Units`).
+   baselines to compare against and their `rates` stamp (another stamp next time: rerun this window with
+   `--until` first). A section's heading is its name, capitalized (`## Units`).
    - Project scope: the proposals are project fixes (doc, script, setting, memory). A finding whose fix is in the
      plugin itself becomes a plugin feedback case instead (`../orchestrating-sessions/feedback add`, in the plugin's
      terms; [feedback.md](../orchestrating-sessions/feedback.md)), named in the report by its title: the plugin run
