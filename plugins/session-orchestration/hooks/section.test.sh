@@ -83,6 +83,7 @@ rm -r "$root/.claude/coordination"
 echo '{"approvals":{"delegate":false},"features":{"mail":true}}' > "$root/.claude/coordination.local.json"
 o=$(fire UserPromptSubmit e4 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.'); plug=$(cd "$here/.." && pwd)
 [ "$(grep -c '^- Email: ' <<<"$o")" = 1 ] && grep -qF "\`$plug/features/mail.py read icloud|gmail --reason WHY (--from TEXT | --subject TEXT)\`" <<<"$o" &&
+  grep -qF "\`$plug/features/mail.py send icloud|gmail --reason WHY --to ADDRESS --subject TEXT --body-file FILE\`" <<<"$o" &&
   grep -qF "More: \`$plug/features/mail.md\`." <<<"$o" && [ -x "$plug/features/mail.py" ] && [ -f "$plug/features/mail.md" ] || fail "the mail line: $o"
 [ "$(grep -v '^- Email: ' <<<"$o")" = "$off" ] || fail 'the mail line changes the others'
 [ "$(fire SessionStart e4 compact "$work" | grep -c '^- Email: ')" = 1 ] || fail 'the mail line after a compaction'

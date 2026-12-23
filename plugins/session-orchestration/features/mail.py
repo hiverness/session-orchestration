@@ -1,18 +1,24 @@
 #!/usr/bin/python3 -I
-"""Ask the user for one email (features/mail.md). macOS only, and only with features.mail on.
+"""Ask the user for one email, or to send one (features/mail.md). macOS only, and only with features.mail on.
 
   mail.py read icloud|gmail --reason WHY (--from TEXT | --subject TEXT) [--days N]    7 days unless told, 365 at most
+  mail.py send icloud|gmail --reason WHY --to ADDRESS [--to ...] [--cc ...] [--bcc ...] --subject TEXT --body-file FILE
   mail.py setup icloud|gmail    the user runs this, in Terminal: lock the account's mail password with Touch ID
 
 read: the user unlocks with Touch ID, then one window lists every match and shares all of them or none.
-Exit 0: done. 1: off, not set up, not macOS, or a server error. 2: a wrong command, or more than 10 matches.
+send: the user unlocks with Touch ID, then sees the whole message, page by page; only the last page can send it.
+Exit 0: done. 1: off, not set up, not macOS, or a server error; when it says `may have been sent`, never retry.
+2: a wrong command, more than 10 matches, or a message that is too long.
 3: the user said no, don't ask again. 4: nobody answered, or Touch ID can't be used: the text says which.
 """
 import argparse
 import contextlib
 import datetime
 import email
+import email.header
+import email.message
 import email.policy
+import email.utils
 import fcntl
 import getpass
 import html
@@ -26,11 +32,13 @@ import re
 import secrets
 import shutil
 import signal
+import smtplib
 import ssl
 import subprocess
 import sys
 import textwrap
 import time
+import unicodedata
 
 HERE = pathlib.Path(__file__).resolve().parent
 # from the user database, not $HOME: no variable points this at another helper or locked file
@@ -41,9 +49,19 @@ HOSTS = {"icloud": "imap.mail.me.com", "gmail": "imap.gmail.com"}
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 WAIT = 300  # seconds for each prompt or window
 WHOLE = 900  # seconds for a whole request
+# a send has pages to read: this long until the last one's Send, then WAIT for the server. Together under the 30 minutes
+# after which Claude Code ends a background command in an unattended session
+PAGING = 1400
 MOST = 10  # emails
 LOAD = 1 << 20  # bytes read of each email
 SHARED = 25_000  # characters all the shared emails get together
+PEOPLE = 10  # recipients of one email, Cc and Bcc counted
+PAGES, LINES = 10, 30  # of a message to send
+TALLS = 42, 34, 26, 18  # lines of text in a window, its head counted: the first that fits the screen
+BODY = 100_000  # bytes, more than PAGES can show
+SIGNALS = signal.SIGALRM, signal.SIGTERM, signal.SIGHUP, signal.SIGINT
+MAYBE = ("the email may have been sent: don't retry. A copy in the Sent folder means it was; "
+         "none there doesn't mean it wasn't")
 
 # macOS's LAError codes (LAPublicDefines.h), in the words mail.md explains
 TOUCH_ID = {
@@ -61,7 +79,8 @@ TOUCH_ID = {
 }
 
 # The one window. Its data comes on stdin, since any program can read a process's arguments. The refusing button is
-# first, so Return refuses; the accepting one is off for the first second, against a stray click.
+# first, so Return refuses; the accepting one is off for the first second, against a stray click. Only Next isn't: it
+# accepts nothing.
 WINDOW = r"""
 ObjC.import('AppKit');
 ObjC.registerSubclass({name: 'MailDelay', methods: {
@@ -87,9 +106,10 @@ function build(d) {
   a.accessoryView = view;
   a.layout;
   a.window.level = 3;
-  return {a, refuse, accept};
+  return {a, refuse, accept, text};
 }
-function hold(w) {
+function hold(w, d) {
+  if (d.next) return;
   w.accept.enabled = false;
   const t = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(
     1, $.MailDelay.alloc.init, 'enable:', w.accept, false);
@@ -99,6 +119,11 @@ function hold(w) {
 function answer(code) {
   return code == 1001 ? 'accept' : code == 1000 ? 'refuse' : 'closed';
 }
+// macOS keeps a window as wide as the screen at most and cuts the text in it, so the text is measured too
+function fits(w, area) {
+  const size = w.a.window.frame.size, text = w.text.frame.size;
+  return size.width <= area.width && size.height <= area.height && text.width < size.width && text.height < size.height;
+}
 function data() {
   const raw = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
   return JSON.parse($.NSString.alloc.initWithDataEncoding(raw, 4).js);
@@ -107,8 +132,11 @@ function run() {
   const d = data(), app = $.NSApplication.sharedApplication;
   app.setActivationPolicy(1);
   const w = build(d);
+  // text past the screen's edge would go unseen, so such a window isn't shown
+  if (!fits(w, $.NSScreen.mainScreen.visibleFrame.size)) return 'large';
+  if (d.measure) return 'fits';
   app.activateIgnoringOtherApps(true);
-  hold(w);
+  hold(w, d);
   return answer(w.a.runModal);
 }
 """
@@ -153,11 +181,21 @@ def helper(*args, seconds=20, given=None):
 
 def window(data):
     """What the window script answered: (exit code, output, error text)."""
-    return child([OSASCRIPT, "-l", "JavaScript", "-e", WINDOW], WAIT, json.dumps(data), asks=True)
+    return child([OSASCRIPT, "-l", "JavaScript", "-e", WINDOW], WAIT, json.dumps(data), asks="measure" not in data)
 
 
 def imap(account):
     return imaplib.IMAP4_SSL(HOSTS[account], ssl_context=ssl.create_default_context(), timeout=30)
+
+
+def smtp(account):
+    """A connection whose certificate was checked. The greeting doesn't name this Mac, which Python's own would."""
+    checked, me = ssl.create_default_context(), "[127.0.0.1]"
+    if account == "gmail":
+        return smtplib.SMTP_SSL("smtp.gmail.com", 465, me, timeout=60, context=checked)
+    box = smtplib.SMTP("smtp.mail.me.com", 587, me, timeout=60)
+    box.starttls(context=checked)
+    return box
 
 
 # Text
@@ -282,6 +320,19 @@ def middle(text, size):
     return text if len(text) <= size else f"{text[:size // 2 - 1]}…{text[-(size // 2):]}"
 
 
+def table(head):
+    """A window's head: each label beside its lines."""
+    return [f"{label if not i else '':<17}{text}" for label, texts in head for i, text in enumerate(texts)]
+
+
+def folder():
+    return "Session folder", [line(pathlib.Path.cwd().name, 76)]
+
+
+def quoted(reason):
+    return textwrap.wrap(f'"{line(reason, 230)}"', 76)
+
+
 # Reading
 
 
@@ -320,7 +371,7 @@ def unlock(sealed, text, seconds=WAIT):
     if code == 0:
         return out.split("\n", 1)
     if code == 3:
-        raise Stop(3, "the user pressed Cancel on Touch ID: nothing was read. Don't ask again for this")
+        raise Stop(3, "the user pressed Cancel on Touch ID: nothing was read or sent. Don't ask again for this")
     raise touch_failed(code, err)
 
 
@@ -338,6 +389,11 @@ def touch_ready():
         raise touch_failed(code, err)
 
 
+def login_refused(account):
+    return Stop(1, "the mail server refused the login: the mail password was revoked or mistyped, "
+                   f"and the user runs `mail.py setup {account}` again")
+
+
 def load(search, user, password):
     """Every email the search matches, as (arrived, message), newest first; loaded whole before the window opens."""
     try:
@@ -348,8 +404,7 @@ def load(search, user, password):
             except imaplib.IMAP4.abort:  # the connection broke, which says nothing about the password
                 raise
             except imaplib.IMAP4.error:
-                raise Stop(1, "the mail server refused the login: the mail password was revoked or mistyped, "
-                              f"and the user runs `mail.py setup {search.account}` again") from None
+                raise login_refused(search.account) from None
             # read-only opens with EXAMINE, and PEEK leaves mail unread
             if box.select("INBOX", readonly=True)[0] != "OK":
                 raise Stop(1, "the mail server didn't open the inbox")
@@ -388,30 +443,33 @@ def listing(search, reason, emails):
     rows = [(f"{d.day:2} {MONTHS[d.month - 1]} {d:%H:%M}", middle(sender(m), 44), line(header(m, "Subject"), 60))
             for d, m in emails]
     wide = max(len(r[1]) for r in rows)
-    why = textwrap.wrap(f'"{line(reason, 230)}"', 76)
-    head = [("Session folder", [line(pathlib.Path.cwd().name, 76)]), ("Search", search.lines()),
-            ("Its reason", ["(its own words, not checked)", *why]),
+    head = [folder(), ("Search", search.lines()), ("Its reason", ["(its own words, not checked)", *quoted(reason)]),
             ("Matches", [f"{n}, all listed here:" if n > 1 else "1, listed here:"])]
     return dict(
         title=f"Share these {n} emails with the session?" if n > 1 else "Share this 1 email with the session?",
         refuse="Share none", accept=f"Share all {n}" if n > 1 else "Share it",
-        text="\n".join([f"{label if not i else '':<17}{text}" for label, texts in head for i, text in enumerate(texts)]
-                       + ["", *(f"{when}   {who:<{wide}}   {what}" for when, who, what in rows), "",
-                          "They are shared whole: codes, links and all."]))
+        text="\n".join([*table(head), "", *(f"{when}   {who:<{wide}}   {what}" for when, who, what in rows), "",
+                        "They are shared whole: codes, links and all."]))
 
 
-def approve(data):
+def approve(data, done="shared"):
     """Return only on a clear yes; anything else ends the request."""
     code, out, err = window(data)
     answer = out.strip() if code == 0 else ""
     if answer == "accept":
         return
     if answer == "refuse":
-        raise Stop(3, "the user pressed Share none: nothing shared. Don't ask again for this")
+        raise Stop(3, f"the user pressed {data['refuse']}: nothing {done}. Don't ask again for this")
+    if answer == "large":
+        raise Stop(1, f"the window doesn't fit this screen: nothing {done}")
+    raise no_answer(done, err)
+
+
+def no_answer(done, err):
     # never the error's text: osascript quotes the data it failed on
     number = re.search(r"\((-?\d+)\)\s*$", err)
-    raise Stop(4, "the window closed without an answer: nothing shared"
-               + (f" (osascript error {number[1]})" if number else ""))
+    return Stop(4, f"the window closed without an answer: nothing {done}"
+                + (f" (osascript error {number[1]})" if number else ""))
 
 
 def shared(emails):
@@ -428,14 +486,16 @@ def shared(emails):
     return "\n".join([*out, f"</{tag}>"])
 
 
-def read(a):
+@contextlib.contextmanager
+def request(account):
+    """The one open request, as far as the user's finger: the account's locked file."""
     if not switched_on():
         raise Stop(1, "mail is off here (features.mail, features/mail.md)")
     if sys.platform != "darwin":
         raise Stop(1, "mail works on macOS only")
-    sealed = FOLDER / f"{a.account}.sealed"
+    sealed = FOLDER / f"{account}.sealed"
     if not sealed.exists() or not TOUCH.exists():
-        raise Stop(1, f"{a.account} isn't set up: the user runs `{HERE}/mail.py setup {a.account}` in Terminal")
+        raise Stop(1, f"{account} isn't set up: the user runs `{HERE}/mail.py setup {account}` in Terminal")
     with open(FOLDER / "lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -444,6 +504,11 @@ def read(a):
         if screen_locked():
             raise Stop(4, "the screen is locked")
         touch_ready()
+        yield sealed
+
+
+def read(a):
+    with request(a.account) as sealed:
         search = Search(a.account, [("From", a.sender), ("Subject", a.subject)], a.days, datetime.date.today())
         emails = load(search, *unlock(sealed, search.prompt()))
         if not emails:
@@ -452,6 +517,140 @@ def read(a):
         text = shared(emails)  # before the window: a failure in it costs no approval
         approve(listing(search, a.reason, emails))
         print(text)
+
+
+# Sending
+
+
+def compose(a, user):
+    """The message's bytes, and its subject and text read back from them, for the windows."""
+    m = email.message.EmailMessage(policy=email.policy.SMTP.clone(cte_type="7bit"))
+    m["From"], m["To"] = user, ", ".join(a.to)
+    if a.cc:
+        m["Cc"] = ", ".join(a.cc)
+    # not Python's own folding: 3.9's loses spaces between words with accents
+    m.set_raw("Subject", a.subject if a.subject.isascii() and len(a.subject) <= 66 else
+              email.header.Header(a.subject, "utf-8", header_name="Subject").encode(linesep="\r\n"))
+    m["Date"] = email.utils.formatdate(localtime=True)
+    m["Message-ID"] = email.utils.make_msgid(domain=user.rpartition("@")[2])  # Python's own names this Mac
+    m.set_content(a.body)
+    data = m.as_bytes()
+    back = email.message_from_bytes(data, policy=email.policy.default)
+    subject, text = str(back["Subject"]), back.get_content().replace("\r\n", "\n")
+    named = [[x.addr_spec for x in back[k].addresses] if back[k] else [] for k in ("From", "To", "Cc")]
+    if back.keys() != m.keys() or named != [[user], a.to, a.cc] or (subject, text) != (a.subject, a.body):
+        raise Stop(2, "the message doesn't come out of its own bytes unchanged: nothing sent. Use a plainer subject")
+    return data, subject, text
+
+
+def cut(text):
+    """TEXT in lines a window can show, with nothing dropped."""
+    return textwrap.wrap(text, 76, drop_whitespace=False, replace_whitespace=False, expand_tabs=False) or [""]
+
+
+def others(a):
+    """The first recipient and how many more, Cc and Bcc counted."""
+    more = len(a.to + a.cc + a.bcc) - 1
+    return middle(a.to[0], 60) + (f" and {more} more" if more else "")
+
+
+def pages(a, user, subject, text, tall=TALLS[0]):
+    """The windows' data: every page has the whole head, and only the last one sends."""
+    rule = "─" * 78
+    names = [(label, [part for person in people for part in cut(person)] or ["none"])
+             for label, people in (("To", a.to), ("Cc", a.cc), ("Bcc", a.bcc))]
+    head = [*table([folder(), ("From", [f"{middle(user, 60)} ({a.account})"]), *names, ("Subject", cut(subject)),
+                    ("Its reason", [*quoted(a.reason), "(its own words, not part of the email)"])]), rule]
+    lines = [f"│ {part}" for row in text[:-1].split("\n") for part in cut(row)]
+    # only addresses far longer than real ones leave no room: the window then says it doesn't fit
+    room = max(1, min(LINES, tall - len(head)))
+    parts = [lines[i:i + room] for i in range(0, len(lines), room)]
+    if len(parts) > PAGES:
+        raise Stop(2, f"the message takes {len(parts)} pages of {room} lines, and {PAGES} is the most: nothing sent")
+    return [dict(title=f"Send this email to {others(a)}?  Page {n} of {len(parts)}", refuse="Don't send",
+                 accept="Next" if n < len(parts) else "Send", next=n < len(parts), text="\n".join(head + part))
+            for n, part in enumerate(parts, 1)]
+
+
+def fitting(a, *shown):
+    """How many lines a window can have on this screen, measured without showing one."""
+    for tall in TALLS:
+        for page in pages(a, *shown, tall):
+            code, out, err = window({**page, "measure": True})
+            answer = out.strip() if code == 0 else ""
+            if answer == "large":
+                break
+            if answer != "fits":
+                raise no_answer("sent", err)
+        else:
+            return tall
+    raise Stop(1, "the window doesn't fit this screen: nothing sent")
+
+
+def unclear(*_):
+    raise Stop(1, MAYBE)
+
+
+def deliver(a, user, password, data):
+    """Hand DATA to the mail server, once. Returns the recipients it refused."""
+    people = a.to + a.cc + a.bcc
+    try:
+        box = smtp(a.account)
+        try:
+            try:
+                box.login(user, password)
+            except smtplib.SMTPAuthenticationError as e:
+                if e.smtp_code // 100 != 5:  # a passing failure says nothing about the password
+                    raise
+                raise login_refused(a.account) from None
+            if box.mail(user)[0] != 250:
+                raise Stop(1, "the mail server refused the sender: nothing was sent")
+            refused = [p for p in people if box.rcpt(p)[0] not in (250, 251)]
+            if refused == people:
+                raise Stop(1, "the mail server refused every recipient: nothing was sent")
+            # not box.data(), which doesn't say whether the text had gone out when it failed
+            if box.docmd("data")[0] != 354:
+                raise Stop(1, "the mail server refused the message: nothing was sent")
+            # from here only the server's own no means it wasn't sent, also when this script is stopped
+            for number in SIGNALS:
+                signal.signal(number, unclear)
+            try:
+                box.send(re.sub(rb"(?m)^\.", b"..", data) + b".\r\n")
+                code = box.getreply()[0]
+            except Exception:
+                unclear()
+            if code // 100 in (4, 5):
+                raise Stop(1, "the mail server refused the message: nothing was sent")
+            if code != 250:
+                unclear()
+            return refused
+        finally:
+            # no QUIT: its answer could fail or hang, and hide how this ended
+            with contextlib.suppress(OSError):
+                box.close()
+    except (OSError, UnicodeError) as e:  # smtplib's errors are OSErrors
+        # the kind only: a server's error text can quote the message
+        raise Stop(1, f"the mail server failed ({type(e).__name__}): nothing was sent") from None
+
+
+def send(a):
+    # a message that is too long, or that its own bytes would change, costs no touch
+    draft = "me@example.com", *compose(a, "me@example.com")[1:]
+    pages(a, *draft)
+    with request(a.account) as sealed:
+        signal.alarm(PAGING)
+        tall = fitting(a, *draft)
+        user, password = unlock(sealed, f"write to {others(a)} from {a.account}. Nothing is sent yet.")
+        data, *shown = compose(a, user)
+        for page in pages(a, user, *shown, tall):
+            approve(page, "sent")
+        signal.alarm(WAIT)
+        refused = deliver(a, user, password, data)
+        try:
+            print("Sent." if not refused else f"Sent, but the mail server refused {', '.join(refused)}. The other "
+                  "recipients got it: don't send it to them again.", flush=True)
+        except Exception:
+            unclear()
 
 
 # Setup
@@ -502,6 +701,55 @@ def search_text(text):
     return text
 
 
+# printable to Python, but a window shows nothing for them; U+FE0F is seen to below
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\ufffc\U00016fe4\U0001d159\U000e0100-\U000e01ef]")
+
+
+def seen(text, emoji=False):
+    """Refuse TEXT when a character in it is a control, invisible or changes direction, so a window can't show it.
+    With EMOJI, the two invisible ones that emoji are made of pass, each right after an emoji."""
+    for i, c in enumerate(text):
+        before = text[i - 1] if i else " "
+        kind = unicodedata.category(before) if before > "\x7f" else ""
+        if emoji and (c == "\u200d" and (kind in ("So", "Sk") or before == "\ufe0f")
+                      or c == "\ufe0f" and (kind in ("So", "Sm", "Po") or text[i + 1:i + 2] == "\u20e3")):
+            continue
+        if not c.isprintable() or c == "\ufe0f" or BLANK.match(c):
+            raise argparse.ArgumentTypeError(f"it holds U+{ord(c):04X}, a character the user couldn't see: take it out")
+
+
+def recipient(text):
+    word, label = r"[A-Za-z0-9_%+'=&#/~-]+", r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    if len(text) > 254 or not re.fullmatch(rf"{word}(?:\.{word})*@{label}(?:\.{label})+", text):
+        raise argparse.ArgumentTypeError("one plain email address each, without a name")
+    return text
+
+
+def subject_text(text):
+    text = text.strip(" ")
+    if not text or len(text) > 200:
+        raise argparse.ArgumentTypeError("1 to 200 characters")
+    seen(text)
+    if "=?" in text:
+        raise argparse.ArgumentTypeError("`=?` starts an encoded word, which can hide a line break")
+    return text
+
+
+def body_text(name):
+    """The file's text, read once: nothing looks at the file again."""
+    try:
+        with open(name, "rb") as f:
+            data = f.read(BODY + 1)
+        text = data.decode("utf-8").replace("\r\n", "\n").expandtabs(4)
+    except (OSError, ValueError) as e:
+        raise argparse.ArgumentTypeError(f"no readable UTF-8 text file ({type(e).__name__})") from None
+    if len(data) > BODY or not text.strip():
+        raise argparse.ArgumentTypeError("the file is empty" if len(data) <= BODY else "the file is too long")
+    for row in text.split("\n"):
+        seen(row, emoji=True)
+    return text if text.endswith("\n") else text + "\n"
+
+
 def days(text):
     if not text.isdigit() or not 1 <= int(text) <= 365:
         raise argparse.ArgumentTypeError("1 to 365")
@@ -518,6 +766,14 @@ def arguments(argv):
     r.add_argument("--from", dest="sender", type=search_text)
     r.add_argument("--subject", type=search_text)
     r.add_argument("--days", type=days, default=7)
+    w = commands.add_parser("send", allow_abbrev=False)
+    w.add_argument("account", choices=HOSTS)
+    w.add_argument("--reason", required=True)
+    w.add_argument("--to", action="append", type=recipient, required=True)
+    w.add_argument("--cc", action="append", type=recipient, default=[])
+    w.add_argument("--bcc", action="append", type=recipient, default=[])
+    w.add_argument("--subject", type=subject_text, required=True)
+    w.add_argument("--body-file", dest="body", type=body_text, required=True)
     s = commands.add_parser("setup", allow_abbrev=False)
     s.add_argument("account", choices=HOSTS)
     a = p.parse_args(argv)
@@ -526,6 +782,12 @@ def arguments(argv):
             r.error("name a sender or a subject: --from or --subject")
         if not a.reason.strip():
             r.error("--reason says what the email is for")
+    if a.command == "send":
+        people = [p.lower() for p in a.to + a.cc + a.bcc]
+        if len(people) > PEOPLE or len(set(people)) < len(people):
+            w.error(f"at most {PEOPLE} recipients, each named once")
+        if not a.reason.strip():
+            w.error("--reason says what the email is for")
     return a
 
 
@@ -537,20 +799,21 @@ def main(argv):
     a = arguments(argv)
     os.umask(0o077)
     sys.stdout.reconfigure(encoding="utf-8")
-    for number in (signal.SIGALRM, signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for number in SIGNALS:
         signal.signal(number, stopped)
     try:
         if a.command == "setup":
             setup(a)
         else:
             signal.alarm(WHOLE)
-            read(a)
+            (send if a.command == "send" else read)(a)
     except Stop as e:
         print(f"mail: {e}", file=sys.stderr)
         return e.code
     except Exception as e:
         # no traceback and no text: either can quote an email
-        print(f"mail: failed ({type(e).__name__}): nothing shared", file=sys.stderr)
+        print(f"mail: failed ({type(e).__name__}): nothing {'sent' if a.command == 'send' else 'shared'}",
+              file=sys.stderr)
         return 1
     return 0
 
