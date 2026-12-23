@@ -26,7 +26,7 @@
 set -euo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 here=$(cd "$(dirname "$0")" && pwd)
-ss=$here/../orchestrating-sessions/session-status
+ss=$here/../orchestrating-sessions/swarm
 . "$here/../../lib.sh"
 if [ "$(uname)" = Darwin ]; then logdir=$HOME/Library/Logs; else logdir=${XDG_STATE_HOME:-$HOME/.local/state}; fi
 LOG=${RETRO_LOG:-$logdir/retro-run.log}
@@ -99,19 +99,19 @@ scopes() {
   [ "$s" = both ] && echo project plugin || echo "$s"
 }
 iso() { python3 -I -c 'import sys,time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(sys.argv[1]))))' "$1"; }
-# words NAME: sets me to the start's model, effort, advisor and tool words, as session-status --kind gives them (a dry
+# words NAME: sets me to the start's model, effort, advisor and tool words, as swarm model pick gives them (a dry
 # run reads the config instead: --kind with a NAME logs a start)
 words() {
   local m a
   if [ -n "$dry" ]; then
     m=$(cfg plan.models.retro) && { a=$(cfg plan.advisor.retro 2>/dev/null) && (cd "$root" && advisor_ok "${m%%/*}" "$a") && a=" --advisor $a" || a=
       m="--model ${m%%/*} --effort ${m#*/}$a$(cd "$root" && denied_tools retro)"; } || m=
-  else m=$(cd "$root" && bash "$ss" --kind retro "$1") || m=; fi
+  else m=$(cd "$root" && bash "$ss" model pick retro "$1") || m=; fi
   read -ra me <<<"$m"   # words, not globs: a [1m] model stays literal
   [ ${#me[@]} = 0 ] || me=("${me[@]//\\/}")   # --kind prints them %q-escaped (opus\[1m\])
 }
 # start NAME TASK: one claude --bg in ROOT (--dry-run: print it); says its started or didn't-start line, sets sid (ID8).
-# stdout says what started, as session-status --launch does: a caller that sees nothing starts a duplicate.
+# stdout says what started, as swarm session launch does: a caller that sees nothing starts a duplicate.
 start() {
   local out ok=0 line; words "$1"; sid=
   if [ -n "$dry" ]; then printf '%q ' claude --bg ${me[@]+"${me[@]}"} -n "$1" "$2"; echo; return 0; fi

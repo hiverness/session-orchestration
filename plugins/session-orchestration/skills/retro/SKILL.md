@@ -15,7 +15,7 @@ CLI commands, its own checks; a setup from before the state folder: `.claude/ret
 disagree, the project's brief wins. The brief applies to project scope only. Started by `retro-run` (launchd) or by
 hand as `/retro`: same steps either way. It's opt-in: nothing runs until someone invokes it or schedules it.
 
-`session-status` below is the script `../orchestrating-sessions/session-status` (not on PATH in a task session): run
+`swarm` below is the script `../orchestrating-sessions/swarm` (not on PATH in a task session): run
 it by its full path, with no `cd`.
 
 ## Scope
@@ -27,16 +27,16 @@ A run measures **one scope**, and the scope sets whose sessions are read and whi
 - `plugin`: every project and account, and only what the plugin can change.
 
 `/retro project` or `/retro plugin` picks one, as does `scope project` or `scope plugin` in the first prompt (how
-`retro-run` starts each scope's session). `/retro` alone takes `session-status --config retro.scope` (run from
+`retro-run` starts each scope's session). `/retro` alone takes `swarm config get retro.scope` (run from
 the project root; default `project`). `both` (an argument or the setting) runs the project scope and then the plugin
 scope, one after the other in this session, each a whole run with its own report: never one report for two scopes.
 
-Plugin scope has one home, `feedback.repo_dir`'s root when that is set: from any other root `--config retro.scope`
+Plugin scope has one home, `feedback.repo_dir`'s root when that is set: from any other root `swarm config get retro.scope`
 and `retro.py sections plugin` fall back to the project scope with a warning; put it in the report.
 
 ## Sections
 
-`python3 -I retro.py sections <scope> $(session-status --config retro.sections)` prints the sections this run
+`python3 -I retro.py sections <scope> $(swarm config get retro.sections)` prints the sections this run
 writes, in order: the scope's own, narrowed to the ones `retro.sections` lists (a listed one the scope lacks is
 named on stderr: say so in the report; `app` runs only when listed). Measure and write only those; a section it
 doesn't print has no data run and no heading.
@@ -58,7 +58,7 @@ doesn't print has no data run and no heading.
 Each section's commands (step 2) and what it measures (step 3) are in `sections/<name>.md` next to this file (their
 paths are relative to this file's folder): read the file of each section this run writes, and no other.
 
-`python3 -I retro.py sections --groups <scope> $(session-status --config retro.sections)` prints the same sections as
+`python3 -I retro.py sections --groups <scope> $(swarm config get retro.sections)` prints the same sections as
 a group plan: one `GROUP: SECTION…` line per group (config `retro.groups`, else the defaults), then a `writer:` line
 for the sections no group lists. Run by hand (`/retro`), one session runs every group's sections: step 2 for all of
 them, then step 3, in the order `retro.py sections` prints (a section's commands may read another's files), and the
@@ -94,19 +94,19 @@ report lists the headings in that order too. A `retro-run` start splits them: on
 - `tools [days] [--session PREFIX]` gives one row per tool call: start, seconds to its result, outcome (ok, err, deny,
   open) and its verdict (`permissionDecision`'s decision, source, reasonType, reasonCode, classifierCategory;
   `clicked`: the user answered a prompt). It shows which calls the hook or classifier refused and which waited on the user.
-- `kinds [days]` reads the usage log's `start` lines (`session-status --kind KIND NAME`), joins each to its session
+- `kinds [days]` reads the usage log's `start` lines (`swarm model pick KIND NAME`), joins each to its session
   by hashed name (and the successors it handed over to; agy runs join `agy/NAME.meta`, `.end`, report and transcript),
   and gives per kind, model and effort: starts, joined, cost (`-` for flat-pool agy runs), share reaching `reply … done`
   (a split run's section session: its `sections/G.status` saying done; agy: report first line `· merged` or `· done`),
   handovers, nudges (every cross-session message in, answers and approvals too), minutes to done and escalations
-  (`--handover --escalate`); an S or L start (`--kind build:L`) is its own row, and so is a start with an advisor
+  (`swarm session handover --escalate`); an S or L start (`swarm model pick build:L`) is its own row, and so is a start with an advisor
   (config `plan.advisor.KIND`, as `build+fable`), with `advisor_calls_median` and `advisor_usd` (its subagents' calls
   too, which `usd` leaves out: it isn't a share of `usd`). The last two columns are `fallback` (list starts with
   `alt > 0`, `-` for single-value starts) and `pool_pct` (median weekly percent delta `u1 - u0` for clean agy runs,
   `~` when overlapping, `-` for Claude or unmeasured).
 - `marks [days=28]` measures the context marks per model id (as `handoff.models.<model>` keys it), over every session
   but a coordinator's: peak context, the context watch's soft and hard hits, growth per request, and, from the
-  successors of a `--handover --self`, their first context and re-read before the first edit; its `mark` column is
+  successors of a `swarm session handover --self`, their first context and re-read before the first edit; its `mark` column is
   the cheapest mark for that model. Run it before setting `handoff.models` for a new model.
   Every command's cost uses each request's model's list rates (an older run used Opus rates for all): to compare with
   one, rerun its window with `--until`.
@@ -173,7 +173,7 @@ report lists the headings in that order too. A `retro-run` start splits them: on
      coordinator` exits other than 2), it names them as that coordinator's instead, with no offer.
 
    Then `python3 -I retro.py html <R>/retro-<scope>-<N>.md <R>/retro-<scope>-<N>.html`; step 6's
-   message names the `.html` and goes with `done: report`; the coordinator opens it (never open it yourself). When `session-status
+   message names the `.html` and goes with `done: report`; the coordinator opens it (never open it yourself). When `swarm
    --config features.report_artifacts` lists `retro`, publish the `.md` as a private page by
    [report-artifacts.md](../../features/report-artifacts.md) and pass its link in step 6's message (`reply`'s `artifact`).
    A published page always gets its own message, even when nobody would get it (`reply` then queues it) and under

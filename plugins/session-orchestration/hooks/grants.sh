@@ -1,7 +1,7 @@
 # Upstream's pane grants (register.tsx writeGrant; skills/orchestrating-sessions/relaying.md, Grants): the user's Yes
 # on an ask that carries an action and a session writes ~/.cache/session-status/grants/act-<ask>-<at>.json, {kind:
 # "action", session, key, action, quote, at, by}. Sourced, definitions only, by hooks/approved-action.sh, which takes one
-# for the action a gated command names, and by session-status, whose --set and --handover take one for a settings
+# for the action a gated command names, and by swarm, whose --set and --handover take one for a settings
 # change (features/agent-settings.md). Also app_hosted (at the end), shared by both.
 
 # sha256_of [FILE]: same as lib.sh sha256_of (hooks/approved-action.sh doesn't source lib.sh).
@@ -208,11 +208,11 @@ feature_hash() {
   s=$(jq -j --arg s "${2:-}" 'select(.row | type == "string" and . != "") | [.by, .key] + (if $s == "" then [] else [$s] end) + [.row] | join("|")' <<<"$1" 2>/dev/null) &&
     [ -n "$s" ] && s=$(printf '%s' "$s" | sha256_of) && [[ ${s:0:32} =~ ^[0-9a-f]{32}$ ]] && echo "${s:0:32}"
 }
-# feature_revoked GRANT: withdrawn (the pane's Withdraw, session-status --feature KEY --withdraw): ~/.cache/session-status/grants/revoked/<hash> is there.
+# feature_revoked GRANT: withdrawn (the pane's Withdraw, swarm approval feature KEY --withdraw): ~/.cache/session-status/grants/revoked/<hash> is there.
 feature_revoked() { local h; h=$(feature_hash "$1") && [ -e ~/.cache/session-status/grants/revoked/"$h" ]; }
 # feature_used_path GRANT SLICE: SLICE's used stamp, ~/.cache/session-status/approved/<hash> (the approval hook makes it
 # at the slice's landing; the pane reads it): its landing is taken. It only takes rights away: any session can make one,
-# so a release is covered by the slice's merged PR (session-status slice_merged), never by this.
+# so a release is covered by the slice's merged PR (swarm slice_merged), never by this.
 feature_used_path() { local h; h=$(feature_hash "$1" "$2") && echo ~/.cache/session-status/approved/"$h"; }
 
 # feature_find KEY ME SID CWD NOW: the backed, unwithdrawn feature grants under KEY that ME may take (feature_lines),
@@ -229,7 +229,7 @@ feature_find() {
 # app_hosted: the caller runs in a session the coordinator app hosts: SO_HOST=app, and the CLI running the caller (its
 # first ancestor that isn't a shell or timeout) is a child of SO_APP_PID, the app's own node process. A claude a session starts
 # from its Bash inherits both variables, but its parent is that shell (one that sets SO_APP_PID=$$ too), so it isn't.
-# approved-action.sh asks the user in the app for it; session-status --start marks the registry row `app` by it.
+# approved-action.sh asks the user in the app for it; swarm coord start marks the registry row `app` by it.
 # shortcut: a program a session writes (node spawning claude with both set) still passes; the upgrade is the app
 # answering the hook itself (a per-session secret the session's env never holds).
 app_hosted() {

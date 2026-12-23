@@ -1,4 +1,4 @@
-# session-idle.jq: why a background session's turn ended, for session-status --watch's idle check. Input (jq -Rn, with
+# session-idle.jq: why a background session's turn ended, for swarm status watch's idle check. Input (jq -Rn, with
 # --argjson since MS, the session's start): its transcript. Output, one word: replied (its last turn sent the reply tool
 # or SendMessage, or a retro section's retro-run --join), waiting (a background task it started since `since` hasn't notified its end yet), else idle.
 def ms: try (capture("^(?<s>[^.Z]+)(?<f>\\.[0-9]+)?Z$") | ((.s + "Z") | fromdateiso8601) * 1000

@@ -34,7 +34,7 @@
 #     NOT_BEFORE (epoch s): only a message at or after it counts (that pane passes the ask's answer time, so a click
 #     before it, under the same key, never answers it).
 #     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, the prompt of that
-#     predecessor's own session-status --successor or start_session call) count as that session.
+#     predecessor's own swarm coord successor or start_session call) count as that session.
 set -uo pipefail
 id=${1:-}; cwd=${2:-}; sender=${3:-}; key=${4:-}; action=${5:-}; q=$(cat)
 max_age_h=${MAX_AGE_H:-24} not_before=${NOT_BEFORE:-0}
@@ -93,7 +93,7 @@ else
   IFS=$'\037' read -r _ s_name _ _ _ s_cwd s_kind _ <<<"$(list_sessions | awk -F'\t' -v id="$id" '$1 == id' | head -1 | tr '\t' '\037')"
   if [ -n "$s_name$s_cwd" ]; then
     [ -z "$desk" ] || reject "a Desktop sender verifies only by its transcript's send of this relay (its Action line given) in the last ${max_age_h}h"
-    # A successor coordinator relays as NAME-next until it takes NAME (session-status --successor's first prompt; only
+    # A successor coordinator relays as NAME-next until it takes NAME (swarm coord successor's first prompt; only
     # the chain below, which needs that call, lets a predecessor's answers count).
     [ "$s_name" = "$sender" ] || { [ "$sender" = "$s_name-next" ] && [ -f "$f" ] &&
       jq -rn 'first(inputs | select(.type == "user")) | select(.origin.kind == "human") | .message.content
@@ -187,7 +187,7 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      | if .text | names_key then "verified\($note)"
        elif .answered | names_key then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
        else empty end)] | last // empty' "$1"; }
-# A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from its predecessor's own session-status
+# A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from its predecessor's own swarm
 # --successor or start_session call) relays what the user told the coordinator it took over from: that one's
 # transcript counts too, back along the chain, while it was written to within the quote's age window. Each must have
 # been interactive (no bg turn) and gone by NAME (lib.sh chain_transcripts). A rejection says why the chain stopped.

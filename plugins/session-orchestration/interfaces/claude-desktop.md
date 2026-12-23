@@ -1,7 +1,7 @@
 # Interface: claude-desktop
 
 > **Start**: Desktop runs the CLI's engine, so the claude-cli line holds, with the `claude` CLI installed beside the
-> app. A task starts with `claude --bg` (`--launch`), never as an app session (`start_session`), unless config
+> app. A task starts with `claude --bg` (`swarm session launch`), never as an app session (`start_session`), unless config
 > `start.sidebar` is on; your successor is the one app session you start.
 > **Read when**: you hand over or succeed a coordinator, start a task with `start.sidebar` on, are given a `local_…`
 > id, or the pane or the `claude` CLI is missing.
@@ -31,19 +31,19 @@ result seen.
 
 | Verb | Call here |
 |------|-----------|
-| Start a worker | As claude-cli.md. With `start.sidebar`, the `start_session` call that `--launch` prints (App sessions) |
+| Start a worker | As claude-cli.md. With `start.sidebar`, the `start_session` call that `swarm session launch` prints (App sessions) |
 | Message a session | As claude-cli.md |
 | Wake a session | As claude-cli.md. A sidebar session only through the user, in the app |
 | Stop a session | As claude-cli.md. An app session: `archive_session` (`stop_session` only interrupts a turn) |
 | List sessions | `claude agents`, plus app sessions as Other sessions lines from the app's records, or `list_sessions {"linked": true}` |
-| Watch a session | Run the `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`). An app session: `session-status --peek local_…` |
+| Watch a session | Run the `claude attach <id>` the pane's Attach copies in the session's Terminal (Ctrl+`). An app session: `swarm session peek local_…` |
 | Rename yourself | `name_session`: it sets the sidebar title too (Handover) |
 | Ask the user | `ask_approval` where the pane loads, else plain text |
 | Hand the user a command | `hand_command`; the user can also paste it into the session's Terminal. A `! <command>` line in Desktop's prompt doesn't run in the shell: it goes to the model as a prompt (checked: `! pwd` reached the model as text, no bash-input row) |
 | Reload | `reload_plugins`; `/reload-plugins` works in Desktop too (checked: a local_command row printed "Reloaded: 5 plugins …") |
 | Run in the background | As claude-cli.md |
 | Load a tool | As claude-cli.md. The `mcp__ccd_*` tools are deferred: ToolSearch them |
-| Hand over | The `start_session` call that `--successor` prints (Handover). With `--account`: a terminal successor |
+| Hand over | The `start_session` call that `swarm coord successor` prints (Handover). With `--account`: a terminal successor |
 | Isolate work | As claude-cli.md (the successor's `start_session` has no worktree) |
 
 ## Events
@@ -63,12 +63,12 @@ result seen.
 
 ## What the status reads here
 
-- `CLAUDE_CODE_ENTRYPOINT` starting `claude-desktop`, read by session-init's line, `--kind` and `--launch` under
-  `start.sidebar`, `--successor`'s app call, the title note in `name_session`, and retro's entrypoint.
+- `CLAUDE_CODE_ENTRYPOINT` starting `claude-desktop`, read by session-init's line, `swarm model pick` and `swarm session launch` under
+  `start.sidebar`, `swarm coord successor`'s app call, the title note in `name_session`, and retro's entrypoint.
 - The app's session records, `~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` (macOS
-  only), for `--peek`, `--dir` and `--diff local_…`, the Other sessions lines, and the `local_` map in
+  only), for `swarm session peek`, `swarm session dir` and `swarm session diff local_…`, the Other sessions lines, and the `local_` map in
   `verify-approval.sh`.
-- `NAME.next`: the id a Desktop successor records (`--successor --started`).
+- `NAME.next`: the id a Desktop successor records (`swarm coord successor started`).
 - Everything else: as claude-cli.md.
 
 ## Resuming
@@ -92,13 +92,13 @@ As claude-cli.md: tasks run under the CLI's daemon, not under the app, so quitti
 ## Accounts
 
 As claude-cli.md for tasks. The Desktop coordinator runs under the default account, `~/.claude`; whether a
-`CLAUDE_CONFIG_DIR` set in the shell reaches the app is unverified. With `--successor --account DIR`, the successor
+`CLAUDE_CONFIG_DIR` set in the shell reaches the app is unverified. With `swarm coord successor --account DIR`, the successor
 opens in a terminal (Handover).
 
 ## Remote Control
 
 An app session can't be started with Remote Control ([features/remote.md](../features/remote.md)): with
-features.remote on, `--successor` says to have the user turn it on in the successor with `/remote-control` once it
+features.remote on, `swarm coord successor` says to have the user turn it on in the successor with `/remote-control` once it
 holds the name. Otherwise as claude-cli.md: the remote listing, `/remote-control` in a running session and the
 settings.
 
@@ -121,24 +121,24 @@ does a `spawn_task` chip) and every `hand_off_to_session`.
 sessions, which get no status row (only an Other sessions line), idle notice, resume after a restart or stop, and the user answers their
 questions in the app rather than through the coordinator. There:
 
-- `--launch` starts nothing and prints `Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch
+- `swarm session launch` starts nothing and prints `Desktop with start.sidebar: call mcp__ccd_session__start_session (ToolSearch
   it) with title "NAME", model "M", effort "E", prompt: BRIEF` (exit 0): make that call, for a task the user asks to
-  run as a sidebar session. `--kind` prints the same model and effort as `start_session` arguments on stderr; the
+  run as a sidebar session. `swarm model pick` prints the same model and effort as `start_session` arguments on stderr; the
   app runs an effort the model doesn't offer at one it does, so `get_session` may show another.
-- `start_session` takes only the model and effort, so the session keeps every tool `--kind`'s `--disallowedTools`
+- `start_session` takes only the model and effort, so the session keeps every tool `swarm model pick`'s `--disallowedTools`
   would drop.
 - It can't run above your own model: it takes the same family or a cheaper one, so a higher `plan.models` kind (opus
-  under a sonnet coordinator) silently starts at yours. `claude --bg` (`--launch`) has no such cap: start a task
+  under a sonnet coordinator) silently starts at yours. `claude --bg` (`swarm session launch`) has no such cap: start a task
   that needs the bigger model that way.
 - The plain status lists a sidebar session under Other sessions, from the app's record of it (macOS): one under the
   root or a session-dir, unarchived, active in the last day, as `"TITLE" sidebar AGE — LAST (Desktop app session:
-  session-status --peek local_…)`. It is no task row, so it has no state, idle notice, resume or stop: follow it
+  swarm session peek local_…)`. It is no task row, so it has no state, idle notice, resume or stop: follow it
   through the user and its replies, and name each in your handoff file with its `local_…` id
   (`list_sessions {"linked": true}` lists them).
 
 ### `local_…` ids
 
-`session-status --peek`, `--dir` and `--diff` take a sidebar session's `local_…` id (from the app's session tools)
+`swarm session peek`, `swarm session dir` and `swarm session diff` take a sidebar session's `local_…` id (from the app's session tools)
 too: the app's record of it names the session (macOS). A relay from a Desktop coordinator comes from its `local_<uuid>`
 id; `verify-approval.sh` checks it only by the coordinator's transcript send of that relay (the Action line given,
 sent within the last 24 h or from a stopped coordinator), never by the listing, since any session can take that name.
@@ -152,17 +152,17 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
   `autoCompactWindow` (or the model's `modelSettings` entry, claude-cli.md) must grow too, whatever the model's own window: the mark is capped at that
   setting − 58000 by default (status-reference.md, Context watch).
   `/retro project` shows what the coordinator costs, by what woke it.
-- `session-status --successor` without `--account` opens nothing and prints (exit 2) a
+- `swarm coord successor` without `--account` opens nothing and prints (exit 2) a
   `mcp__ccd_session__start_session` call: title `NAME-next`, a fresh context in this checkout, no worktree, the same
   model and effort, `initiation` `user_asked` when the user asked for this handover in this turn, else
   `own_initiative` (a New task card the user starts; config `start.handover` `at_once`, a person key, makes it
   `user_asked` for a context-mark handover too, and says to retry with `own_initiative` if the app refuses that
   start), and a prompt whose first step is
-  `session-status --successor --started NAME`. Make it: the successor is an app session in the sidebar. Leave your
+  `swarm coord successor started NAME`. Make it: the successor is an app session in the sidebar. Leave your
   pin and your archiving to it: archiving yourself takes it with you.
 - With `--account DIR` (another account) it opens a terminal successor as the CLI does; where nothing opens, the
   user runs the command you hand them in the session's Terminal (its title bar, or Ctrl+`) or any terminal app.
-- When `--await ready` wakes you, detach each session you started other than your successor, as it says
+- When `swarm coord await ready` wakes you, detach each session you started other than your successor, as it says
   (`mcp__ccd_session_mgmt__list_sessions {"linked": true}`, then `mcp__ccd_session_mgmt__detach_session`): the app
   archives a session's idle side sessions with it, and only you can detach yours. One that refuses: name it in an
   inbox entry for the user. With config `handover.archive_idle` on, detach only the running ones: the idle ones go
@@ -178,13 +178,13 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 
 The successor's side ([successor.md](../skills/orchestrating-sessions/successor.md) holds, except as here):
 
-- Your first prompt says to run `session-status --successor --started NAME` first: it records your id, so you count
+- Your first prompt says to run `swarm coord successor started NAME` first: it records your id, so you count
   as `NAME-next` even when the app named you otherwise.
-- An answer the user gave your predecessor relays from you as from it (`session-status --relay`, `--approvals`): your
+- An answer the user gave your predecessor relays from you as from it (`swarm approval relay`, `swarm approval list`): your
   `verify-approval.sh` counts your first prompt as naming your predecessor only when that one's own
-  `start_session` call sent it, before you started (a CLI successor: its `session-status --successor` call). A rejection that says where the predecessor chain stopped names
+  `start_session` call sent it, before you started (a CLI successor: its `swarm coord successor` call). A rejection that says where the predecessor chain stopped names
   the check that failed.
-- `--await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
+- `swarm coord await done` closes nothing: the old coordinator keeps its sidebar row, exited or not, until archived. It prints
   the steps to finish it with the app's tools in three batches, each batch's calls made together: (1) the reads
   (yourself, the sessions it started, the sidebar tasks your handoff file names), with `name_session` when it says
   so; (2) detach from it (archiving it takes its side sessions with it, you too until detached), see whether it is
@@ -203,7 +203,7 @@ The successor's side ([successor.md](../skills/orchestrating-sessions/successor.
 
 Install the CLI too: the plugin's commands run `claude` in the session's shell (task sessions start with
 `claude --bg`, the status lists them with `claude agents`), and Desktop's own binary usually isn't on its PATH
-(`curl -fsSL https://claude.ai/install.sh | bash`; setup and `session-status --init --check` say when it's missing).
+(`curl -fsSL https://claude.ai/install.sh | bash`; setup and `swarm init --check` say when it's missing).
 Install and update the plugin with the CLI commands (claude-cli.md, Install and update); Desktop reads the same
 settings. Check the module: `/mcp` in Desktop lists the `session-orchestration` tools. Reloading by hand: as
 claude-cli.md (`/reload-plugins`, which works in Desktop); where it fails, start a new session.

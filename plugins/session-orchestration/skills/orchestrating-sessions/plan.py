@@ -1,8 +1,9 @@
-"""session-status --plan: a design's plan table (session-status runs it with the PLAN_* environment; its
+"""swarm plan: a design's plan table (swarm runs it with the PLAN_* environment; its
 --plan block documents the modes)."""
 import os, re, shlex, subprocess, sys, tempfile
 die = lambda msg: sys.exit(print(msg, file=sys.stderr) or 2)
-usage = "usage: session-status --plan FILE [--check | --next | --brief N | --done N]"
+usage = "usage: " + ("session-status --plan FILE [--check | --next | --brief N | --done N]" if os.environ.get("SWARM_OLD")
+                    else "swarm plan show|check|next FILE | swarm plan brief|done FILE N")
 a = sys.argv[1:]
 if not a or a[1:2] not in ([], ["--check"], ["--next"], ["--brief"], ["--done"]) or \
         (len(a) == 3) != (a[1:2] in (["--brief"], ["--done"])) or len(a) > 3:

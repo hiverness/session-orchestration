@@ -9,7 +9,7 @@
 # Prints: [reused ]window <id> tab <id> terminal <id>. Returns 0 opened, 2 Ghostty not running (the pane copies CMD),
 # 3 AppleScript error (message on stderr). TERMINAL_QUIET=1 (a shell variable, not exported, so the opened shell
 # never inherits it): the user keeps their frontmost app and Ghostty's selected tab (a coordinator's handover).
-# grep without -q: -q stops at the match, ps then dies of SIGPIPE, and under the caller's pipefail (session-status)
+# grep without -q: -q stops at the match, ps then dies of SIGPIPE, and under the caller's pipefail (swarm)
 # the check failed 14 times in 20 (2026-11-06)
 _ghostty_running() { ps -axo ucomm= | grep '^ghostty *$' >/dev/null; }
 open_view() { _ghostty tab 1 "$@"; }

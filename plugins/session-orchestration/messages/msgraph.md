@@ -25,7 +25,7 @@ reason (the watcher doesn't wake on its rewording alone). A DM line means the ch
 
 A mail line stays while Outlook has it unread (Graph's `isRead`), for its whole week: one read only in Jira or
 another client that doesn't sync the flag keeps coming back. When the user says it's handled, hide it for every
-session with `session-status --dismiss "LINE"` (the pane's Dismiss does it too) rather than passing it on again: its
+session with `swarm notices dismiss "LINE"` (the pane's Dismiss does it too) rather than passing it on again: its
 message gets an action:false verdict in `dismissed/` (30 days), which beats the triage's; a new message with the same words still shows.
 
 ## The config
@@ -88,16 +88,16 @@ triage dropped, with why), `ooo-accepted.log`, `mine`.
 
 ## Routing a line to a task session
 
-The full message behind each line is in the file `session-status --messages-file` prints, one JSON object per
+The full message behind each line is in the file `swarm notices file` prints, one JSON object per
 line: `line, chat, chatId, id, from` (a name, or an address), `time`, `text` (links kept as `text (url)`), `mine`
 (the line's tags you own: the adapter's `mine`, else the keys of your last sweep's rows), `why`.
-`session-status --messages-forward '<the notice line>'` (lines hold apostrophes: write each as `'\''`) prints
+`swarm notices forward '<the notice line>'` (lines hold apostrophes: write each as `'\''`) prints
 `mine: TAGS` (or `none`), `dm session: NAME` for a DM, a blank line, then the forward: each message behind the line
 between two `teams_message` tags (one fresh id) and the guard lines. Exit 1: no current message is that line.
 
 1. **Route only the tags in `mine`.** A task you don't own is its assignee's, even when it's in your sweep: tell
    the user, don't forward. A tag that is still `repo#N` is a PR naming no task: treat the line as untagged.
-2. **A tag in `mine` with a running session:** forward what `--messages-forward` prints after the blank line with
+2. **A tag in `mine` with a running session:** forward what `swarm notices forward` prints after the blank line with
    a message, once (each run gives a fresh tag id, so the message text can't close the tag early).
 3. **A `teams DM` line that step 2 didn't forward** (untagged, or tagged with tasks not in `mine`: the DM is still
    to the user): start a draft session for it at once, like a "read-only at once" session in any start mode, since
@@ -116,7 +116,7 @@ between two `teams_message` tags (one fresh id) and the guard lines. Exit 1: no 
      ([asking.md](../skills/orchestrating-sessions/asking.md)). The user's yes is relayed to that session,
      which sends; then end it.
    - "No reply needed", or the user declines: end the session, summarize the line to the user, and hide it with
-     `session-status --dismiss "LINE"`, so the next sweep doesn't start another.
+     `swarm notices dismiss "LINE"`, so the next sweep doesn't start another.
    - The line gone before the send (the user answered in Teams): `cancel_approval` its ask and end the session.
 4. **A tag in `mine` with no session (or a closed one), not a DM:** ask the user in plain text whether to start one,
    e.g. "Teams: Kim asks about PROJ-12 in Core Team ('<first 60 chars>'). Start a session for it?", and add a

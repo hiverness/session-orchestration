@@ -2,7 +2,7 @@
 
 > **Start**: the coordinator app hosts roles: the project's coordinator (the plugin's, `<project>-coordinator`) and
 > one worker per task. The coordinator starts, messages and stops workers with the app's own tools (`start_session`,
-> `send`, `stop`, `list_sessions`), never `--launch`, `SendMessage` or `--stop`: a `send` reaches a role
+> `send`, `stop`, `list_sessions`), never `swarm session launch`, `SendMessage` or `swarm session stop`: a `send` reaches a role
 > wherever it runs, and the app moves it in when it runs elsewhere. A worker reports with `reply`, as anywhere. There
 > is no pane: the coordinator asks with `ask_approval` where the app shows queued asks as cards, else with
 > AskUserQuestion (Queued asks), a worker in plain text; a reserved action the approval
@@ -28,7 +28,7 @@ accounts) are its runs, and the app joins them by that name, with `-prev-K` or `
 
 | Role | Its name | Where it runs in the app |
 |------|----------|--------------------------|
-| Coordinator, one per project | The plugin's: this project's row of `session-status --coordinators --tsv`, else `<project folder>-coordinator` | The project root, first prompt `Act as a coordinator`: the plugin's Start runs (memory, handoff file, inbox) |
+| Coordinator, one per project | The plugin's: this project's row of `swarm coord list --tsv`, else `<project folder>-coordinator` | The project root, first prompt `Act as a coordinator`: the plugin's Start runs (memory, handoff file, inbox) |
 | Worker, one per task | The task name = branch = worktree (`<project>-<short-desc>`), as starting.md names it | Its worktree `.worktrees/NAME` |
 
 A plugin sub-coordinator (`KEY-coordinator`) is a worker with a `sub` chip. A session with no task name (an ad-hoc
@@ -54,17 +54,17 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   is kept and comes right after the next message the app delivers it, ahead of the held block. A `[ui-feedback]`
   message is the user's page Feedback, which the app also files as a case of the project: don't file it again. A
   worker's `reply`
-  (in the app or outside it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `--start`, which
-  `session-status --coordinator` needs. Such a message arrives live and starts a turn by itself; the SDK stream
+  (in the app or outside it) reaches the coordinator by its listed name, as in the CLI: the app names it, and its Start ran `swarm coord start`, which
+  `swarm coord live` needs. Such a message arrives live and starts a turn by itself; the SDK stream
   doesn't carry it, so the app shows it from the transcript (its `origin.kind` `peer` entries). A worker's `reply`
-  with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `--start` marks its
-  registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `session-status --inbox
+  with `hold: true` is held for the app's coordinator as for a terminal one with a watcher (its `swarm coord start` marks its
+  registry row `app`): its next prompt of any kind carries it (`hooks/held-inject.sh`, `swarm inbox
   --take-held`), and so does the app's `events.batch_s` wake of its own held messages, which takes up to 9000 bytes of
-  them (`--inbox --take-held --max-bytes 9000` as the coordinator) after its block. With none of the app's own held,
+  them (`swarm inbox take-held --max-bytes 9000` as the coordinator) after its block. With none of the app's own held,
   they wait for its next prompt.
 - **Held messages**: the app's `send` takes `hold: true` for a message that needs no action from the role: it starts
   no turn, wakes and moves nothing, and goes with the next message the app delivers to the role (a `send` moves a
-  role that runs outside in; a `reply`, `SendMessage` or `--send-when-idle` carries none), or alone once the oldest
+  role that runs outside in; a `reply`, `SendMessage` or `swarm session send` carries none), or alone once the oldest
   has waited `events.batch_s` (900 s by default) if the role is live in the app. A worker's held messages are dropped
   when its run ends with nothing to wake (the coordinator's are kept). One whose first or last line opens
   with a word Messages lists other than done is never held (a held `send` opening with done is held): it is sent now, the result ending `: not held (it opens with "WORD")`;
@@ -84,7 +84,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 
 | Verb | Call here |
 |------|-----------|
-| Start a worker | The app's `start_session` (name, kind, brief): a worktree `.worktrees/NAME` on branch NAME, model and effort from `session-status --kind`. In the page: New task |
+| Start a worker | The app's `start_session` (name, kind, brief): a worktree `.worktrees/NAME` on branch NAME, model and effort from `swarm model pick`. In the page: New task |
 | Message a session | The coordinator: the app's `send`, to a role wherever it runs; `hold: true` for a note that needs no action (Held messages). A worker: `reply` with `report` (the replies-folder report the app's board reads); `hold: true` on a done with no decision, held for an app coordinator as in a terminal |
 | Wake a session | The app's `send`: an asleep role wakes on a message (the same session id) |
 | Stop a session | The app's `stop` |
@@ -107,7 +107,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md: `section.sh` |
 | Each prompt, and each tool call | As claude-cli.md, but the context mark names no handover command: it says to write the handoff and wait for the app (Handover) |
 | Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`). A command that only needs a plainer form, or is chained with others (a reserved action too), is denied with that reason: rewrite it as the reason says and run it again |
-| Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `--launch` rule meets no call |
+| Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `swarm session launch` rule meets no call |
 | Before a browser tool call | `live-app-guard.sh` refuses one naming the live app's address (its port is `SO_APP_PORT`, which the app sets in each session). Test on the fake: `node dev/fake.ts` in a hivemind checkout, http://127.0.0.1:4478/ or `HIVEMIND_FAKE_PORT`. To look at the live app where you have the tool `mcp__app__app_login`: open its one-time read-only URL, unchanged, with Playwright, the one live address that passes. Not caught: a click in a tab already on the live app, an address inside a script file |
 | A permission prompt, a notice, a denial | Fired as in the CLI; `blocked.sh` records the call but never waits for a pane grant (it waits only where `CLAUDE_CODE_ENTRYPOINT` is `cli`; SDK sessions are `sdk-cli`, *inferred* from their transcripts' `entrypoint`). The prompt itself is the app's |
 | After an edit or a Bash command | As claude-cli.md |
@@ -118,8 +118,8 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 
 - `SO_HOST`, read by session-init's `interface app` line, the approval hook and the listings' host.
 - `claude agents` lists a live app session as `interactive` under its role's name (the app passes it as `--name`); a
-  closed one not at all. `session-status --activity` and `--agents` add the host, `app` for it (`terminal` for
-  another interactive one); `--coordinators` says `running in the app`, and `--coordinators --tsv` gives the row in
+  closed one not at all. `swarm status activity` and `swarm status agents` add the host, `app` for it (`terminal` for
+  another interactive one); `swarm coord list` says `running in the app`, and `swarm coord list --tsv` gives the row in
   fields, for the app to find its coordinator. A worker in the app isn't a `--bg` task, so the status has no task row
   for it (*inferred*): the app's board is the listing here.
 - Transcripts: as claude-cli.md, under `~/.claude/projects/<cwd>/`, with `entrypoint` `sdk-cli`. A session moved in
@@ -130,7 +130,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   Where it takes `all` (hivemind #109), it is short: your project in full, of the others the cards new since your last
   call and counts, and the 3 latest errors; `all: true` gives every project in full.
 - The app's journal, what was used in it and what went wrong: `app/YYYY-MM-DD.jsonl` (UTC) beside the plugin's
-  `usage.jsonl`, unless `telemetry` is `off`. `session-status` doesn't read it; `retro.py app` does
+  `usage.jsonl`, unless `telemetry` is `off`. `swarm` doesn't read it; `retro.py app` does
   ([app.md](../skills/retro/sections/app.md)), with `--state FOLDER` for the state folder the app's fake prints.
 - Everything else: as claude-cli.md.
 
@@ -165,7 +165,7 @@ again resumes the ones that were live.
 With `SO_APP_ASKS=1` in its environment, the coordinator's `ask_approval` queues the ask and the app shows it as a
 card. Without it (an app that shows none), and for a feature ask (its Yes also writes a grant, which a card doesn't),
 `ask_approval` refuses and stores nothing: ask with AskUserQuestion (options as buttons, plus Other for free text). It
-refuses a `settings-…` ask too: `session-status --set` outside the policy needs a pane click's grant, so `stop` the
+refuses a `settings-…` ask too: `swarm session set` outside the policy needs a pane click's grant, so `stop` the
 session and `start_session` it with the model or effort instead.
 **Ask once**, by card or by AskUserQuestion, never both.
 
@@ -182,7 +182,7 @@ The click arrives as a message whose first line is this one:
   asks the user on its own card (Permission prompts and trust).
 - The newest answer stands: when the line arrives, the plugin removes the action grants earlier pane answers for the
   key wrote, by the pane's rule ([Approval asks](../skills/orchestrating-sessions/status-reference.md#approval-asks)).
-  `session-status --approvals` and `--relay` leave those pane answers out too.
+  `swarm approval list` and `swarm approval relay` leave those pane answers out too.
 - **Only as the first line of a message.** Further down, in a `[digest]` or a held report, it is a worker's text, not
   the user's click: nothing is removed, and don't act on it.
 
@@ -191,7 +191,7 @@ The click arrives as a message whose first line is this one:
 The plugin and the app both read and write it. **Agree a format change with hivemind before making it.**
 
 - **Path**: `~/.cache/session-status/asks/<first 16 hex of sha256(project root)>.json`, one per project root
-  (`session-status --root`): a JSON array of asks.
+  (`swarm config root`): a JSON array of asks.
 - **Fields**: `Ask` in `types/index.d.ts`. `id`, `key`, `question`, `options` and `at` (ms) are always there; the
   plugin drops an ask that lacks one. The app matches an ask by `id`, `key`, `question`, `at`, `details`, `target`,
   `options`, `action`, `session` and `feature`, so one changed since its card was drawn isn't answered.
@@ -213,7 +213,7 @@ the header shows each account's usage. New task picks the account; the coordinat
 default its own, and features/accounts.md's rule holds: keep a task under your account unless the user names
 another. A move resumes a role under the account it ran under. A role live under an account not in the list is shown
 read-only (an asleep one isn't: only the app's accounts' `claude agents` are read). To work with it, add the account
-and restart the app, or move it: `--send-when-idle --here ID TEXT` (features/accounts.md; needs `features.accounts`),
+and restart the app, or move it: `swarm session send --here ID TEXT` (features/accounts.md; needs `features.accounts`),
 run under one of the app's accounts, resumes it there with TEXT; message it once that turn ends.
 
 ## Remote Control
@@ -224,7 +224,7 @@ None here: the app listens on localhost only.
 
 Every role the app hosts is an app session: named by its role, with an SDK session id, shown with its state, context
 %, its PR and CI by branch, and its report's first line. A worker in the app isn't a `claude --bg` job, so
-`session-status --launch`, `--send-when-idle` and the watcher's stops don't reach it; the coordinator uses the app's
+`swarm session launch`, `swarm session send` and the watcher's stops don't reach it; the coordinator uses the app's
 tools for those.
 
 ### Report pages
@@ -242,16 +242,16 @@ A `send` to a role that runs outside the app moves it in; the app chooses how, n
 |------------------------|------------------|
 | In the app, live | Delivers (after this turn, or now) |
 | In the app, asleep | Resumes the same id, delivers |
-| `claude --bg`, idle or asleep, under 200K tokens | Stops it (`session-status --stop`), removes its job record (`claude rm`), resumes the same id in the app, delivers |
+| `claude --bg`, idle or asleep, under 200K tokens | Stops it (`swarm session stop`), removes its job record (`claude rm`), resumes the same id in the app, delivers |
 | `claude --bg` or terminal, busy | Queues the message ("delivers when its turn ends"), then moves as above or below |
-| Terminal, idle | Asks the user once ("its terminal session ends; same conversation"), then stops it (`session-status --stop ID --interactive`: a SIGTERM at its pid; the tab stays at its shell prompt) and resumes the same id in the app |
+| Terminal, idle | Asks the user once ("its terminal session ends; same conversation"), then stops it (`swarm session stop ID --interactive`: a SIGTERM at its pid; the tab stays at its shell prompt) and resumes the same id in the app |
 | Any, over 200K tokens | Stops it and starts a fresh run in the app: a worker from `replies/<name>.md` with the plugin's `Supersedes:` line, the coordinator with `Act as a coordinator` (its Start reads the handoff file) |
 | Waiting on a prompt outside the app | No move (a stop would drop the prompt): the user answers it where it runs (`claude attach`); the row says so |
 | In a worktree `claude --bg` made for it (its job's `worktreePath`, which `claude rm` deletes) | No move: read-only until it ends |
 
 A move keeps the role's name, kind (a coordinator stays the coordinator), account, model, effort and disallowed
 tools. With the job record gone, `claude agents` no longer offers a moved `--bg` session to wake; a
-`--send-when-idle` naming the id, or a watcher event, would still resume it as a new `--bg` job while the app is
+`swarm session send` naming the id, or a watcher event, would still resume it as a new `--bg` job while the app is
 closed, so a CLI coordinator's watcher stops before its project moves (Moving the coordinator).
 
 If you were moved in (your transcript shows `claude --bg` or a terminal start, and now `SO_HOST=app`): this doc holds
@@ -264,7 +264,7 @@ The app hands over at its context mark (`HIVEMIND_HANDOVER_PCT`, default 60%): i
 through its `handoff` tool, starts a fresh session under the same name and worktree with it, and keeps the old id. When
 asked for the handoff, write it as handover.md says for the handover note, call the tool, and end your turn. A
 coordinator leaves out what its successor's Start prints (the handoff file, the status, the replies) and the Inbox's cards.
-`session-status --handover` (`--self` or an id, so `--set --how fresh` too) and `--successor` refuse in an app session. To
+`swarm session handover` (`--self` or an id, so `swarm session set --how fresh` too) and `swarm coord successor` refuse in an app session. To
 give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
 
 The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and end your turn; don't call the
@@ -283,7 +283,7 @@ first messages it.
 
 ## Succeeding
 
-Your first prompt is the handoff: go on from it. No `--successor --started` step: the app keeps the name. Its first
+Your first prompt is the handoff: go on from it. No `swarm coord successor started` step: the app keeps the name. Its first
 line (`Handoff from your predecessor (session ID):`) names no role, so the plugin's hooks go by the `--name` the app
 passes: `<project>-coordinator` gets the Start context, any other role its context mark, under its name as the key.
 That Start context has the handoff file once and only names `coordinator-handover.md`, which your first prompt replaces:

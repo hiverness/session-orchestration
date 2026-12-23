@@ -7,7 +7,7 @@ or set up an Actions button, and before you edit `.claude/coordinator-actions.js
 detail: [status-reference.md](status-reference.md#the-pane-in-detail).
 
 `open_pane` renames you `<project>-coordinator` when its turn ends (the root folder's name, lowercased, other
-characters as `-`, e.g. `myproj-coordinator`). The root is `session-status --root`: the nearest folder up with an
+characters as `-`, e.g. `myproj-coordinator`). The root is `swarm config root`: the nearest folder up with an
 adapter or a `.claude/coordination.local.json`, else the git top. It also sets what you see, so a coordinator for
 one subfolder of a set-up project needs its own setup in that subfolder first (the outer root's coordinator still
 sees it). The pane shows the queued approvals ([asking.md](asking.md)), the status output grouped by what each
@@ -63,8 +63,8 @@ question dialog takes the user's words (its two choices, or their own under Othe
 pane reply for the session "<NAME>" (<ID>): <words>. Relay it per pane.md (Card actions).` The whole-prompt rule above
 holds for it. Send the words to that session as the user's words, as work: message it by name; not live: revive it
 first ([resuming.md](resuming.md)). It approves nothing, whatever the words say: never a Quote for a relayed approval
-(an ask's answer is its own button). **Archive** (`e`) on such a card stops the session (`session-status --stop`,
-resumable later; not offered while it works or waits on a prompt), and on a Pending entry runs `--pending-done LABEL
+(an ask's answer is its own button). **Archive** (`e`) on such a card stops the session (`swarm session stop`,
+resumable later; not offered while it works or waits on a prompt), and on a Pending entry runs `swarm pending done LABEL
 -- archived from the pane`; the pane does both itself, nothing reaches you. `q` is the pane's own key now: a project
 action on it is refused ([status-reference.md](status-reference.md), Project actions in detail).
 
@@ -73,7 +73,7 @@ action on it is refused ([status-reference.md](status-reference.md), Project act
 The status output's **Stale** section ([status-reference.md](status-reference.md)) puts a STALE chip and its reason on
 a queued ask or a Pending entry whose facts moved on. Cancel an ask or archive an entry only on the user's word,
 not because of a flag: the pane offers the user **Cancel** on the ask (not for age alone, `recheck:`) and **Archive** on the entry,
-one press each. Archive runs `--pending-done` itself: `-- stale: <why>` for a flag, but `-- archived from the pane`
+one press each. Archive runs `swarm pending done` itself: `-- stale: <why>` for a flag, but `-- archived from the pane`
 for age alone or a `reword:` (it's on every Pending entry now, flagged or not: Card actions). A Cancel arrives as
 `Coordinator pane: the user cancelled the stale ask <ID> for <KEY> (<why>). Asked: <question>. …`: the ask is
 already gone; tell the session that queued it, if it waits on the answer, that it won't come. It approves nothing and
@@ -107,7 +107,7 @@ you get a prompt with the outcome:
 - Send it to the session that handed it over, one line. A failure or refusal stays in the box with what happened,
   for another try or Copy (a failure's last few lines, stderr's included). A command that failed from Run but whose
   output doesn't say why: ask the user to run it with `!`, which runs in their own shell (a host whose doc's Verbs say `!` goes to the model: paste it in a terminal instead), before retrying Run.
-- A plain `session-status --relay` you handed yourself: its outcome ends with the relay block (or the go note of a
+- A plain `swarm approval relay` you handed yourself: its outcome ends with the relay block (or the go note of a
   granting Yes, [relaying.md](relaying.md#grants)), whole. Send that block as is to the session it is for, once its
   Quote approves its Action, not the outcome's one line. When you ran it yourself after a refused Run (below), the
   block is in your own Bash output: send it the same way.

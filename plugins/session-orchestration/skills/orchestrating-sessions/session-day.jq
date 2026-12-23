@@ -1,7 +1,7 @@
-# What one transcript did since $from (epoch seconds), for session-status --yesterday: one tab-separated line,
+# What one transcript did since $from (epoch seconds), for swarm status brief: one tab-separated line,
 # or nothing when it wrote no prompt or reply since. Fields: name (its latest), first prompt's key ("" none),
 # its `Session task: KEY[ review]` markers (own text and the messages it received, comma-separated), coordinator
-# (1: it ran a status watcher, $status: session-status or the adapter's status-names, with --start, --changes or --watch, or swarm's `coord start`, `status changes|watch`;
+# (1: it ran a status watcher, $status: swarm or the adapter's status-names, with --start, --changes or --watch, or swarm's `coord start`, `status changes|watch`;
 # stricter than the board's any-run, so a session that only tested or read the script still shows),
 # first and last entry since $from (epoch s), its last text line since then (one line, 200 characters).
 # Run over the transcript's raw lines (a broken one is skipped): jq -rRn--argjson from N --arg keyre ERE --arg status RE -f session-day.jq FILE

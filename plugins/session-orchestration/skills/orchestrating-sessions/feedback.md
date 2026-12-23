@@ -14,13 +14,13 @@ Plugin cases are per person, from every project, in `${XDG_STATE_HOME:-~/.local/
 Nothing leaves the machine until the person approves the exact batch. Friction whose cause is the project (its
 hosts, sign-ins, docs, scripts) is a **project case** (below).
 
-`feedback` is next to `session-status`; `feedback` alone prints its usage.
+`feedback` is next to `swarm`; `feedback` alone prints its usage.
 
 ## Capture (any session)
 
 ```
-feedback add bugfixes 'session-status exits 1 when the adapter prints nothing' \
-  --where skills/orchestrating-sessions/session-status:206 --found 'coordinating; a status sweep' \
+feedback add bugfixes 'swarm exits 1 when the adapter prints nothing' \
+  --where skills/orchestrating-sessions/swarm:206 --found 'coordinating; a status sweep' \
   --evidence '`done` printed an empty line; status printed "failed" and dropped the board' \
   --suggested 'treat empty output as "none done"'
 ```
@@ -38,8 +38,8 @@ feedback add bugfixes 'session-status exits 1 when the adapter prints nothing' \
 A case file:
 
 ```markdown
-# session-status exits 1 when the adapter prints nothing
-- where: skills/orchestrating-sessions/session-status:206
+# swarm exits 1 when the adapter prints nothing
+- where: skills/orchestrating-sessions/swarm:206
 - found while: coordinating; a status sweep
 - plugin: 0.45.0
 - evidence: `done` printed an empty line; status printed "failed" and dropped the board
@@ -72,7 +72,7 @@ takes them.
   once a day, then `· project feedback: K open …, for the next retro` when the project has some. Pass it on to the
   user with the other footer items; on a yes to the apply, start an apply session (Applying, below) with
   `feedback apply [--kind KIND] NAME WHY CASE…`: it writes `feedback brief`'s text to a file and runs
-  `session-status --launch NAME --kind KIND --brief-file` on it (KIND default `build`).
+  `swarm session launch NAME --kind KIND --brief-file` on it (KIND default `build`).
 - **The retro** ends its report with the open plugin cases, most seen first (`feedback list --plugin`), and offers
   the apply; the project's cases are proposals in that report ([retro](../retro/SKILL.md), step 7).
 
@@ -89,7 +89,7 @@ the retro hands them on and never starts an apply session:
 - The retro's report lists the open cases as the plugin coordinator's, with no apply offer.
 
 Never apply without the user's yes for that batch. The one standing yes: in the coordinator that may start apply
-sessions (the plugin coordinator where there is one, else any), `session-status --config start.kinds.feedback_apply`
+sessions (the plugin coordinator where there is one, else any), `swarm config get start.kinds.feedback_apply`
 printing `at_once` (starting.md) means start them, then tell the user in one line per session; the
 footer's `— apply?` is then answered already.
 

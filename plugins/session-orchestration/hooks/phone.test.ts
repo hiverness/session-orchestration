@@ -216,13 +216,13 @@ const dbRead = (op: string, collection: string, docs: { id: string; data: Record
       ...docs.map(d => JSON.stringify({ id: d.id, data: d.data, version: d.version, updatedAt: '2026-11-28T05:24:42Z' })), `=== END ARTIFACT DB ${nonce} ===`].join('\n'),
 })
 // The session's kind file (`coordinator`, `task X`, none), the config's feature list and what the node check answers;
-// what the pane's sweep reads: the status (its Stale section), session-status --activity and --agents; `asks`, when
-// set, the project's asks store as another coordinator left it; `nameCheck`, what session-status --name-check answers.
+// what the pane's sweep reads: the status (its Stale section), swarm status activity and --agents; `asks`, when
+// set, the project's asks store as another coordinator left it; `nameCheck`, what swarm coord name-check answers.
 const SESSION: { kind: string | undefined; feature: boolean; nodeExit: number; status: string; activity: string; agents: string; asks: string | undefined; nameCheck: string } =
   { kind: 'coordinator', feature: true, nodeExit: 0, status: '', activity: '', agents: '', asks: undefined, nameCheck: 'free other\n' }
 type ProcEvent = { argv: readonly string[]; init?: { stdin?: unknown } }
 const procOut = (exitCode: number, stdout = '', stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
-// The processes every harness answers alike: session-status --init --check (its `active:` line lists the features), the
+// The processes every harness answers alike: swarm init --check (its `active:` line lists the features), the
 // node check on phone.tsx's known signature, the project root, the coordinator-name check an answer's gate runs (this
 // session holds the name), and the sweep's status, activity and agents.
 const baseProc = (e: ProcEvent, root: string) => {
@@ -230,11 +230,11 @@ const baseProc = (e: ProcEvent, root: string) => {
     return SESSION.nodeExit === 0 ? procOut(0, 'valid\n') : procOut(SESSION.nodeExit, '', 'node: not found\n')
   }
   if (e.argv.includes('--check')) return procOut(0, `configured\nactive: tracker=none host=none features=${SESSION.feature ? 'phone_inbox' : 'none'}\n`)
-  if (e.argv.includes('--name-check')) return procOut(0, SESSION.nameCheck)
-  if (e.argv.includes('--activity')) return procOut(0, SESSION.activity)
-  if (e.argv.includes('--agents')) return procOut(0, SESSION.agents)
-  if ((e.argv.at(-1) ?? '').endsWith('/session-status')) return procOut(0, SESSION.status)
-  return procOut(0, e.argv.includes('--root') ? root : '')
+  if (e.argv.includes('name-check')) return procOut(0, SESSION.nameCheck)
+  if (e.argv.includes('activity')) return procOut(0, SESSION.activity)
+  if (e.argv.includes('agents')) return procOut(0, SESSION.agents)
+  if (e.argv.at(-1) === 'status') return procOut(0, SESSION.status)
+  return procOut(0, e.argv.includes('root') ? root : '')
 }
 const fakePage = (on: On) => {
   PAGE.body = INBOX
@@ -915,7 +915,7 @@ type Opts = {
   fail?: { query?: boolean; write?: boolean; nodocs?: boolean; notext?: boolean } // answers queries or writes the page refuses, set by a test
   queued?: () => void // runs as a row is marked queued: after the judging, before the claim
   coord?: (c: Call, kv: Map<string, unknown>) => unknown // sees each call on the coordinators; what it returns, if anything, is the answer
-  check?: () => Promise<void> | undefined // awaited before session-status --init --check answers
+  check?: () => Promise<void> | undefined // awaited before swarm init --check answers
   failGet?: { key?: string } // the next read of this store key fails (once)
 }
 const mismatchNow = { result: 'Error: db write failed (version_mismatch): now at version 9', text: 'Error: db write failed (version_mismatch): now at version 9', isError: true }
@@ -2623,7 +2623,7 @@ test('with features.phone_inbox off, a pane answer writes no last-answer time', 
   expect(h.kv.has('answers.lastAt')).toBe(false)
 })
 
-test('a pane answer while open_pane reads the config again (session-status --init --check) still records its time', async ($, on) => {
+test('a pane answer while open_pane reads the config again (swarm init --check) still records its time', async ($, on) => {
   const gate: { hold?: Promise<void>; reached?: () => void } = {}
   const h = await ansHarness($, on, { check: () => { gate.reached?.(); return gate.hold } })
   let release: () => void = () => undefined

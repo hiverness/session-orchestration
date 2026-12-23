@@ -23,7 +23,7 @@ description: Use when a plugin shell suite (`*.test.sh`) fails locally without s
 
 1. List the suite's process tree: `pgrep -f '<your worktree>/<path>/<suite>.test.sh'`, then
    `pgrep -P <pid> | xargs -I{} ps -o pid,etime,command -p {}` (and once more a level down). The child with the
-   large `etime` is the stuck one: a `--watch` or `sleep` loop, a read from a FIFO, a stub that never answers.
+   large `etime` is the stuck one: a `swarm status watch` or `sleep` loop, a read from a FIFO, a stub that never answers.
 2. Kill only your run: `pkill -f '<your worktree>/<path>/<suite>.test.sh'`. Never a bare
    `pkill -f session-status.test.sh`: parallel sessions run the same suites, and it kills theirs too.
 3. Rerun that one section alone, in the background with its output in a file, and read the file when it ends.

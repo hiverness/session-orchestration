@@ -10,8 +10,8 @@ test('the pane\'s minute timer sends the watcher\'s outbox to each owner and rep
   on('process.run', async (_, e) => {
     const args = e.argv.slice(2)
     let stdout = ''
-    if (args[0] === '--outbox') stdout = outbox
-    if (args[0] === '--outbox-done') { done.push(String(e.init?.stdin)); outbox = '' }
+    if (args[1] === 'outbox') stdout = outbox
+    if (args[1] === 'outbox-done') { done.push(String(e.init?.stdin)); outbox = '' }
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const sent: string[] = []

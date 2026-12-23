@@ -32,7 +32,7 @@ body:
     attributes:
       label: Where
       description: The file at fault, relative to `plugins/<plugin>/`, with a line if you know it. `README.md` when no file fits.
-      placeholder: skills/orchestrating-sessions/session-status:206
+      placeholder: skills/orchestrating-sessions/swarm:206
     validations:
       required: true
   - type: input

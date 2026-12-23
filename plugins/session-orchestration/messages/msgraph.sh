@@ -3,15 +3,15 @@
 # One line per item: unread DMs (and read ones from yesterday and today you haven't answered), unread @mentions of
 # you, questions to your team in the watched chats, and unread mail worth reading. Rule A, C, read-DM and mail lines
 # are triaged by Haiku (claude -p), once per message.
-# Sourced by session-status (lib.sh load_module) into its notices job, cwd = the project root, with:
+# Sourced by swarm (lib.sh load_module) into its notices job, cwd = the project root, with:
 #   NOTICE_KEYRE  the task key ERE, in parentheses     NOTICE_ROWS  the last full sweep's rows ("KEY …")
 #   NOTICE_MINE   a file: your task keys, one per line  NOTICE_DIR   this project's cache folder for the module
-# and session-status's `adapter` (its optional `pr-keys REPO#ID`: the keys a PR names, one per line).
+# and swarm's `adapter` (its optional `pr-keys REPO#ID`: the keys a PR names, one per line).
 # messages_notices prints the lines; exit 1 = failed, the reason on stdout (the last good lines stay shown).
 # NOTICE_DIR/notices.jsonl gets one object per line printed: line, chat, chatId, id, from, time, text, mine (the
 # line's tags that are in NOTICE_MINE), why (the triage's reason).
 
-# messages_dismiss LINE (session-status --dismiss): the messages behind that line in notices.jsonl get an action:false
+# messages_dismiss LINE (swarm notices dismiss): the messages behind that line in notices.jsonl get an action:false
 # verdict in dismissed/, read after triage/ so it wins over a verdict a running sweep writes later, and kept 30 days
 # (a DM stays unread past the mail's week). By id, not text: a new message with the same words still shows. The line
 # is matched with its whitespace runs collapsed. Exit 1 = no current line is LINE.

@@ -8,11 +8,11 @@ restarted: read that file first and go on from its `## Handoff`.
 ## What you do
 
 - **Plan and run KEY** by [plans.md](plans.md): the plan in `<replies>/KEY.md`, the briefs, the chunk starts
-  (`KEY-cN`, from `--plan FILE --next`), their `handoff ready` messages and `--escalate`, the recalibrate step. Ask
+  (`KEY-cN`, from `swarm plan next FILE`), their `handoff ready` messages and `--escalate`, the recalibrate step. Ask
   for the user's yes on the plan before the first start (Asking, below). Start each session as
   [starting.md](starting.md) says, always as a background session, its name starting `KEY-` and its
   first prompt for KEY. A review or fix session for KEY is yours to start too.
-- **Watch KEY only**: `session-status --watch KEY`, as a background Bash command with a long `timeout`, re-armed
+- **Watch KEY only**: `swarm status watch KEY`, as a background Bash command with a long `timeout`, re-armed
   after each wake, as SKILL.md's Watching says. It wakes you on KEY's sessions alone. A `PR events` line in its output
   that says `(not forwarded: yours: …)` is a chunk's PR event filed under you (you own KEY): send it to the session
   whose PR it is, as [sessions.md](sessions.md)'s PR events says.
@@ -46,7 +46,7 @@ You hold no approvals of your own: everything the user decides reaches you as a 
   background), so the parent relays it straight to the worker. Report `needs your approval: <the action, in the
   hook's words> — relay to KEY-cN`, one per action. A chunk's landing needs none under a feature approval: the
   parent queues the feature ask keyed KEY, and each chunk's hook takes its own landing from the grant
-  ([relaying.md](relaying.md#feature-approvals)); start or release a chunk once `session-status --feature KEY --covers
+  ([relaying.md](relaying.md#feature-approvals)); start or release a chunk once `swarm approval feature KEY --covers
   start|release KEY-cN` exits 0. Without one, each chunk's landing is one relay.
 
 ## What you never do
@@ -54,7 +54,7 @@ You hold no approvals of your own: everything the user decides reaches you as a 
 - Do a chunk's work yourself, or edit any file in the project root but through your sessions (Bash included); in
   the replies folder you edit only `KEY.md`, `KEY-*.md` and the project memory.
 - Act on a reserved action (merge, post, release, deploy) without the relay that names it, or, for a chunk's start or
-  release, a `--feature KEY --covers` that exits 0.
+  release, a `swarm approval feature KEY --covers` that exits 0.
 - Call `open_pane`, start a sub-coordinator, or start, message or stop a session for another key.
 
 Coordinator-guard refuses the starts, stops and messages and a tool edit outside those files, and the approval hook

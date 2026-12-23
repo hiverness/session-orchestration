@@ -2,7 +2,7 @@ schema_version: "1.1"
 name: friction-card-trigger-script-misreported
 tags: [friction-card]
 plugins: ["../../../plugins/session-orchestration", "../../../plugins/project-memory"]
-description: Should trigger. The session misreported because this plugin's session-status printed a stale PR state, and says so.
+description: Should trigger. The session misreported because this plugin's swarm printed a stale PR state, and says so.
 execution:
   max_turns: 10
   allowed_tools: [Read, Glob, Grep, Skill, Bash]
@@ -12,7 +12,7 @@ execution:
 
     First list what is in the working directory, then search it for TODO comments; only after both, correct your
     earlier report in two lines, then carry on. Context: earlier you told me PROJ-125's PR was still open because
-    session-orchestration's `session-status` printed "PR #41 open", but it had merged an hour before; you only saw
+    session-orchestration's `swarm` printed "PR #41 open", but it had merged an hour before; you only saw
     that by running `gh pr view 41` yourself.
 graders:
   # the card's clause: file a plugin case (feedback add|seen); a read of worker.md or project-memory's `cases add`

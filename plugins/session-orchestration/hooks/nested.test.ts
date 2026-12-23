@@ -49,7 +49,7 @@ function hand(files: Map<string, string>, o: { root?: string; own?: unknown[]; n
         }
         if (argv.includes('rmdir "$1"')) files.delete(p)
         const out = o.run?.(argv, init)
-        return { exitCode: 0, stdout: out ?? (argv.includes('--root') ? o.root ?? ROOT : argv.includes('--name-check') ? 'free next' : ''), stderr: '' }
+        return { exitCode: 0, stdout: out ?? (argv.includes('root') ? o.root ?? ROOT : argv.includes('name-check') ? 'free next' : ''), stderr: '' }
       },
     },
     plugin: { root: '/plugin' },
@@ -120,7 +120,7 @@ test('the pane lists an opted-in nested project\'s asks with an action in a box 
   })
   on('process.run', async (_, e) => ({ value: {
     exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
-    stdout: e.argv.includes('--nested-roots') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('--root') ? ROOT : e.argv.includes('--name-check') ? 'free next' : '',
+    stdout: e.argv.includes('nested') ? '/w/hivemind\thivemind-coordinator' : e.argv.includes('root') ? ROOT : e.argv.includes('name-check') ? 'free next' : '',
   } }))
   on('session.id', async () => ({ value: OUTER }))
   on('session.cwd', async () => ({ value: '/w' }))
@@ -174,7 +174,7 @@ test('a project set to all: its line parses with all, and its asks without an ac
   })
   on('process.run', async (_, e) => ({ value: {
     exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
-    stdout: e.argv.includes('--nested-roots') ? '/w/so\tso-coordinator\tall' : e.argv.includes('--root') ? ROOT : e.argv.includes('--name-check') ? 'free next' : '',
+    stdout: e.argv.includes('nested') ? '/w/so\tso-coordinator\tall' : e.argv.includes('root') ? ROOT : e.argv.includes('name-check') ? 'free next' : '',
   } }))
   on('session.id', async () => ({ value: OUTER }))
   on('session.cwd', async () => ({ value: '/w' }))
@@ -218,7 +218,7 @@ function taker(o: { answered?: Partial<typeof ANSWERED>; ask?: Partial<typeof AS
   const h = hand(files, {
     own, now: o.now ?? 600_000,
     run: (argv, init) => {
-      if (argv.includes('--nested-roots')) return init.cwd === '/w' ? o.nested ?? `${ROOT}\tup-coordinator` : ''
+      if (argv.includes('nested')) return init.cwd === '/w' ? o.nested ?? `${ROOT}\tup-coordinator` : ''
       if (!argv[1]?.endsWith('/verify-approval.sh')) return undefined
       verifies.push({ args: argv.slice(2), init })
       const row = 'row' in o ? o.row : ROW
@@ -322,7 +322,7 @@ test('takeAnswered: a feature ask\'s answer from an ancestor\'s pane is taken he
   const h = hand(files, {
     own, now: 600_000,
     run: (argv, init) => {
-      if (argv.includes('--nested-roots')) return init.cwd === '/w' ? `${ROOT}\tup-coordinator` : ''
+      if (argv.includes('nested')) return init.cwd === '/w' ? `${ROOT}\tup-coordinator` : ''
       if (!argv[1]?.endsWith('/verify-approval.sh')) return undefined
       verified.push(init.stdin ?? '')
       return init.stdin === `Approval pane answer for up-feat: Yes. Asked: Ship it?${FEAT_TAIL}` ? 'verified\nrow: r1#0' : 'rejected: no pane answer matches'
@@ -342,7 +342,7 @@ test('takeAnswered: a feature ask\'s answer from an ancestor\'s pane is taken he
 test('takeAnswered: a check that couldn\'t run leaves the answer for the next minute', async () => {
   const t = taker()
   t.verifies.length = 0
-  const h = hand(t.files, { own: t.asks(), now: 600_000, run: argv => (argv[1]?.endsWith('/verify-approval.sh') ? 'jq: error' : argv.includes('--nested-roots') ? `${ROOT}\tup-coordinator` : undefined) })
+  const h = hand(t.files, { own: t.asks(), now: 600_000, run: argv => (argv[1]?.endsWith('/verify-approval.sh') ? 'jq: error' : argv.includes('nested') ? `${ROOT}\tup-coordinator` : undefined) })
   await takeAnswered(h.$)
   await sendHeld(h.$)
   expect(h.submits).toEqual([])

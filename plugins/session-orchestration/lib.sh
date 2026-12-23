@@ -23,7 +23,20 @@
 # ponytail: modules found by name along a fixed path (project-local, committed+trusted, person, plugin); a registry
 # with manifests and dependencies when a module needs another, or a catalog of third-party modules appears.
 LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The project layout this plugin migrates to (session-status --init --migrate, stamped in P/setup.json): the highest
+# OLD_SELF: the session-status wrapper's path when it started this run ('' under swarm). A printed command is written
+# ${O_KEY:-swarm words} (${o_KEY:-words} for its flag alone), KEY the old flag, `-` as `_`, a second word after `__`:
+# under the wrapper each O_KEY and o_KEY is set to the old form. SWARM_OLD goes away so no session started here inherits it.
+OLD_SELF=
+if [ -n "${SWARM_OLD:-}" ]; then
+  while IFS=$'\t' read -r _w _o; do
+    [[ $_o == --* ]] || continue
+    _w=${_o/ FILE/}; _w=${_w#--}; _w=${_w/ --/__}; _w=${_w/ /__}; _w=${_w//-/_}
+    printf -v "O_$_w" 'session-status %s' "$_o"; printf -v "o_$_w" %s "$_o"
+  done < "$(dirname "${BASH_SOURCE[0]}")/skills/orchestrating-sessions/swarm.tsv"
+  o_sweep='' O_sweep=session-status o_cancel=--cancel o_now=--now o_plan=--plan O_plan='session-status --plan'
+  OLD_SELF=$SWARM_OLD; unset SWARM_OLD _w _o
+fi
+# The project layout this plugin migrates to (swarm init --migrate, stamped in P/setup.json): the highest
 # migration id (m1…) whose detector session-init's --check has, 10 once h1 and h2 joined m9. A release that adds a
 # migration adds 1.
 LAYOUT=20
@@ -224,7 +237,7 @@ handoff_path() {
 # proj_dir [ROOT]: ROOT's own folder in the state dir (replies/, memory.md, the handoff file, the briefs, tasks/), outside
 # every checkout so a worktree-isolated session writes there; ROOT's physical path, other characters as -.
 proj_dir() { local r=${1:-${ROOT:-$(find_root)}}; echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/projects/$(enc_path "$r")"; }
-# former_roots [ROOT]: the paths ROOT had before it moved (session-status --moved records them in P/setup.json), one
+# former_roots [ROOT]: the paths ROOT had before it moved (swarm init moved records them in P/setup.json), one
 # per line, so readers of Claude Code's transcript folders read the pre-move ones too.
 former_roots() { jq -r '.former_roots // [] | .[] | strings' "$(proj_dir "${1:-}")/setup.json" 2>/dev/null; return 0; }
 # enc_path PATH: PATH as one folder name, each character but a letter or digit a - (Claude Code's project folders, the
@@ -268,7 +281,7 @@ SECTION_HEAD='## Coordination (session-orchestration hook, from config)'
 # section_text [ROOT]: the coordination lines for ROOT's sessions, from config and the state folder (setup wrote them
 # into CLAUDE.md before layout 19): the coordinator and its parent (coordinator.parent), approvals.delegate's value, task names, branches, worktrees, the
 # replies folder, project memory, the handoff file and, with features.mail on, the mail command, under SECTION_HEAD. hooks/section.sh adds them at session start;
-# session-status --section prints them. An item that a line of ROOT's rule_files has already (by its
+# swarm config section prints them. An item that a line of ROOT's rule_files has already (by its
 # start, or a path's label) is left out: that file is in context too, and the line is the person's. Empty when ROOT
 # isn't set up (no replies folder, or no section: has_section) or every item is left out.
 section_text() (
@@ -293,7 +306,7 @@ section_text() (
   if has '- Task sessions start with' "- A task is its session's name"; then :
   elif [ -n "$ex" ]; then add "- Task sessions start with \"Work on $ex\" and are named \`-n $ex-<short-desc>\`."
   else k=${n%-coordinator}-'<short-desc>'
-    add "- A task is its session's name, \`$k\`: start it with \`claude --bg --model M --effort E -n $k\` (M, E: what \`session-status --kind <kind> $k\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`)."
+    add "- A task is its session's name, \`$k\`: start it with \`claude --bg --model M --effort E -n $k\` (M, E: what \`${O_kind:-swarm model pick} <kind> $k\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`)."
   fi
   has '  Branches:' '- Branches:' || add "- Branches: \`$br\` from \`origin/$db\`."
   [ -z "$wt" ] || has '- Worktrees:' || add "- Worktrees: \`$wt\` (the project's worktree place), then work in it by absolute path."
@@ -358,10 +371,10 @@ report_artifacts_cfg() {
   fi
   return 0
 }
-# purpose_set TEXT: writes coordinator.purpose to this project's person file (session-status --purpose).
+# purpose_set TEXT: writes coordinator.purpose to this project's person file (swarm config purpose).
 purpose_set() {
   local t; t=$(one_line "${1:-}")
-  [ -n "$t" ] || { echo "usage: session-status --purpose 'ONE LINE, at most 200 characters'" >&2; return 2; }
+  [ -n "$t" ] || { echo "usage: ${O_purpose:-swarm config purpose} 'ONE LINE, at most 200 characters'" >&2; return 2; }
   person_set purpose '.coordinator.purpose = $v' --arg v "$t"
 }
 # coord_parent [ROOT]: config coordinator.parent of ROOT (default the cwd's project): the name of the coordinator this
@@ -373,15 +386,15 @@ coord_parent() {
     local f; f=$(person_file 2>/dev/null) && [ -f "$f" ] || exit 0
     jq -r --arg re "$PARENT_RE" '.coordinator.parent | strings | select(test($re))' "$f" 2>/dev/null )
 }
-# parent_set NAME|--clear: writes (or drops) coordinator.parent in this project's person file (session-status --parent).
+# parent_set NAME|--clear: writes (or drops) coordinator.parent in this project's person file (swarm config parent).
 parent_set() {
   [ "${1:-}" != --clear ] || { person_set parent 'del(.coordinator.parent)'; return; }
-  [[ ${1:-} =~ $PARENT_RE ]] || { echo "usage: session-status --parent NAME (the parent coordinator's session name) | --parent --clear" >&2; return 2; }
+  [[ ${1:-} =~ $PARENT_RE ]] || { echo "usage: ${O_parent:-swarm config parent} NAME (the parent coordinator's session name) | ${o_parent:-swarm config parent} --clear" >&2; return 2; }
   person_set parent '.coordinator.parent = $v' --arg v "$1"
 }
 # The person's coordinator registry: one coordinated project per line, ROOT<TAB>ACCOUNT<TAB>EPOCH (the Claude config
 # dir and time of its coordinator's last --start). In the state dir, per person, never committed: it names the
-# person's projects, so only their own sessions read it (session-status --coordinators).
+# person's projects, so only their own sessions read it (swarm coord list).
 coord_registry() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/coordinators.tsv"; }
 # tsv_put FILE KEY [LINE]: FILE's line whose first field is KEY replaced by LINE (no LINE: dropped), under a flock on
 # FILE.flock (two writers at once each keep their line), in a subshell so fd 9 closes with it.
@@ -394,11 +407,11 @@ tsv_put() {
       [ -z "${3:-}" ] || printf '%s\n' "$3"; } > "$t" && mv "$t" "$f" || { rm -f "$t"; exit 1; } )
 }
 # coord_register ROOT [app]: ROOT's line, added or brought up to date; a fourth field `app` when the coordinator app
-# hosts it (session-status --start, by grants.sh app_hosted): --inbox-add --hold holds for it with no watcher.
+# hosts it (swarm coord start, by grants.sh app_hosted): --inbox-add --hold holds for it with no watcher.
 coord_register() { tsv_put "$(coord_registry)" "$1" "$(printf '%s\t%s\t%s%s' "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(date +%s)" "${2:+$'\t'$2}")"; }
 # The person's remote coordinators (features/remote.md): NAME<TAB>KIND<TAB>PURPOSE<TAB>EPOCH, KIND `rc` (one of their
 # coordinators on another computer, same claude.ai account, reached by SendMessage over Remote Control). Beside the
-# registry, never committed (session-status --remote, --coordinators).
+# registry, never committed (swarm coord remote, --coordinators).
 remote_registry() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/remote.tsv"; }
 # one_line TEXT: TEXT as one line of at most 200 characters (control characters as spaces, trimmed), else nothing.
 # Characters are counted by jq (code points), the same on GNU and BSD and in any locale.
@@ -416,7 +429,7 @@ coord_start() {
   # SESSION_STATUS_CLAUDE: the claude command, as for --successor (a dev build's `claude --plugin-dir DIR`).
   local me   # ROOT's config, not the caller's
   me=$(cd "$1" 2>/dev/null && config plan.models.coordinator 2>/dev/null)
-  local a   # config plan.advisor.coordinator, where it pairs (as session-status --kind)
+  local a   # config plan.advisor.coordinator, where it pairs (as swarm model pick)
   a=$(cd "$1" 2>/dev/null && a=$(config plan.advisor.coordinator 2>/dev/null) && advisor_ok "${me%%/*}" "$a" && echo "$a")
   local rc_; rc_=$(remote_flag "$1")
   # %q: a [1m] model would glob in the shell that runs cmd
@@ -455,7 +468,7 @@ detect_host() {
 # config KEY: the key's value, or its default. Keys and values:
 #   tracker             none | github | jira                          default none
 #   host                github | bitbucket | forgejo | none           default from the origin remote
-#   key_pattern         an ERE matching a task key                    default empty (session-status's own)
+#   key_pattern         an ERE matching a task key                    default empty (swarm's own)
 #   tasks.example       a tracker key task sessions start with (PROJ-123); setup writes it   default empty: tasks
 #                       are session names, NAME-<short-desc>
 #   tasks.branch        a task's branch, from <key> (feature/PROJ-123-<desc>)               default <key>
@@ -530,14 +543,14 @@ detect_host() {
 #   pane.sections       JSON object, a pane section's slug (PANE_SLUGS) to open | line | hidden: how the coordinator
 #                       pane draws it (open: its rows; line: its title alone; hidden: only named in the pane's last
 #                       line). Read from this project's .claude/coordination.local.json only, never a committed or
-#                       the person-wide file; a title press writes it (session-status --pane-section). Bad entries are
+#                       the person-wide file; a title press writes it (swarm config pane-section). Bad entries are
 #                       dropped with a warning; hidden reads as line for the on-you sections (PANE_ON_YOU).
 #                       default {}: every section open, resolved one line
 #   coordinator.purpose one line (at most 200 characters) on what this project's coordinator is for, which other
-#                       coordinators route matters by (session-status --coordinators, --purpose writes it). Read from
+#                       coordinators route matters by (swarm coord list, --purpose writes it). Read from
 #                       this project's .claude/coordination.local.json only (coord_purpose)    default empty
 #   coordinator.parent  the session name of the coordinator this project's coordinator reports to (an org coordinator
-#                       above it; session-status --parent writes it): session start names it (section_text) and
+#                       above it; swarm config parent writes it): session start names it (section_text) and
 #                       --coordinators shows it. The same file only (coord_parent)    default empty: none
 #   features.report_artifacts  JSON list of report kinds (research retro design review) a session may publish as a
 #                       private claude.ai page (features/report-artifacts.md), printed one per line. This project's
@@ -571,11 +584,11 @@ detect_host() {
 #   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list (the first pool on pace, or
 #                       the one with the most pace room: pool_state; a Claude entry weighs every listed account,
 #                       claude_pool, features/accounts.md)                                 default order
-#   plan.advisor.KIND   fable | opus | sonnet: session-status --kind KIND adds `--advisor A` for that kind's task
+#   plan.advisor.KIND   fable | opus | sonnet: swarm model pick KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
 #                       KIND chunk | task | coordinator (person only; coordinator 0 also turns off the watcher's keep-warm
-#                       Cache: wake, session-status cold_check)   default 125000, 145000, 145000 (a task's
+#                       Cache: wake, swarm cold_check)   default 125000, 145000, 145000 (a task's
 #                       successor starts at ~45K: at 120K, handed-over review rounds handed off again within minutes)
 #   handoff.hard_after  integer tokens: the hard stop, this far past handoff.at (person only)   default 25000
 #   handoff.stop_room   integer tokens: room left under the compaction ceiling (person only)   default 15000
@@ -800,7 +813,7 @@ pick_model() {
     why=; for i in "${!l[@]}"; do why+="${why:+; }${l[i]}: ${D[i]}"
       [ -z "${R[i]}" ] || [ "${R[i]}" -ge "${at:-9999999999}" ] || at=${R[i]}; done
     [ -z "$_pc" ] || rm -rf "$_pc"
-    echo "plan.models.$k: every pool is used up or can't run $k ($why)${at:+: session-status --launch NAME --kind $1 --at '$(epochfmt $(( at + 60 )) '%Y-%m-%d %H:%M')' … starts it then}"
+    echo "plan.models.$k: every pool is used up or can't run $k ($why)${at:+: ${O_launch:-swarm session launch} NAME --kind $1 --at '$(epochfmt $(( at + 60 )) '%Y-%m-%d %H:%M')' … starts it then}"
     return 4
   fi
   why=; for i in "${!l[@]}"; do [ "$i" != "$pick" ] || continue
@@ -812,7 +825,7 @@ pick_model() {
   echo "${l[pick]%%/*} ${l[pick]#*/} $pick${A[pick]:+ ${A[pick]}}"
   echo "$k: ${l[pick]} (${rule:-order}, $r of ${#l[@]}): ${D[pick]}$note$why"
 }
-# mode_ok MODE: a permission mode the CLI takes (session-status --set --mode).
+# mode_ok MODE: a permission mode the CLI takes (swarm session set --mode).
 mode_ok() { [[ $1 =~ ^(default|manual|acceptEdits|auto|dontAsk|plan|bypassPermissions)$ ]]; }
 # mode_rank MODE: how loose a permission mode is, as a number (plan 0, dontAsk 1, default and manual 2, acceptEdits 3,
 # auto 4, bypassPermissions 5); fails on anything else.
@@ -827,7 +840,7 @@ effort_step() {
   [ -n "$j" ] || return 1
   j=$(( j + $2 )); (( j < 0 )) && j=0; (( j > 4 )) && j=4; echo "${l[j]}"
 }
-# escalate_rung MODEL EFFORT: "MODEL EFFORT" one rung up (session-status --handover --escalate): the effort first, up
+# escalate_rung MODEL EFFORT: "MODEL EFFORT" one rung up (swarm session handover --escalate): the effort first, up
 # to xhigh; then the model (haiku → sonnet → opus at the same effort, a [1m] suffix kept, a full id taking its next
 # family's alias); then opus (or any other model, fable too) xhigh → max; then opus max → fable max where fable_ok.
 # Fails at the top (opus/max without fable, fable/max) or on an unknown effort.
@@ -840,7 +853,7 @@ escalate_rung() {
     *) return 1 ;;
   esac
 }
-# deescalate_rung MODEL EFFORT: "MODEL EFFORT" one rung down (session-status --set --down), the first rule that matches:
+# deescalate_rung MODEL EFFORT: "MODEL EFFORT" one rung down (swarm session set --down), the first rule that matches:
 # max → xhigh on the same model; fable → opus at the same effort; xhigh, high or medium one effort down; at low, opus →
 # sonnet and sonnet → haiku (haiku has no 1M window, so that step drops [1m]). Otherwise a [1m] suffix is kept. Fails at haiku/low or on an unknown effort.
 deescalate_rung() {
@@ -1035,7 +1048,7 @@ policy_allows() {
       [ "$x" = "$e" ] && [ -n "$seen" ] && [ "$x" != "$l" ] && { echo "effort $e is over policy.max_effort $l"; return 1; }
     done
   fi
-  # read whole first: piped to grep -q, config can die of SIGPIPE, and under pipefail (session-status) that refuses
+  # read whole first: piped to grep -q, config can die of SIGPIPE, and under pipefail (swarm) that refuses
   l=$(config policy.modes 2>/dev/null)
   [ -z "$d" ] || grep -qxF -- "$d" <<<"$l" || { echo "mode $d is not in policy.modes"; return 1; }
   if [ -n "$d" ] && { [ -z "$f" ] || ! grep -qxF -- "$f" <<<"$l"; }; then
@@ -1045,7 +1058,7 @@ policy_allows() {
   fi
 }
 # mode_carries MODE: MODE when a handover or a settings copy may start the next session in it without asking (it is
-# the session's own recorded mode, session-status own_mode): a mode the CLI takes that is no looser than default
+# the session's own recorded mode, swarm own_mode): a mode the CLI takes that is no looser than default
 # (mode_rank 2 or under: plan, dontAsk, default, manual) or that policy.modes lists, so never bypassPermissions; else
 # nothing. Always exit 0.
 mode_carries() {
@@ -1079,12 +1092,12 @@ pane_sections() {
 }
 # pane_section_set SLUG STATE: pane.sections.SLUG = STATE in the project's person file (.claude/coordination.local.json
 # at the root, made when missing), never a committed one. Two quick presses are two runs: a flock(2) on the file (as
-# session-status's inbox_lock; held on fd 9 until the run exits) keeps one from losing the other's write, and the write
+# swarm's inbox_lock; held on fd 9 until the run exits) keeps one from losing the other's write, and the write
 # goes through the file itself, so its mode and a symlink stay.
 pane_section_set() {
   local f out
   [[ $PANE_SLUGS == *" ${1:-} "* ]] && [[ ${2:-} =~ ^(open|line|hidden)$ ]] ||
-    { echo "usage: session-status --pane-section SLUG open|line|hidden (SLUG one of$PANE_SLUGS)" >&2; return 2; }
+    { echo "usage: ${O_pane_section:-swarm config pane-section} SLUG open|line|hidden (SLUG one of$PANE_SLUGS)" >&2; return 2; }
   [ "$2" != hidden ] || [[ $PANE_ON_YOU != *" $1 "* ]] || { echo "pane-section: $1 needs you: open or line only" >&2; return 2; }
   person_set pane-section '.pane.sections[$k] = $v' --arg k "$1" --arg v "$2"
 }
@@ -1106,22 +1119,22 @@ person_set() {
 
 # usage NAME [KIND [MODEL EFFORT EST [ACT]]]: with telemetry=local or full, one line in the local usage log:
 # {"t":EPOCH,"k":KIND,"what":NAME}. KIND is press (a pane button, from the mod), path (default: a script counting a
-# path no transcript shows) or chunk (session-status --plan --done: NAME is the chunk's kind, then its model, effort,
-# est and act in K of context growth; act may be left out) or start (session-status --kind: a plain task start, NAME
+# path no transcript shows) or chunk (swarm plan --done: NAME is the chunk's kind, then its model, effort,
+# est and act in K of context growth; act may be left out) or start (swarm model pick: a plain task start, NAME
 # its kind, then its model, effort and optionally the -n session name, logged as sess: the first 12 hex of its sha256,
 # so retro can join a start to its session by hashing session names; the name isn't in clear, but someone who knows or
 # guesses a name can confirm it; then optionally its size S, M or L, logged as size; env ADVISOR, the advisor it
 # starts with, logged as advisor; for a plan.models list, env ALT and PICK, the picked entry's index and the rule,
-# logged as alt and pick) or escalate (session-status
+# logged as alt and pick) or escalate (swarm
 # --handover --escalate: NAME task or chunk, then the successor's model and effort and the old session's name, as
 # sess) or auto (the watcher acting on its own: NAME stop, a finished task's session at rest, or remove, its
 # landed worktree). With telemetry=full only, the fault kinds too, as `usage NAME KIND [N [AT]]`, each with the plugin's version
 # as v: block (a hook's deny or ask: NAME approved-action-deny|-ask or coordinator-guard-cd|-edit|-sidebar or live-app-guard,
 # AT the hook file:line that decided), refuse (Claude Code refused a tool call, the PermissionDenied hook: NAME the tool's name), relay (the
 # approval hook passed over a relayed approval: NAME why: used-once, no-key, not-landing, unverified), wake
-# (session-status --watch: NAME wake with N the lines it reports, poll-failed or gave-up with N the poll's exit code)
+# (swarm status watch: NAME wake with N the lines it reports, poll-failed or gave-up with N the poll's exit code)
 # and error (a script's non-zero exit: NAME the script, N its exit code, AT its first argument when a --flag, or the
-# file:line that failed; session-status adds the line to either when it exited in its own code). N is an integer, AT
+# file:line that failed; swarm adds the line to either when it exited in its own code). N is an integer, AT
 # a plugin-relative path[:line] or a --flag[:line]. NAME is a fixed word
 # (lowercase, digits, -), never a key, path or id, and every field is validated, so the file is shareable as is.
 # Never fails its caller.
@@ -1152,13 +1165,13 @@ usage() {
   return 0
 }
 
-# coord_re [NAMES]: an ERE matching a coordinator's transcript line: a run of session-status (or NAMES, the adapter's
+# coord_re [NAMES]: an ERE matching a coordinator's transcript line: a run of swarm or session-status (or NAMES, the adapter's
 # status-names alternation) with --start, --changes, --watch, --owner or --successor, or of swarm (or NAMES) with `coord start|successor` or `status changes|watch|owner` (a Desktop successor whose first
 # prompt didn't classify it runs `--successor --started` first: issue #320), or an open_pane tool use. A plain run (a worker
-# checking its own task) doesn't match, nor a command that only mentions it (`grep 'session-status --watch' f`): it
+# checking its own task) doesn't match, nor a command that only mentions it (`grep 'swarm status watch' f`): it
 # must be a command word, at the start or after ;, &, |, ( or a newline, with optional VAR=value prefixes, `bash `
-# and a path. session-status and hooks/context-watch.sh both read it; context-watch tests a keyed task or a review
-# against coord_pane_re alone (the open_pane branch): one runs session-status --start only to test or measure it.
+# and a path. swarm and hooks/context-watch.sh both read it; context-watch tests a keyed task or a review
+# against coord_pane_re alone (the open_pane branch): one runs swarm coord start only to test or measure it.
 coord_pane_re() { echo '"(tool_)?name":"mcp__session-orchestration__open_pane"'; }
 coord_re() { echo "\"command\":\"([^\"]*([;&|(]|\\\\n))? *([A-Za-z_][A-Za-z0-9_]*=[^\" ]* +)*(bash +)?([^\" ;&|]*/)?((session-status${1:+|$1}) +--(start|changes|watch|owner|successor)|(swarm${1:+|$1}) +(coord +(start|successor)|status +(changes|watch|owner)))|$(coord_pane_re)"; }
 
@@ -1187,7 +1200,7 @@ sub_key() {
     [[ $l =~ $k ]] && echo "${BASH_REMATCH[0]}"
 }
 # first_prompt TRANSCRIPT [N]: its first prompt (within its first N lines: the hook passes 50), a string or text
-# blocks, skipping isMeta lines and a compaction summary; "" when none. The hook and session-status.
+# blocks, skipping isMeta lines and a compaction summary; "" when none. The hook and swarm.
 # The rows a slash command or a `!` command typed first leaves count only when no other prompt follows them (a session
 # started as `/skill …`): `/model` before `Act as a coordinator` had kept it a task (upstream #254).
 # jq stops at the first prompt, so head or cat fails once the lines pass the pipe buffer (a successor's Start
@@ -1201,7 +1214,7 @@ first_prompt() {
       if . == null and ($p | cmd) then $p else . end;
       if $p == null then . // "" elif $p | cmd then empty else $p end))'
 }
-# copy_of TRANSCRIPT: the full id of the session it is a settings copy of (session-status --set's resume tier), else
+# copy_of TRANSCRIPT: the full id of the session it is a settings copy of (swarm session set's resume tier), else
 # nothing and exit 1. Both must be there: Claude Code's derived-from row for the transcript's own id, naming OLD as a
 # fork, and the copy's resume prompt line `Supersedes: OLD (a settings copy)` (a user's own fork has none). A copy of a
 # copy also holds the line its parent was started with, in the conversation it copied: of the forks the rows name, the
@@ -1460,7 +1473,7 @@ weekly_warn() {
   if (. "$LIB_DIR/hooks/grants.sh" && app_hosted); then
     printf "ask the user whether new tasks go there (start_session's account; features/accounts.md, Weekly limits)\n"
   else
-    printf 'hand over to a coordinator under %s (session-status --successor --account %s; features/accounts.md, Weekly limits)\n' "$(tilde "$best")" "$(tilde "$best")"
+    printf 'hand over to a coordinator under %s (%s --account %s; features/accounts.md, Weekly limits)\n' "$(tilde "$best")" "${O_successor:-swarm coord successor}" "$(tilde "$best")"
   fi
 }
 # tilde PATH: PATH with a leading $HOME as ~ (bash 5.2 expands a bare ~ in ${x/#$HOME/~}, so it goes in a variable).
@@ -1479,12 +1492,12 @@ desk_created() {
 }
 
 # chain_transcripts TRANSCRIPT MINS [NAMES]: TRANSCRIPT, then each coordinator it succeeds, back along the first prompt's
-# `You succeed "NAME" (ID8)` (session-status --successor; NAME in its name set, [A-Za-z0-9._-]), one path a line. Any
+# `You succeed "NAME" (ID8)` (swarm coord successor; NAME in its name set, [A-Za-z0-9._-]), one path a line. Any
 # prompt before the session's first reply may hold it (a second one typed before that reply too), never a peer's
 # message; at most 10 distinct such lines are tried, the first that holds wins. It holds only when the predecessor's own
 # successor call started this session (a prompt the user typed counts no more: a command-line prompt, `claude "…"`, has
 # the same origin, so any session could claim it). A CLI successor: its prompt starts `You succeed "NAME" (ID8)` (an
-# older one's after `Act as a coordinator. `) and came at most an hour after the predecessor's Bash call `…/session-status --successor [--account
+# older one's after `Act as a coordinator. `) and came at most an hour after the predecessor's Bash call `…/swarm coord successor [--account
 # DIR]` (or the adapter's status-names wrapper, NAMES as coord_re takes them), whatever its result (one that opened no terminal hands the user the command; the row's origin human, as a
 # command line's is). A Claude Code Desktop successor: the predecessor's mcp__ccd_session__start_session
 # call (title NAME-next, its prompt starting the same) sent exactly that prompt (the whole row), and the app's record
@@ -1516,8 +1529,8 @@ chain_transcripts() {
         # The row goes in as the first input, not an argument: a long first prompt would pass Linux's argument size limit.
         case $(jq -rn --arg n "$name" --arg s "$first" --arg nm "${names:+|$names}" --argjson c "${created:-null}" 'def tsec: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null;
             # The starting call, as coord_re takes a run: a command word (at the start or after ; & | ( or a newline,
-            # past VAR=value prefixes and bash) that is session-status (by path, bare or quoted), a status-names wrapper
-            # or a $VAR (or swarm), then --successor or `coord successor`, then only `--account DIR`, then the end, a separator or a redirect (`"$SS"
+            # past VAR=value prefixes and bash) that is swarm or session-status (by path, bare or quoted), a status-names wrapper
+            # or a $VAR, then --successor or `coord successor`, then only `--account DIR`, then the end, a separator or a redirect (`"$SS"
             # --successor 2>&1`). Not its --done or --started, nor the words inside a quoted argument, an echo or a
             # grep: any would let another session claim the chain.
             def succ: .type == "tool_use" and .name == "Bash" and (.input.command? | strings
@@ -1525,7 +1538,7 @@ chain_transcripts() {
             input as $row | ($row.ts | tsec) as $rt
             | reduce inputs as $e ({bg: false, named: false, started: false};
             if $e.sessionKind == "bg" then .bg = true elif $e.type == "agent-name" and $e.agentName == $n then .named = true
-            # A CLI successor: its prompt is the command line of the predecessor'"'"'s own `session-status --successor` call
+            # A CLI successor: its prompt is the command line of the predecessor'"'"'s own `swarm coord successor` call
             # (no row tells a command-line prompt from a typed one), made at most an hour before it. Any result counts:
             # one that opened no terminal (exit 2, or a failed one) prints the command the user is handed to run.
             elif $e.type == "assistant" and $row.h and $rt != null and ($row.t | gsub("^\\s+"; "") | sub("^Act as a coordinator\\. "; "") | startswith($s))
@@ -1543,7 +1556,7 @@ chain_transcripts() {
           ok) nt=$1; break ;;
           bg) r="stop: \"$name\" ($p) ran a background turn" ;;
           name) r="stop: \"$name\" ($p) never went by that name" ;;
-          unsent) r="stop: no successor call of \"$name\" ($p)'s (session-status --successor, or a Desktop start_session) started this session" ;;
+          unsent) r="stop: no successor call of \"$name\" ($p)'s (${O_successor:-swarm coord successor}, or a Desktop start_session) started this session" ;;
           *) r="stop: \"$name\" ($p)'s transcript is unreadable" ;;
         esac
       fi

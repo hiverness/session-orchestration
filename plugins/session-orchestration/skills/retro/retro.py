@@ -73,7 +73,7 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   wait: no baseline; fail; pass)
   triggers SESSION_PREFIX|NAME [days=7]     a session's wakes, requests and USD by trigger: human/xmsg/bgtask/cron/other;
                                   a NAME sums every session that held it, NAME-next or NAME-prev-K
-  usage [days=30]                 one row per plugin feature (pane button, tool, skill, doc, session-status flag,
+  usage [days=30]                 one row per plugin feature (pane button, tool, skill, doc, swarm command,
                                   config key; with --project ROOT each project-skill of ROOT's .claude/skills, loaded
                                   by the Skill tool or its slash command): uses in the window, first seen, `unused` when 0 uses all window;
                                   presses from the local usage log (telemetry=local or full), which it trims to 180
@@ -98,7 +98,7 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   (K), peak, cache read, out, USD, turns, compactions, handoff (none|before|after a
                                   compaction), minutes; then a `ratio` line per kind (median act/est, last 20) and
                                   an `escalations` line (chunk handovers with --escalate in the window, when any)
-  kinds [days=7]                  per kind/model/effort of the usage log's start lines (session-status --kind KIND NAME),
+  kinds [days=7]                  per kind/model/effort of the usage log's start lines (swarm model pick KIND NAME),
                                   joined to sessions by hashed name and their successors (or agy/NAME.meta for Gemini
                                   runs; `gemini-…>opus`: no run started and a Claude session did the work): starts,
                                   joined, USD (sum, median; `-` for flat-pool agy runs), share reaching `reply … done`
@@ -144,7 +144,7 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   carried first, a `total` row; totals and the carried share of cache reads on stderr
   search TEXT [days=7]            one line per hit of TEXT in prompts, cross-session messages and sessions' own text:
                                   NAME (ID8) · date · who: snippet, masked (emails, credentials, long opaque strings)
-                                  and capped at 220 chars; 3 a session, 30 in all (session-status --search)
+                                  and capped at 220 chars; 3 a session, 30 in all (swarm session search)
   sections SCOPE [NAME…]          the report sections a SCOPE run (project or plugin) writes, one per line, in order:
                                   NAMEs (config retro.sections) keep only those; one the scope lacks is named on stderr;
                                   `app` only when a NAME asks for it
@@ -220,7 +220,7 @@ PROJECT_ROOT = None  # --project's test on an absolute project root (agy meta.ro
 
 
 def former_roots(root):
-    """The paths ROOT had before it moved (session-status --moved records them in its state folder's setup.json)."""
+    """The paths ROOT had before it moved (swarm init moved records them in its state folder's setup.json)."""
     f = os.path.join(STATE, "projects", re.sub(r"[^A-Za-z0-9]", "-", root), "setup.json")
     try:
         rs = json.load(open(f)).get("former_roots") or []
@@ -692,7 +692,7 @@ def tool_results(f, done):
 CLI = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|sudo|rtk proxy|npx(?:\s+-y)?)\s+)*"
        r"(?:\S*-cli(?:@\S+)?|(?:\S*/)?gh|(?:\S*/)?glab)\s+")
 REPO = r"(?:(?:-R|--repo)[ =]\S+\s+)?"
-# A GitHub merge through the plugin: session-status --land OWNER/REPO#N. (Its BRANCH form names the target branch,
+# A GitHub merge through the plugin: swarm land OWNER/REPO#N. (Its BRANCH form names the target branch,
 # the same for every landing, so it can't key a unit.)
 LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy)\s+)*(?:\S*session-status\s+--|(?:\S*/)?swarm\s+)land\s+"
          r"[\"']?([\w.-]+/[\w.-]+#\d+)")
@@ -928,7 +928,7 @@ def heredoc_text_dropped(cmd):
 
 
 # A successor's first prompt: --handover's `Supersedes: ID`, a brief's `You replace session ID`, or a coordinator's
-# `You succeed "NAME" (ID8)` starting a line (session-status --successor: the CLI's prompt and Desktop's start_session
+# `You succeed "NAME" (ID8)` starting a line (swarm coord successor: the CLI's prompt and Desktop's start_session
 # one alike; an older one after `Act as a coordinator. `), not a brief that only quotes the form.
 SUP = re.compile(r'(?:Supersedes: |[Yy]ou replace (?:session )?|^(?:Act as a coordinator\. )?You succeed "[A-Za-z0-9._-]+" \()([0-9a-f]{8})')
 
@@ -1002,7 +1002,7 @@ def stat(f):
                     s["edit"] = len(s["ctxs"])
                 h = HANDOVER.search(cmd)
                 s["self_handover"] = s["self_handover"] or bool(h and h.group(1) == "handover" and re.search(r"--self\b", cmd))
-                if "--plan" in cmd and "--done" in cmd:
+                if PLAN_DONE.search(cmd):
                     done_ids.add(b.get("id"))
                 if b.get("type") == "tool_use" and b.get("name") == "ReportFindings":
                     s["findings"] += len((b.get("input") or {}).get("findings") or [])
@@ -1013,7 +1013,7 @@ def stat(f):
                         (b.get("input") or {}).get("done"):
                     reply_ids.add(b.get("id"))
         if t == "user":
-            for b in blocks:   # the chunk line this session's own `--plan --done` printed: its t joins it to the log
+            for b in blocks:   # the chunk line this session's own `swarm plan done` printed: its t joins it to the log
                 if not isinstance(b, dict) or b.get("type") != "tool_result":
                     continue
                 r = b.get("content")
@@ -1207,14 +1207,14 @@ def pool_used(runs):
 
 
 def kinds(days=7):
-    """Per kind, model and effort of the usage log's start lines in the window (session-status --kind KIND NAME): starts,
+    """Per kind, model and effort of the usage log's start lines in the window (swarm model pick KIND NAME): starts,
     joined (a session whose name hashes to the line's sess, started from it to that name's next start, plus its
     Supersedes: successors; or agy/NAME.meta for a Gemini/agy model; a Gemini start that has no run but a Claude session
     is a row of its own, model `gemini-…>opus`, effort the session's),
     USD (sum, median per start; `-` for flat-pool agy runs), the share whose `reply … done` the gate let through (a
     coordinator app session: whose turn ended on a line `done`; agy: report first line `· merged` or `· done`), handovers, nudges (cross-session messages in; agy: sends in its
     transcript), median minutes from start to done (agy: meta `at` to `.end` `at`), escalations
-    (session-status --handover --escalate), advisor calls per start (median) and their USD sum, fallback (starts with
+    (swarm session handover --escalate), advisor calls per start (median) and their USD sum, fallback (starts with
     `alt > 0`, `-` for single-value starts), and pool_pct (median weekly percent delta `u1 - u0` of non-overlapping agy
     runs; `~` when overlapping, `-` for Claude or unmeasured). KIND carries the start's size (build:L) when it had one
     and its advisor (build+fable) when it logged one. A start without sess (before the name was logged) is unjoined.
@@ -1373,13 +1373,13 @@ def chunks(days=7, *opts):
                 groups.setdefault(s["chunk"], []).append(s)
     logged = log_lines("chunk")
     own = set().union(*(s["done_t"] for g in groups.values() for s in g))
-    pool = [o for o in logged if o["t"] not in own]   # the time match below is for sessions without their own --done
+    pool = [o for o in logged if o["t"] not in own]   # the time match below is for sessions without their own `plan done`
     epoch = lambda ts: P(ts).timestamp()
     print("key\tchunk\tkind/model/effort\test\tact_K\tpeak\tcache_read\tout\tusd\tturns\tcompacts\thandoff\tminutes")
     for name, g in sorted(groups.items(), key=lambda kv: min(s["ts0"] for s in kv[1])):
         t0, t1 = min(s["ts0"] for s in g), max(s["ts1"] for s in g)
         act = sum(s["growth"] for s in g) / 1000
-        # The line the chunk's own `--plan --done` printed (its t), else, for one that ran none, by time (from the chunk's
+        # The line the chunk's own `swarm plan done` printed (its t), else, for one that ran none, by time (from the chunk's
         # start to an hour after its last request) and then by the closest act among lines no session printed.
         ts = set().union(*(s["done_t"] for s in g))
         hit = next((o for o in reversed(logged) if o["t"] in ts), None)
@@ -1467,9 +1467,9 @@ def splits(days=90):
                 continue
         for ts, b in blocks_of(f):
             if b.get("type") == "tool_use" and b.get("name") == "Bash":
-                m = re.search(r"--plan\s+[\"']?(?:[^\s\"']*/)?([^\s\"'/]+)\.md[\"']?\s+--check\b", str((b.get("input") or {}).get("command", "")))
+                m = PLAN_CHECK.search(str((b.get("input") or {}).get("command", "")))
                 if m:
-                    calls[b.get("id")] = m[1]
+                    calls[b.get("id")] = m[1] or m[2]
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not out_of(ts) \
                     and re.search(r"^split: yes ", text_of(b.get("content")), re.M):
                 key = calls[b["tool_use_id"]]
@@ -1920,13 +1920,13 @@ def handoff(days=28):
                 break
             d = os.path.dirname(d)
     # reads of the entries' files: a Read of one, or a Bash command naming one (cat, sed, grep) or running
-    # `--pending-history LABEL`, with its output's size. A history read is noted as `history:SLUG`.
+    # `swarm pending history LABEL`, with its output's size. A history read is noted as `history:SLUG`.
     dirs = sorted({os.path.basename(rel[:-3]) + s + "/" for rel in rootset.values() for s in ("", "-archive")})
-    HIST = re.compile(r"--pending-history\s+(?!--)(['\"]?)(.+?)\1(?:\s+--last\b|\s*$|\s*[|;&])")
+    HIST = re.compile(r"(?:--pending-history|\bpending history)\s+(?!--)(['\"]?)(.+?)\1(?:\s+--last\b|\s*$|\s*[|;&])")
     for f in files if dirs else []:
         sid, pend = os.path.basename(f)[:8], {}
         for line, o in lines(f):
-            if out_of(o.get("timestamp")) or not (pend or "--pending-history" in line or any(d in line for d in dirs)):
+            if out_of(o.get("timestamp")) or not (pend or "pending-history" in line or "pending history" in line or any(d in line for d in dirs)):
                 continue
             for b in (o.get("message") or {}).get("content") or []:
                 if not isinstance(b, dict):
@@ -2026,7 +2026,7 @@ def triggers(sid, days=7):
     fs = [f for r in roots() for f in glob.glob(f"{r}/*/{sid}*.jsonl")]
     if len(fs) > 1:
         sys.exit(f"{len(fs)} transcripts match {sid}: " + " ".join(os.path.basename(f)[:13] for f in fs))
-    if by_name := not fs:  # a session name (session-status --coordinator prints names): every transcript in the window that
+    if by_name := not fs:  # a session name (swarm coord live prints names): every transcript in the window that
         # held it, NAME-next or NAME-prev-K: a coordinator's handovers rename each predecessor, so the name spans many
         base = re.sub(r"-next$", "", re.sub(r"-prev-\d+$", "", sid))
         tag = re.compile(rf'"(?:agentName|customTitle)":"{re.escape(base)}(?:-prev-\d+|-next)?"')
@@ -2123,12 +2123,12 @@ def coord_of(coord, nm, cmd):
 
 
 def call_label(nm, cmd, path):
-    """A tool call's name in Start's split: Bash by its program (a status command with its first flag), Read by the
+    """A tool call's name in Start's split: Bash by its program (swarm with its area and sub, a status command with its first flag), Read by the
     file's name (`output`: a background command's), any other tool by its own (an MCP tool's last part)."""
     if nm == "Bash":
         w = re.split(r"[\s;&|()]+", re.sub(r"^\s*(\w+=\S*\s+)*", "", cmd).strip())  # env assignments before the program dropped
         prog = os.path.basename(w[0]) if w else ""
-        flag = next((x for x in w[1:] if x.startswith("--")), "") if STATUS_CMD.search(prog) else " ".join(w[1:3]) if prog == "swarm" else ""
+        flag = next((x for x in w[1:] if x.startswith("--")), "") if STATUS_CMD.search(prog) else " ".join(x for x in w[1:3] if re.fullmatch(r"[a-z][a-z-]*", x)) if prog == "swarm" else ""
         return f"Bash {prog} {flag}".strip()
     if nm == "Read":
         return "Read " + ("output" if OUTPUT.search(path) else os.path.basename(path))
@@ -2614,8 +2614,26 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state",
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or f"{HOME}/.cache", "session-status")
 
 
+def swarm_map():
+    """swarm.tsv: each `swarm AREA SUB` as its words, with the option it had under session-status ("" for status)."""
+    with open(f"{PLUGIN}/skills/orchestrating-sessions/swarm.tsv") as fh:
+        return dict(l.rstrip("\n").split("\t") for l in fh)
+
+
+def swarm_uses(cmd, table):
+    """The swarm.tsv words a Bash command runs, in either spelling (its longest match: `session queue list`, not `session queue`)."""
+    hit = set()
+    for args in re.findall(r"(?<![\w.-])swarm[\"']?\s+([^|;&\n]*)", cmd):
+        w = re.split(r"[\s\"'()`]+", args)
+        hit.add(next((k for n in (3, 2, 1) if (k := " ".join(w[:n])) in table), ""))
+    for args in re.findall(r"(?<![\w.-])session-status[\"']?\s+(--[^|;&\n]*)", cmd):
+        olds = [(len(o), k) for k, o in table.items() if o and re.match(re.escape(o).replace("FILE", r"\S+") + r"(?![\w-])", args)]
+        hit.add(max(olds)[1] if olds else "")
+    return hit - {""}
+
+
 def inventory():
-    """What the plugin has, from its own files: {(kind, name)}. kind: press, tool, skill, doc, flag, config."""
+    """What the plugin has, from its own files: {(kind, name)}. kind: press, tool, skill, doc, flag (a swarm AREA SUB), config."""
     reg = open(f"{PLUGIN}/hooks/register.tsx", errors="replace").read()
     keys = re.search(r"BUILTIN_KEYS: Record<string, string> = \{([\s\S]*?)\n\}", reg)
     extra = re.search(r"USAGE_EXTRA = \[([^\]]*)\]", reg)
@@ -2630,14 +2648,7 @@ def inventory():
     inv |= {("skill", d) for d in os.listdir(f"{PLUGIN}/skills") if os.path.isfile(f"{PLUGIN}/skills/{d}/SKILL.md")}
     inv |= {("doc", os.path.basename(f)) for f in glob.glob(f"{PLUGIN}/**/*.md", recursive=True)
             if os.path.basename(f) not in ("SKILL.md", "README.md")}
-    ss = open(f"{PLUGIN}/skills/orchestrating-sessions/session-status", errors="replace").read()
-    ref = open(f"{PLUGIN}/skills/orchestrating-sessions/status-reference.md", errors="replace").read()
-    # its top-level flags: the ones its Commands table names (a row's first cell, each command's first word), and those
-    # session-status.test.sh's config check finds in its code: a column-0 test, or an arm of the mode case
-    mode = re.search(r'^case "\$\{1:-\}" in --activity\)[\s\S]*?\besac\b', ss, re.M)
-    inv |= {("flag", fl) for fl in re.findall(r'^(?:if )?\[ "\$\{1:-\}" = (--[a-z-]+) \]', ss, re.M)
-            + re.findall(r"(--[a-z-]+)[|)]", mode.group(0) if mode else "")
-            + [x for row in re.findall(r"^\| (`session-status --.*?) \| ", ref, re.M) for x in re.findall(r"`(?:session-status )?(--[a-z-]+)", row)]}
+    inv |= {("flag", k) for k in swarm_map()}
     lib = open(f"{PLUGIN}/lib.sh", errors="replace").read()
     cfg = lib.partition("\nconfig() {")[2].partition("\n  esac")[0]   # config()'s first case: its key lines
     inv |= {("config", k) for ks in re.findall(r"^\s+([a-z_.|]+)\) ;;", cfg, re.M) for k in ks.split("|")}
@@ -2649,7 +2660,7 @@ FAULTS = ("block", "refuse", "relay", "wake", "error")  # lib.sh usage's telemet
 
 def usage(days=30):
     """Each feature with its uses in the window and first-seen date; `unused` when 0 uses and it existed all window.
-    Uses: the pane's usage log (telemetry=local or full; full adds its fault lines), transcript tool calls, skill loads, doc reads, session-status flags.
+    Uses: the pane's usage log (telemetry=local or full; full adds its fault lines), transcript tool calls, skill loads, doc reads, swarm commands.
     First-seen: the earliest inventory snapshot listing it (one saved per run in the state folder). Also trims the
     log to 180 days."""
     window(days)
@@ -2668,10 +2679,12 @@ def usage(days=30):
         kept = set()
     with open(snap, "w") as fh:
         json.dump(sorted(map(list, inv | kept)), fh)
-    first = {}
+    first, table = {}, swarm_map()
+    was = {o: k for k, o in table.items() if o}
     for f in sorted(glob.glob(f"{snaps}/*.json")):
         try:
             for k, n in json.load(open(f)):
+                n = was.get(n, n) if k == "flag" else n  # a snapshot from before swarm lists session-status's flags
                 first.setdefault((k, n), os.path.basename(f)[:10])
         except Exception:
             continue
@@ -2692,17 +2705,16 @@ def usage(days=30):
             if h[0] in FAULTS:  # one row per fault and where: a hook line, a --flag, an exit code
                 n = None if h == ("wake", "wake") else o.get("n")  # a wake's n is the lines it reported, not a kind
                 at = o.get("at") or ""
-                if h == ("error", "session-status"):  # its exit line moves nearly every release: one row per --flag
+                if h in (("error", "session-status"), ("error", "swarm")):  # its exit line moves nearly every release: one row per command
                     at = re.sub(r":\d+$", "", at)
                 at = f"{at}@{o['v']}" if ":" in at and o.get("v") else at  # a file:line holds for its version; a --flag across them
                 h = (h[0], " ".join(str(x) for x in (h[1], at, n) if x not in (None, "")))
             if CUT <= o["t"] <= END:
                 if h in count or h[0] in ("path", "auto", *FAULTS):
                     count[h] = count.get(h, 0) + 1
-    flags = [n for k, n in inv if k == "flag"]
     # The pane runs these itself (no transcript shows it): their presses are measured instead, never flagged here.
     reg = open(f"{PLUGIN}/hooks/register.tsx", errors="replace").read()
-    pane = {("flag", fl) for fl in flags if f"'{fl}'" in reg}
+    pane = {("flag", k) for k in table if ", ".join(f"'{w}'" for w in k.split()) in reg}
     # the plugin's docs only, not a project's namesakes nor the state folder's files (pending.md)
     docs = re.compile(r"(?<!/state)/session-orchestration/\S*?([\w.-]+\.md)\b")
     for f in transcripts():
@@ -2736,8 +2748,7 @@ def usage(days=30):
                 elif name == "Bash":
                     cmd = str(inp.get("command", ""))
                     hit = [("doc", d) for d in docs.findall(cmd)]  # cat/sed of a doc
-                    if "session-status" in cmd:
-                        hit += [("flag", fl) for fl in flags if re.search(rf"session-status\b[^|;&]*\s{fl}(?![\w-])", cmd)]
+                    hit += [("flag", k) for k in swarm_uses(cmd, table)]
                 for h in hit:
                     if h in count:
                         count[h] += 1
@@ -3003,7 +3014,7 @@ I_GATED = re.compile(r"gh\s+pr\s+(merge|review)\b|gh\s+(pr|issue)\s+(comment|cre
 i_gated = lambda e: i_bash(e, lambda s: I_GATED.match(s)) or i_post(e)   # posting_rules' reach: a merge, a post or a send
 i_pane = lambda e: e[0] == "prompt" and I_PANE.search(e[1]) is not None   # doc-inject.sh greps each line of the prompt
 i_answer = lambda e: e[0] == "prompt" and re.search(r"^Approval pane answer for ", e[1], re.M) is not None
-i_relay_in = lambda e: (e[0] == "prompt" or (e[0] == "tres" and "session-status" not in e[2])) \
+i_relay_in = lambda e: (e[0] == "prompt" or (e[0] == "tres" and not re.search(r"session-status|\bswarm\b", e[2]))) \
     and "<cross-session-message" in e[1] and I_RELAY.search(e[1]) is not None
 i_midturn = lambda e: e[0] == "tres" or e[2] == "queued"
 i_msg = lambda e: e[0] == "tool" and (e[1] == "SendMessage" or e[1].endswith("__reply"))
@@ -3249,7 +3260,7 @@ EDITS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 def edit_waste():
     """Two waste counts from the window's transcripts: edits refused because the file wasn't read yet (with the Read of
     that file and the repeated edit after each, the calls the refusal cost), and sessions that ran
-    `session-status --handover --self` before any Edit or Write (their tokens and USD)."""
+    `swarm session handover --self` before any Edit or Write (their tokens and USD)."""
     unread, follow, idle, done = 0, 0, [], set()   # idle: (session, tokens, usd) handed over before their first edit
     for f in transcripts():
         sid, best, calls, owed, mine = os.path.basename(f)[:8], {}, {}, {}, set()   # owed: path -> calls still due after a refusal
@@ -3537,6 +3548,8 @@ CMDPOS = r"(?:^|[;&|(`{\n]|\bthen|\bdo|\bif|\buntil|\bwhile|\$\()\s*(?:\w+=\S+\s
 GH = re.compile(CMDPOS + r"(?:rtk\s+(?:proxy\s+)?)?gh\s+(\w+)(?:\s+(\w[\w-]*))?")
 # A task's --handover, or an old coordinator's --successor (not the successor's own --started, nor --done), run as a
 # command: not the words inside a grep pattern, a commit message or a PR title
+PLAN_DONE = re.compile(r"--plan\b[\s\S]*--done\b|(?:\bswarm|\$\{?\w+\}?)[\"']?\s+plan\s+done\b")
+PLAN_CHECK = re.compile(r"--plan\s+[\"']?(?:[^\s\"']*/)?([^\s\"'/]+)\.md[\"']?\s+--check\b|\bplan\s+check\s+[\"']?(?:[^\s\"']*/)?([^\s\"'/]+)\.md\b")
 HANDOVER = re.compile(CMDPOS + r"(?:env\s+(?:-u\s+\S+\s+|\w+=\S+\s+)*)?(?:bash\s+)?[\"']?(?:[^\s;&|\"']*-status|(?:[^\s;&|\"']*/)?swarm|\$\{?\w+\}?)[\"']?\s+(?:--|session\s+(?=h)|coord\s+(?=s))(handover|successor)\b(?!\s+(?:--)?(?:started|done)\b)")
 SUITE = re.compile(r"(?:^|[;&|(){\n]|\bthen|\bdo|\btime|\bexec)\s*(?:\w+=\S+\s+)*(?:(?:bash|sh|zsh)\s+(?:-\w+\s+)*)?[\"']?([^\s=\"']*\.test\.sh)[\"']?([^;&|)\n]*)")
 

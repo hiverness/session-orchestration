@@ -7,11 +7,11 @@ const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 160, placem
 const NOW = Date.UTC(2026, 9, 18, 12, 0)
 const S = (minAgo: number) => String(NOW / 1000 - minAgo * 60)
 
-test('session-status --open arguments: the prefix picks the account, plain claude this process\'s', () => {
+test('swarm session open arguments: the prefix picks the account, plain claude this process\'s', () => {
   expect(openArgs('CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222', 'w one', '/p/w', undefined))
-    .toEqual(['--open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
+    .toEqual(['session', 'open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
   expect(openArgs('claude attach 1111', 'x', '', '/home/u/.claude-work'))
-    .toEqual(['--open', 'view', '--account', '/home/u/.claude-work', 'x attach', '', '--', 'claude', 'attach', '1111'])
+    .toEqual(['session', 'open', 'view', '--account', '/home/u/.claude-work', 'x attach', '', '--', 'claude', 'attach', '1111'])
   expect(openArgs('env -u CLAUDE_CONFIG_DIR claude attach 1111', 'x', '', '/home/u/.claude-work')).not.toContain('--account')
   expect(openArgs('no command here', 'x', '', undefined)).toBeUndefined()
 })
@@ -21,7 +21,7 @@ const STATUS = `PROJ-4157  Code Review    app#76 OPEN no-human-approval  | no-wt
 Other sessions:
   "w one" blocked 8m — Asked (CLAUDE_CONFIG_DIR=~/.claude-work claude attach 22222222)`
 
-test('with a terminal, Open leads a waiting card, runs session-status --open, and copies the command when it opens nothing', async ($, on) => {
+test('with a terminal, Open leads a waiting card, runs swarm session open, and copies the command when it opens nothing', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.env(on, {})
   const runs: string[][] = []
@@ -45,9 +45,9 @@ test('with a terminal, Open leads a waiting card, runs session-status --open, an
     runs.push([...e.argv])
     const out = (r: { exitCode: number; stdout: string; stderr: string }) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } })
     const args = e.argv.slice(2)
-    if (args[0] === '--open') return out(opened)
-    if (args[0] === '--config') return out({ exitCode: 0, stdout: `${term}\n`, stderr: '' })
-    return out({ exitCode: 0, stderr: '', stdout: args[0] === '--activity' ? acts : args[0] === '--agents' ? '1111aaaa-1\tfix it\tworking\tclaude\n22222222-bbbb\tw one\tblocked\tCLAUDE_CONFIG_DIR=~/.claude-work claude' : args.length === 0 ? STATUS : '' })
+    if (args[1] === 'open') return out(opened)
+    if (args[1] === 'get') return out({ exitCode: 0, stdout: `${term}\n`, stderr: '' })
+    return out({ exitCode: 0, stderr: '', stdout: args[1] === 'activity' ? acts : args[1] === 'agents' ? '1111aaaa-1\tfix it\tworking\tclaude\n22222222-bbbb\tw one\tblocked\tCLAUDE_CONFIG_DIR=~/.claude-work claude' : args.length === 1 ? STATUS : '' })
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
@@ -59,7 +59,7 @@ test('with a terminal, Open leads a waiting card, runs session-status --open, an
   await ui.press({ key: 'other-22222222' })
   expect((await labels())[0]).toBe('Open')
   await ui.press({ key: 'act-t' })
-  expect(runs.at(-1)?.slice(2)).toEqual(['--open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
+  expect(runs.at(-1)?.slice(2)).toEqual(['session', 'open', 'view', '--account', '~/.claude-work', 'w one attach', '/p/w', '--', 'claude', 'attach', '22222222'])
   expect(toasts.at(-1)).toBe('Attached "w one" in ghostty')
 
   // Nothing opened (Ghostty not running): the command copied instead, with the terminal's last stderr line; any

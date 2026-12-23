@@ -5,12 +5,12 @@
 // Tasks are grouped by what they wait on, as Claude Code Projects' Overview groups threads. Pressing any other
 // item opens it as a card with its actions: attach, links, dismiss, ask, and the fixes that apply.
 // OTHER SESSIONS: live sessions that own no task. A working session, on a task row or there, says what it's doing
-// and for how long (session-status --activity, refreshed every minute), and is flagged when it has gone quiet.
+// and for how long (swarm status activity, refreshed every minute), and is flagged when it has gone quiet.
 // ACTIONS: the project's own commands, from its .claude/coordinator-actions.json and its status `fix:` lines.
-// A session's card also has Peek (its recent turns, session-status --peek) and, with a terminal configured (config
-// terminal, e.g. ghostty), Open (session-status --open; when it opens nothing, the command copied). The header's "all projects"
-// adds OTHER PROJECTS: the live sessions of every other project, every account session-status asks. Its "brief" swaps the board
-// for the daily brief since the last working day (session-status --yesterday --json): what moved, what waits on the
+// A session's card also has Peek (its recent turns, swarm session peek) and, with a terminal configured (config
+// terminal, e.g. ghostty), Open (swarm session open; when it opens nothing, the command copied). The header's "all projects"
+// adds OTHER PROJECTS: the live sessions of every other project, every account swarm asks. Its "brief" swaps the board
+// for the daily brief since the last working day (swarm status brief --json): what moved, what waits on the
 // user, whom they wait on, what is new, what was worked on, a task's own list one press away; on top the standup,
 // written after the project's template by a small model (standup-summary).
 // A background session blocked on a permission prompt gets Allow this call on its card: the press is the user's
@@ -128,7 +128,7 @@ export async function readBody($: EngineInterface, path: string): Promise<AskBod
   }
 }
 // The prompt a click submits, and the Quote a relay carries. The clicked option comes first, so text in the
-// question can't pose as the answer; the ask's action ends it, for session-status --relay to read, only after one of
+// question can't pose as the answer; the ask's action ends it, for swarm approval relay to read, only after one of
 // the ask's own options (words typed in may limit it: the coordinator relays what they approve); a start ask's
 // (session, no action) ends `Starts: <session>`, which binds its land grant to that session. Keep in sync
 // with relaying.md and worker.md.
@@ -188,8 +188,8 @@ export const fixText = (key: string, says: string, prs: string) =>
 export const replyText = (name: string, id: string, words: string) =>
   `Coordinator pane reply for the session "${name}" (${id}): ${oneLine(words)}. Relay it per pane.md (Card actions).`
 
-// A task row of session-status: `printf '%-9s %-14s %s%s | %s' KEY STATUS EXTRA LOCAL SESSION` then ` | TITLE`.
-// `maybe`: no owner, the guess session-status prints beside `—` (`ID: N mentions`), else ''.
+// A task row of swarm: `printf '%-9s %-14s %s%s | %s' KEY STATUS EXTRA LOCAL SESSION` then ` | TITLE`.
+// `maybe`: no owner, the guess swarm prints beside `—` (`ID: N mentions`), else ''.
 export type Sess = { name: string; state: string; maybe: string }
 export type Task = { key: string; status: string; extra: string; wt: string; sess: Sess; title: string }
 export type Status = { tasks: Task[]; sections: { title: string; items: string[] }[]; other: string[]; fixes: string[] }
@@ -255,7 +255,7 @@ export function parsePending(text: string) {
 }
 
 const isRunning = (state: string) => state === 'working' || state === 'busy'
-// stalled: its turn was cut (session-status stalled_of), so it waits on a message to continue, as on an answer
+// stalled: its turn was cut (swarm stalled_of), so it waits on a message to continue, as on an answer
 const isOnYou = (state: string) => state === 'blocked' || state === 'stalled'
 // The order rows show in: blocked on you, then a problem to act on (a solid chip), then running sessions, then
 // by tracker status in first-seen order.
@@ -277,7 +277,7 @@ export type Fact = { text: string; chip: string; color: Color; chipSaysIt?: true
 // The PRs EXTRA names: `repo#id STATE`.
 export const prsOf = (t: Task) =>
   [...t.extra.matchAll(/(?:^|\s)([\w.-]+)#(\d+) (OPEN|MERGED)\b/g)].map(([, repo = '', id = '', state = '']) => ({ repo, id, state }))
-// Reads the EXTRA words the adapter contract defines (session-status header: PR states, CONFLICT, CI-FAILED,
+// Reads the EXTRA words the adapter contract defines (swarm header: PR states, CONFLICT, CI-FAILED,
 // +/! reviewers or "approved by" / "changes requested by", no-human-approval, ↩ sent back, "PRs as of").
 // The +/! forms need a letter first (so +1 is no reviewer); the phrases take any GitHub login (8bob).
 export function facts(t: Task): [Fact, ...Fact[]] {
@@ -349,11 +349,11 @@ const taken = (key: string) => /^\d$/.test(key) ? 'a 1-9 item key' : key === 't'
 export const USAGE_EXTRA = ['Stop', 'Run handed','Copy handed', 'Dismiss handed', 'Approval answer', 'Phone answer', 'Project action', 'Cancel stale', 'Mark as read', 'Explain', 'Later', 'Back now', 'Details', 'Withdraw feature', 'Send held answers', 'Nested approval answer', 'Approval answer all', 'Nested answer taken']
 // The sections whose title and row presses are logged as fold-SLUG and card-SLUG (retro.py inventories them); a
 // footer the status command or an adapter adds later isn't logged until it's listed here.
-// The status footer of what this coordinator queued in another project's inbox, until read (session-status).
-export const SENT = 'Sent (session-status --inbox --sent)'
+// The status footer of what this coordinator queued in another project's inbox, until read (swarm).
+export const SENT = 'Sent (swarm inbox sent)'
 // The status footer of published report pages (features/report-artifacts.md): each card links its page.
 export const REPORT_PAGES = 'Report pages'
-export const USAGE_SECTIONS = ['Waiting on you', 'Decisions', 'Needs action', 'In review', 'Working', 'Landing', 'Idle', 'Notices', 'Actions', 'Pending', 'Stale prompts', 'Stale', 'Resolved (idle a week)', 'Other projects', 'Other sessions', 'Leftovers (task finished)', 'Moved', 'Waits on you', 'You wait on', 'New for you', 'Worked on', 'Tasks', 'Sent (session-status --inbox --sent)', 'Report pages', 'Scheduled starts (--launch --cancel)', 'Answers']
+export const USAGE_SECTIONS = ['Waiting on you', 'Decisions', 'Needs action', 'In review', 'Working', 'Landing', 'Idle', 'Notices', 'Actions', 'Pending', 'Stale prompts', 'Stale', 'Resolved (idle a week)', 'Other projects', 'Other sessions', 'Leftovers (task finished)', 'Moved', 'Waits on you', 'You wait on', 'New for you', 'Worked on', 'Tasks', 'Sent (swarm inbox sent)', 'Report pages', 'Scheduled starts (session queue)', 'Answers']
 // Its slug: the title, lowercase, its "(…)" dropped; the ones config pane.sections keeps (lib.sh PANE_SLUGS).
 export const sectionSlug = (title: string) => usageName(title.replace(/\s*\(.*$/, ''))
 const ON_YOU = ['waiting-on-you', 'decisions', 'needs-action']
@@ -363,7 +363,7 @@ export function sectionState(conf: Record<string, SectionState>, title: string):
   const s = conf[slug] ?? (slug === 'resolved' ? 'line' : 'open')
   return s === 'hidden' && ON_YOU.includes(slug) ? 'line' : s
 }
-// `session-status --config pane.sections`' object; anything else (a failed run) is undefined: keep the last one.
+// `swarm config get pane.sections`' object; anything else (a failed run) is undefined: keep the last one.
 export function parseSections(text: string): Record<string, SectionState> | undefined {
   try {
     const o: unknown = JSON.parse(text)
@@ -461,7 +461,7 @@ export const pendingOf = (text: string) => ({
 })
 // A handoff entry's label, as `pending` (and stale.jq's lines) name it: the text up to the first ` (` or `:`.
 export const pendingLabel = (text: string) => text.split(/ \(|:/)[0] ?? text
-// The status footer of flagged asks and handoff entries (session-status, stale.jq): `ask ID KEY: WHY`, `pending
+// The status footer of flagged asks and handoff entries (swarm, stale.jq): `ask ID KEY: WHY`, `pending
 // "LABEL": WHY`, anything else (a session asking with no ask queued) drawn as an item. WHY's reasons join with "; ".
 export const STALE_ITEMS = 'Stale'
 export function staleOf(st: Status | undefined) {
@@ -483,7 +483,7 @@ export const weakStale = (why: string, archive = false) =>
 // Leftovers: clean+merged worktrees, removable as a batch.
 export const mergedLeftover = (text: string) => / — worktree clean\+merged( \(rebased\))?: /.test(text)
 export const LEFTOVERS = 'Leftovers (task finished)'
-// Other sessions: superseded, or not running a day or more (`3d`); at-rest ones session-status keeps past its age
+// Other sessions: superseded, or not running a day or more (`3d`); at-rest ones swarm keeps past its age
 // cut-off land here, listed in the fold's card.
 export const restingOther = (text: string) => {
   const o = otherOf(text)
@@ -495,7 +495,7 @@ export function foldOf(title: string, items: string[]) {
   const fold = is ? items.filter(is) : []
   return fold.length >= 2 ? { fold, rest: items.filter(i => !fold.includes(i)) } : { fold: [], rest: items }
 }
-// The 8-character ids of the sessions session-status --agents lists, a done one left out.
+// The 8-character ids of the sessions swarm status agents lists, a done one left out.
 export const liveIds = (agents: string) =>
   new Set(agents.split('\n').map(l => l.split('\t')).filter(f => f[0] && f[2] !== 'done').map(f => (f[0] ?? '').slice(0, 8)))
 // A pending item has a live session behind it when it names one (its 8-character id) or its task's row has a live
@@ -512,14 +512,14 @@ const waitingOf = (text: string) => {
   const w = /^"(.*?)" \((.*?attach (\S+))\)(?: — (blocked: .*))?$/.exec(text)
   return w && { name: w[1] ?? '', command: w[2] ?? '', id: w[3] ?? '', blocked: w[4] ?? '' }
 }
-// The command that attaches to a live session, from session-status --agents (id, name, state, prefix). A row
+// The command that attaches to a live session, from swarm status agents (id, name, state, prefix). A row
 // names its session by name only: two sessions of that name and there is none, rather than the wrong one.
 export const attachFor = (agents: string, name: string) => {
   const [a, ...more] = agents.split('\n').map(l => l.split('\t')).filter(f => f[1] === name)
   return a && more.length === 0 ? `${a[3] ?? 'claude'} attach ${(a[0] ?? '').slice(0, 8)}` : undefined
 }
 
-// A live session's activity, from session-status --activity: id, name, state, transcript written, doing, since
+// A live session's activity, from swarm status activity: id, name, state, transcript written, doing, since
 // (epoch seconds; 0 unknown), last text line, context tokens, context window, status (idle, busy, waiting), kind
 // (background, interactive), cwd (where it started), command prefix (`claude`, `CLAUDE_CONFIG_DIR=… claude`),
 // tab-separated.
@@ -547,7 +547,7 @@ export const dur = (ms: number) => {
 }
 // How long a working session may write nothing before it's flagged.
 export const QUIET_MS = 10 * 60_000
-// A session's context fill, `ctx 62%` (the window as session-status reads it): dim, amber from 80%, red from 90%.
+// A session's context fill, `ctx 62%` (the window as swarm reads it): dim, amber from 80%, red from 90%.
 // Nothing while unknown.
 export const CTX_WARN = 80
 export function ctxOf(a: Activity | undefined): Seg[] {
@@ -589,7 +589,7 @@ export function elsewhereOf(acts: Activity[], agents: string, root: string | und
   const rank = (a: Activity) => (isRunning(a.state) ? 0 : a.status === 'waiting' ? 1 : a.state === 'idle' || a.status === 'idle' ? 2 : 3)
   return acts.filter(a => !here.has(a.id) && !under(root, a.cwd)).sort((a, b) => rank(a) - rank(b) || a.cwd.localeCompare(b.cwd))
 }
-// session-status --yesterday --json: the daily brief (its format: skills/orchestrating-sessions/session-brief.jq).
+// swarm status brief --json: the daily brief (its format: skills/orchestrating-sessions/session-brief.jq).
 // An item is one fact: its kind (what it is to the user), task key ('': none; a keyless session: `"NAME"`), the
 // people in it, where it is from (commit, session, pr, jira, teams…) and when (epoch seconds). Text that isn't a
 // brief (an error) lands in `other`.
@@ -674,7 +674,7 @@ export const UK: Record<string, string> = {
   [REPORT_PAGES]: 'Сторінки звітів', Actions: 'Дії', Pending: 'Відкладене', 'Stale prompts': 'Застарілі запити',
   [STALE_ITEMS]: 'Застаріле', [OTHER]: 'Інші сесії', [OTHER_PROJECTS]: 'Інші проєкти',
   'Leftovers (task finished)': 'Залишки (задачу завершено)', 'Resolved (idle a week)': 'Вирішене (тиждень без руху)', Phone: 'Телефон',
-  [SENT]: 'Надіслане', 'Scheduled starts (--launch --cancel)': 'Заплановані запуски',
+  [SENT]: 'Надіслане', 'Scheduled starts (session queue)': 'Заплановані запуски',
   // header
   'on you': 'на вас', 'nothing on you': 'на вас нічого', brief: 'зведення', 'all projects': 'усі проєкти', details: 'деталі',
   'Now:': 'Зараз:', 'Reminders:': 'Нагадування:',
@@ -741,9 +741,9 @@ export function wrapText(text: string, width: number) {
 const solid = (color: Color): Style => ({ backgroundColor: color, color: 'inverseText', bold: true })
 const solidChip = (label: string, color: Color = 'warning') => seg(` ● ${L(label).toUpperCase().padEnd(CHIP_W - 2)} `, solid(color))
 const wordChip = (label: string, color: Color) => seg(chipText(label), { color, bold: true })
-// The status footer of finished tasks' leftovers idle a week (session-status): collapsed until pressed.
+// The status footer of finished tasks' leftovers idle a week (swarm): collapsed until pressed.
 export const RESOLVED = 'Resolved (idle a week)'
-// The status footer of prompts unanswered for hours (session-status): answer or stop, not counted on you.
+// The status footer of prompts unanswered for hours (swarm): answer or stop, not counted on you.
 export const STALE = 'Stale prompts'
 // Each section's accent; a footer section the status command adds later gets suggestion.
 const ACCENT = {
@@ -833,7 +833,7 @@ async function runAction($: EngineInterface, a: PaneAction) {
   let result: Omit<ActionResult, 'at'>, retried = ''
   try {
     const cwd = (await read($, actions))?.root
-    if (!cwd) throw new Error('project root unknown (session-status --root)')
+    if (!cwd) throw new Error('project root unknown (swarm config root)')
     // The Bash tool with the press as consent, as Run handed: a raw process.run is refused when it repeats a denied
     // Bash call. A subshell, so the root's cd doesn't carry over to the coordinator's next call.
     const command = `(cd '${cwd.replaceAll("'", `'\\''`)}' && {\n${a.command}\n})`
@@ -1108,7 +1108,7 @@ let storeText: string | undefined // the store as this session last read or wrot
 let storeError = '' // the last write's failure: the asks then live only in this session
 let asksQueue: Promise<unknown> = Promise.resolve()
 const isStr = (v: unknown): v is string => typeof v === 'string' && clean(v) === v
-// An ask's still_applies: a GitHub PR, OWNER/REPO#N (session-status re-checks it with the same pattern).
+// An ask's still_applies: a GitHub PR, OWNER/REPO#N (swarm re-checks it with the same pattern).
 const isPrRef = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+$/.test(v)
 // An ask's session: the name (or id) of the session that runs its action, as approved-action.sh matches it.
 const isSessionRef = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(v)
@@ -1232,7 +1232,7 @@ export async function loadAsks($: EngineInterface, setUp?: boolean) {
 // nestedNote) and on the ask (`answered`); that project's own pane verifies it and takes it as its own (takeAnswered).
 type NestedRoot = { root: string; name: string; all?: true }
 type Nested = NestedRoot & { hex: string; file: string; asks: Ask[]; waiting: number }
-let nestedRoots: NestedRoot[] | undefined // session-status --nested-roots, read each sweep
+let nestedRoots: NestedRoot[] | undefined // swarm coord nested, read each sweep
 // Its lines, ROOT<TAB>NAME[<TAB>all]; anything else (a failed run's text) is none.
 export const parseNestedRoots = (text: string) => text.split('\n').flatMap((l): NestedRoot[] => {
   const m = /^(\/[^\t]*)\t([a-z0-9][a-z0-9-]*-coordinator)(\tall)?$/.exec(l)
@@ -1342,7 +1342,7 @@ async function answeredCheck($: EngineInterface, r: string, a: Ask, w: AskAnswer
   if (now - w.at > NESTED_TAKE_MS) return no('not taken within 24 hours')
   if (w.at < a.at || w.at > now + 60_000) return no('its time is outside the ask\'s')
   if (!r.startsWith(`${w.cwd}/`)) return no(`${w.cwd} isn't a folder above this project`)
-  const roots = await runStatus($, ['--nested-roots'], { cwd: w.cwd, timeoutMs: 60_000 })
+  const roots = await runStatus($, ['coord', 'nested'], { cwd: w.cwd, timeoutMs: 60_000 })
   if (roots.startsWith('failed: ')) return undefined
   if (!parseNestedRoots(roots).some(n => n.root === r)) return no(`${w.cwd} doesn't list this project as nested (approvals.from_ancestor off)`)
   const key = nestedKey(coordinatorName(r), a.key)
@@ -1412,7 +1412,7 @@ async function notifyWaiting($: EngineInterface) {
 // coordinator keeps it. Each minute the pane drops those whose condition holds and the row is back as before.
 // The store is the account's: one key per project (`snoozes:` hex16 of its root), so a sweep touches its own only.
 const snoozesKey = async ($: EngineInterface) => { const r = await projectRoot($); return r ? `snoozes:${await hex16(r)}` : 'snoozes' }
-// Whether a put-off row is back: its time passed, its PR's checks all finished (`settled`: session-status
+// Whether a put-off row is back: its time passed, its PR's checks all finished (`settled`: swarm
 // --ci-settled), or a turn of its session ended after the press (that session gone counts; no activity read: not yet).
 export function snoozeBack(s: Snooze, now: number, acts: Activity[] | undefined, settled: Set<string>) {
   if (s.until === 'time' || s.until === 'reset') return now >= s.at
@@ -1455,7 +1455,7 @@ function sweepSnoozes($: EngineInterface) {
     const listed = b && !b.status.startsWith('failed: ') ? new Set(waitingRows(parseStatus(b.status)).map(w => w.id)) : undefined
     const prs = [...new Set(all.filter(s => s.until.startsWith('ci:')).map(s => s.until.slice(3)))]
     // --ci-settled caps each PR at 10 s.
-    const settled = new Set(prs.length ? (await runStatus($, ['--ci-settled', ...prs], { timeoutMs: 15_000 * prs.length })).split('\n') : [])
+    const settled = new Set(prs.length ? (await runStatus($, ['status', 'ci-settled', ...prs], { timeoutMs: 15_000 * prs.length })).split('\n') : [])
     const back = all.filter(s => (listed && !listed.has(s.id)) || snoozeBack(s, now, acts.length ? acts : undefined, settled))
     const same = (a: Snooze, b: Snooze) => a.id === b.id && a.until === b.until && a.at === b.at
     // Read again: a Later pressed while gh ran stays.
@@ -1482,8 +1482,8 @@ const ASK_SCHEMA = {
     target: { type: 'string', description: 'Optional: where the action lands, e.g. "app#282 src/a.ts:42" for an inline comment, "app#282 general", "PROJ-5195" for a Jira comment.' },
     kind: { type: 'string', enum: KINDS, description: 'Optional, with body_file only: a PR review finding\'s kind: issue (the code is wrong), suggestion (it works but could be better), question (scope or intent the author or PO decides). The pane shows it as a badge and sorts issues first.' },
     body_file: { type: 'string', description: 'Optional absolute path of a comment body file, prepared before asking. The pane reads it now and shows its text (as markdown) and sha256; the question must name this sha256; any other sha256 it names must be that of a file it names by absolute path (a Teams send\'s attachment).' },
-    action: { type: 'string', description: 'Optional, one line: the exact Action a relay of the yes carries (asking.md), e.g. "merge acme/app#45 (PROJ-123)" or "post comment /abs/body.md on acme/app#45 (sha256 X)". The answer prompt ends with "Action: <it>" and session-status --relay KEY, with no ACTION, takes it from there, so nobody retypes it. A post, or a close with a comment, needs body_file (draft the body first).' },
-    session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (relaying.md, Grants): its approval hook takes the grant once, within 24h, so session-status --relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, starting.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
+    action: { type: 'string', description: 'Optional, one line: the exact Action a relay of the yes carries (asking.md), e.g. "merge acme/app#45 (PROJ-123)" or "post comment /abs/body.md on acme/app#45 (sha256 X)". The answer prompt ends with "Action: <it>" and swarm approval relay KEY, with no ACTION, takes it from there, so nobody retypes it. A post, or a close with a comment, needs body_file (draft the body first).' },
+    session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (relaying.md, Grants): its approval hook takes the grant once, within 24h, so swarm approval relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, starting.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
     feature: {
       type: 'object',
       description: `Optional, a feature ask (asking.md, Feature asks), with no action, session or body_file: one Yes covers each listed slice for \`covers\`: start (started with no start ask), land (it lands its own PR with gh pr merge N --auto --rebase), release (the release its landing triggers). The pane draws the scope from these fields; the Yes writes a feature grant that lasts until every slice lands, \`days\` pass, or the user withdraws it. A changed or new slice is a new feature ask under the same key (its Yes replaces the grant). Put one line per slice in details (what it does, its done-when).`,
@@ -1494,7 +1494,7 @@ const ASK_SCHEMA = {
       },
       required: ['slices', 'covers'],
     },
-    still_applies: { type: 'string', description: 'Optional GitHub PR, OWNER/REPO#N (e.g. "acme/app#45"): the ask applies while that PR is open. Every full session-status run (the pane\'s refresh, Start, the sweep, --stale) looks it up (10 s cap) and its Stale section flags the ask once the PR is merged or closed, so an old ask is rechecked by machine, not by hand. For a PR no board row shows: a row\'s PR named in the question is flagged already.' },
+    still_applies: { type: 'string', description: 'Optional GitHub PR, OWNER/REPO#N (e.g. "acme/app#45"): the ask applies while that PR is open. Every full swarm status run (the pane\'s refresh, Start, the sweep, swarm status stale) looks it up (10 s cap) and its Stale section flags the ask once the PR is merged or closed, so an old ask is rechecked by machine, not by hand. For a PR no board row shows: a row\'s PR named in the question is flagged already.' },
   },
   required: ['key', 'question', 'options'],
 }
@@ -1568,7 +1568,7 @@ const REPLY_SCHEMA = {
 }
 
 // The done gate (worker.md, Done): what contradicts a `done` reply of this kind, one line each. git runs in the
-// task's worktree, the board (session-status KEY) in the project root. What it can't see (no adapter, a failed
+// task's worktree, the board (swarm KEY) in the project root. What it can't see (no adapter, a failed
 // lookup) it doesn't hold against the reply.
 // Prints each path argument (relative to the worktree's top, as porcelain prints it) that is a link to the main checkout's same path; none in the main checkout.
 export const LINK_FREE = 'top=$(git rev-parse --show-toplevel) && c=$(git rev-parse --path-format=absolute --git-common-dir) && [ "$top" != "${c%/.git}" ] || exit 0; for p; do [ -L "$top/$p" ] && [ "$top/$p" -ef "${c%/.git}/$p" ] && echo "$p"; done; true'
@@ -1587,7 +1587,7 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
   if (st?.exitCode !== 0) return [`${wt} isn't a git worktree: pass worktree, the task's worktree`]
   const lines = st.stdout.split('\n').filter(Boolean)
   // An untracked link to the main checkout's same path (a linked node_modules, which `node_modules/` doesn't ignore)
-  // isn't work to commit: session-status's link_free, the board's `wt dirty:` rule (issue 480).
+  // isn't work to commit: swarm's link_free, the board's `wt dirty:` rule (issue 480).
   const untracked = lines.filter(l => l.startsWith('?? ')).map(l => l.slice(3))
   const links = untracked.length ? (await runBash($, ['-c', LINK_FREE, '_', ...untracked], { cwd: wt, timeoutMs: 30_000 }).catch(() => undefined))?.stdout.split('\n') ?? [] : []
   const dirty = lines.length - untracked.filter(p => links.includes(p)).length
@@ -1599,7 +1599,7 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
   if (done !== 'pr') return gaps
   const k = typeof key === 'string' ? key.trim() : ''
   if (!k) return [...gaps, ...(Number(ahead) > 0 ? [unpushed] : []), 'done pr needs key: the task key whose PR the board shows']
-  const t = parseStatus(await runStatus($, [k], { cwd: root })).tasks.find(x => x.key === k)
+  const t = parseStatus(await runStatus($, ['status', k], { cwd: root })).tasks.find(x => x.key === k)
   const prs = t?.status ? prsOf(t) : []
   if (Number(ahead) > 0) {
     // A PR whose head is on a fork (a maintainer edit): no remote of ours has HEAD, but the key's open PR's head is it (issue 350).
@@ -1608,7 +1608,7 @@ async function doneGaps($: EngineInterface, done: string, key: unknown, text: st
     if (!head || !heads.includes(head)) gaps.push(unpushed)
   }
   if (!t?.status) return gaps // no adapter (status '-'), a failed lookup or no row: the board can't show a PR
-  if (!prs.length) return [...gaps, `the board shows no PR for ${k} (session-status ${k}): open one, or a task without one replies done pushed`]
+  if (!prs.length) return [...gaps, `the board shows no PR for ${k} (swarm status ${k}): open one, or a task without one replies done pushed`]
   if (!prs.some(p => p.state === 'OPEN')) return gaps // merged: its checks and conflicts are past
   const stale = /PRs as of (\S+)\)/.exec(t.extra)
   const asOf = stale ? ` (the board's PR words are from ${stale[1]}: if fixed since, say so and reply without done)` : ''
@@ -1632,7 +1632,7 @@ const findBash = async ($: EngineInterface) => {
 }
 let bashFound: ReturnType<typeof findBash> | undefined
 const onWindows = async ($: EngineInterface) => (await (bashFound ??= findBash($))).windows
-// The project root stays in --root's Git Bash form (/c/…), the form session-status hashes the stores by; where it
+// The project root stays in --root's Git Bash form (/c/…), the form swarm hashes the stores by; where it
 // reaches Windows (a spawn's cwd, $.fs) it goes as C:/…: a Windows spawn can't start in /c/… (ENOENT, issue 71).
 // shortcut: only a drive path converts (a project root is one); an MSYS mount (/home, /tmp) would need cygpath -m.
 export const nativePath = (p: string, windows: boolean) =>
@@ -1648,7 +1648,7 @@ export async function runBash($: EngineInterface, args: string[], init: Paramete
 }
 
 async function runStatus($: EngineInterface, args: string[], init: { cwd?: string, env?: Record<string, string>, timeoutMs?: number } = {}) {
-  const script = `${$.plugin.root}/skills/orchestrating-sessions/session-status`
+  const script = `${$.plugin.root}/skills/orchestrating-sessions/swarm`
   try {
     // The plugin-feedback footer is the coordinator's to read, once a day: the pane's sweeps mustn't use it up.
     const r = await runBash($, [script, ...args], { timeoutMs: 180_000, ...init, env: { ...init.env, SESSION_STATUS_NO_FEEDBACK: '1' } })
@@ -1665,9 +1665,9 @@ let root: string | undefined
 let rootFailed = '' // why the last --root gave no root, for open_pane to name (issue 319)
 export async function projectRoot($: EngineInterface) {
   if (!root) {
-    const r = await runStatus($, ['--root'])
+    const r = await runStatus($, ['config', 'root'])
     if (r.startsWith('/') && !r.includes('\n')) root = r
-    else rootFailed = r.startsWith('failed: ') ? r.slice(8) : `session-status --root answered ${r ? JSON.stringify(r.slice(0, 200)) : 'nothing'}, not one Git Bash path (/…)`
+    else rootFailed = r.startsWith('failed: ') ? r.slice(8) : `swarm config root answered ${r ? JSON.stringify(r.slice(0, 200)) : 'nothing'}, not one Git Bash path (/…)`
   }
   return root
 }
@@ -1771,19 +1771,19 @@ function refresh($: EngineInterface) {
   inFlight ??= (async () => {
     await update($, refreshing, () => true)
     const from = secPresses
-    const secsRead = runStatus($, ['--config', 'pane.sections']).then(async text => {
+    const secsRead = runStatus($, ['config', 'get', 'pane.sections']).then(async text => {
       const secs = parseSections(text)
       const keep = (k: string) => !PANE_SLUGS.has(k) || secUnsaved.has(k) || (secPressedAt.get(k) ?? 0) > from
       if (secs) await update($, paneSections, c => ({ ...Object.fromEntries(Object.entries(secs).filter(([k]) => !keep(k))), ...Object.fromEntries(Object.entries(c).filter(([k]) => keep(k))) }))
     })
     const [status, pending, urls, acts, term, lang] = await Promise.all([
       // A full sweep waits on the tracker, messages and accounts: ~5 min on a slow network; under the 10-min tick.
-      runStatus($, [], { timeoutMs: 420_000 }), runStatus($, ['--pending']), runStatus($, ['--urls']), loadActions($),
-      runStatus($, ['--config', 'terminal']), runStatus($, ['--config', 'ui.language']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
+      runStatus($, ['status'], { timeoutMs: 420_000 }), runStatus($, ['pending', 'show']), runStatus($, ['status', 'urls']), loadActions($),
+      runStatus($, ['config', 'get', 'terminal']), runStatus($, ['config', 'get', 'ui.language']), refreshActivity($), secsRead, loadSeen($).then(() => flushSeeds($)).catch(() => undefined),
       loadPerms($).catch(() => undefined),
-      runStatus($, ['--nested-roots']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).then(() => loadFeatures($)).catch(() => undefined),
+      runStatus($, ['coord', 'nested']).then(t => { if (!t.startsWith('failed')) nestedRoots = parseNestedRoots(t) }).then(() => loadNested($)).then(() => loadFeatures($)).catch(() => undefined),
       // An absolute path or nothing: a failed run's text isn't a folder.
-      runStatus($, ['--answers']).then(async d => {
+      runStatus($, ['report', 'answers']).then(async d => {
         answersDir = d.startsWith('/') && !d.includes('\n') ? nativePath(d, await onWindows($)) : ''
         await loadAnswers($)
       }).catch(() => undefined),
@@ -1792,12 +1792,12 @@ function refresh($: EngineInterface) {
     // A name only: a failed run's `failed: …` text means none.
     await update($, terminal, () => /^[A-Za-z0-9_-]+$/.test(term) ? term : 'plain')
     await update($, uiLang, () => (lang.trim() === 'uk' ? 'uk' : 'en'))
-    const agents = await runStatus($, ['--agents']) // what the sweep just saw
+    const agents = await runStatus($, ['status', 'agents']) // what the sweep just saw
     const now = await $.clock.now()
     const at = new Date(now).toTimeString().slice(0, 5)
     // A failed sweep (a timeout, say) keeps the last good rows under its failure line, with their age, not the line
     // alone. The first failure of a run of them retries in a minute, not at the next tick: an aborted sweep keeps the
-    // transcripts it scanned (session-status's scan cache), so the retry has less to do.
+    // transcripts it scanned (swarm's scan cache), so the retry has less to do.
     const fresh: Board = { status, pending, urls, agents, at }
     const failed = status.startsWith('failed: ')
     if (!failed) { lastGood = fresh; lastGoodMs = now; retried = false }
@@ -1820,7 +1820,7 @@ function refresh($: EngineInterface) {
 let activityInFlight: Promise<void> | undefined
 function refreshActivity($: EngineInterface) {
   activityInFlight ??= (async () => {
-    const text = await runStatus($, ['--activity', ...((await read($, allProjects)) ? ['--all-projects'] : [])])
+    const text = await runStatus($, ['status', 'activity', ...((await read($, allProjects)) ? ['--all-projects'] : [])])
     await update($, activity, () => text)
     await loadHanded($).catch(() => undefined) // an unreadable folder leaves the list as it was
     await loadPerms($).catch(() => undefined)
@@ -2039,7 +2039,7 @@ export function parseAnswer(name: string, text: string, at: number): Answer {
 // An Explain press's prompt: the coordinator rewrites the file it names, so the pane shows the longer answer.
 export const explainText = (a: Answer, path: string) =>
   `Coordinator pane: the user wants your answer to ${JSON.stringify(a.question)} explained more fully. Rewrite ${path} in place with the expanded answer (same format: the question line, the answer, Evidence:, Date:), checking what you're unsure of; then say in one line that it's on the pane.`
-// session-status --answers' folder, '' while features.answers is off; read each sweep.
+// swarm report answers' folder, '' while features.answers is off; read each sweep.
 let answersDir = ''
 // Its newest 50 .md files (no dotfile: --read refuses one); a file whose name and mtime are unchanged isn't read
 // again, and one that can't be read (marked read meanwhile) is left out until a later read works.
@@ -2072,7 +2072,7 @@ export function modelFamily(s: string | undefined): string | undefined {
 
 let fableHit = false // this process only: the session that hit the Fable limit is the one that needs it (turn.step)
 
-// A live override file (session-status --set): its valid model and effort; a bad field is dropped, undefined when none is left.
+// A live override file (swarm session set): its valid model and effort; a bad field is dropped, undefined when none is left.
 export function parseOverride(text: string): { model?: string; effort?: (typeof EFFORTS)[number] } | undefined {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { return undefined }
@@ -2189,7 +2189,7 @@ export const runConsent = (h: Handed) => `The user pressed "Run" in the coordina
 // result, it approves nothing.
 export const ranText = (h: Handed, ok: boolean, line: string, block = '') =>
   `Coordinator pane: the user ran the command session ${h.session.slice(0, 8)} handed over for ${h.key} (${h.what}); it ${ok ? 'succeeded' : 'failed'}${line ? `: ${line}` : ''}. Command: ${h.command}. Pass it on per pane.md (Handed-over commands).` +
-  (block ? `\nIt was your own session-status --relay; its relay block, whole:\n${block}` : '')
+  (block ? `\nIt was your own swarm approval relay; its relay block, whole:\n${block}` : '')
 // The relay block a succeeded run printed, header to Source line (a Quote may run over lines): its last line alone
 // can't be relayed. Only for a plain --relay call the coordinator handed itself (ownRelay), so another session's
 // command can't put a block in the coordinator's mouth.
@@ -2349,7 +2349,7 @@ async function runHanded($: EngineInterface, h: Handed) {
   await $.prompt.submit({ text: retry ? retryText(h, line) : ranText(h, ok, line, block) })
 }
 
-// Makes an idle background session run /compact (session-status --compact: stop, then resume it with /compact),
+// Makes an idle background session run /compact (swarm session compact: stop, then resume it with /compact),
 // shows the outcome, and reads activity again.
 // One per session at a time: a second press while it runs (the activity it was offered on is up to a minute old)
 // would find the session stopped and resume it alongside the first, starting a copy.
@@ -2385,7 +2385,7 @@ const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLow
 // A failed check refuses too, as nameCoordinator keeps its name then.
 // shortcut: with no live holder (the coordinator died) any pane may answer; refuse then too if a worker's pane answers that way.
 // The phone sweep asks it too, before it takes any row (phone.tsx sweepAnswers).
-// The check is a session-status run that lists every account's sessions (seconds): a passing one is reused for
+// The check is a swarm run that lists every account's sessions (seconds): a passing one is reused for
 // NAME_OK_MS, kept warm by the asks sweep while an ask waits (warmNameCheck), so a click on the last waiting ask sends
 // at once (issue 496). Only `free next` is kept (this session is the name's holder, not a pane beside it, such as an old
 // coordinator's after its rename); any other answer drops it (a plain /rename skips name_session, so only the next
@@ -2442,10 +2442,10 @@ export async function answerElsewhere($: EngineInterface) {
   if (moved && moved.name !== name && held === 'free' && role === 'next') return `this session was just renamed to "${moved.name}", which the session listing may not show yet: try again in ${RENAME_SETTLE_MS / 1000} s`
   return !check || check.startsWith('failed: ') ? `couldn't check which session holds "${name}" (${check || 'no answer'}): try again` : undefined
 }
-// session-status --name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
+// swarm coord name-check NAME: `free|held next|other [HOLDER]`, from the project root as this session.
 async function nameCheck($: EngineInterface, name: string, named = false) {
   const r = await projectRoot($)
-  return oneLine(await runStatus($, ['--name-check', name, ...(named ? ['--named'] : [])], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } }))
+  return oneLine(await runStatus($, ['coord', 'name-check', name, ...(named ? ['--named'] : [])], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } }))
 }
 
 // features.phone_inbox (features/phone-inbox.md), read from --check's `active:` line at open_pane and at a reload: the
@@ -2464,12 +2464,12 @@ async function initCheck($: EngineInterface): Promise<{ setUp: boolean, text: st
   let minutes = 0 // on only while this folder's config says so
   let phoneFeature = false
   try {
-    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--init', '--check'], { timeoutMs: 30_000 })
+    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'init', '--check'], { timeoutMs: 30_000 })
     const line = oneLine(r.stdout)
-    if (r.exitCode === 1) return { setUp: false, text: ` Not set up for coordination (${line}): run session-status --init and propose the setup (skill setting-up-coordination).` }
+    if (r.exitCode === 1) return { setUp: false, text: ` Not set up for coordination (${line}): run swarm init and propose the setup (skill setting-up-coordination).` }
     if (r.exitCode === 3) return { setUp: false, text: ` This folder is ${line}. Tell the user, and ask whether this folder gets a coordinator of its own; if they meant the parent's project, its coordinator runs from there (skill setting-up-coordination).` }
     // configured: the lines after the first are the config in effect and its warnings; the indented ones (each
-    // feature's start step) are session-status --start's to show
+    // feature's start step) are swarm coord start's to show
     const rest = r.stdout.split('\n').slice(1).filter(l => !l.startsWith('  ') && !/^\[[mh]\d+ /.test(l)).map(l => l.trim()).filter(Boolean).join('; ')
     const inbox = /^ {2}review_inbox url: (https:\/\/claude\.ai\/\S+)$/m.exec(r.stdout)?.[1]
     minutes = Number(/^ {2}notify after: (\d{1,3}) min$/m.exec(r.stdout)?.[1] ?? 0)
@@ -2490,7 +2490,7 @@ async function initCheck($: EngineInterface): Promise<{ setUp: boolean, text: st
 // Resolves to open_pane's result line, '' when nothing ran or is asked.
 async function migrateAsks($: EngineInterface) {
   const r = await projectRoot($)
-  const out = await runStatus($, ['--init', '--migrate'], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+  const out = await runStatus($, ['init', '--migrate'], { ...(r ? { cwd: r } : {}), env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
   const items = new Map<string, { hand: boolean, text: string[], more: string[] }>()
   let cur: { hand: boolean, text: string[], more: string[] } | undefined
   for (const l of out.split('\n')) {
@@ -2504,7 +2504,7 @@ async function migrateAsks($: EngineInterface) {
     else cur = undefined
   }
   const at = await $.clock.now()
-  const cmd = 'session-status --init --migrate'
+  const cmd = 'swarm init --migrate'
   for (const [id, it] of items) {
     const answer = it.hand
       ? `Start a session: start a task session for it (what the line says to do). Not now: ${cmd} --decline=${id} (open_pane stops asking; --check still names it).`
@@ -2546,7 +2546,7 @@ async function watchInbox($: EngineInterface, url: string) {
   return ` Review inbox not watched (${oneLine(r.deny ?? r.text ?? '') || 'no answer'}): ArtifactComments watch ${url} yourself.`
 }
 
-// A card's Up/Down a rung: the dry run of `session-status --set <id> --up|--down`, run with this coordinator's id as the
+// A card's Up/Down a rung: the dry run of `swarm session set <id> --up|--down`, run with this coordinator's id as the
 // caller, names the action (its last line, `action: ACTION`; exit 0, or 5 when the change needs the user). The pane never
 // runs the change: Up queues an ask for the user's Yes, Down queues the same ask and answers its Yes at once, and either
 // way the coordinator applies it with the --set its Action names, which takes the grant (relaying.md, Grants).
@@ -2572,7 +2572,7 @@ async function rungPress($: EngineInterface, a: Activity, dir: 'up' | 'down') {
     const check = answerElsewhere($)
     void check.catch(() => undefined)
     const me = await $.session.id()
-    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--set', id, `--${dir}`, '--dry-run'],
+    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'session', 'set', id, `--${dir}`, '--dry-run'],
       { timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: me } })
     const elsewhere = await check
     if (elsewhere) return $.ui.toast(`Settings "${name}": not queued (${elsewhere})`)
@@ -2599,7 +2599,7 @@ async function runCompact($: EngineInterface, id: string, name: string) {
   await update($, compacting, l => ((taken = !l.includes(id)) ? [...l, id] : l))
   if (!taken) return $.ui.toast(`Compact "${name}" is already running`)
   try {
-    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--compact', id], { timeoutMs: 300_000 })
+    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'session', 'compact', id], { timeoutMs: 300_000 })
     $.ui.toast(r.exitCode === 0 ? oneLine(r.stdout) : `Compact "${name}": ${oneLine(r.stdout || r.stderr) || `exit ${r.exitCode}`}`)
   } catch (err) {
     $.ui.toast(`Compact "${name}" failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -2616,16 +2616,16 @@ async function togglePeek($: EngineInterface, row: string, id: string) {
   let opening = false
   await update($, peek, p => ((opening = p?.row !== row) ? { row, text: '', loading: true as const } : null))
   if (!opening) return
-  const text = await runStatus($, ['--peek', id])
+  const text = await runStatus($, ['session', 'peek', id])
   // Still the one asked for: a press elsewhere meanwhile wins.
   await update($, peek, p => (p?.row === row ? { row, text } : p))
 }
-// The brief tab's reading for the picked day (null: the last working day), session-status --yesterday --json:
+// The brief tab's reading for the picked day (null: the last working day), swarm status brief --json:
 // slow (the tracker, the chats), so the last reading stays shown, marked loading, until the new one lands.
 async function loadYesterday($: EngineInterface) {
   const day = await read($, ydDay)
   await update($, ydText, cur => ({ day, text: cur?.text ?? '', at: cur?.at ?? '', loading: true as const }))
-  const text = await runStatus($, ['--yesterday', '--json', ...(day ? [day] : [])])
+  const text = await runStatus($, ['status', 'brief', '--json', ...(day ? [day] : [])])
   const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
   // Still the day asked for: a step meanwhile started its own reading.
   if ((await read($, ydDay)) !== day) return
@@ -2653,7 +2653,7 @@ async function summarize($: EngineInterface, of: string) {
   }
   if (mine === sumSeq) await update($, ydSum, () => ({ of, text, ...(failed ? { failed } : {}) }))
 }
-// A card's Open (a tab titled "<name> attach", reused once open), as `session-status --open` arguments for the
+// A card's Open (a tab titled "<name> attach", reused once open), as `swarm session open` arguments for the
 // configured terminal. `command`: the card's `PREFIX attach ID`; the prefix picks the account, `cur` (this
 // process's CLAUDE_CONFIG_DIR) for plain `claude`.
 export function openArgs(command: string, name: string, cwd: string, cur: string | undefined) {
@@ -2661,13 +2661,13 @@ export function openArgs(command: string, name: string, cwd: string, cur: string
   if (!m) return undefined
   const [, pre = '', id = ''] = m
   const account = pre === 'claude' ? cur : /^CLAUDE_CONFIG_DIR=(\S+) claude$/.exec(pre)?.[1] // env -u …: the default
-  return ['--open', 'view', ...(account ? ['--account', account] : []), `${name} attach`, cwd, '--', 'claude', 'attach', id]
+  return ['session', 'open', 'view', ...(account ? ['--account', account] : []), `${name} attach`, cwd, '--', 'claude', 'attach', id]
 }
 // When the terminal opens nothing (exit 2: Ghostty not running) it copies the command instead.
 // The plugin is shared: a terminal is a convenience, never a dependency.
 async function openInTerminal($: EngineInterface, p: UiPressArgument, term: string, command: string, name: string, cwd: string) {
   const args = openArgs(command, name, cwd, await $.env.get('CLAUDE_CONFIG_DIR'))
-  const r = args && await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, ...args], { timeoutMs: 30_000 })
+  const r = args && await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, ...args], { timeoutMs: 30_000 })
   if (r?.exitCode === 0) return $.ui.toast(`Attached "${name}" in ${term}${r.stdout.startsWith('reused') ? ' (its open tab)' : ''}`)
   if (r && r.exitCode !== 2) return $.ui.toast(`${term}: ${oneLine(r.stderr || r.stdout) || 'no output'} (exit ${r.exitCode})`)
   const c = await $.ui.copy({ text: command, surface: p.surface })
@@ -2679,7 +2679,7 @@ async function openInTerminal($: EngineInterface, p: UiPressArgument, term: stri
 // The PR events the watcher couldn't deliver itself (a live session, of this account by id, of another by the `uds:`
 // address --outbox looks up: a script can't SendMessage; sessions.md, PR events): sent from here, without waking the coordinator; what came of each goes back for the watcher's next report.
 async function forwardOutbox($: EngineInterface) {
-  const out = await runStatus($, ['--outbox'])
+  const out = await runStatus($, ['inbox', 'outbox'])
   if (!out || out.startsWith('failed: ')) return
   const done: string[] = []
   for (const row of out.split('\n')) {
@@ -2689,7 +2689,7 @@ async function forwardOutbox($: EngineInterface) {
     const sent = await $.session.send({ to: id.startsWith('uds:') ? id : { sessionId: id }, text }).catch((err: unknown) => ({ isDelivered: false, reason: err instanceof Error ? err.message : String(err) }))
     done.push(sent.isDelivered ? `ok\t${line}\tsent` : `failed\t${line}\t${oneLine(sent.reason ?? '') || 'not delivered'}`)
   }
-  if (done.length) await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--outbox-done'],
+  if (done.length) await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'inbox', 'outbox-done'],
     { stdin: `${done.join('\n')}\n`, timeoutMs: 60_000 })
 }
 
@@ -2756,7 +2756,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'name_session',
-    description: 'Renames this session when the current turn ends (/rename), so it shows under that name in `claude agents`, ListAgents and the coordinator pane. Never a subagent. A task session calls it when it learns its task key and its first prompt didn\'t name it: `<KEY>-<short-desc>`, e.g. PROJ-1234-fix-settler (a review session: `<KEY>-review-<short-desc>`); and when a handoff tells it to, with the `-prev-K` name `session-status --prev-name` prints. A coordinator calls it only in its handover, with the name the handover step gives: any other `-coordinator` name is refused (open_pane gives that one). Letters, digits, . _ -, starting with a letter or digit, at most 64 characters.',
+    description: 'Renames this session when the current turn ends (/rename), so it shows under that name in `claude agents`, ListAgents and the coordinator pane. Never a subagent. A task session calls it when it learns its task key and its first prompt didn\'t name it: `<KEY>-<short-desc>`, e.g. PROJ-1234-fix-settler (a review session: `<KEY>-review-<short-desc>`); and when a handoff tells it to, with the `-prev-K` name `swarm session prev-name` prints. A coordinator calls it only in its handover, with the name the handover step gives: any other `-coordinator` name is refused (open_pane gives that one). Letters, digits, . _ -, starting with a letter or digit, at most 64 characters.',
     inputSchema: NAME_SCHEMA,
   },
   {
@@ -2844,8 +2844,8 @@ export const register: Register = on => {
   })
 
   // A worker's message without SendMessage's 2K schema: to a received `from`, else to this project's live
-  // coordinators (session-status --coordinator, newest first) until one takes it. That runs from the project root, as
-  // the Bash tool's run did: from a worktree under it, session-status could take the worktree for the project.
+  // coordinators (swarm coord live, newest first) until one takes it. That runs from the project root, as
+  // the Bash tool's run did: from a worktree under it, swarm could take the worktree for the project.
   on('tool.call', { tool: 'mcp__session-orchestration__reply' }, async ($, e) => {
     const { text, to, done, key, worktree, report, artifact, hold } = e
     if (typeof text !== 'string' || !text.trim()) return { deny: 'reply needs text.' }
@@ -2882,7 +2882,7 @@ export const register: Register = on => {
     const id = await $.session.id()
     let filed = ''
     let msg = text
-    // A published report: its registry row first (session-status --report-artifact), so a page always has its row.
+    // A published report: its registry row first (swarm report artifact), so a page always has its row.
     if (artifact !== undefined) {
       const a: Record<string, unknown> = artifact && typeof artifact === 'object' ? { ...artifact } : {}
       const str = (k: string) => (typeof a[k] === 'string' ? a[k].trim() : '')
@@ -2891,7 +2891,7 @@ export const register: Register = on => {
       if (typeof key !== 'string' || !key.trim()) return { deny: 'reply: artifact needs key, the report\'s task key.' }
       // report would rewrite the top of <KEY>.md, which for a research run is the published report itself.
       if (report && file.split('/').pop() === `${key.trim()}.md`) return { deny: `reply: report would overwrite ${file}, the published page's file. Send without report: the page and its file are the report.` }
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--report-artifact', id, key.trim(), kind, file, url, version],
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'report', 'artifact', id, key.trim(), kind, file, url, version],
         { cwd, timeoutMs: 60_000 }).catch(() => undefined)
       if (r?.exitCode !== 0) return { deny: `reply: not sent, the page wasn't recorded (${oneLine(r?.stderr ?? '') || (r ? `exit ${r.exitCode}` : 'no run')}). Fix that and reply again.` }
       if (!msg.includes(url)) msg = `${msg}\nPage: ${url}`
@@ -2903,7 +2903,7 @@ export const register: Register = on => {
     // artifact: the published page is the report.
     const implicit = !report && done !== undefined && typeof key === 'string' && !!key.trim() && artifact === undefined && (!toName || /-coordinator(-next)?$/.test(toName))
     if (report || implicit) {
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--report-file', ...(implicit ? ['--if-none'] : []), id, ...(typeof key === 'string' && key.trim() ? [key.trim()] : [])],
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'report', 'file', ...(implicit ? ['--if-none'] : []), id, ...(typeof key === 'string' && key.trim() ? [key.trim()] : [])],
         { cwd, stdin: report || text, timeoutMs: 60_000 }).catch(() => undefined)
       const why = oneLine(r?.stderr ?? '') || (r ? `exit ${r.exitCode}` : 'no run')
       if (r?.exitCode === 0) filed += ` Report written to ${r.stdout.trim()}.`
@@ -2919,12 +2919,12 @@ export const register: Register = on => {
     const never = hold && !toName ? neverHeld(text) ?? (report ? neverHeld(report) : undefined) : undefined
     if (never) filed = ` Sent now, not held: ${never === 'blocked' ? 'it is blocked' : `it opens with "${never}"`}.${filed}`
     else if (hold && !toName) {
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--inbox-add', '--hold', id],
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'inbox', 'add', '--hold', id],
         { cwd, stdin: msg, timeoutMs: 60_000 }).catch(() => undefined)
       if (r?.exitCode === 0) return { result: `Held in ${r.stdout.trim()}: it reaches the coordinator with its next prompt, or with the others held meanwhile once the first has waited events.batch_s (15 min). Don't send it again.${filed}` }
     }
     const names = toName ? [toName]
-      : (await runStatus($, ['--coordinator'], { cwd, env: { CLAUDE_CODE_SESSION_ID: id } }))
+      : (await runStatus($, ['coord', 'live'], { cwd, env: { CLAUDE_CODE_SESSION_ID: id } }))
         .split('\n').filter(n => n && !n.startsWith('failed: '))
     const why: string[] = []
     for (const name of names) {
@@ -2937,7 +2937,7 @@ export const register: Register = on => {
     // which the next coordinator reads at Start and a live one's watcher reports. A named one of another registered
     // project (--to): that project's inbox, or a refusal saying why (only a coordinator writes there).
     if (!toName || /-coordinator(-next)?$/.test(toName)) {
-      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--inbox-add', ...(toName ? ['--to', toName] : []), id],
+      const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'inbox', 'add', ...(toName ? ['--to', toName] : []), id],
         { cwd, stdin: msg, timeoutMs: 60_000, env: { CLAUDE_CODE_SESSION_ID: id } }).catch(() => undefined)
       if (r?.exitCode === 0) return { result: `Queued, no coordinator live${why.length ? ` (${why.join('; ')})` : ''}: it is in ${r.stdout.trim()}, which the coordinator reads. Don't send it again.${filed}` }
       if (toName && r && r.exitCode !== 0) why.push(`not queued: ${oneLine(r.stderr) || `exit ${r.exitCode}`}`)
@@ -2992,7 +2992,7 @@ export const register: Register = on => {
     return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}).${afterNote} Also give them \`! ${h.command}\` in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
   })
 
-  // Each account's 7-day and 5-hour reading, for session-status's weekly use and warning (lib.sh weekly_use) and the
+  // Each account's 7-day and 5-hour reading, for swarm's weekly use and warning (lib.sh weekly_use) and the
   // section's limits line (lib.sh limits_line): any session on
   // the account keeps it current. A failed write only leaves the last reading.
   on('session.measure', async ($, e, next) => {
@@ -3100,7 +3100,7 @@ export const register: Register = on => {
   })
 
   // The model's SendMessage by a name the engine refused (its name lookup is per account) that one live session under
-  // another account carries (features.accounts on): sent again to that session's socket, `uds:` (session-status
+  // another account carries (features.accounts on): sent again to that session's socket, `uds:` (swarm
   // --address NAME --other). A send the engine delivers costs nothing extra; plugin sends (reply, the outbox) look
   // their addresses up themselves, and an address passes as it came. Sent from here (origin this plugin, the sender's
   // `uds:` from as ever, so a relay still verifies): a second next() in one dispatch isn't the engine's contract.
@@ -3109,7 +3109,7 @@ export const register: Register = on => {
     // A bare `session_…` is a Remote Control or cloud session's id (features/remote.md), never a local name.
     if (sent.isDelivered || /[:@/\s]/.test(e.to) || /^session_01[A-Za-z0-9]{20,}$/.test(e.to)) return sent
     const cwd = (await $.session.cwd()).replace(/\/\.(claude\/)?worktrees\/.*$/, '')
-    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--address', e.to, '--other'], { cwd, timeoutMs: 30_000 }).catch(() => undefined)
+    const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'session', 'address', e.to, '--other'], { cwd, timeoutMs: 30_000 }).catch(() => undefined)
     const to = r?.exitCode === 0 ? r.stdout.trim() : ''
     // exit 4 (this account's) and 2 with no other session by the name: the engine's own answer; else why not, after it.
     // Exit 5: a name in the person's remote.tsv (features/remote.md), which needs Remote Control or a link, not an account.
@@ -3138,7 +3138,7 @@ export const register: Register = on => {
     }
     const { key, question, options } = e
     if (app && typeof key === 'string' && key.startsWith('settings-')) {
-      return { deny: 'ask_approval: session-status --set takes a settings change outside the policy only on a pane click\'s grant, which a card\'s click doesn\'t write, so nothing was queued. For a session in the app, stop it and start it again with the model or effort you want (the app\'s stop and start_session); for another, the user widens `policy` in the config.' }
+      return { deny: 'ask_approval: swarm session set takes a settings change outside the policy only on a pane click\'s grant, which a card\'s click doesn\'t write, so nothing was queued. For a session in the app, stop it and start it again with the model or effort you want (the app\'s stop and start_session); for another, the user widens `policy` in the config.' }
     }
     const labels = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string' && o.trim() !== '') : []
     if (typeof key !== 'string' || !/^\S+$/.test(key) || typeof question !== 'string' || !question.trim() ||
@@ -3175,7 +3175,7 @@ export const register: Register = on => {
       return { deny: 'ask_approval: session is the name (or id) of the session that runs the action, or that a start ask starts: letters, digits, ".", "_" and "-" only.' }
     }
     // The approval hook takes a force-push from a relay or grant only for a fork PR's head named by its full sha
-    // (session-status --relay refuses the rest the same way): a Yes to any other would be wasted.
+    // (swarm approval relay refuses the rest the same way): a Yes to any other would be wasted.
     // The hook's sha is lowercase and its fork form names OWNER/REPO: only the verb is case-free.
     if (typeof action === 'string' && /^\s*(force[- ]?push|git\s+push\s(.*\s)?(--force|-f)([\s=]|$))/i.test(action) &&
         !/^[Ff][Oo][Rr][Cc][Ee]-[Pp][Uu][Ss][Hh] [^\s/]+\/\S+#\d+ with [0-9a-f]{40}(?![0-9a-fA-F])/.test(action)) {
@@ -3508,7 +3508,7 @@ export const register: Register = on => {
       // A message line (the messages module's): on disk, so later sweeps and other sessions hide it too. Silent on
       // success. ponytail: an adapter's or a failure line stays hidden in this pane only.
       if (!Object.values(SOURCE).includes(notice(text).label)) return
-      const r = await runStatus($, ['--dismiss', text])
+      const r = await runStatus($, ['notices', 'dismiss', text])
       if (r) $.ui.toast(`Hidden in this pane only: ${oneLine(r)}`)
     }
     const act = (hotkey: string, label: string, onPress: (p: UiPressArgument) => unknown) =>
@@ -3562,13 +3562,13 @@ export const register: Register = on => {
     const keySeg = (rowId: string, key: string) => seg(key, sel === rowId ? { bold: true, underline: true } : { bold: true })
     // No root, no fix-line actions: they run in the project root, nowhere else.
     const proj = paneActions(acts?.shown ?? [], acts ? st?.fixes ?? [] : [], acts?.owned)
-    const actErrors = [...(acts?.errors ?? []), ...proj.errors, ...(!acts && st?.fixes.length ? ['project root unknown (session-status --root): fix lines not offered'] : [])]
+    const actErrors = [...(acts?.errors ?? []), ...proj.errors, ...(!acts && st?.fixes.length ? ['project root unknown (swarm config root): fix lines not offered'] : [])]
     const counts = [st && `${st.tasks.length} tasks`, pend && `${pend.length} pending`].filter(Boolean).join(' · ')
 
     // A section: an accent bar, the title in capitals, the count as a badge, then a rule to the pane's edge; its
     // state (sectionState) says whether its rows follow (open), not (line: no blank line above it either) or the
     // section isn't drawn (hidden: named in the pane's last line, which shows them for this pane). A title press
-    // toggles open and line and writes it to the person's config (session-status --pane-section); a section config
+    // toggles open and line and writes it to the person's config (swarm config pane-section); a section config
     // can't hold (an adapter's footer), or a failed write, folds for this pane only. A shown hidden one folds and writes
     // like any other (a way to unhide it); the last line hides them again.
     // Waiting on you, Decisions and Needs action pass their items (each with an id) so a folded one still draws
@@ -3606,7 +3606,7 @@ export const register: Register = on => {
         await update($, paneSections, c => ({ ...c, [slug]: next }))
         if (items) void markItemsSeen($, slug, items.map(i => i.id))
         if (!PANE_SLUGS.has(slug)) return
-        const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/session-status`, '--pane-section', slug, next], { timeoutMs: 30_000 })
+        const r = await runBash($, [`${$.plugin.root}/skills/orchestrating-sessions/swarm`, 'config', 'pane-section', slug, next], { timeoutMs: 30_000 })
           .catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }))
         if (r.exitCode === 0) return void secUnsaved.delete(slug)
         secUnsaved.add(slug)
@@ -3718,7 +3718,7 @@ export const register: Register = on => {
         const wa = acts_.find(a => a.id.startsWith(w.id))
         const p = perms_.find(x => x.sid.startsWith(w.id) && x.until * 1000 > now && (!wa || wa.status === 'waiting'))
         const wctx = ctxOf(wa)
-        // A prompt unanswered for hours (session-status): not counted on you; Stop instead of Compact.
+        // A prompt unanswered for hours (swarm): not counted on you; Stop instead of Compact.
         const unanswered = title === STALE
         // Its decision is queued in APPROVE already: that ask is what counts, this row points to it.
         const queued = key ? list.filter(a => a.key === key).map(a => a.id) : []
@@ -3849,23 +3849,23 @@ export const register: Register = on => {
           $.ui.toast('Asked the coordinator to expand it')
         }))])
     }
-    // Moves its file to the folder's archive/ (session-status --answers --read), so no pane lists it again.
+    // Moves its file to the folder's archive/ (swarm report answers read), so no pane lists it again.
     const markRead = (a: Answer) => async () => {
-      const out = await runStatus($, ['--answers', '--read', a.name])
-      if (!out.startsWith('archived ')) return $.ui.toast(`Not marked read: ${oneLine(out) || 'session-status --answers --read failed'}`)
+      const out = await runStatus($, ['report', 'answers', 'read', a.name])
+      if (!out.startsWith('archived ')) return $.ui.toast(`Not marked read: ${oneLine(out) || 'swarm report answers read failed'}`)
       await update($, answers, l => l.filter(x => x.name !== a.name))
       await update($, selected, () => null)
     }
     // A press archives the entry: `pending done` moves its line and history to the archive, then a sweep shows it gone.
     const archive = (label: string, reason: string) => async () => {
-      const out = await runStatus($, ['--pending-done', label, '--', reason], { cwd: acts?.root })
+      const out = await runStatus($, ['pending', 'done', label, '--', reason], { cwd: acts?.root })
       $.ui.toast(oneLine(out) || `Archived ${label}`)
       await update($, selected, () => null)
       await refresh($)
     }
-    // A press stops the session (session-status --stop, in whichever account lists it), then a sweep shows it gone.
+    // A press stops the session (swarm session stop, in whichever account lists it), then a sweep shows it gone.
     const stopNow = (sid: string) => async () => {
-      const out = await runStatus($, ['--stop', sid], { cwd: acts?.root })
+      const out = await runStatus($, ['session', 'stop', sid], { cwd: acts?.root })
       $.ui.toast(oneLine(out) || `Couldn't stop ${sid.slice(0, 8)}`)
       await update($, selected, () => null)
       await refresh($)
@@ -3980,7 +3980,7 @@ export const register: Register = on => {
     // A link in a session's text opens nothing from here: its target, to copy or open by hand.
     const linkPress = (l: { href: string }) => $.ui.toast(`Not opened from the pane: ${l.href}`)
 
-    // A card's Peek, under its buttons: the session's last turns as markdown (session-status --peek).
+    // A card's Peek, under its buttons: the session's last turns as markdown (swarm session peek).
     const peekView = (rowId: string, accent: Color): RenderElement[] => {
       if (pk?.row !== rowId) return []
       return [<Box key={`peek-${rowId}`} flexDirection="column" borderStyle="single" borderColor={accent} paddingX={1}>
@@ -4366,7 +4366,7 @@ export const register: Register = on => {
         {yd && ydView()}
         {!yd && <Box flexDirection="column">
         {!b && <Text dimColor>Loading…</Text>}
-        {b && !b.status && <Text color="warning">session-status printed nothing.</Text>}
+        {b && !b.status && <Text color="warning">swarm status printed nothing.</Text>}
         {st && st.other.length > 0 && <Text color="warning">{st.other.join('\n')}</Text>}
 
         {proj.list.length + actErrors.length > 0 || lastRun ? section('Actions', proj.list.length, accent => [

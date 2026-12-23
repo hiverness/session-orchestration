@@ -1,7 +1,7 @@
 # Worker rules
 
 For a session that takes messages from a coordinator. The reply card the plugin's hook puts in your context is the
-short form of Replying; the rest of this file is by situation: read the section yours names. `session-status` and
+short form of Replying; the rest of this file is by situation: read the section yours names. `swarm` and
 `verify-approval.sh` are next to this file.
 
 ## Replying
@@ -58,7 +58,7 @@ done report's five lines, headed `Acceptance check:`, so the coordinator sees bo
 session started without the Agent tool (kinds `mechanical`, `release` and `scan`, or a Gemini worker) skips it: its
 brief doesn't ask for it, and its done report says `Acceptance check: skipped, no subagent (<kind>)`.
 
-**A report page.** When `session-status --config features.report_artifacts` prints anything and you finish a
+**A report page.** When `swarm config get features.report_artifacts` prints anything and you finish a
 research, retro, design or review report, follow `../../features/report-artifacts.md`: run its check, publish the
 `.md` only on `publish: yes`, and pass the link as `reply`'s `artifact` with `done: report`. On a `no`, the report
 stays local, and the done report says why, except for `off` or an unlisted kind (the feature doc).
@@ -98,17 +98,17 @@ with the coordinator's next prompt, or with the others once the first has waited
 says a start waits on. Blocked, a decision or approval for the user, `handoff ready`, handing over and an error go at
 once whatever `hold` says (reply checks the first and last lines, and a `Blocker:` line), and its result says so.
 Without the tool, run
-`bash <this file's folder>/session-status --coordinator` from the project root and message the first line it
+`bash <this file's folder>/swarm coord live` from the project root and message the first line it
 prints (a name, or a `uds:` address as it is), then the next.
 
 ## Approvals
 
 A hook sends this section with the first relayed approval in a context, one queued mid-turn too; one that came any other way gets none, so read it then. Who approves an action is set by the project: its `CLAUDE.md`, plus the config key `approvals.delegate`
-(`session-status --config approvals.delegate`, run from the project). A call that needs approval (a push, `gh`, an
+(`swarm config get approvals.delegate`, run from the project). A call that needs approval (a push, `gh`, an
 edit outside your worktree) stays in your main thread: a subagent's call gets no pane card and no relayed grant.
 Three kinds:
 - *Allowed outright:* actions the project lets a session take without asking (e.g. a conflict rebase, or opening
-  your task's PR when `session-status --config approvals.pr_create` prints `true`). The session checks that rule's
+  your task's PR when `swarm config get approvals.pr_create` prints `true`). The session checks that rule's
   conditions itself.
 - *Delegated:* if `approvals.delegate` is `true`, a coordinator's message approving an action counts as the user's
   approval, except for what the project's `CLAUDE.md` reserves.
@@ -219,20 +219,20 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `gh run watch` (it can exit 0 early on a rerun run: landed is `gh run view` saying `completed`). Denied: report `blocked`, and the coordinator relays as above.
   Started under a feature approval (your brief names its KEY): the same command lands your own PR, once, until the approval ends
   ([relaying.md](relaying.md#feature-approvals)). Name your branch as your session (or as the project's `tasks.branch`
-  gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `session-status --feature KEY --covers release <your
+  gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `swarm approval feature KEY --covers release <your
   session's name>` exits 0; else ask for it. A step that is a gated `gh release`, `gh workflow` or `gh run rerun` call
   (below) goes to the user with `hand_command` either way.
   `gh pr merge ID -R OWNER/REPO --disable-auto` needs no approval: run it at once when told the approval was withdrawn.
-  A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, as a Bash
+  A GitHub PR lands in one command on that relay: `swarm land OWNER/REPO#ID`, alone, as a Bash
   background run (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
   `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
   workflow on the branch: that run instead, named in the line) and ends with one line:
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
   up, after the merge queued: finish with the read-only `gh pr view`, `gh run watch` and `gh run view` calls its line names; don't
-  ask for a new relay. A run (`--land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
-  didn't use the relay at that head or a rebase of it with the same diff: `--land` again on it once the PR can merge.
+  ask for a new relay. A run (`swarm land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
+  didn't use the relay at that head or a rebase of it with the same diff: `swarm land` again on it once the PR can merge.
   A project that lands by fast-forwarding the branch its main checkout has out, not by a PR: from your worktree,
-  `session-status --land <branch>`, alone (git refuses a plain `push . HEAD:<branch>` there, and `git -C` into that
+  `swarm land <branch>`, alone (git refuses a plain `push . HEAD:<branch>` there, and `git -C` into that
   checkout isn't yours to run). It is gated as `merge <branch>`, relayed as `merge <branch> (<session name>)`; it
   fast-forwards only, and refuses while that checkout has uncommitted changes.
 - A PR or issue opened: `gh pr|issue create` with `--title` and `--body-file <absolute path>`, `forgejo-cli pr create`
@@ -241,7 +241,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
   feat/x --title "Fix login"`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
 - A release or a workflow run: `gh release create|edit|delete|delete-asset|upload`, `gh workflow run|enable|disable`,
   `gh run rerun`. None can be relayed, nor does a feature approval pass it: where the hook denies it, hand the user
-  the command. (`session-status --land` still reruns a job that got no runner itself.)
+  the command. (`swarm land` still reruns a job that got no runner itself.)
 - `msgraph message send|update`: `send|update teams message FILE to <chat or message id and every option (`--format`
   too, not `--pretty`), word for word> (sha256 X)`; each `--attachments` file (absolute path) is named with its own `(sha256 Y)`. Mail: `send mail`,
   `reply to mail`, `forward mail` the same way, with no attachments.
@@ -265,22 +265,22 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 ## Work a message gives you
 
-- Start no session (by any route: a background or headless start, `session-status --launch`, the host's start tools): the coordinator
+- Start no session (by any route: a background or headless start, `swarm session launch`, the host's start tools): the coordinator
   starts them, so say in your report what needs one (what, why, whether it only reads). A hook refuses the common
   ways. The exception: a handover command your context mark prints.
 - **Work on a key that isn't your task: refuse it.** If the message gives you work on KEY and your first prompt or
   your own earlier `Session task:` line names a different task (or "no ticket"), reply only `not my task: I'm <your
   task>; KEY's session is probably elsewhere` and do nothing else: no reading, no files, no marker. Take it on only
   when the brief explicitly reassigns it ("this is now your task"). Acting on it would make you its owner in
-  `session-status`.
+  `swarm`.
 - If the message hands you a task your first prompt doesn't name (a new session's first task, or an explicit
   reassignment), write `Session task: <KEY>` in your own reply text, not only inside a `reply` or another message.
-  `session-status` reads the transcript's text blocks to map sessions to tasks.
+  `swarm` reads the transcript's text blocks to map sessions to tasks.
 - A task session whose first prompt didn't name its key (it had to find the ticket, or a message handed it the task)
   calls `name_session` (tool search: `mcp__session-orchestration__name_session`) once it knows the key, with
   `<KEY>-<short-desc>` (e.g. `PROJ-1234-fix-settler`; a review session `<KEY>-review-<short-desc>`), so the host's
   session list and the coordinator pane list it by ticket. The rename lands when the turn ends. Once per task, plus the
-  `-prev-K` rename a handoff asks for (the name `session-status --prev-name` prints); subagents never call it. Tool
+  `-prev-K` rename a handoff asks for (the name `swarm session prev-name` prints); subagents never call it. Tool
   missing: call `reload_plugins`, then load it next turn.
 - **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed | conflict | changes-requested on SHA`): it's your task, so
   start on it without asking. A new comment (`PR REPO#ID (KEY): a new comment by NAME …`, or `Issue #N …`): read it
@@ -308,16 +308,16 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 ## Handing off at your context mark
 
-In the coordinator app the mark prints no command and `--handover` refuses: write the handoff and end your turn on the
+In the coordinator app the mark prints no command and `swarm session handover` refuses: write the handoff and end your turn on the
 last line the mark gives; the app asks for it ([app.md](../../interfaces/app.md), Handover). Everywhere else:
 
 The context-watch hook's soft line says how (the handoff heading, the command): write the handoff, then hand yourself
-over with `session-status --handover --self -- '<next step>'`, coordinator or not. On a task that changes
+over with `swarm session handover --self -- '<next step>'`, coordinator or not. On a task that changes
 files, with none edited yet, the handoff holds the edits you decided on as text (per file, the text to replace and the
 new text, indented so no line of it starts with `## `): a successor given only files and lines re-reads them and
 reaches the mark again. The hard line asks the same. Your successor's first prompt carries the handoff and the text
 of each `path:N` or `path:N-M` spot it names, within 8000 characters ([status-reference.md](status-reference.md),
-`--handover`), so name the spots it needs that way, only those, and keep the handoff short. `--handover --self` starts your successor under
+`swarm session handover`), so name the spots it needs that way, only those, and keep the handoff short. `swarm session handover --self` starts your successor under
 your name (on your plan row's model and effort, else yours; its change flags are your coordinator's:
 [agent-settings.md](../../features/agent-settings.md#who-may-change-what)); its last line names your
 `-prev-K` rename; then end your turn. You are stopped once idle. Your successor's prompt names your worktree (its
@@ -330,7 +330,7 @@ the coordinator `handoff ready: KEY[ cN]` with why instead, as when the command 
 ## Chunk sessions
 
 An L build you find has two halves with no shared file: write them as a two-row plan ([plans.md](plans.md#splitting-a-large-build))
-and run `session-status --plan FILE --check`. `split: yes`: send the coordinator that line and part 2's brief, and go on
+and run `swarm plan check FILE`. `split: yes`: send the coordinator that line and part 2's brief, and go on
 with part 1. `split: no`: go on alone.
 
 A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
@@ -339,7 +339,7 @@ A `Chunk: KEY/N` line in your first prompt marks you as one chunk of a plan:
   since a chunk running at once may change the same file.
 - Keep a clean stop point in reach: everything committed, no background task, no question waiting.
 - At the context mark, hand off as above.
-- After landing (part 2 of a split build: after reporting its commit), append `## cN: done` to `KEY-build.md` and run `session-status --plan FILE --done N`.
+- After landing (part 2 of a split build: after reporting its commit), append `## cN: done` to `KEY-build.md` and run `swarm plan done FILE N`.
 
 ## Handing the user a command
 
@@ -367,7 +367,7 @@ other lines to the prune. The user's "remember this" about the project goes ther
 whoever the index names for graduation (`/graduate`).
 
 - In a repo with shared coordination (a committed `.claude/coordination/`, the team folder; in a workspace, the team
-  repo's `DIR` that `session-status --init --check`'s `team (DIR):` line names), read its team memory first, the same
+  repo's `DIR` that `swarm init --check`'s `team (DIR):` line names), read its team memory first, the same
   way: the team folder's `memory.md` (the index; a flat one whole), then its `memory/<topic>.md` files whose
   trigger matches, then your own index and topics, which use the same topic names. Where the two differ, yours is
   the newer word. A brief named the same way (the team's review brief, then yours) layers the same. Tag an entry
@@ -377,7 +377,7 @@ whoever the index names for graduation (`/graduate`).
 
 ## Editing a shared script
 
-Other sessions run live shared scripts while you edit them: `session-status`, a project's
+Other sessions run live shared scripts while you edit them: `swarm`, a project's
 `.claude/session-status-adapter`, your own wrapper scripts, the installed plugin. Edit a copy, run `bash -n` and its
 self-test on the copy, then `mv` it over the original in one step. Never leave the live file half-edited between tool
 calls: a half-edited script breaks every session that runs it.
@@ -388,7 +388,7 @@ File a case the moment you tell the user (or the coordinator) about friction, no
 plugin, took an extra round trip, misreported because of a script's output or a file, or the user had to step in;
 also when its script failed on a case it should handle or its docs contradict each other, and for any mistake of
 your own (a refused or retried command, guessed CLI usage, a skipped rule, misread output), filed at once, unasked. `feedback add` (next to
-`session-status`, neither on a task session's PATH: run the installed one by path, as for worker.md,
+`swarm`, neither on a task session's PATH: run the installed one by path, as for worker.md,
 `<the installed copy>/skills/orchestrating-sessions/feedback` (your host doc names the installed copy's path); [feedback.md](feedback.md) has the format, in the plugin's terms only), or `feedback seen FILE`
 when it lists the same case open. Friction from the project itself (its hosts, sign-ins, docs, scripts) goes in the
 project's store with `feedback add --project`, in its own terms. Don't fix the plugin from your task; carry on with

@@ -44,7 +44,7 @@
 #        feedback brief NAME WHY CASE…   an apply session's brief for these case files, its PR line from config
 #                                feedback.send (auto) or approvals.pr_create (true: it opens its PR itself; else it asks first);
 #                                in the pr and fork-pr modes, issue first: one issue per case, then a PR that closes them
-#        feedback apply [--kind KIND] NAME WHY CASE…   starts that apply session: session-status --launch NAME
+#        feedback apply [--kind KIND] NAME WHY CASE…   starts that apply session: swarm session launch NAME
 #                                --kind KIND (default build) --brief-file <the brief>; its output and exit code
 #        feedback mode           how cases are applied here: pr | fork-pr | issue | local (config feedback.mode, else
 #                                pr with feedback.repo_dir set, else fork-pr when gh is signed in, else issue)
@@ -60,7 +60,7 @@ TODAY=$(date +%F)
 LABEL=todo
 
 die() { echo "$*" >&2; exit 2; }
-# ghc ARGS…: gh, killed after FEEDBACK_GH_S seconds (10; exit 124), so a slow GitHub can't hold up session-status --start
+# ghc ARGS…: gh, killed after FEEDBACK_GH_S seconds (10; exit 124), so a slow GitHub can't hold up swarm coord start
 ghc() { capped "${FEEDBACK_GH_S:-10}" gh "$@"; }
 # project-memory's cases keeps both stores; resolved only by the subcommands that use it.
 cases() {
@@ -96,7 +96,7 @@ add)
     # --where: a path in the plugin. The value follows the flag; a bad one is cases' to report.
     prev=; for a in ${args[@]+"${args[@]}"}; do
       [ "$prev" = --where ] && [[ $a == /* || $a == '~'* ]] &&
-        die "--where is a path in the plugin (skills/…/session-status:206), never a project's (project friction: --project)"
+        die "--where is a path in the plugin (skills/…/swarm:206), never a project's (project friction: --project)"
       prev=$a
     done
     origin="plugin: $(jq -r .version "$PLUGIN_JSON")"
@@ -186,7 +186,7 @@ apply)
   [ $# -ge 4 ] && [ -n "$k" ] || die "usage: feedback apply [--kind KIND] NAME WHY CASE…"
   bf=$(mktemp) || exit 1; "$0" brief "${@:2}" > "$bf" || { rm -f "$bf"; exit 2; }
   # exit 3 (someone else owns NAME): its start-anyway line names the brief file, so that one stays
-  "$(dirname "$0")/session-status" --launch "$2" --kind "$k" --brief-file "$bf"; rc=$?; [ "$rc" = 3 ] || rm -f "$bf"; exit "$rc" ;;
+  SWARM_OLD=$OLD_SELF "$(dirname "$0")/swarm" session launch "$2" --kind "$k" --brief-file "$bf"; rc=$?; [ "$rc" = 3 ] || rm -f "$bf"; exit "$rc" ;;
 mode)
   m=$(config feedback.mode 2>/dev/null)
   if [ -n "$m" ] && [ "$m" != auto ]; then echo "$m"
@@ -254,7 +254,7 @@ scrub)
     c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$d" = "$t" ] && [ "${c##*/}" = .git ] &&
     [ "${c%/.git}" != "$t" ] && printf '%s\t%s\n' "$d" "${c%/.git}"); done <<<"$roots")
   roots=$(printf '%s\n%s\n' "$roots" "$(cut -f2 <<<"$wts")" | grep . | sort -u)
-  echo '[A-Z][A-Z0-9]+-[0-9]+' > "$keys"   # session-status's default task key
+  echo '[A-Z][A-Z0-9]+-[0-9]+' > "$keys"   # swarm's default task key
   { echo "$HOME"; id -un; git config user.email; git config user.name
     while read -r d; do
       [ -n "$d" ] || continue; echo "$d"; cut -f1 <<<"$wts" | grep -qxF -- "$d" || basename "$d"
@@ -308,7 +308,7 @@ scrub)
       for s in "$repo_url" '~/.cache/session-status' '~/.local/state/session-orchestration' '~/.config/session-orchestration' \
           session-orchestration session-status; do l=${l//"$s"/plugin}; done
       printf '%s\n' "$l"
-    done < "$f" > "$v"
+    done < "$f" | sed -E "s/(^|[^A-Za-z0-9_.-])swarm($|[^A-Za-z0-9_.-]|\.($|[^A-Za-z0-9_-]))/\1plugin\2/g" > "$v"
     { [ ! -s "$lit" ] || grep -niwF -f "$lit" -- "$v" | sed 's/:/\tnames a local name\t/'
       [ ! -s "$soft" ] || grep -niE -f "$soft" -- "$v" | sed 's/:/\tnames a local name\t/'
       grep -nE -f "$keys" -- "$v" | sed 's/:/\ta task key\t/'

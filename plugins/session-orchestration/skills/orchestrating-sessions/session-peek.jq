@@ -1,4 +1,4 @@
-# A session's recent activity as Markdown, for session-status --peek and the coordinator pane's Peek.
+# A session's recent activity as Markdown, for swarm session peek and the coordinator pane's Peek.
 # Run: tail -n 2000 FILE | jq -rRn --argjson n 12 -f session-peek.jq
 # The last $n entries of its main thread: a prompt it received (`**prompt** · HH:MM`), its own text
 # (`**claude** · HH:MM`), and each tool call as a `→ ` line under them. Meta entries (system reminders, command

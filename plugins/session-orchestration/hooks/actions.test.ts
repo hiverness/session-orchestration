@@ -48,13 +48,13 @@ test('an action shows while its when passes and the fix line is there; pressing 
   on('session.id', async () => ({ value: 'sess-c' }))
   let signedOut = true
   on('process.run', async (_, e) => {
-    const arg = e.argv[2] ?? ''
+    const arg = e.argv.slice(2, 4).join(' ')
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv[1] === '-c') {
       if (arg === '! gh auth status') return out('', signedOut ? 0 : 1)
     }
-    if (arg === '--root') return out('/proj\n')
-    if (arg === '--pending' || arg === '--urls' || arg === '--agents') return out('')
+    if (arg === 'config root') return out('/proj\n')
+    if (arg === 'pending show' || arg === 'status urls' || arg === 'status agents') return out('')
     return out(signedOut ? 'Tracker search failed (signed out? try: gh auth login):\n  timeout\nfix: Sign in → gh auth login\nfix: Broken → false-cmd\nfix: Denied → denied-cmd' : 'PROJ-1    Open           no-wt | sess:—')
   })
   on('fs.exists', async (_, e) => ({ value: e.path === '/proj/.claude/coordinator-actions.json' }))

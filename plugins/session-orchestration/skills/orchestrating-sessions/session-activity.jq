@@ -1,4 +1,4 @@
-# What a session is doing, from the tail of its transcript (session-status --activity and "Other sessions").
+# What a session is doing, from the tail of its transcript (swarm status activity and "Other sessions").
 # Run: tail -n 2000 FILE | jq -rRn -f session-activity.jq   prints DOING<TAB>SINCE<TAB>LAST<TAB>CTX<TAB>MODEL
 #   DOING  its in_progress todo (TodoWrite, or TaskCreate/TaskUpdate), else its latest tool call's description,
 #          else that call in a few words ("Read register.tsx"), else its last text line; tabs/newlines flattened

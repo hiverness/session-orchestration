@@ -459,7 +459,7 @@ check "$(g nokind Bash '{"command":"ls ~/.claude/plugins/store"}')" allow 'listi
 # why SID TOOL INPUT_JSON: the hook's deny reason, empty when it allows
 why() { jq -nc --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "$root/src" '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c}' |
   HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty'; }
-kr="The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what --set, --handover and this guard take the session for."
+kr="The session kind cache (~/.cache/session-status/handoff-ID.*) is written only by the plugin's hooks; a tool call that writes it would change what swarm session set and handover and this guard take the session for."
 kc=$(jq -nc --arg c "echo 'coordinator - - 0 0' > ~/.cache/session-status/handoff-\$CLAUDE_CODE_SESSION_ID.kind" '{command: $c}')
 check "$(why w1 Bash "$kc")" "$kr" 'kind cache written from a task session'
 check "$(why nokind Bash "$kc")" "$kr" 'kind cache written from a session with no kind'

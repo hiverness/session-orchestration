@@ -3,7 +3,7 @@
 The coordinator's rules for putting a decision to the user: an approval or any other choice, on the pane or without
 it. The answer, and relaying it to a session: [relaying.md](relaying.md).
 
-When the project delegates approvals to you (`session-status --config approvals.delegate` prints `true`, the default), decide and
+When the project delegates approvals to you (`swarm config get approvals.delegate` prints `true`, the default), decide and
 give the go yourself, and ask the user only for what its `CLAUDE.md` reserves.
 
 A project nested in another, whose person set `approvals.from_ancestor`, has its asks with an action or a feature (`all`: every ask
@@ -28,7 +28,7 @@ projects' asks).
   - Pass `action`, the exact Action a relay of the yes carries (`merge OWNER/REPO#N (KEY)`, `post comment FILE on T
     (sha256 X)`), copied word for word from the worker's needs-your-approval line (`post comment review FILE` is a
     review, not a typo: the pane refuses an action that drops a question's `review`): the answer line ends with
-    `Action: <it>`, and `session-status --relay KEY` with no ACTION relays it.
+    `Action: <it>`, and `swarm approval relay KEY` with no ACTION relays it.
     Add `session` for an action a session runs: a Yes then grants it ([Grants](relaying.md#grants)).
   - A live fix's ask keeps the worker's cause mark (verified, or inferred) in its question; an inferred one is never
     yours to approve under delegation ([worker.md](worker.md#asking-the-user)).
@@ -79,9 +79,9 @@ projects' asks).
   nested project's feature ask shows on the ancestor's pane too (`approvals.from_ancestor` true lists it); its click is
   taken and granted by your pane. The live grant's line and its Withdraw, and what you do on a `Withdraw` answer:
   [pane.md](pane.md#feature-approvals).
-- **Resuming after a restart is one ask for the whole list**, not one per session: when `--start` lists sessions
+- **Resuming after a restart is one ask for the whole list**, not one per session: when `swarm coord start` lists sessions
   that ended while the background service was off, ask once (key `resume-after-restart`, each session named in the
-  question; "Yes, resume all N" recommended, "No, leave them") and on a yes run its `--resume-ended` line
+  question; "Yes, resume all N" recommended, "No, leave them") and on a yes run its `swarm session resume-ended` line
   ([resuming.md](resuming.md#after-a-restart)). The resume prompt approves nothing those sessions would need.
 - **To replace or withdraw an ask**, queue the new one, then remove the old with `cancel_approval` (tool search:
   `mcp__session-orchestration__cancel_approval`): the key, plus the `id` `ask_approval` returned or the exact

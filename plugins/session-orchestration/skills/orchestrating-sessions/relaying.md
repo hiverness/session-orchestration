@@ -18,7 +18,7 @@ each: act on every line, and each line alone is its answer's Quote. From **In yo
 this** asks you to talk it over first ([pane.md](pane.md), Chat about an ask); the ask stays. That whole line is
 the Quote. It verifies for 24h from the click, and only from this plugin's click, so a typed copy doesn't count.
 An answer for `migrate-<id>` (an older layout's migration, queued by `open_pane`): run the command its details
-name for that option (`session-status --init --migrate --apply=<id>` or `--decline=<id>`; [starting.md](starting.md):
+name for that option (`swarm init --migrate --apply=<id>` or `--decline=<id>`; [starting.md](starting.md):
 start one for it). An `--apply` that prints a `Team PR:` line (a team file): put it on the pane as one ask with its diff
 (`ask_approval`, the diff in `details`) and push + open the PR only on that yes.
 
@@ -44,13 +44,13 @@ only when that session's transcript holds the pane answer it quotes, a Yes endin
 answer for the key: a later answer (a No included) voids it, unless it is a Yes option of an ask with another Action
 (a merge's grant outlives a later deletion ask's Yes under the same key; a No to any ask under the key voids it), and a grant file a session writes itself
 takes nothing. For an action the hook gates (a merge, an approval, a fork PR's force-push naming its full sha, or a post, create or
-send naming its body file's sha256), `session-status --relay KEY` then prints,
+send naming its body file's sha256), `swarm approval relay KEY` then prints,
 instead of the block, the go note to send as is (`Approved on the pane, granted to S: ACTION. Run the same command
 again: …`); the note approves nothing itself, the hook finds the grant. An answer typed in the pane (In your own
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
 a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key. Any other
 force-push (a session's own branch, main) gets neither: the hook takes it from no relay or grant, so `ask_approval`
-and `--relay` refuse it; its session hands the user the command with `hand_command`. A send by an MCP
+and `swarm approval relay` refuse it; its session hands the user the command with `hand_command`. A send by an MCP
 tool (a message platform's reply tool) gets neither: the hook gates only commands, so nothing takes its grant, and a
 relay doesn't get it past the auto-mode classifier either; route it to the pane card's Allow this call
 ([worker.md](worker.md), Relayed approvals). A relayed grant never binds the classifier: a worker-local merge it
@@ -58,7 +58,7 @@ refuses goes to the pane for the user to run, so don't relay it again: have the 
 ([worker.md](worker.md), Handing the user a command), or name that merge in the task's start brief (one ask, start and
 land).
 
-A settings ask's Yes (key `settings-ID8`) is a grant that `session-status --set` and `--handover` take themselves, in
+A settings ask's Yes (key `settings-ID8`) is a grant that `swarm session set` and `swarm session handover` take themselves, in
 your own session: [agent-settings.md](../../features/agent-settings.md#who-may-change-what) has the rule.
 
 A start ask ([starting.md](starting.md), Propose first) carries `session` (the name it starts under) and no `action`:
@@ -80,7 +80,7 @@ feature ask under the key and root (a No, a Withdraw, a Yes to a re-asked list, 
 `until`, and `grants/revoked/<first 32 hex of sha256("by|key|row")>` isn't there. A slice is covered when it is listed,
 was named so at its start (its transcript's first `agent-name` equals its last), and runs in `root` or below it,
 under any account the user has set up ([accounts.md](../../features/accounts.md)).
-- **Start** a listed slice with no start ask once `session-status --feature KEY --covers start NAME` exits 0.
+- **Start** a listed slice with no start ask once `swarm approval feature KEY --covers start NAME` exits 0.
 - **Land**: the slice's approval hook takes its own PR's `gh pr merge N -R OWNER/REPO --auto --rebase` once, and
   makes `approved/<first 32 hex of sha256("by|key|NAME|row")>`.
 - **Release** a slice after it landed, when `--covers release NAME` exits 0: GitHub shows a PR from its branch (NAME, or
@@ -88,11 +88,11 @@ under any account the user has set up ([accounts.md](../../features/accounts.md)
   slice's branch exactly that; only a pattern whose sole placeholder is `<key>` counts (setup's example,
   `feature/PROJ-123-<desc>`, doesn't: use NAME). Without a github.com `origin`, a release keeps its own ask.
   The hook still denies a slice's `gh release` or `gh workflow` write and `gh run rerun`: it hands the user that command.
-- `--relay KEY` on its answer prints `covered by feature approval KEY (…): no relay; …` and no block: send nothing.
+- `swarm approval relay KEY` on its answer prints `covered by feature approval KEY (…): no relay; …` and no block: send nothing.
 
 It ends when every slice has landed, at `until`, or on a withdrawal: the pane's Withdraw, or, when the user types
-"withdraw the X approval", `session-status --feature KEY --withdraw` (the revoke stamp of each under KEY in this
-project; then run the command it prints on each slice's PR still open). `--approvals` and `--start` list the live ones:
+"withdraw the X approval", `swarm approval feature KEY --withdraw` (the revoke stamp of each under KEY in this
+project; then run the command it prints on each slice's PR still open). `swarm approval list` and `swarm coord start` list the live ones:
 `FEATURE KEY · covers · slice ✓ slice · Nd left`. A new or changed slice is a new feature ask under the key: its Yes
 replaces the grant. It covers nothing else: posts, sends, creates, deletions and other PRs' merges keep their own asks.
 
@@ -107,16 +107,16 @@ Action: <one action on one task>
 Source: <your sessionId> <your cwd>
 ```
 
-For a pane answer, `session-status --relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, with ACTION the newest to the ask with that Action, Source
+For a pane answer, `swarm approval relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, with ACTION the newest to the ask with that Action, Source
 filled in) once it passes the check below, and never for a No (exit 1 says why): "No", "Nope" or "Nah" alone or before punctuation ("No, …"), "Not yet" or "Not now", or any
 "No …"/"Not …" to an ask with an Action or relayed as an action naming a verb the approval hook gates, anywhere in it (a merge, post, create, send), or a body file's sha256; a choice's option with no Action that only starts with the word ("No price; offer a call") is an answer. Send its output as is
-once its Quote approves ACTION. Run it plain, this plugin's `session-status` (next to this file) by its full path with nothing chained, piped or
+once its Quote approves ACTION. Run it plain, this plugin's `swarm` (next to this file) by its full path with nothing chained, piped or
 substituted, and ACTION in quotes with no `$`, backtick or backslash: the coordinator guard hook allows that call
 before the auto-mode classifier sees it. Any other form may be refused by the classifier (it reads a merge or post
 Action as the act): don't reword it or call it again unasked, `hand_command` it (key KEY) so the user's Run press is the consent; the
 Run's outcome brings the block whole ([pane.md](pane.md), Handed-over commands, which also says what to do when the
-Run is refused). `session-status --approvals` lists the live pane answers with the hours left and
-their relays, and `--start` shows those still to act on. A typed or question-box answer: `session-status --relay KEY
+Run is refused). `swarm approval list` lists the live pane answers with the hours left and
+their relays, and `swarm coord start` shows those still to act on. A typed or question-box answer: `swarm approval relay KEY
 ACTION --quote -`, the user's exact words on stdin (a quoted heredoc), checked and printed the same way (words a pane grant holds get its go note, or exit 1 once it is used). The
 session's hook checks the block with `verify-approval.sh` as it arrives ([worker.md](worker.md), Relayed approvals). Its checks decide what you can relay: the Quote must be words the user
 gave you in one of the ways [asking.md](asking.md) names, naming the task key or answering your last message, which named it. As a
@@ -137,7 +137,7 @@ settings or link Yes counts only from its own coordinator's pane click, and its 
 The user's click there is theirs, on your pane, so a reserved action's yes holds as on any ask.
 
 - **On your pane** the answer line (under the full key `<project>-<key>`) comes with `Coordinator pane: that answer
-  went to NAME (ask #ID of ROOT) as its own pane's answer; nothing for you to do.` Do nothing: no relay (`--relay`
+  went to NAME (ask #ID of ROOT) as its own pane's answer; nothing for you to do.` Do nothing: no relay (`swarm approval relay`
   finds none), no message, no grant was written here. The box shows `N answers waiting for NAME` until NAME's pane takes them.
 - **On NAME's pane**, within a minute, the answer arrives as its own pane answer under its own key, with a line naming
   the click's time; it acts as on any pane answer, and its relays verify for 24 hours from the click. The pane takes
@@ -150,23 +150,23 @@ The user's click there is theirs, on your pane, so a reserved action's yes holds
 
 - **A coordinator on another computer never relays; it asks there** ([features/remote.md](../../features/remote.md),
   "Approvals never cross computers"). A **link** carries no
-  approval either: `--link send` refuses a relay block, and a message to another person's coordinator needs your
-  user's Yes on your own pane, naming the action `--link send … --check` prints (remote.md, Links).
+  approval either: `swarm link send` refuses a relay block, and a message to another person's coordinator needs your
+  user's Yes on your own pane, naming the action `swarm link send … --check` prints (remote.md, Links).
 - **A relay goes as a message, never inside a resume prompt** (the guard hook refuses a resume or
-  `--send-when-idle` holding one, and `--send-when-idle` itself refuses it; a Gemini run is the exception: its relay
-  goes by `--send-when-idle`, [features/gemini.md](../../features/gemini.md)). Wake a retired session with a note that
+  `swarm session send` holding one, and `swarm session send` itself refuses it; a Gemini run is the exception: its relay
+  goes by `swarm session send`, [features/gemini.md](../../features/gemini.md)). Wake a retired session with a note that
   approves nothing ("a message follows; act only if it verifies"), then message it the relay block. A live session under another account gets it at its socket's address: send the relay to the
-  `uds:` line `session-status --address <id>` prints (its hook verifies it as any relay). With no live socket (exit 1),
-  move it to yours first with `session-status --send-when-idle --here <id> '<that note>'` (same id and name; also
+  `uds:` line `swarm session address <id>` prints (its hook verifies it as any relay). With no live socket (exit 1),
+  move it to yours first with `swarm session send --here <id> '<that note>'` (same id and name; also
   when the user wants it moved; [accounts](../../features/accounts.md)).
 - **An action the session also handed over** (it shows in the pane's Run box): the relay replaces that command, never
   both. On `verified`, `verify-approval.sh` names the session's handed commands for the key, and the session withdraws
   the one for this action before acting; Run on a withdrawn command runs nothing. Don't point the user at Run for an
   action you relay, nor relay one they already ran.
 - **A hook-gated action's yes** ([asking.md](asking.md), Hook-gated posts and merges): pass its Action whole as ACTION
-  to `session-status --relay KEY ACTION`, which builds the block (or the go note). Landing a task's own PR:
-  `session-status --relay KEY 'merge OWNER/REPO#ID (<session name>)'`, KEY being the key the starting yes was given
-  under (`--relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
+  to `swarm approval relay KEY ACTION`, which builds the block (or the go note). Landing a task's own PR:
+  `swarm approval relay KEY 'merge OWNER/REPO#ID (<session name>)'`, KEY being the key the starting yes was given
+  under (`swarm approval relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
   allows and its time limit: [worker.md](worker.md#posting-and-merging), the one home.
 - Never relay an approval for something that was denied or blocked in your own session.
 - A mail request (`features/mail.py`) can't be relayed: only the user's finger and click on the Mac approve it.

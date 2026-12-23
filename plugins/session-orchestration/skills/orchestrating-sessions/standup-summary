@@ -1,5 +1,5 @@
 #!/bin/bash
-# standup-summary: the brief (session-status --yesterday --json) on stdin → the user's standup, written from its
+# standup-summary: the brief (swarm status brief --json) on stdin → the user's standup, written from its
 # items after its `template` (the adapter's `standup-template`: the wording, with a <placeholder> per part) by a
 # small model (`claude -p --model haiku`, no tools, no plugins or hooks, no transcript; about $0.003 and 5-15s a
 # run). A brief without a template gets no standup: nothing printed, exit 0. The pane's brief shows it on top.
@@ -41,7 +41,7 @@ summarize() {
   local input day template fp cache
   input=$(cat)
   day=$(jq -r '.since // empty' <<<"$input" 2>/dev/null)
-  [ -n "$day" ] || { echo "not a brief on stdin (session-status --yesterday --json)"; return 1; }
+  [ -n "$day" ] || { echo "not a brief on stdin (${O_yesterday:-swarm status brief} --json)"; return 1; }
   template=$(jq -r '.template // ""' <<<"$input")
   [ -n "$template" ] || return 0
   local model=${SESSION_STATUS_SUMMARY_MODEL:-haiku} d pid w rc out err text

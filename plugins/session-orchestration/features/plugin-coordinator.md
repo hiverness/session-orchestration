@@ -1,6 +1,6 @@
 # Feature: plugin coordinator
 
-> **Start**: triage the open cases and issues `--start` lists under Feedback and Issues, group them into batches, and
+> **Start**: triage the open cases and issues `swarm coord start` lists under Feedback and Issues, group them into batches, and
 > propose one apply session per batch (below). Triage too a link it lists under Synced (`feedback sync`) as closed unfixed.
 > **Read when**: the watcher prints a `Feedback (feedback list --plugin)` or `Issues (feedback issues)` line; the user gives you plugin feedback or
 > asks about a case; an apply session or a release reports.
@@ -15,7 +15,7 @@ while you aren't running.
 **Setting it up.** Once:
 1. Set `feedback.repo_dir` to a clone of the plugin repo that you can push to.
 2. Start a coordinator by hand in that clone (your host doc's command) on model `opus`, effort `medium` (with Remote Control on too under features.remote: remote.md; config `plan.models.coordinator`,
-   which `session-status --kind coordinator` prints; `feedback coordinator --start` passes it). Setup runs the first time. When `CLAUDE.md` is tracked, setup
+   which `swarm model pick coordinator` prints; `feedback coordinator --start` passes it). Setup runs the first time. When `CLAUDE.md` is tracked, setup
    writes its section to `CLAUDE.local.md`.
 
 `feedback coordinator` prints this coordinator's name (`<folder>-coordinator`) while it runs, under any account, and
@@ -41,7 +41,7 @@ the user decides a won't-fix, and you mark the case `dropped` on their word.
 most seen first. Split a case that asks for several separate changes before any session starts: file each change as
 its own case (`feedback add … --new`, with the original's where, found-while and evidence; without `--new` the shared
 where refuses it) and mark the original `dropped`; the new cases take its place in the order. One session given all of
-them reads every file first and reaches its handoff mark before its first edit. Start or propose the batches as `session-status --config start.kinds.feedback_apply` says
+them reads every file first and reaches its handoff mark before its first edit. Start or propose the batches as `swarm config get start.kinds.feedback_apply` says
 (`read_only`, `propose` or `at_once`; [starting.md](../skills/orchestrating-sessions/starting.md)): an
 apply session pushes and opens a PR, so `read_only` proposes it, and `at_once` starts it, then one line to the user
 per session. Either way, one line per apply session, with its session name, its cases' titles, the done-when, and its

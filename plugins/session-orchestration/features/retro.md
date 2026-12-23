@@ -21,7 +21,7 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
 
 ## Settings
 
-`session-status --config KEY` prints each one in effect.
+`swarm config get KEY` prints each one in effect.
 
 | Key | Values | Default |
 |-----|--------|---------|
@@ -30,9 +30,9 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
 | `retro.account` | the Claude config dir a scheduled run starts under (`~` expanded) | the current account |
 | `retro.sections` | JSON list of section names: `units`, `context`, `waste`, `spend`, `feedback`, `coordinator`, `memory`, `protocol`, `features`, `sizing`, `app` (project scope: how the user uses the hivemind app; list it only in the app's own project, beside the other sections to keep) | unset: every section of the scope but `app` |
 | `retro.groups` | JSON object, `{"project"\|"plugin": {GROUP: [section names]}}`: a scope's section groups (`retro.py sections --groups SCOPE`); a section no group lists is the writer's; the group name `writer` is taken | unset: the default groups in `retro.py`'s `GROUPS` |
-| `plan.models.retro` | `model/effort` a retro run starts on (`session-status --kind retro NAME`) | `fable/xhigh` under an account `fable.accounts` lists, else `opus/xhigh` |
-| `plan.models.research` | `model/effort` for a research task (`--kind research`): a question answered from sources outside the project | `opus/high` |
-| `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`: the advisor trial's arm for that kind (`--kind` adds `--advisor A` where it pairs); `kinds` reports it as its own row (`build+fable`) | unset: off |
+| `plan.models.retro` | `model/effort` a retro run starts on (`swarm model pick retro NAME`) | `fable/xhigh` under an account `fable.accounts` lists, else `opus/xhigh` |
+| `plan.models.research` | `model/effort` for a research task (`swarm model pick research`): a question answered from sources outside the project | `opus/high` |
+| `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`: the advisor trial's arm for that kind (`swarm model pick` adds `--advisor A` where it pairs); `kinds` reports it as its own row (`build+fable`) | unset: off |
 
 ## Your part
 
@@ -47,7 +47,7 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
   they all end; only the writer reports. `retro-run --status ROOT` shows the agent, each scope's next due time and
   each open run (no report yet). A run whose groups all ended without a writer (`writer not started`): `retro-run
   --join DIR` with the DIR that line names (the scope's next `retro-run` call does it too).
-- **An overdue run**: `--init --check` (and `retro-run --status ROOT`) prints `retro overdue (SCOPE): newest report N
+- **An overdue run**: `swarm init --check` (and `retro-run --status ROOT`) prints `retro overdue (SCOPE): newest report N
   days old`. Tell the user once, with `retro-run --status ROOT`'s lines (an agent not loaded is the usual cause), and
   on their yes start it with `retro-run ROOT --now` from the plugin's `skills/retro/`. Its `started "NAME" (ID8)` line is the
   start (one per group): don't start it again while the session listing doesn't show it yet. Rerun only a scope whose line says `didn't start` (`--scope S`).
