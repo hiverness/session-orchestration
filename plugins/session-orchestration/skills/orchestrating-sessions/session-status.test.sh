@@ -6509,12 +6509,19 @@ grep -qx -- --dangerously-skip-permissions <<<"$a" && ! grep -qx -- --sandbox <<
   grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e '.permissions.deny | index("command(curl)") and index("command(ssh)") and (index("command(gh)") | not) and (index("command(git push)") | not)' >/dev/null &&
   grep -A1 -x -- --model <<<"$a" | grep -qx gemini-4-neon && grep -A1 -x -- --effort <<<"$a" | grep -qx high &&
   grep -A1 -x -- -p <<<"$a" | tail -1 | grep -q '^You are a worker session' && grep -q 'Land your work' <<<"$a" && grep -q '^Work on ABC-60: add gem. Why: w. Done when: D1. d.' <<<"$a" && ! grep -q blind <<<"$a" || { echo "agy's flags: $a"; exit 1; }
+# the user's private CLAUDE.local.md (what agy reads goes to Google): the prompt names it only to forbid it, and deny rules
+# refuse the worktree's, the project root's and one above
+[ "$(grep -F CLAUDE.local.md <<<"$a" | grep -vc '^{')" = 1 ] && grep -q '^- Never open a CLAUDE.local.md' <<<"$a" && grep -qF '(~/.claude/CLAUDE.md, the AGENTS.md and CLAUDE.md git tracks in your folder' <<<"$a" && grep -q 'before anything else hard to undo' <<<"$a" &&
+  grep -A1 -x -- --settings <<<"$a" | tail -1 | jq -e --arg w "$wt" --arg r "$root" '.permissions.deny | index("read_file(\($w)/CLAUDE.local.md)") and index("read_file(\($r)/CLAUDE.local.md)") and index("read_file(\($r | sub("/[^/]*$"; ""))/CLAUDE.local.md)")' >/dev/null || { echo "agy may read CLAUDE.local.md: $a"; exit 1; }
 e=$(cat "$tmp/agy-env")
 grep -qx "pwd=$wt" <<<"$e" && grep -qx 'claude=' <<<"$e" && grep -qx 'run=ABC-60-gem' <<<"$e" && grep -qx "gate=$(cd "$here/../../hooks" && pwd)/agy-gate.sh" <<<"$e" || { echo "agy's environment: $e"; exit 1; }
 # a hook agy never loaded: the canary fails, the run doesn't start
+# (and its prompt doesn't name the user's CLAUDE.md where ~/.gemini/AGENTS.md, which agy loads itself, is that file)
+mkdir -p "$tmp/.claude"; [ -e "$tmp/.claude/CLAUDE.md" ] || echo x > "$tmp/.claude/CLAUDE.md"; ln -s ../.claude/CLAUDE.md "$tmp/.gemini/AGENTS.md"
 touch "$tmp/agy-nohook"; rc=0; out=$(run --launch ABC-65-gem --kind build -- a b c 2>&1) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *'"ABC-65-gem" didn'"'""t start: the approval gate's canary failed"* ]] &&
   [ "$(jq -r .status "$tmp/.cache/session-status/agy/ABC-65-gem.end")" = 'NOT STARTED' ] || { echo "canary failed: $rc $out"; exit 1; }
+grep -qF 'as the instructions say (the AGENTS.md' "$tmp/.cache/session-status/agy/ABC-65-gem.prompt" || { echo "the user's CLAUDE.md named twice: $(cat "$tmp/.cache/session-status/agy/ABC-65-gem.prompt")"; exit 1; }
 rm "$tmp/agy-nohook"
 # an empty hooks.json gets the entry (jq reads it as no input: no answer, exit 0)
 : > "$tmp/.gemini/config/hooks.json"
@@ -6529,7 +6536,7 @@ out=$(run) && grep -qxF 'Gemini runs:' <<<"$out" &&
 # a follow-up continues its conversation and commits again (meta keeps start u0, end updates u1)
 echo 0.70 > "$tmp/agy-frac"
 out=$(run --send-when-idle ABC-60-gem 'more gem') && [[ $out == 'sent to "ABC-60-gem" (agy '* ]] && wait_end ABC-60-gem &&
-  grep -A1 -x -- --conversation "$tmp/agy-args" | grep -qx conv-1 && grep -q '^more gem$' "$tmp/agy-args" &&
+  grep -A1 -x -- --conversation "$tmp/agy-args" | grep -qx conv-1 && grep -q '^more gem$' "$tmp/agy-args" && grep -q 'never open a CLAUDE.local.md' "$tmp/agy-args" &&
   [ "$(jq -r .u0 "$tmp/.cache/session-status/agy/ABC-60-gem.meta")" = 25 ] &&
   [ "$(jq -r .u1 "$tmp/.cache/session-status/agy/ABC-60-gem.end")" = 30 ] &&
   [ "$(git -C "$wt" rev-list --count origin/main..ABC-60-gem)" = 2 ] || { echo "--send-when-idle gemini: $out"; exit 1; }

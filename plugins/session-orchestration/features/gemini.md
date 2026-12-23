@@ -55,10 +55,16 @@ such a row, and every other start (a handover, a successor, `--set`) refuses a G
 4. starts one detached headless agy run in it with the brief, and prints `started "NAME" (agy PID) · …`.
 
 The worker lands its own work as a Claude worker does: it follows the user's global `CLAUDE.md` and the project's
-`CLAUDE.md`, commits on NAME, pushes, opens the PR and merges it once its checks pass, and writes its report to
-`REPLIES/NAME.md` (`NAME-report.md` when a chunk's brief holds that name). What it left uncommitted when a run ends,
+tracked `AGENTS.md` and `CLAUDE.md`, commits on NAME, pushes, opens the PR and merges it once its checks pass, and
+writes its report to `REPLIES/NAME.md` (`NAME-report.md` when a chunk's brief holds that name). What it left uncommitted when a run ends,
 `agy-run` commits on NAME with the run's `Commit: MESSAGE` line, with no hooks and no signing, only in that worktree
 on branch NAME (else the row says `not committed` and why), and never pushes.
+
+A worker doesn't get the user's private project rules (`CLAUDE.local.md`), since what it reads goes to Google: a rule
+it must follow goes in the project's tracked files or its brief (the start prompt itself has it ask before anything
+hard to undo, as the Reserved list would). The start prompt forbids opening one, and `read_file`
+deny rules refuse agy's file tool the ones in the worktree, the project root and the folders above. Only the prompt
+stops a shell read (`cat`) or one in a subfolder.
 
 `session-status --send-when-idle NAME 'TEXT'` continues the run's conversation in a new run once the last one ended
 (it waits while one is going), relays included (below). `session-status --stop NAME` stops a running Gemini run,
