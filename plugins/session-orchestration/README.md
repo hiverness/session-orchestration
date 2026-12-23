@@ -123,6 +123,10 @@ Installing the plugin adds these to every session, in every project:
   `~/.config/session-orchestration/config.json`), which hold your approvals: an edit of either, or a Bash command that
   writes one, asks you in a session you attend and is refused in a background one, so no session grants itself an
   approval.
+- **Live app guard** (`hooks/live-app-guard.sh`): in a session the coordinator app started (`SO_APP_PORT`, the app's
+  port), refuses a browser tool call that names the live app's address and names the app's fake instead. Only the app's
+  one-time read-only login URL passes, in Playwright. It guards against mistakes: a click in a tab already open on the
+  live app gets past it.
 - **Local history** (`skills/orchestrating-sessions/history-git`, Stop): when a turn ends, commits what changed in the
   project's state folder, replies folder, handoff files and the folders in config `history.dirs`, one commit per repo named after
   the session. A folder's git dir sits outside it, unless the folder (or its parent) is the top of a repo with no

@@ -55,6 +55,7 @@ result seen.
 | Each prompt, and each tool call | As claude-cli.md |
 | Before a Bash command | As claude-cli.md |
 | Before a session start, an edit or a message | As claude-cli.md, plus `start_session`, `hand_off_to_session` and `spawn_task` (App sessions) |
+| Before a browser tool call | As claude-cli.md; no `SO_APP_PORT` here, so every call passes |
 | A permission prompt, a notice, a denial | As claude-cli.md's hooks; Desktop fires both `PermissionRequest` and `Notification` (checked: a Write held on a permission prompt left a blocked marker with `type: permission_prompt`, the tool and its input), so the pane shows the coordinator waiting |
 | After an edit or a Bash command | As claude-cli.md |
 | Turn end | As claude-cli.md |
