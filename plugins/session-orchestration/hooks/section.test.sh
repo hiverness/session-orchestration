@@ -67,6 +67,26 @@ o=$(fire SessionStart q2 compact "$work"); [ -n "$o" ] && [ "$(grep -c 'Parent c
 printf '## Cross-session messages\n\n- **Reserved**: merging into main.\n' > "$root/CLAUDE.local.md"
 echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
 
+# features.mail: no line while off, and the rest as it is without the key; one when on, at the first prompt and after a
+# compaction, naming a script that is there; not the repo file's to turn on; a hand-written line isn't repeated
+off=$(fire SessionStart e1 compact "$work"); ! grep -qi mail <<<"$off" || fail 'a mail line while features.mail is unset'
+echo '{"approvals":{"delegate":false},"features":{"mail":false}}' > "$root/.claude/coordination.local.json"
+[ "$(fire SessionStart e2 compact "$work")" = "$off" ] || fail 'features.mail false changes the section'
+echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
+mkdir -p "$root/.claude/coordination"; echo '{"features":{"mail":true}}' > "$root/.claude/coordination/coordination.json"
+[ "$(fire SessionStart e3 compact "$work")" = "$off" ] || fail "the repo file turned the mail line on"
+rm -r "$root/.claude/coordination"
+echo '{"approvals":{"delegate":false},"features":{"mail":true}}' > "$root/.claude/coordination.local.json"
+o=$(fire UserPromptSubmit e4 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.'); plug=$(cd "$here/.." && pwd)
+[ "$(grep -c '^- Email: ' <<<"$o")" = 1 ] && grep -qF "\`$plug/features/mail.py read icloud|gmail --reason WHY (--from TEXT | --subject TEXT)\`" <<<"$o" &&
+  grep -qF "More: \`$plug/features/mail.md\`." <<<"$o" && [ -x "$plug/features/mail.py" ] && [ -f "$plug/features/mail.md" ] || fail "the mail line: $o"
+[ "$(grep -v '^- Email: ' <<<"$o")" = "$off" ] || fail 'the mail line changes the others'
+[ "$(fire SessionStart e4 compact "$work" | grep -c '^- Email: ')" = 1 ] || fail 'the mail line after a compaction'
+printf -- '- Email: ask me.\n' >> "$root/CLAUDE.local.md"
+[ "$(fire SessionStart e5 compact "$work")" = "$off" ] || fail 'a hand-written mail line is not repeated'
+printf '## Cross-session messages\n\n- **Reserved**: merging into main.\n' > "$root/CLAUDE.local.md"
+echo '{"approvals":{"delegate":false}}' > "$root/.claude/coordination.local.json"
+
 # resume: the section's hook row since the last compaction means a plain resume, whose startup text is sent again
 w=$(jq -nc --arg p 'Work on PROJ-1: fix the bug.' '{type: "user", message: {role: "user", content: $p}}')
 row() { jq -nc --arg m "$o" --arg e "$1" '{attachment: {type: "hook_additional_context", content: [$m], hookEvent: $e}, type: "attachment"}'; }

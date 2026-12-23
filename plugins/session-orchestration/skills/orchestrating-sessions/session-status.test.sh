@@ -3826,6 +3826,20 @@ echo '{"features":{"remote":"yes"}}' > "$a/.claude/coordination.local.json"
 [ "$(cfg "$a" features.remote 2>&1)" = "$(printf 'warning: config features.remote=yes is not valid: using the default\nfalse')" ] || { echo "remote bad value: $(cfg "$a" features.remote 2>&1)"; exit 1; }
 echo '{"features":{"remote":true}}' > "$b/.claude/coordination/coordination.json"
 [ "$(cfg "$b" features.remote)" = false ] || { echo "config: the repo file set features.remote"; exit 1; }
+# mail: off by default, on from the person's file (then --check lists it, with its doc line) or the person-wide one, a
+# bad value warns, and the repo file can't turn it on.
+echo '{}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a" features.mail)" = false ] && ! grep -qE 'features=.*mail|^  mail:' <<<"$(init "$a" --check)" || { echo "mail default: $(cfg "$a" features.mail) $(init "$a" --check)"; exit 1; }
+mkdir -p "$tmp/mailcfg/session-orchestration" && echo '{"features":{"mail":true}}' > "$tmp/mailcfg/session-orchestration/config.json"
+[ "$(cd "$a" && XDG_CONFIG_HOME=$tmp/mailcfg "$here/session-status" --config features.mail)" = true ] || { echo "mail: the person-wide file doesn't turn it on"; exit 1; }
+echo '{"features":{"mail":true}}' > "$a/.claude/coordination.local.json"
+c=$(init "$a" --check)
+[ "$(cfg "$a" features.mail)" = true ] && grep -x 'active: .* features=mail' <<<"$c" >/dev/null &&
+  grep -x "  mail: nothing to do: .* Read $(cd "$here/../.." && pwd)/features/mail\.md when .*" <<<"$c" >/dev/null || { echo "mail on: $(cfg "$a" features.mail) $c"; exit 1; }
+echo '{"features":{"mail":"yes"}}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a" features.mail 2>&1)" = "$(printf 'warning: config features.mail=yes is not valid: using the default\nfalse')" ] || { echo "mail bad value: $(cfg "$a" features.mail 2>&1)"; exit 1; }
+echo '{"features":{"mail":true}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$b" features.mail)" = false ] || { echo "config: the repo file set features.mail"; exit 1; }
 # phone_inbox: off by default, on from the person's file (then --check lists it, with its doc line), a bad value warns,
 # and the repo file can't turn it on.
 echo '{}' > "$a/.claude/coordination.local.json"

@@ -216,7 +216,7 @@ below reads the project's:
 - `.claude/coordination/coordination.json`, the repo's: `tracker`, `host`, `key_pattern`, `features.review_inbox`,
   `tasks.example`, `tasks.branch`, `worktrees.command`, `default_branch`;
 - `.claude/coordination.local.json`, the person's: `approvals.*`, `start.*`, `terminal`, `messages` and its module's block
-  (e.g. `msgraph`), `features.accounts`, `features.accounts_weekly_switch`, `features.notify`, `features.answers`, `features.phone_inbox`, `features.remote`, `features.retro` and the `retro` block, `pane.sections`, `ui.language`, `features.report_artifacts` and the `report_artifacts` block, `trusted`, `team`, `feedback` (ignored in the repo file: a
+  (e.g. `msgraph`), `features.accounts`, `features.accounts_weekly_switch`, `features.notify`, `features.answers`, `features.phone_inbox`, `features.remote`, `features.mail`, `features.retro` and the `retro` block, `pane.sections`, `ui.language`, `features.report_artifacts` and the `report_artifacts` block, `trusted`, `team`, `feedback` (ignored in the repo file: a
   committed file never delegates or trusts for anyone, nor starts a scheduled retro, and the terminal, messages, accounts, notifications and feedback
   are the person's own);
 - below both, `${XDG_CONFIG_HOME:-~/.config}/session-orchestration/config.json`, the person's for every project:
@@ -261,6 +261,7 @@ Both are excluded from git, the repo file until shared mode commits it. `session
 | `features.answers` | `true` \| `false`: the coordinator writes each answer it gives you to the project's answers folder; the pane's Answers section lists the unread ones (Mark as read, Explain) (`features/answers.md`) | `false`; person-only; setup doesn't write it |
 | `features.phone_inbox` | `true` \| `false`: the coordinator mirrors its approval asks to a private claude.ai page and takes answers signed on a paired phone; `--check` names `features/phone-inbox.md` (needs Node 20+ on the PATH) | `false`; person-only; setup does not write it |
 | `features.remote` | `true` \| `false`: coordinators start with Remote Control, so the person's coordinators on their other computers (same claude.ai account) reach them, and `--check` warns about a setting that keeps those out (`features/remote.md`) | `false`; person-only; setup doesn't write it |
+| `features.mail` | `true` \| `false`: coordinated sessions' start lines name the command that asks the user for one email, approved with Touch ID and a window on the Mac (`features/mail.md`: the user's own setup comes first) | `false`; person-only, macOS; setup doesn't write it |
 | `features.retro` | `true` \| `false`: scheduled retro runs, and `--check` names `features/retro.md` (what to do with a report, an overdue run). `/retro` by hand works either way | `false`; person-only; setup doesn't write it |
 | `features.docs_watch` | `true` \| `false`: once a day, a Notices line per watched docs page neither of a `docs_watch.files` doc's lists has (`features/docs-watch.md`) | `true` when `docs_watch.files` names a doc, else `false`; person-only; setup doesn't write it |
 | `docs_watch.files` | JSON list of docs (relative to the root, or `~/…`), each with a `Last reviewed YYYY-MM-DD against:` list (and optionally a `Skipped …:` one) | the plugin's `writing-instructions.md` in the plugin repo's project, else unset; person-only; setup doesn't write it |
