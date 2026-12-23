@@ -22,7 +22,8 @@
 # gh pr merge --disable-auto passes: it only takes a landing back. The command must be that one CLI call alone (a gh one: beside
 # read-only gh calls only, see ghro below). gh stack view|push|sync|rebase and other branch moves pass; gh stack
 # submit|link (they open PRs) pass on approvals.pr_create outside an apply session; any other gh stack verb (merge,
-# unstack, alias …) can't be relayed: asked, when attended. Anything else on
+# unstack, alias …) can't be relayed: asked, when attended; nor can a gh release or gh workflow verb that isn't a known
+# read, or gh run rerun. Anything else on
 # those commands: deny, with the exact action to report. A GitHub inline PR comment, gh api -X POST
 # repos/OWNER/REPO/pulls/N/comments, is gated like a post: its body only as -F body=@ABSOLUTE_PATH, its other fields
 # (path, line, side, commit_id, start_line, start_side) plain literals, sides RIGHT only, and its Action names "inline
@@ -54,8 +55,8 @@
 # --config-env beside it (an alias or pager that runs gh).
 # ponytail: a text check, not a sandbox: a file one call writes (a script, a git hook) can run its text in a later
 # call this hook never links to it. Gate at execution (a wrapper for gh and the CLIs on PATH) if that matters.
-# ponytail: gh subcommands outside pr/issue/api (release, repo, workflow) aren't gated; add them when a project
-# reserves them. A gh built by an expansion ($(…), ${x}, a glob g[h]) isn't seen.
+# ponytail: gh subcommands outside pr/issue/api/stack/release/workflow and run rerun (repo, secret, run cancel|delete)
+# aren't gated; add them when a project reserves them. A gh built by an expansion ($(…), ${x}, a glob g[h]) isn't seen.
 # A Teams or mail send under the user's name (msgraph message send|update, mail send|reply|forward) is gated like a
 # post: the action names the body file's sha256 and everything else the call sends (chat or message id, recipients,
 # mentions, subject, --format, a Teams attachment's absolute path and sha256, …) word for word. A --draft or --dry-run sends nothing and passes. What can't be named by a
@@ -750,11 +751,12 @@ ops='bitbucketdc-cli[^[:space:]]*.*[[:space:]]pr[[:space:]]+(merge|create|commen
 msind='(=["'"'"']?|\$\(|`)[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?msgraph(-cli)?([^A-Za-z0-9_.-]|$)|\$[^[:space:]]*[[:space:]]+'"$msv"
 ghw='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)'
 # gh, then pr/issue and a merge, comment or review, or api, in the same command (flags may sit between): what a gated
-# gh call looks like (and a gh stack verb that opens, lands or drops PRs, or runs something). gh pr view or gh issue list don't.
+# gh call looks like (and a gh stack verb that opens, lands or drops PRs, or runs something, and a release, workflow or
+# run verb that writes). gh pr view or gh issue list don't.
 # (new, gh's alias of create, only right after pr/issue or a flag there: after another word it is a common one. What
 # follows such a flag isn't told apart, as a quoted title's words can't be: gh pr -R o/r list --search new counts, as
 # with the word create. That denies it only in a command with a gh mention the walk can't read: bash -c, a path docs/gh/x.)
-ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|(pr|issue)([[:space:]]+artifact)?([[:space:]]+-[^|;&]*)?[[:space:]]+new|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|api)([[:space:]]|$)'
+ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|(pr|issue)([[:space:]]+artifact)?([[:space:]]+-[^|;&]*)?[[:space:]]+new|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|release([[:space:]][^|;&]*)?[[:space:]](create|new|edit|delete|delete-asset|upload)|workflow([[:space:]][^|;&]*)?[[:space:]](run|enable|disable)|run([[:space:]][^|;&]*)?[[:space:]]rerun|api)([[:space:]]|$)'
 # gh named through a variable or $(…): x=gh, $(which gh), `command -v gh`, and read as a file: bash <(gh …).
 ghind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?gh([^A-Za-z0-9_.-]|$)'
 # A read-only gh call (pr view|checks, run watch, …), as landing a PR polls it: chained with the merge (then it
@@ -1187,8 +1189,15 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     plainer "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
-  [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack)
+  [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack|release|workflow|run)
     plainer "Blocked: gh with \$(…) before its verb can't be checked by the approval hook. $alone" ;; esac
+  # A release, a workflow dispatch or a rerun (which can deploy again) is reserved. An allowlist of reads, so a verb gh adds
+  # asks; help only as the whole call (--notes --help is a note).
+  case "${gv[*]:0:2}" in
+    release|workflow|run|'release list'|'release ls'|'release view'|'release download'|'release verify'|'release verify-asset'|'workflow list'|'workflow ls'|'workflow view') ;;
+    'release '*|'workflow '*|'run rerun'|'run '*[{*?[]*) { [ -n "$hp" ] && [ "${#args[@]}" -le 3 ]; } ||
+      attended "Blocked: gh ${gv[*]:0:2} is reserved for the user (a release, a workflow run or a change to one), and no relay can name it. Hand the user the command with hand_command." ;;
+  esac
   # new is gh's alias of create, the one alias of a verb gated here.
   case "${gv[*]:0:2}" in 'pr merge'|'pr comment'|'pr review'|'pr create'|'pr new'|'issue comment'|'issue create'|'issue new')
     v=${gv[1]}; [ "$v" != new ] || v=create

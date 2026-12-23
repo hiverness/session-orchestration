@@ -28,7 +28,8 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
    - Fails on Ubuntu only: a BSD/GNU or bash 3.2/5 difference (the ones already hit: `tail -r`, `sed -i ''`,
      `date -v`, main vs master, `VAR=x` before an outer `$(…)`).
 4. **Act.**
-   - A flake or a runner-less cancel: `gh run rerun <RUN> -R OWNER/REPO --failed`, then
+   - A flake or a runner-less cancel: `gh run rerun <RUN> -R OWNER/REPO --failed` (denied in a background
+     session: hand the user the command with `hand_command`), then
      `gh run watch <RUN> -R OWNER/REPO --exit-status --interval 60`; on a rerun it can exit 0 with a job still
      running, so it's done only once `gh run view <RUN> -R OWNER/REPO --json status,conclusion` says `completed`. A flake seen a second time is a bug: file it as a
      feedback case (`feedback add bugfixes …`, the section and the failing line) rather than rerunning again.

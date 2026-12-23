@@ -87,6 +87,7 @@ under any account the user has set up ([accounts.md](../../features/accounts.md)
   `tasks.branch` with NAME as its `<key>`) merged into the default branch of the root's `origin` since the Yes. So name a
   slice's branch exactly that; only a pattern whose sole placeholder is `<key>` counts (setup's example,
   `feature/PROJ-123-<desc>`, doesn't: use NAME). Without a github.com `origin`, a release keeps its own ask.
+  The hook still denies a slice's `gh release` or `gh workflow` write and `gh run rerun`: it hands the user that command.
 - `--relay KEY` on its answer prints `covered by feature approval KEY (…): no relay; …` and no block: send nothing.
 
 It ends when every slice has landed, at `until`, or on a withdrawal: the pane's Withdraw, or, when the user types

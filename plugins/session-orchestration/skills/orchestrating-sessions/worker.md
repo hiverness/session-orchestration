@@ -220,7 +220,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
   Started under a feature approval (your brief names its KEY): the same command lands your own PR, once, until the approval ends
   ([relaying.md](relaying.md#feature-approvals)). Name your branch as your session (or as the project's `tasks.branch`
   gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `session-status --feature KEY --covers release <your
-  session's name>` exits 0; else ask for it.
+  session's name>` exits 0; else ask for it. A step that is a gated `gh release`, `gh workflow` or `gh run rerun` call
+  (below) goes to the user with `hand_command` either way.
   `gh pr merge ID -R OWNER/REPO --disable-auto` needs no approval: run it at once when told the approval was withdrawn.
   A GitHub PR lands in one command on that relay: `session-status --land OWNER/REPO#ID`, alone, as a Bash
   background run (it takes minutes). It merges (`--auto --rebase`, plain `--rebase` on a clean PR, a retry on
@@ -238,6 +239,9 @@ The gated commands, edits included, and the action the hook names for each (ask 
   with `--title` and `--description-file <absolute path>`: `create pr|issue on OWNER/REPO from FILE (sha256 X) <every
   other flag, word for word, in the command's order; a value with a space in double quotes; none may hold a `"`>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
   feat/x --title "Fix login"`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
+- A release or a workflow run: `gh release create|edit|delete|delete-asset|upload`, `gh workflow run|enable|disable`,
+  `gh run rerun`. None can be relayed, nor does a feature approval pass it: where the hook denies it, hand the user
+  the command. (`session-status --land` still reruns a job that got no runner itself.)
 - `msgraph message send|update`: `send|update teams message FILE to <chat or message id and every option (`--format`
   too, not `--pretty`), word for word> (sha256 X)`; each `--attachments` file (absolute path) is named with its own `(sha256 Y)`. Mail: `send mail`,
   `reply to mail`, `forward mail` the same way, with no attachments.
