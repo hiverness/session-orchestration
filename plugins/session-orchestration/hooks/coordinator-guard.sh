@@ -501,13 +501,13 @@ if ! under "$path" "$root/.claude/worktrees" && ! under "$path" "$root/.worktree
   p=$(config pending.file 2>/dev/null) && [ -n "$p" ] && [ "$path" = "$(abs "$p")" ] && exit 0
   # the project memory (lib.sh memory_path: CLAUDE.md's "Project memory: `PATH`", project-memory's setup line)
   memory && exit 0
-  # an untracked CLAUDE.md or CLAUDE.local.md at the root: no worktree has it, so no session can make the edit.
-  # A new CLAUDE.md in a repo is a session's (its PR adds it); any other git error keeps the deny.
+  # an untracked CLAUDE.md, AGENTS.md or CLAUDE.local.md at the root: no worktree has it, so no session can make the
+  # edit. A new CLAUDE.md or AGENTS.md in a repo is a session's (its PR adds it); any other git error keeps the deny.
   f=${path#"$root"/}
-  case $f in CLAUDE.md|CLAUDE.local.md)
+  case $f in CLAUDE.md|AGENTS.md|CLAUDE.local.md)
     e=$(LC_ALL=C git ls-files --error-unmatch "$f" 2>&1 >/dev/null) ||
       case $e in *'not a git repository'*) exit 0 ;; *'did not match'*) { [ "$f" = CLAUDE.local.md ] || [ -e "$path" ]; } && exit 0 ;; esac ;;
   esac
 fi
 rp=$(abs "$(replies_path 2>/dev/null)"); rp=${rp/#"$HOME"/\~}
-deny "Coordinator rule: the only files you change are the memory files, the handoff file, your handover and the replies folder${rp:+ ($rp)}, where a draft, a report or notes go (SKILL.md, Rules). ${path#"$root"/} is a session's to change, however small: give it to the session that owns it, or start one. A tracked CLAUDE.md, a settings or a hook change goes to a new session (one already running refuses it from a message); a rule for how the sessions work can go in the project memory instead, which you change yourself." edit
+deny "Coordinator rule: the only files you change are the memory files, the handoff file, your handover and the replies folder${rp:+ ($rp)}, where a draft, a report or notes go (SKILL.md, Rules). ${path#"$root"/} is a session's to change, however small: give it to the session that owns it, or start one. A tracked CLAUDE.md or AGENTS.md, a settings or a hook change goes to a new session (one already running refuses it from a message); a rule for how the sessions work can go in the project memory instead, which you change yourself." edit

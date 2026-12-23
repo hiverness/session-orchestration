@@ -26,7 +26,7 @@ by a parent. Configured adds:
 - `committed code new or changed upstream: REL…: run setup to review it` (shared mode, below);
 - `team[ (DIR)]: section, memory, review-brief, adapter (trusted|not trusted[, local wins])`: not a warning, the team files git
   tracks in the team folder, which sessions read before the person's (worker.md, Project memory); `section`: the
-  committed `CLAUDE.md` has the team section (one repo only). DIR, in a
+  committed `CLAUDE.md` or `AGENTS.md` has the team section (one repo only). DIR, in a
   workspace, is that folder (relative to the root when inside it); without it, `.claude/coordination/`;
 - `pending.file and history.dirs are ignored in the repo file (…)` when the repo file still sets them: move them to
   `.claude/coordination.local.json`;
@@ -39,13 +39,13 @@ by a parent. Configured adds:
   (a task session isolated in a worktree can't write into a checkout). Setup puts every new file there: `replies/`,
   `memory.md` and `memory/`, `pending.md`, the briefs. Run the command as printed, in this folder (no `cd`): it
   moves an older setup's replies, memory, handoff (with `<name>/`, `<name>-archive*` beside it), briefs and
-  `.claude/tasks/` into P, rewrites their lines in `CLAUDE.local.md` (or an untracked `CLAUDE.md`), the adapter's
+  `.claude/tasks/` into P, rewrites their lines in `CLAUDE.local.md` (or an untracked `CLAUDE.md` or `AGENTS.md`), the adapter's
   paths, quoted or not (its `pending)` line), then runs the plain `--write`. A handoff file config `pending.file`
   names is the person's choice: it stays where it is. It moves only from inside the root or the old state replies
-  folder, never what git tracks there (a remote-less nested repo's files do move), and nothing at all when a target exists in P or the committed `CLAUDE.md`
+  folder, never what git tracks there (a remote-less nested repo's files do move), and nothing at all when a target exists in P or the committed `CLAUDE.md`, `AGENTS.md`
   or adapter names such a path (it names them). A second run says
   `nothing to move`. `--link` adds a `.coordinator` symlink to P in the root, kept out of git. When the tracked
-  `CLAUDE.md` holds those files' path lines, the line says so and lists them (`--move` refuses until they're in
+  `CLAUDE.md` or `AGENTS.md` holds those files' path lines, the line says so and lists them (`--move` refuses until they're in
   `CLAUDE.local.md`): that edit changes a tracked file, so it's the user's call or a task session's PR;
 - `project Stop hook commits a folder (COMMAND): …` when a Stop hook in the project's `.claude/settings*.json` runs a
   script that git-commits (a hand-made auto-history). See Propose's **Hand-made history hook**;
@@ -68,13 +68,13 @@ by a parent. Configured adds:
   older setup wrote (coordinator, approvals pointer, task line and Branches, Worktrees, the replies, memory and
   handoff paths). `--migrate` drops them, their facts into the config keys below, and keeps a line edited by hand,
   disagreeing with a key that is set, or naming a path of the person's; asked while other sessions run (an old
-  plugin adds nothing back at a compaction), and by team PR for a tracked `CLAUDE.md`. `session-status --section`
+  plugin adds nothing back at a compaction), and by team PR for a tracked `CLAUDE.md` or `AGENTS.md`. `session-status --section`
   prints what session start adds.
 
 Each line that names an older layout starts with `[mN CLASS] ` (m1 delegation, m2 terminal, second account or review
 inbox, m3 Stop hook, m4 brief name, m5 crontab, m6 start mode, m7 files outside P, m8 repo-file keys, m9 adapter
 paths, m10 template drift, m11 adapter owner and claim, m12 transcript retention, m13 delegation on by default, m14 project moved, m15 adapter comment words, m16 generated section lines). CLASS `auto`: `session-status --init --migrate` fixes it unasked; `ask`: it needs the user's yes (m8 asks when
-the repo file is tracked, m7 and m16 while other sessions of the project run, m16 also for a tracked `CLAUDE.md`; m7 is `hand` when the tracked `CLAUDE.md` holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
+the repo file is tracked, m7 and m16 while other sessions of the project run, m16 also for a tracked `CLAUDE.md` or `AGENTS.md`; m7 is `hand` when one of those holds the path lines). The move rewrites every word of a local adapter that names a moved path, quoted or not.
 `--migrate [--dry-run]` runs the check, then fixes each auto one in [migrations.md](migrations.md)'s order, backing up the
 files it rewrites to `P/migrate-backup/<date>/` and logging each step to `P/migrate.log` (a run after one that
 stopped midway resumes from it), lists the ask ones as open, and stamps `P/setup.json` with the layout once none is
@@ -111,7 +111,7 @@ tracks goes to a team PR on `coordination/migrate-<id>`, never the checkout: han
   proposal's `Facts:` line; `tracker=` and `host=` among them), then `session-status --purpose 'LINE'` when they gave a
   purpose, then `session-status --init --migrate --apply=m12` on a yes to 4 or `--migrate --decline=m12` on a no (so
   the pane doesn't ask again; `m12: not open` means every account keeps them 30 days or more already). It writes only missing files, appends the section (its heading and
-  Reserved list: session start adds the rest, `hooks/section.sh`) to an existing `CLAUDE.md`/`CLAUDE.local.md` that lacks one, and keeps the new ones out of git through
+  Reserved list: session start adds the rest, `hooks/section.sh`) to an existing `CLAUDE.md`/`CLAUDE.local.md` that lacks one (to `AGENTS.md` when the rules live there, below), and keeps the new ones out of git through
   `.git/info/exclude`, the config files first. Then `session-status --init --check` (expect `configured`), call
   `open_pane` again (it names the session `<folder>-coordinator` only now), and carry on with the coordinator's start.
 - **Covered by a parent**: a folder above this one has an adapter and its coordinator covers this folder. Tell the
@@ -157,8 +157,13 @@ an id in the code with no row or no fixture.
 The rules for two or more people on one project (what is shared, what never is, approvals, ownership, what a team
 file may hold): `team.md`, next to this file.
 
+**Rules in `AGENTS.md`.** When `CLAUDE.md` imports it (`@AGENTS.md` on a line, outside a code block) or is a symlink to
+it, setup, its migrations and the readers of the section's lines follow both files, each real file once: the section goes
+to `AGENTS.md`, a tracked one is treated as a tracked `CLAUDE.md` is, and the symlink stays one. An `AGENTS.md` that
+`CLAUDE.md` doesn't name is left alone (lib.sh `rule_files`).
+
 Off by default: setup writes nothing a collaborator sees (everything goes to `.git/info/exclude`d files and
-`CLAUDE.local.md` when `CLAUDE.md` is tracked; it never edits a tracked `CLAUDE.md` or `AGENTS.md`). Only when the
+`CLAUDE.local.md` when `CLAUDE.md`, or the `AGENTS.md` it imports, is tracked; it never edits a tracked `CLAUDE.md` or `AGENTS.md`). Only when the
 repo's owner wants it, on the user's request. When git shows other authors, the proposal says so in one line and
 names "shared"; it never asks. `session-status --init --write --shared` writes the personal files as usual (this
 checkout's copy of the repo file stays excluded too) and commits the team files that `origin/<default>` lacks on
@@ -176,11 +181,11 @@ excluded) with the person's git identity, so the main checkout stays clean:
   team memory appends merge on rebase (the coordinator's prune adds them with `--team-memory`, memory topic by topic:
   orchestrating-sessions' memory-rules.md). This checkout's exclude hides only the repo file, not the folder, so team
   files added there later show in `git status`. In one repo (not a workspace, whose sessions start above the team
-  repo), also the team section `## Coordinated sessions (team)` appended to `CLAUDE.md`: its Reserved list (task
+  repo), also the team section `## Coordinated sessions (team)` appended to `CLAUDE.md` (or its `AGENTS.md`): its Reserved list (task
   names, branches and worktrees are the committed repo file's keys), no path, name or coordinator.
 - **Personal** (out of git, this machine only): everything else it writes, as in a solo setup; the section goes to
   `CLAUDE.local.md` until the team PR merges (no session goes without the Reserved list). A clone whose committed
-  `CLAUDE.md` has the team section gets no personal section: session start adds the coordinator, paths and facts
+  `CLAUDE.md` or `AGENTS.md` has the team section gets no personal section: session start adds the coordinator, paths and facts
   (m16 removes an older one's generated lines).
 
 Before writing anything it refuses a repo file with a person key or a line naming a home path, an email, a session

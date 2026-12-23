@@ -131,6 +131,11 @@ fi
 # The adapter: the local one, else a committed one the person trusts (lib.sh adapter_path).
 adapter=; [ -n "$(adapter_path "$root" 2>/dev/null)" ] && adapter=1
 noexec=; [ -e "$root/.claude/session-status-adapter" ] && [ -z "$adapter" ] && noexec=1   # never rewritten: chmod +x
+# The files that hold the rules (lib.sh rule_files: AGENTS.md where CLAUDE.md imports or links to it), by name and by path.
+# rules_tracked: the shared ones (not CLAUDE.local.md) git tracks; team_sec_here: one of those has the team section.
+rfiles=$(rule_files "$root") rpaths=(); for f in $rfiles; do rpaths+=("$root/$f"); done
+rules_tracked() { local f; for f in $rfiles; do [ "$f" = CLAUDE.local.md ] || ! git -C "$root" ls-files --error-unmatch "$f" >/dev/null 2>&1 || echo "$f"; done; }
+team_sec_here() { (cd "$root" && grep -qxF "$team_head" $(rules_tracked) /dev/null); }
 # The section's lines as written (lib.sh claude_line: the resolvers' recognizer, without their state-folder fallback:
 # setup asks whether the line is there).
 replies=$(claude_line '.*[Rr]eplies folder[^`]*' "$root")
@@ -199,11 +204,11 @@ retro_brief() {
 hand=$(cd "$root" && pending_path "$root") hand_cfg=$hand   # a configured one is the person's choice: --move leaves it
 # The section's handoff line (absolute; empty: none): a backticked path, else a bullet's bare path ending .md.
 hline=$(claude_line '.*[Hh]andoff file: ' "$root")
-[ -n "$hline" ] || hline=$(cd "$root" && sed -nE 's/^- .*[Hh]andoff file: ([^][()` ]+\.md).*/\1/p' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+[ -n "$hline" ] || hline=$(cd "$root" && sed -nE 's/^- .*[Hh]andoff file: ([^][()` ]+\.md).*/\1/p' $rfiles /dev/null 2>/dev/null | head -1)
 [ -z "$hline" ] || hline=$(at "$hline")
 [ -n "$hand" ] || hand=$hline
 # A PR reviewer brief the section names (a backticked *brief*.md on a line about a review brief) that exists.
-named_brief=$(cd "$root" && grep -hiE 'review.*brief' CLAUDE.md CLAUDE.local.md 2>/dev/null | grep -oE '`[^`]*brief[^`]*\.md`' | tr -d '`' |
+named_brief=$(cd "$root" && grep -hiE 'review.*brief' $rfiles /dev/null 2>/dev/null | grep -oE '`[^`]*brief[^`]*\.md`' | tr -d '`' |
   while read -r b; do b=$(at "$b"); [ -f "$b" ] && { echo "$b"; break; }; done)
 # What --move may take (--check names it): from inside the root or the old state replies folder, never the committed
 # config folder or a file git tracks in the root's repo or one with a remote.
@@ -300,9 +305,9 @@ drift() {
       }
     }' "$1"
 }
-# drift_files: the files m10 looks at: CLAUDE.md and CLAUDE.local.md (tracked or not), an untracked local adapter
+# drift_files: the files m10 looks at: the rule files (tracked or not), an untracked local adapter
 drift_files() {
-  local f; for f in "$root/CLAUDE.md" "$root/CLAUDE.local.md" "$root/.claude/session-status-adapter"; do
+  local f; for f in ${rpaths[@]+"${rpaths[@]}"} "$root/.claude/session-status-adapter"; do
     [ -f "$f" ] || continue; [ "${f##*/}" != session-status-adapter ] || ! tracked "$f" 2>/dev/null || continue; echo "$f"
   done
 }
@@ -404,18 +409,18 @@ gen() {
   i=0; while [ "$i" -lt "$n" ]; do printf '%s\n' "${ln[i]}"; i=$((i + 1)); done
 }
 # m16_lines: --check's m16 lines (fails when none): auto, asked instead while other sessions run (the run loop: their
-# old hooks.json has no section hook to add them back at a compaction); a tracked CLAUDE.md's go by team PR, so asked.
+# old hooks.json has no section hook to add them back at a compaction); a tracked CLAUDE.md's or AGENTS.md's go by team PR, so asked.
 # Declined: the line only, as m10's. The run loop asks it again after m7 or m14, which rewrite the path lines.
 m16_lines() {
   local f d x dec c=auto
   dec=$(jq -r '.declined // [] | index("m16") // empty' "$P/setup.json" 2>/dev/null)
-  x=$(for f in "$root/CLAUDE.md" "$root/CLAUDE.local.md"; do
-        [ -f "$f" ] && d=$(gen "$f" check) || continue
+  x=$(for f in ${rpaths[@]+"${rpaths[@]}"}; do
+        d=$(gen "$f" check) || continue
         echo "[m16 C] ${f#"$root"/} has setup's generated lines (coordinator, approvals, task names, branches, worktrees, replies, memory): hooks/section.sh adds them at session start now"
         [ -n "$dec" ] || sed 's/^/  /' <<<"$d"
       done)
   [ -n "$x" ] || return 1
-  ! grep -q '^\[m16 C\] CLAUDE.md ' <<<"$x" || ! git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 || c=ask
+  for f in $(rules_tracked); do ! grep -qF "[m16 C] $f " <<<"$x" || c=ask; done
   sed "s/^\[m16 C\] /[m16 $c] /" <<<"$x"
 }
 # m11: an untracked GitHub adapter written before ownership on start lacks the owner and claim arms (--write never
@@ -470,7 +475,7 @@ mb=$(at "${mem:-.claude/orchestration}")
 for b in "$named_brief" "$mb/review-brief.md" "$mb/retro-brief.md" \
          "$root/.claude/retro-brief.md" "$root/.claude/tasks"; do [ -z "$b" ] || items+=("file	$b"); done
 # A delegation line left in CLAUDE.md from before the approvals.delegate key (the old template's wording).
-deleg_line=; (cd "$root" && grep -qiE 'delegates approvals' CLAUDE.md CLAUDE.local.md 2>/dev/null) && deleg_line=1
+deleg_line=; (cd "$root" && grep -qiE 'delegates approvals' $rfiles /dev/null 2>/dev/null) && deleg_line=1
 deleg_set=; jq -e '.approvals.delegate != null' "$person_src" >/dev/null 2>&1 && deleg_set=1
 deleg_val=$(jq -r 'if .approvals.delegate == null then "" else .approvals.delegate | tostring end' "$person_src" 2>/dev/null)   # true, false or empty (m10)
 # the person-wide value (lib.sh user_config), which an unset project key inherits
@@ -481,7 +486,7 @@ accounts_n=$( . "$LIB_DIR/features/accounts.sh" && list_accounts | grep -c .)
 # A review inbox the project names already: "Review inbox" and a claude.ai page on one line of one of its docs.
 inbox= o=.claude/orchestration; [ -d "$root/docs/claude" ] && o=docs/claude/orchestration
 case $replies in ''|*/session-orchestration/replies/*) ;; *) o=$(dirname "${replies%/}") ;; esac; o=${mem:-$o}
-inbox_lines=$(cd "$root" && grep -hiE 'review inbox.*claude\.ai/(code/)?artifact/' CLAUDE.md CLAUDE.local.md "$o/memory.md" "$o/coordinator.md" 2>/dev/null)
+inbox_lines=$(cd "$root" && grep -hiE 'review inbox.*claude\.ai/(code/)?artifact/' $rfiles "$o/memory.md" "$o/coordinator.md" 2>/dev/null)
 [ -z "$inbox_lines" ] || inbox=1
 # inbox_url: this account's review inbox: the one URL those lines name when they name no `/.claude…` dir (another
 # account is only ever ~/.claude or ~/.claude-*, as list_accounts finds it), else the one on the line naming this
@@ -629,9 +634,8 @@ if [ "$mode" = check ]; then
                   ! jq -e '(.pending.file // .history.dirs) != null' "$sd/coordination.json" >/dev/null 2>&1 ||
                     echo "[m8 $c8] pending.file and history.dirs are ignored in the repo file (they name personal paths): move them to .claude/coordination.local.json"
                   tf=()
-                  # the team section in this folder's committed CLAUDE.md (a workspace's team repo's isn't read from here)
-                  [ "$sd" != "$root/.claude/coordination" ] || ! git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 ||
-                    ! grep -qxF "$team_head" "$root/CLAUDE.md" || tf+=(section)
+                  # the team section in this folder's committed CLAUDE.md or AGENTS.md (a workspace's team repo's isn't read from here)
+                  [ "$sd" != "$root/.claude/coordination" ] || ! team_sec_here || tf+=(section)
                   for x in memory.md:memory memory:memory review-brief.md:review-brief session-status-adapter:adapter; do
                     v=${x#*:}; case " ${tf[*]-} " in *" $v "*) continue ;; esac   # memory.md and memory/: one entry
                     [ -n "$(git -C "$sd" ls-files -- "${x%%:*}" 2>/dev/null | head -1)" ] || continue
@@ -673,10 +677,11 @@ if [ "$mode" = check ]; then
                   case " $out " in *" ${x#"$root"/} "*) ;; *) out+="${out:+ }${x#"$root"/}" ;; esac
                   [ "$k" = file ] || map+="$x	P"$'\n'
                 done
-                # a path line in a tracked CLAUDE.md: --move refuses until it's in CLAUDE.local.md (its own check)
-                tl=; [ -z "$map" ] || ! git ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 || tl=$(rew "$root/CLAUDE.md" check)
+                # a path line in a tracked CLAUDE.md or AGENTS.md: --move refuses until it's in CLAUDE.local.md (its own check)
+                tl= tn=; [ -z "$map" ] || for f in $(rules_tracked); do
+                  x=$(rew "$root/$f" check); [ -z "$x" ] || tl+=${tl:+$'\n'}$x tn+=${tn:+ and }$f; done
                 if [ -n "$tl" ]; then
-                  echo "[m7 hand] coordinator files outside $P ($out), and the committed CLAUDE.md holds their path lines: move these to CLAUDE.local.md (a change to the tracked file), then run session-status --init --write --move:"
+                  echo "[m7 hand] coordinator files outside $P ($out), and the committed $tn holds their path lines: move these to CLAUDE.local.md (a change to the tracked file), then run session-status --init --write --move:"
                   sed 's/^/  /' <<<"$tl"
                 elif [ -n "$out" ]; then echo "[m7 auto] coordinator files outside $P ($out): run session-status --init --write --move"; fi
                 # an earlier move (before it rewrote unquoted adapter words) left the local adapter naming the old paths
@@ -772,7 +777,7 @@ live() {
 #    differing file in both refuses the whole move, except the ones the migrator writes in P, which merge). The history
 #    repos of OLD's state folder and of OLD and below go to the new folders' names (one there goes aside, kept). The
 #    cache's .launches and .outbox are appended to this root's.
-# 3. The paths at OLD's state folder or under OLD in CLAUDE.local.md, an untracked CLAUDE.md, the untracked adapter and
+# 3. The paths at OLD's state folder or under OLD in the untracked rule files, the untracked adapter and
 #    .claude/coordination.local.json point here (backed up to P/migrate-backup/<date>/); P/memory.md's graduation grep
 #    globs every root's transcripts.
 # 4. OLD's coordinators.tsv line goes. 5. OLD joins P/setup.json's former_roots (lib.sh former_roots: retro --project,
@@ -850,7 +855,7 @@ if [ "$mode" = moved ]; then
   # 3. the lines (rew's map: OLD's state folder first, it isn't under OLD); the briefs too: the review brief's replies
   # folder, the retro brief's `--project '<OLD's name>'` (a root path instead, so retro reads former_roots)
   map="$OP	$P"$'\n'"$old	$root" pj="--project '$eo'"; [ -z "$same" ] || map="$old	$root"
-  for f in "$root/CLAUDE.local.md" "$root/CLAUDE.md" "$root/.claude/session-status-adapter" "$P/review-brief.md" "$P/retro-brief.md" "$root/.claude/retro-brief.md"; do
+  for f in ${rpaths[@]+"${rpaths[@]}"} "$root/.claude/session-status-adapter" "$P/review-brief.md" "$P/retro-brief.md" "$root/.claude/retro-brief.md"; do
     [ -f "$f" ] || continue
     q='`'; [ "${f##*/}" != session-status-adapter ] || q=word
     ch=$(RQ=$q rew "$f" check; grep -F -- "$pj" "$f"); [ -n "$ch" ] || continue
@@ -1154,7 +1159,7 @@ if [ "$mode" = migrate ]; then
           [ -n "$pv" ] || { backup "$f" "$cfg_person" && jset "$cfg_person" --arg v "$v" '.start.mode = $v' &&
             awk -v n="$n" 'NR != n' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || return 1 ;;
       m7) [ -z "$pv" ] || { out="would move them into $(tilde "$P") and rewrite their lines (session-status --init --write --move)"; return 0; }
-          backup "$root/CLAUDE.local.md" "$root/CLAUDE.md" "$root/.claude/session-status-adapter" "$cfg_person" || rc=1
+          backup ${rpaths[@]+"${rpaths[@]}"} "$root/.claude/session-status-adapter" "$cfg_person" || rc=1
           [ "$rc" = 1 ] || { out=$(SI_MIGRATE=1 bash "$0" --write --move 2>&1) || rc=1; }
           while IFS= read -r x; do case $x in '  '*' → '*) jl "$i mv ${x#  }" ;; esac; done <<<"$out" ;;
       m8) rf=$sd/coordination.json
@@ -1223,8 +1228,8 @@ if [ "$mode" = migrate ]; then
       m16) # each file's generated lines (an item it keeps stays, named): their facts into the repo file (the person file
           # for a personal file's when the repo file is the team's) and the root into P/setup.json first (m14 finds a
           # moved checkout by it once no path line is left), then the file
-          for f in "$root/CLAUDE.md" "$root/CLAUDE.local.md"; do
-            [ -f "$f" ] && d=$(gen "$f" check) || continue
+          for f in ${rpaths[@]+"${rpaths[@]}"}; do
+            d=$(gen "$f" check) || continue
             out+="${f#"$root"/}$(tnote "$f")"$'\n'"$d"$'\n'
             [ -n "$pv" ] && continue
             g=$(tf "$f") || { out+="$g"$'\n'; rc=1; continue; }
@@ -1386,16 +1391,15 @@ if [ -n "$move$link" ]; then
   # the handoff line names the configured pending.file (a moved one too), not the path it had
   # (first, so it wins over a moving folder the old file was in; not in lrel: a tracked CLAUDE.md isn't refused for it)
   [ -z "$hand_cfg" ] || [ -z "$hline" ] || [ "$hline" = "$hand_cfg" ] || relines=("$hline	$hand_cfg" ${relines[@]+"${relines[@]}"})
-  # The section files: CLAUDE.local.md, and CLAUDE.md unless git tracks it (a tracked one is never written).
+  # The section files: the rule files, but a CLAUDE.md or AGENTS.md git tracks (a tracked one is never written).
   map=$(printf '%s\n' ${relines[@]+"${relines[@]}"})
-  secs=(); [ ! -f "$root/CLAUDE.local.md" ] || secs+=("$root/CLAUDE.local.md")
-  if [ -f "$root/CLAUDE.md" ]; then
-    if git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1; then
-      bq "$root/CLAUDE.md" > "$root/CLAUDE.md.n" || exit 1
-      tl=$(map=$(printf '%s\n' ${lrel[@]+"${lrel[@]}"}); rew "$root/CLAUDE.md.n" check); rm -f "$root/CLAUDE.md.n"   # the section's lines only, not prose
-      [ -z "$move" ] || [ -z "$tl" ] || { echo "refused: the committed CLAUDE.md holds coordinator path lines; move them to CLAUDE.local.md first, then run this again:"; sed 's/^/  /' <<<"$tl"; exit 1; }
-    else secs+=("$root/CLAUDE.md"); fi
-  fi
+  secs=() x=" $(rules_tracked | tr '\n' ' ')"
+  for f in $rfiles; do
+    [[ $x == *" $f "* ]] || { secs+=("$root/$f"); continue; }
+    bq "$root/$f" > "$root/$f.n" || exit 1
+    tl=$(map=$(printf '%s\n' ${lrel[@]+"${lrel[@]}"}); rew "$root/$f.n" check); rm -f "$root/$f.n"   # the section's lines only, not prose
+    [ -z "$move" ] || [ -z "$tl" ] || { echo "refused: the committed $f holds coordinator path lines; move them to CLAUDE.local.md first, then run this again:"; sed 's/^/  /' <<<"$tl"; exit 1; }
+  done
   # The adapter's paths, quoted or not: its pending line cats the handoff, which would otherwise read a moved file.
   ad=$root/.claude/session-status-adapter; ads=
   if [ -f "$ad" ] && [ -n "$(RQ=word rew "$ad" check)" ]; then
@@ -1517,7 +1521,7 @@ x=$(config tasks.example 2>/dev/null)
 # The tracker's ticket URL, from the project's docs.
 tracker_url=
 if [ "$keys" = tracker ]; then
-  docs=$(cd "$root" && { ls CLAUDE.md CLAUDE.local.md README* 2>/dev/null; find docs -name '*.md' 2>/dev/null | head -200; })
+  docs=$(cd "$root" && { ls $rfiles README* 2>/dev/null; find docs -name '*.md' 2>/dev/null | head -200; })
   tracker_url=$(cd "$root" && [ -n "$docs" ] && grep -hoE "https?://[^ )>\"'\`]+/browse/$prefix-" $docs 2>/dev/null | head -1 | sed 's#/browse/.*#/browse/{key}#')
   [ -n "$tracker_url" ] || tracker_url=$(cd "$root" && [ -n "$docs" ] && grep -hoE "https://linear\.app/[^/ ]+/issue/$prefix-" $docs 2>/dev/null | head -1 | sed 's#/issue/.*#/issue/{key}#')
 fi
@@ -1534,7 +1538,7 @@ if [ "$keys" = tracker ]; then
 else branch_pattern="<key>"; fi
 # Worktrees: a script CLAUDE.md names, an existing .worktrees/, else EnterWorktree (one repo) or git worktree add.
 worktree_cmd= worktree_line=
-script=$(cd "$root" && grep -hoE '[~/A-Za-z0-9_.-]*-wt\b' CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1)
+script=$(cd "$root" && grep -hoE '[~/A-Za-z0-9_.-]*-wt\b' $rfiles /dev/null 2>/dev/null | head -1)
 if [ -n "$script" ]; then worktree_cmd="$script <key>" worktree_line=1
 elif [ "${#repos[@]}" = 0 ]; then worktree_cmd="none (no git repo here)"
 elif [ "${#repos[@]}" -gt 1 ] || [ -d "$first/.worktrees" ]; then
@@ -1543,9 +1547,12 @@ else worktree_cmd="EnterWorktree (under .claude/worktrees/)"; fi
 x=$(config worktrees.command 2>/dev/null); [ -z "$x" ] || worktree_cmd=$x worktree_line=1
 x=$(config tasks.branch 2>/dev/null); [ "$x" = '<key>' ] || [ -z "$x" ] || branch_pattern=$x
 x=$(coord_json 2>/dev/null | jq -r '.default_branch // empty | strings'); [ -z "$x" ] || default_branch=$(config default_branch 2>/dev/null)
-# Where things go: the section in CLAUDE.local.md when CLAUDE.md is tracked; the files in the state folder P.
-section_file=CLAUDE.md
-[ -n "$top" ] && git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 && section_file=CLAUDE.local.md
+# Where things go: the section in AGENTS.md when the rules live there, else CLAUDE.md; in CLAUDE.local.md when git
+# tracks either; the files in the state folder P.
+section_file=CLAUDE.md; [[ $'\n'$rfiles$'\n' != *$'\n'AGENTS.md$'\n'* ]] || section_file=AGENTS.md
+[ -z "$(rules_tracked)" ] || section_file=CLAUDE.local.md
+# a committed CLAUDE.md this checkout lacks (deleted here, or a link to no file) isn't in rfiles, and is tracked all the same
+[[ $rfiles == *CLAUDE.md* || $rfiles == *AGENTS.md* ]] || ! git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 || section_file=CLAUDE.local.md
 urls=-   # built after the corrections, from a corrected repo_slug or tracker_url too, unless urls itself is given
 
 # A committed repo file answers the repo keys, in every mode (an explicit tracker= / host= below still wins).
@@ -1731,8 +1738,8 @@ if [ "$mode" = team_memory ]; then
   [ -z "$prnote" ] || echo "$prnote"
   exit 0
 fi
-# The team section: claude-section.md's Reserved list (team_sec) in the committed CLAUDE.md. Once this checkout's
-# CLAUDE.md has it, no personal section is written (has_section: hooks/section.sh adds the rest); until the team PR
+# The team section: claude-section.md's Reserved list (team_sec) in the committed CLAUDE.md (or its AGENTS.md: tsecf). Once this checkout's
+# file has it, no personal section is written (has_section: hooks/section.sh adds the rest); until the team PR
 # merges the personal one holds the list, so no session goes without it. Shared mode adds it in one
 # repo only (a workspace's sessions start above the team repo and wouldn't read its CLAUDE.md), and the personal
 # section then goes to CLAUDE.local.md, unless section_file= was said.
@@ -1743,8 +1750,19 @@ if [ -n "$top" ]; then
     tsec_need=1; [[ " ${over[*]-} " == *" section_file="* ]] || section_file=CLAUDE.local.md
   fi
 fi
-# tsec_missing: origin/<default>'s CLAUDE.md lacks the team section
-tsec_missing() { ! git -C "$trepo" show "origin/$tdb:${srel}CLAUDE.md" 2>/dev/null | grep -qxF "$team_head"; }
+# tsec_missing: origin/<default>'s rule files lack the team section; sets tsecf, the file it goes to: CLAUDE.md, or the
+# AGENTS.md that one imports or links to there (git's blob of a link is its target)
+tsecf=${srel}CLAUDE.md
+tsec_missing() {
+  local c a o=origin/$tdb:$srel; c=$(git -C "$trepo" show "${o}CLAUDE.md" 2>/dev/null) a=
+  tsecf=${srel}CLAUDE.md
+  if [[ $(git -C "$trepo" ls-tree "origin/$tdb" -- "${srel}AGENTS.md") == 100* ]]; then   # a file, not a link
+    if [[ $(git -C "$trepo" ls-tree "origin/$tdb" -- "$tsecf") == 120000* ]]; then [[ $c != AGENTS.md && $c != ./AGENTS.md ]] || tsecf=${srel}AGENTS.md
+    elif imports_agents <<<"$c"; then tsecf=${srel}AGENTS.md; fi
+  fi
+  [ "$tsecf" = "${srel}CLAUDE.md" ] || a=$(git -C "$trepo" show "${o}AGENTS.md" 2>/dev/null)
+  ! grep -qxF "$team_head" <<<"$c"$'\n'"$a"
+}
 [ -z "$tsec_need" ] || tsec_missing || tsec_need=
 # key_pattern isn't written: the adapter answers it for session keys, and a tracker key's prefix would narrow the
 # default PROJ-123 pattern. It's the user's override only.
@@ -1787,12 +1805,12 @@ if [ "${#review[@]}" -gt 0 ]; then
   for t in "${review[@]}"; do shared_lines+="     ${sd#"$root"/}/${t%@*} (sha256 ${t##*@})"$'\n'; done
   shared_lines+="   To trust them as they are now: --trust=$(sed 's/ / --trust=/g' <<<"${review[*]}")$( [[ " ${review[*]} " == *" session-status-adapter@"* ]] && [ -z "$(adapter_path "$root" 2>/dev/null)" ] && printf ' (the committed adapter is then used, no local one written)')"$'\n'
 fi
-[ -z "$shared" ] || shared_lines+="   Shared (a team PR, read by every collaborator once merged): $([ -n "$repo_tracked" ] && printf '%s is committed already, so only ' "$trel/coordination.json" || printf '%s (repo keys only: tracker, host, features.review_inbox, the task, branch and worktree facts) and ' "$trel/coordination.json")the .gitattributes line $gattr$([ -n "$tsec_need" ] && printf ', and a team section "%s" in %sCLAUDE.md (the reserved actions; no paths or names)' "${team_head#\#\# }" "$srel"), committed on $tb in a worktree from origin/$tdb. Personal (out of git, this machine only): everything else here."$'\n'
+[ -z "$shared" ] || shared_lines+="   Shared (a team PR, read by every collaborator once merged): $([ -n "$repo_tracked" ] && printf '%s is committed already, so only ' "$trel/coordination.json" || printf '%s (repo keys only: tracker, host, features.review_inbox, the task, branch and worktree facts) and ' "$trel/coordination.json")the .gitattributes line $gattr$([ -n "$tsec_need" ] && printf ', and a team section "%s" in %s (the reserved actions; no paths or names)' "${team_head#\#\# }" "$tsecf"), committed on $tb in a worktree from origin/$tdb. Personal (out of git, this machine only): everything else here."$'\n'
 # A newcomer's clone: the committed repo file answers the repo keys, so none is asked; the team files found are named.
 if [ -n "$repo_tracked" ] && [ "$state" != configured ] && [ "$mode" = propose ]; then
   tfl=(); for x in "memory.md memory:memory" review-brief.md:review-brief session-status-adapter:adapter; do
     [ -z "$(git -C "$(dirname "$cfg_repo")" ls-files -- ${x%%:*} 2>/dev/null | head -1)" ] || tfl+=("${x#*:}"); done
-  ! git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 || ! grep -qxF "$team_head" "$root/CLAUDE.md" || tfl+=(section)
+  ! team_sec_here || tfl+=(section)
   shared_lines+="   Shared coordination found: ${cfg_repo#"$root"/} is committed (team files: ${tfl[*]:-none besides it}), so its repo keys apply as they are and none is asked. Yours: trust, delegation, terminal; written out of git, nothing tracked."$'\n'
 fi
 # --plugin (with --shared): .claude/settings.json in the team PR enables the plugin for whoever trusts the folder.
@@ -1930,7 +1948,7 @@ fill() { # template, then flags: lines starting {{?FLAG}} kept when FLAG is set,
 tsec=
 if [ -n "$tsec_need" ]; then
   tsec=$(team_sec=1 fill claude-section.md)
-  bad=$(team_scrub "${srel}CLAUDE.md (team section)" "$tsec" | sort -u)
+  bad=$(team_scrub "$tsecf (team section)" "$tsec" | sort -u)
   [ -z "$bad" ] || { echo "refused: --shared: these lines would put personal details in a team file (correct the fact with KEY=VALUE); setup stopped before writing:"; sed 's/^/  /' <<<"$bad"; exit 1; }
 fi
 wrote=()
@@ -1999,8 +2017,8 @@ else printf 'Wrote:\n'; printf '  %s\n' "${wrote[@]}"; fi
 # checkout), for one team PR.
 if [ -n "$shared" ]; then
   echo "Personal: everything above, out of git (.git/info/exclude, $section_file, $P): this machine only."
-  [ -z "$tsec_need" ] || [ ! -e "$root/CLAUDE.md" ] || git -C "$root" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 ||
-    echo "Note: this checkout's CLAUDE.md is untracked and the team PR adds one: move its lines to CLAUDE.local.md before pulling the merge."
+  [ -z "$tsec_need" ] || [ ! -e "$top/$tsecf" ] || git -C "$top" ls-files --error-unmatch "$tsecf" >/dev/null 2>&1 ||
+    echo "Note: this checkout's ${tsecf##*/} is untracked and the team PR adds one: move its lines to CLAUDE.local.md before pulling the merge."
   if [ -z "$tj$ga_need$tsec_need$plug_need" ]; then echo "Shared: origin/$tdb has the team files already: no team PR."
   else
     tf=()
@@ -2025,14 +2043,14 @@ if [ -n "$shared" ]; then
       tf+=("${srel}$sjs (enables the plugin for whoever trusts the folder: off unless --plugin)")
     fi
     if [ -n "$tsec" ]; then
-      f=$wt/${srel}CLAUDE.md; mkdir -p "$(dirname "$f")" || tfail "writing ${srel}CLAUDE.md failed"
+      f=$wt/$tsecf; mkdir -p "$(dirname "$f")" || tfail "writing $tsecf failed"
       [ ! -s "$f" ] || { [ -z "$(tail -c1 "$f")" ] || echo; echo; } >> "$f"
-      printf '%s\n' "$tsec" >> "$f" || tfail "writing ${srel}CLAUDE.md failed"
-      tf+=("${srel}CLAUDE.md (team section \"${team_head#\#\# }\": the reserved actions; no paths or names)")
+      printf '%s\n' "$tsec" >> "$f" || tfail "writing $tsecf failed"
+      tf+=("$tsecf (team section \"${team_head#\#\# }\": the reserved actions; no paths or names)")
     fi
-    tmsg="coordination: shared setup ($([ -n "$tj" ] && printf 'repo keys, ')$([ -n "$tsec" ] && printf 'team CLAUDE.md section, ')$([ -n "$plug_need" ] && printf 'plugin enablement, ')merge=union for team memory)"
+    tmsg="coordination: shared setup ($([ -n "$tj" ] && printf 'repo keys, ')$([ -n "$tsec" ] && printf 'team %s section, ' "${tsecf##*/}")$([ -n "$plug_need" ] && printf 'plugin enablement, ')merge=union for team memory)"
     # -f: an ignore rule (this clone's own exclude, or one like .claude/*) would hide the team folder
-    git -C "$wt" add -f -- ${tj:+"$trel/coordination.json"} ${ga_need:+.gitattributes} ${tsec:+"${srel}CLAUDE.md"} ${plug_need:+"${srel}$sjs"} &&
+    git -C "$wt" add -f -- ${tj:+"$trel/coordination.json"} ${ga_need:+.gitattributes} ${tsec:+"$tsecf"} ${plug_need:+"${srel}$sjs"} &&
       git -C "$wt" commit -q -m "$tmsg" || tfail "the commit in $wt failed"
     turl=$(git -C "$trepo" config --get remote.origin.url)
     pr="git -C $wt push -u origin $tb" prnote=

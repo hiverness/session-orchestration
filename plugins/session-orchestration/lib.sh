@@ -160,11 +160,37 @@ find_root() {
   # cd and pwd -P: git prints C:/... on Windows (Git Bash) where the walk prints /c/...
   if d=$(git rev-parse --show-toplevel 2>/dev/null); then (cd "$d" 2>/dev/null && pwd -P) || echo "$d"; else pwd -P; fi
 }
+# imports_agents: the CLAUDE.md on stdin imports the AGENTS.md beside it (`@AGENTS.md`, as Claude Code reads an import:
+# a word of its own, outside a fenced block and inline code). A fence closes on its own character, as long or longer.
+imports_agents() {
+  awk '{ sub(/\r$/, ""); s = $0; sub(/^[ \t]+/, "", s); c = substr(s, 1, 1); n = 0 }
+    c == "`" || c == "~" { while (substr(s, n + 1, 1) == c) n++; r = substr(s, n + 1) }
+    f != "" { if (c == f && n >= m && r ~ /^[ \t]*$/) f = ""; next }
+    n >= 3 && (c == "~" || r !~ /`/) { f = c; m = n; next }
+    { gsub(/``[^`]+(`[^`]+)*``/, "x"); gsub(/`[^`]*`/, "x") }
+    /(^|[ \t])@(\.\/)?AGENTS\.md([ \t]|$)/ { y = 1 }
+    END { exit !y }'
+}
+# rule_files [ROOT]: the files that hold ROOT's rules, one name per line, in the order they are read: CLAUDE.md,
+# AGENTS.md when CLAUDE.md imports it or is a symlink to it, CLAUDE.local.md. Each real file once, a CLAUDE.md that is
+# the link as AGENTS.md: a write there keeps the link. An AGENTS.md that is a link itself isn't listed (a write would
+# replace the link, or change the file behind it). Every reader and writer of "CLAUDE.md's" lines goes through it.
+rule_files() (
+  cd "${1:-${ROOT:-$(find_root)}}" 2>/dev/null || exit 0
+  a=
+  if [ -L CLAUDE.md ] && [ ! -L AGENTS.md ] && [ CLAUDE.md -ef AGENTS.md ]; then a=1
+  elif [ -f CLAUDE.md ]; then
+    echo CLAUDE.md
+    [ ! -f AGENTS.md ] || [ -L AGENTS.md ] || [ CLAUDE.md -ef AGENTS.md ] || ! imports_agents < CLAUDE.md || a=1
+  fi
+  [ -z "$a" ] || echo AGENTS.md
+  [ ! -f CLAUDE.local.md ] || [ CLAUDE.local.md -ef CLAUDE.md ] || { [ -n "$a" ] && [ CLAUDE.local.md -ef AGENTS.md ]; } || echo CLAUDE.local.md
+)
 # claude_line RE [ROOT]: the backticked text right after RE (a sed ERE from the line's start up to the backtick: the
-# label) on the first line of ROOT's CLAUDE.md, else its CLAUDE.local.md, that has it (ROOT: $ROOT, else find_root), as
+# label) on the first line of ROOT's rule_files that has it (ROOT: $ROOT, else find_root), as
 # written; empty when none. The one recognizer of the setup section's path lines (or a person's line with the same
-# label): the resolvers below and setup read them through it.
-claude_line() { (cd "${2:-${ROOT:-$(find_root)}}" 2>/dev/null && sed -nE "s/$1\`([^\`]+)\`.*/\1/p" CLAUDE.md CLAUDE.local.md 2>/dev/null | head -1); return 0; }
+# label): the resolvers below and setup read them through it. "CLAUDE.md names" below means any of those files.
+claude_line() { (cd "${2:-${ROOT:-$(find_root)}}" 2>/dev/null && sed -nE "s/$1\`([^\`]+)\`.*/\1/p" $(rule_files .) /dev/null 2>/dev/null | head -1); return 0; }
 # claude_path RE [ROOT]: claude_line's text as an absolute path (relative: to ROOT; ~: HOME), no trailing /.
 claude_path() {
   local root=${2:-${ROOT:-$(find_root)}} r; r=$(claude_line "$1" "$root")
@@ -223,26 +249,26 @@ git_default_branch() {
   git -C "$1" rev-parse -q --verify main >/dev/null 2>&1 || ! git -C "$1" rev-parse -q --verify master >/dev/null 2>&1 || { echo master; return; }
   echo main
 }
-# has_section [ROOT]: ROOT's CLAUDE.md or CLAUDE.local.md has setup's section, which holds the Reserved list: its
+# has_section [ROOT]: one of ROOT's rule_files has setup's section, which holds the Reserved list: its
 # heading (the personal or the team one), or an older section's replies line. Without it ROOT isn't set up (session-init's
 # state) and section_text is empty, so no session reads "except what CLAUDE.md's Reserved list names" with none there.
 has_section() {
   local root=${1:-${ROOT:-$(find_root)}}
-  (cd "$root" 2>/dev/null && grep -qxF -e '## Cross-session messages' -e '## Coordinated sessions (team)' CLAUDE.md CLAUDE.local.md 2>/dev/null) ||
+  (cd "$root" 2>/dev/null && grep -qxF -e '## Cross-session messages' -e '## Coordinated sessions (team)' $(rule_files .) /dev/null 2>/dev/null) ||
     [ -n "$(claude_line '.*[Rr]eplies folder[^`]*' "$root")" ]
 }
 SECTION_HEAD='## Coordination (session-orchestration hook, from config)'
 # section_text [ROOT]: the coordination lines for ROOT's sessions, from config and the state folder (setup wrote them
 # into CLAUDE.md before layout 19): the coordinator and its parent (coordinator.parent), approvals.delegate's value, task names, branches, worktrees, the
 # replies folder, project memory, the handoff file and, with features.mail on, the mail command, under SECTION_HEAD. hooks/section.sh adds them at session start;
-# session-status --section prints them. An item that a line of ROOT's CLAUDE.md or CLAUDE.local.md has already (by its
+# session-status --section prints them. An item that a line of ROOT's rule_files has already (by its
 # start, or a path's label) is left out: that file is in context too, and the line is the person's. Empty when ROOT
 # isn't set up (no replies folder, or no section: has_section) or every item is left out.
 section_text() (
   root=${1:-${ROOT:-$(find_root)}}; cd "$root" 2>/dev/null || exit 0
   has_section "$root" || exit 0
   rp=$(replies_path "$root"); [ -n "$rp" ] || exit 0
-  md=$'\n'$(cat CLAUDE.md CLAUDE.local.md 2>/dev/null)
+  md=$'\n'$(awk 1 $(rule_files .) /dev/null 2>/dev/null)   # not cat: a one-line CLAUDE.md may end without a newline
   has() { local a; for a; do [[ $md == *$'\n'"$a"* ]] && return 0; done; return 1; }
   coord_memo=$(coord_json) coord_memo_pwd=$PWD
   n=$(coord_name "$root") ex=$(config tasks.example 2>/dev/null) br=$(config tasks.branch 2>/dev/null)

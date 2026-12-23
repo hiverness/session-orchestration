@@ -72,6 +72,43 @@ gh_offline() { printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/gh" && chmod +x "$tmp/bi
 acme_repo() { a=$(mkdir -p "$tmp/init/acme" && cd "$tmp/init/acme" && pwd -P)
   git -C "$a" init -q -b main && git -C "$a" remote add origin git@github.com:acme/app.git && echo '# app' > "$a/CLAUDE.md"
   git -C "$a" add CLAUDE.md && gc "$a" -m 'ACME-1: init' && gc "$a" --allow-empty -m 'ACME-12: work' && gc "$a" --allow-empty -m typo; }
+# old18 ROOT: the section setup wrote up to layout 18 (no tracker), as it rendered for ROOT (frozen: setup writes only
+# the Reserved list now, and session start adds the rest)
+old18() {
+  local n p; n=${1##*/} p=$(pof "$1")
+  cat <<EOF
+## Cross-session messages
+
+- Messages between sessions follow the \`session-orchestration\` plugin. The coordinator runs from this folder
+  (\`$n-coordinator\`).
+- Whether a coordinator's message counts as the user's approval is \`approvals.delegate\` in
+  \`.claude/coordination.local.json\` (\`session-status --config approvals.delegate\`).
+- **Reserved**, even when approvals are delegated: the user approves in your session, or via a verified relayed approval:
+  - merging into or pushing to \`main\`;
+  - deploys, releases, anything on production;
+  - anything sent under the user's name (PR or issue comments, chat, email);
+  - anything hard to undo (deleting data, force-pushing a shared branch). When in doubt, it's reserved.
+- A task is its session's name, \`$n-<short-desc>\`: start it with \`claude --bg --model M --effort E -n $n-<short-desc>\` (M, E: what \`session-status --kind <kind> $n-<short-desc>\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`).
+  Branches: \`<key>\` from \`origin/main\`.
+- Replies folder (status reports, plans, review reports): \`$p/replies/\`.
+- Project memory: \`$p/memory.md\`. Coordinator handoff file: \`$p/pending.md\`.
+EOF
+}
+# lr ROOT FN ARG…: lib.sh's FN in ROOT, as setup sees it (a resolver once m16 took the path lines)
+lr() { (cd "$1" && HOME=$tmp XDG_STATE_HOME=$tmp/state && . "$here/../../lib.sh" && "${@:2}"); }
+# --write --move: an older setup's files into the state folder. old ROOT ORCH REPLIES: ROOT's fresh setup made an
+# older one, its memory and handoff in ORCH and its replies in REPLIES (each as its line says it: relative or absolute).
+old() {
+  local r=$1 p f c o r2 x y; p=$(pof "$1"); init "$r" --write >/dev/null
+  o=$2; [[ $o == /* ]] || o=$r/$o; r2=$3; [[ $r2 == /* ]] || r2=$r/$r2
+  mkdir -p "$(dirname "$r2")" && mv "$p/replies" "${r2%/}" && mkdir -p "$o" && mv "$p/memory.md" "$p/memory" "$p/pending.md" "$o/"
+  f=$r/CLAUDE.md; git -C "$r" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 && f=$r/CLAUDE.local.md
+  old18 "$r" > "$f"
+  # bash 3.2 splits ${c//PAT/REP} at a / inside a quoted PAT: both go in variables
+  c=$(cat "$f"); x=$p/replies/ y=$3; c=${c//"$x"/$y}; x=$p/ y=$2/; c=${c//"$x"/$y}; printf '%s\n' "$c" > "$f"
+  f=$r/.claude/session-status-adapter; c=$(cat "$f"); c=${c//"$x"/$y}; printf '%s\n' "$c" > "$f"   # pending) cat 'ORCH/pending.md'
+}
+lst() { (cd "$1" && find . -path ./.git -prune -o -type f -print | sort | while read -r f; do echo "$f $(cksum < "$f")"; done); }
 hu() { printf '{"type":"user","origin":{"kind":"human"},"timestamp":"%s","message":{"content":"%s"}}\n' "$1" "$2"; }
 sess() { printf '{"sessionId":"%s","name":"%s","cwd":"%s","kind":"%s","status":"%s","state":"blocked","pid":%s}' "$1" "$2" "$root" "${5:-background}" "$3" "$4"; }
 setacct() { echo "[$2]" > "$tmp/agents-$1.json"; }
@@ -4339,42 +4376,6 @@ fi
 
 if section move; then
 gh_offline
-# old18 ROOT: the section setup wrote up to layout 18 (no tracker), as it rendered for ROOT (frozen: setup writes only
-# the Reserved list now, and session start adds the rest)
-old18() {
-  local n p; n=${1##*/} p=$(pof "$1")
-  cat <<EOF
-## Cross-session messages
-
-- Messages between sessions follow the \`session-orchestration\` plugin. The coordinator runs from this folder
-  (\`$n-coordinator\`).
-- Whether a coordinator's message counts as the user's approval is \`approvals.delegate\` in
-  \`.claude/coordination.local.json\` (\`session-status --config approvals.delegate\`).
-- **Reserved**, even when approvals are delegated: the user approves in your session, or via a verified relayed approval:
-  - merging into or pushing to \`main\`;
-  - deploys, releases, anything on production;
-  - anything sent under the user's name (PR or issue comments, chat, email);
-  - anything hard to undo (deleting data, force-pushing a shared branch). When in doubt, it's reserved.
-- A task is its session's name, \`$n-<short-desc>\`: start it with \`claude --bg --model M --effort E -n $n-<short-desc>\` (M, E: what \`session-status --kind <kind> $n-<short-desc>\` prints; paste the rest it prints too: \` --advisor A\`, \` --disallowedTools=…\`).
-  Branches: \`<key>\` from \`origin/main\`.
-- Replies folder (status reports, plans, review reports): \`$p/replies/\`.
-- Project memory: \`$p/memory.md\`. Coordinator handoff file: \`$p/pending.md\`.
-EOF
-}
-# lr ROOT FN ARG…: lib.sh's FN in ROOT, as setup sees it (a resolver once m16 took the path lines)
-lr() { (cd "$1" && HOME=$tmp XDG_STATE_HOME=$tmp/state && . "$here/../../lib.sh" && "${@:2}"); }
-# --write --move: an older setup's files into the state folder. old ROOT ORCH REPLIES: ROOT's fresh setup made an
-# older one, its memory and handoff in ORCH and its replies in REPLIES (each as its line says it: relative or absolute).
-old() {
-  local r=$1 p f c o r2 x y; p=$(pof "$1"); init "$r" --write >/dev/null
-  o=$2; [[ $o == /* ]] || o=$r/$o; r2=$3; [[ $r2 == /* ]] || r2=$r/$r2
-  mkdir -p "$(dirname "$r2")" && mv "$p/replies" "${r2%/}" && mkdir -p "$o" && mv "$p/memory.md" "$p/memory" "$p/pending.md" "$o/"
-  f=$r/CLAUDE.md; git -C "$r" ls-files --error-unmatch CLAUDE.md >/dev/null 2>&1 && f=$r/CLAUDE.local.md
-  old18 "$r" > "$f"
-  # bash 3.2 splits ${c//PAT/REP} at a / inside a quoted PAT: both go in variables
-  c=$(cat "$f"); x=$p/replies/ y=$3; c=${c//"$x"/$y}; x=$p/ y=$2/; c=${c//"$x"/$y}; printf '%s\n' "$c" > "$f"
-  f=$r/.claude/session-status-adapter; c=$(cat "$f"); c=${c//"$x"/$y}; printf '%s\n' "$c" > "$f"   # pending) cat 'ORCH/pending.md'
-}
 # (m1) replies in the old state folder, memory, handoff and its archive in .claude/orchestration, the briefs and tasks
 # in .claude: all move, the lines follow, emptied folders go and a stray file is named; a second run moves nothing.
 m=$(mkdir -p "$tmp/init/m1" && cd "$tmp/init/m1" && pwd -P); git -C "$m" init -q && echo '# m' > "$m/CLAUDE.md" && git -C "$m" add . && gc "$m" -m i
@@ -4491,7 +4492,6 @@ pb=$(pof "$mb"); out=$(init "$mb" --write --move) && [ -f "$pb/pending.md" ] && 
 # all three, backs up the files it rewrote, logs each step and stamps P/setup.json; a second run is a no-op.
 # No process here outlives its command: nothing runs in the background.
 L=$(sed -n 's/^LAYOUT=//p' "$here/../../lib.sh")   # the layout --migrate stamps
-lst() { (cd "$1" && find . -path ./.git -prune -o -type f -print | sort | while read -r f; do echo "$f $(cksum < "$f")"; done); }
 m=$(mkdir -p "$tmp/init/g1" && cd "$tmp/init/g1" && pwd -P); git -C "$m" init -q; pm=$(pof "$m"); ps="~${pm#"$tmp"}/setup.json"   # tilde: HOME is $tmp
 old "$m" .claude/orchestration .claude/orchestration/replies/; echo n > "$m/.claude/orchestration/rnd-brief.md"
 # A hand-made local adapter's paths, unquoted and double-quoted: the move rewrites them too.
@@ -5079,6 +5079,97 @@ grep -qxF '[m16 auto] done' <<<"$out" && ! grep -qF 'PROJ-7' "$f" && grep -qxF -
   grep -qxF -- "$tk" <<<"$sec" && grep -qxF -- '- Branches: `feature/<key>` from `origin/dev`.' <<<"$sec" && ! grep -q 'Worktrees' <<<"$sec" ||
   { echo "migrate (m16) tracker: $out / $(cat "$f") / $(cat "$rf") / $sec"; exit 1; }
 
+fi
+
+if section agents-md; then
+# Rules in AGENTS.md (lib.sh rule_files): CLAUDE.md imports it (`@AGENTS.md`) or is a symlink to it; a plain CLAUDE.md
+# beside an AGENTS.md it doesn't name keeps every reader and writer where it was.
+gh_offline
+new() { m=$(mkdir -p "$tmp/init/$1" && cd "$tmp/init/$1" && pwd -P); pm=$(pof "$m"); }
+# origin NAME: $m's origin, a local bare repo behind a GitHub URL
+origin() { to=$(mkdir -p "$tmp/init/$1.git" && cd "$tmp/init/$1.git" && pwd -P); git -C "$to" init -q --bare -b main
+  git -C "$m" remote add origin https://github.com/o/app.git; git -C "$m" config url."$to".insteadOf https://github.com/o/app.git
+  git -C "$m" config user.name t; git -C "$m" config user.email t@t; }
+one() { grep -c '^## Cross-session messages$' "$1" || :; }   # how many sections setup wrote there
+# kept: CLAUDE.md is what it was, a link to AGENTS.md or the import
+kept() { if [ "$k" = link ]; then [ "$(readlink "$m/CLAUDE.md")" = AGENTS.md ]; else [ ! -L "$m/CLAUDE.md" ] && [ "$(cat "$m/CLAUDE.md")" = '@AGENTS.md' ]; fi; }
+ag() { if [ "$k" = link ]; then ln -s AGENTS.md "$m/CLAUDE.md"; else echo '@AGENTS.md' > "$m/CLAUDE.md"; fi; }
+rf() { local r; r=$(lr "$m" rule_files "$m" | paste -sd' ' -); [ "$r" = "$2" ] || { echo "rule_files, $1: $r, not: $2"; exit 1; }; }
+new rules; rf none ''
+echo '# a' > "$m/AGENTS.md"; rf 'AGENTS.md alone' ''
+echo '# c' > "$m/CLAUDE.md"; echo l > "$m/CLAUDE.local.md"; rf 'not imported' 'CLAUDE.md CLAUDE.local.md'
+for x in '@AGENTS.md' '@./AGENTS.md' 'Rules: @AGENTS.md (shared)' $'@AGENTS.md\r'; do echo "$x" > "$m/CLAUDE.md"; rf "import: $x" 'CLAUDE.md AGENTS.md CLAUDE.local.md'; done
+printf '@AGENTS.md' > "$m/CLAUDE.md"; rf 'import, no newline' 'CLAUDE.md AGENTS.md CLAUDE.local.md'
+for x in $'````\n```\n~~~\n````\n@AGENTS.md' $'~~~\n```\n~~~\n@AGENTS.md' '`x` @AGENTS.md `y`'; do echo "$x" > "$m/CLAUDE.md"; rf "import after code: $x" 'CLAUDE.md AGENTS.md CLAUDE.local.md'; done
+for x in '`@AGENTS.md`' 'Run `echo @AGENTS.md > CLAUDE.md` first' '``a ` @AGENTS.md b``' '@AGENTS.md.bak' '@docs/AGENTS.md' $'```\n@AGENTS.md\n```' $'````\n```\n@AGENTS.md\n````'; do echo "$x" > "$m/CLAUDE.md"; rf "no import: $x" 'CLAUDE.md CLAUDE.local.md'; done
+ln -sf AGENTS.md "$m/CLAUDE.md"; rf symlink 'AGENTS.md CLAUDE.local.md'
+ln -sf AGENTS.md "$m/CLAUDE.local.md"; rf 'both linked: the file once' AGENTS.md
+rm "$m/CLAUDE.md" "$m/CLAUDE.local.md" "$m/AGENTS.md"; echo '# c' > "$m/CLAUDE.md"; ln -s CLAUDE.md "$m/AGENTS.md"; rf 'AGENTS.md the link' CLAUDE.md
+echo '@AGENTS.md' > "$m/CLAUDE.md"; rm "$m/AGENTS.md"; rf 'import of no file' CLAUDE.md
+echo '# b' > "$m/b.md"; ln -s b.md "$m/AGENTS.md"; rf 'AGENTS.md a link elsewhere' CLAUDE.md
+# --write: the section goes to an untracked AGENTS.md once, CLAUDE.md stays as it is (a repo that imports it, a folder
+# that is no repo with the link); a plain CLAUDE.md gets it itself; beside a tracked AGENTS.md it goes to CLAUDE.local.md
+for k in import link; do
+  new "w$k"; [ $k = link ] || git -C "$m" init -q; echo '# mine' > "$m/AGENTS.md"; ag
+  grep -q '^3\. Files: AGENTS.md (section appended), ' <<<"$(init "$m")" && init "$m" --write >/dev/null && kept && [ "$(head -1 "$m/AGENTS.md")" = '# mine' ] &&
+    [ "$(one "$m/AGENTS.md")" = 1 ] && [ ! -e "$m/CLAUDE.local.md" ] && c=$(lst "$m") && init "$m" --write >/dev/null && [ "$(lst "$m")" = "$c" ] && kept ||
+    { echo "agents-md --write ($k): $(init "$m") / $(ls -l "$m") / $(cat "$m/AGENTS.md")"; exit 1; }
+done
+new plain; echo '# c' > "$m/CLAUDE.md"; echo '# a' > "$m/AGENTS.md"; init "$m" --write >/dev/null
+[ "$(cat "$m/AGENTS.md")" = '# a' ] && [ "$(one "$m/CLAUDE.md")" = 1 ] || { echo "agents-md --write (plain): $(cat "$m/AGENTS.md" "$m/CLAUDE.md")"; exit 1; }
+new trk; k=import; git -C "$m" init -q; echo '# a' > "$m/AGENTS.md"; git -C "$m" add . && gc "$m" -m i; ag; init "$m" --write >/dev/null
+[ "$(cat "$m/AGENTS.md")" = '# a' ] && kept && [ "$(one "$m/CLAUDE.local.md")" = 1 ] || { echo "agents-md --write (tracked): $(git -C "$m" status --short)"; exit 1; }
+new gone; git -C "$m" init -q; ln -s AGENTS.md "$m/CLAUDE.md"; git -C "$m" add . && gc "$m" -m i; init "$m" --write >/dev/null   # the committed link names no file here
+[ ! -e "$m/AGENTS.md" ] && [ "$(one "$m/CLAUDE.local.md")" = 1 ] && [ -z "$(git -C "$m" status --short)" ] || { echo "agents-md --write (dangling): $(git -C "$m" status --short)"; exit 1; }
+# --move, and --migrate (m7, then m16): the lines in AGENTS.md follow the files, then go, backed up; CLAUDE.md stays
+# oldag: an older setup of $m, its section in AGENTS.md
+oldag() { old "$m" .claude/orchestration .claude/orchestration/replies/; rm -f "$m/AGENTS.md"; mv "$m/CLAUDE.md" "$m/AGENTS.md"; ag; }
+for k in link import; do
+  new "mv$k"; oldag
+  out=$(init "$m" --write --move) && [ "$(grep -c '^  lines in .* rewritten$' <<<"$out")" = 1 ] && grep -qxF '  lines in AGENTS.md rewritten' <<<"$out" && kept &&
+    grep -qF "Project memory: \`$pm/memory.md\`. Coordinator handoff file: \`$pm/pending.md\`." "$m/AGENTS.md" && [ "$(one "$m/AGENTS.md")" = 1 ] ||
+    { echo "agents-md --move ($k): $out / $(ls -l "$m") / $(cat "$m/AGENTS.md")"; exit 1; }
+  new "mg$k"; oldag; cp "$m/AGENTS.md" "$tmp/ag.md"; out=$(init "$m" --check)
+  [ "$(grep -c '^\[m16 auto\] ' <<<"$out")" = 1 ] && grep -q '^\[m16 auto\] AGENTS.md has ' <<<"$out" || { echo "agents-md m16 check ($k): $out"; exit 1; }
+  out=$(init "$m" --migrate)
+  grep -qxF '[m7 auto] done' <<<"$out" && grep -qxF '[m16 auto] done' <<<"$out" && kept && ! grep -q 'Project memory' "$m/AGENTS.md" && [ "$(one "$m/AGENTS.md")" = 1 ] &&
+    grep -q '^- \*\*Reserved' "$m/AGENTS.md" && [ -f "$pm/memory.md" ] && cmp -s "$tmp/ag.md" "$pm/migrate-backup/$runday/AGENTS.md" ||
+    { echo "agents-md --migrate ($k): $out / $(ls -l "$m") / $(cat "$m/AGENTS.md")"; exit 1; }
+done
+# m10 (an older template's Reserved line) in AGENTS.md
+sed -i.x 's/^- \*\*Reserved.*/- **Reserved**, whatever the above says: the user approves in your session, or via a verified relayed approval:/' "$m/AGENTS.md"; rm "$m/AGENTS.md.x" "$pm/setup.json"
+grep -q '^\[m10 ask\] AGENTS.md ' <<<"$(init "$m" --check)" && out=$(init "$m" --migrate --apply=m10) && grep -qxF '[m10 apply] done' <<<"$out" && kept &&
+  ! grep -q 'whatever the above' "$m/AGENTS.md" || { echo "agents-md m10: $(init "$m" --check) / $out"; exit 1; }
+# a tracked AGENTS.md: --check and --move name it and leave it; m16's lines there go by a team PR that changes it alone
+new mvt; k=import; git -C "$m" init -q -b main; oldag; origin mvt
+git -C "$m" add -f AGENTS.md CLAUDE.md && gc "$m" -m i && git -C "$m" push -q -u origin main; c=$(lst "$m"); rc=0; out=$(init "$m" --write --move) || rc=$?
+[ "$rc" = 1 ] && grep -qxF 'refused: the committed AGENTS.md holds coordinator path lines; move them to CLAUDE.local.md first, then run this again:' <<<"$out" && [ "$(lst "$m")" = "$c" ] &&
+  grep -qF ', and the committed AGENTS.md holds their path lines: move these to CLAUDE.local.md' <<<"$(init "$m" --check)" || { echo "agents-md --move (tracked): $rc $out / $(init "$m" --check)"; exit 1; }
+sed -i.x '/^- Replies folder/d; /^- Project memory/d' "$m/AGENTS.md"; rm "$m/AGENTS.md.x"; gc "$m" -am 'no paths'; git -C "$m" push -q; cp "$m/AGENTS.md" "$tmp/ag.md"
+out=$(init "$m" --migrate --dry-run) || :; grep -q '^\[m16 ask\] ' <<<"$out" || { echo "agents-md m16 (tracked): $out"; exit 1; }
+out=$(init "$m" --migrate --apply=m16) || :; tb=coordination/migrate-m16
+grep -qxF '[m16 apply] done' <<<"$out" && cmp -s "$m/AGENTS.md" "$tmp/ag.md" && kept && grep -qx AGENTS.md <<<"$(git -C "$m" diff --name-only origin/main "$tb")" &&
+  ! grep -qx CLAUDE.md <<<"$(git -C "$m" diff --name-only origin/main "$tb")" && ! grep -q 'Messages between sessions' <<<"$(git -C "$m" show "$tb:AGENTS.md")" ||
+  { echo "agents-md m16 team PR: $out / $(git -C "$m" diff --stat origin/main "$tb")"; exit 1; }
+# --moved: the old checkout's paths in AGENTS.md, through the link
+new mvd; k=link; echo '# a' > "$m/AGENTS.md"; ag; init "$m" --write >/dev/null; echo "- Replies folder (status reports, plans, review reports): \`$pm/replies/\`." >> "$m/AGENTS.md"
+o=$m; mv "$m" "$m.n"; m=$m.n; pm=$(pof "$m")
+out=$(cd "$m" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --moved "$o" 2>&1) || :
+grep -qF "\`$pm/replies/\`" "$m/AGENTS.md" && kept || { echo "agents-md --moved: $out / $(ls -l "$m") / $(cat "$m/AGENTS.md")"; exit 1; }
+# --shared: the team section goes into the committed AGENTS.md; once merged it isn't added again, and a clone sees it
+for k in link import; do
+  new "sh$k"; git -C "$m" init -q -b main; echo '# a' > "$m/AGENTS.md"; ag; origin "sh$k"
+  git -C "$m" add . && gc "$m" -m i && git -C "$m" push -q -u origin main; sb=coordination/setup-$runday
+  grep -qF 'a team section "Coordinated sessions (team)" in AGENTS.md (' <<<"$(init "$m" --shared)" && out=$(init "$m" --write --shared) && grep -qF 'team AGENTS.md section, ' <<<"$out" &&
+    [ "$(git -C "$m" diff --name-only origin/main "$sb" | paste -sd' ' -)" = '.claude/coordination/coordination.json .gitattributes AGENTS.md' ] &&
+    [ "$(git -C "$m" show "$sb:AGENTS.md" | sed -n 1,3p)" = $'# a\n\n## Coordinated sessions (team)' ] && [ -z "$(git -C "$m" status --short)" ] || { echo "agents-md --shared ($k): $out"; exit 1; }
+  git -C "$m/.worktrees/$sb" push -q origin "$sb:main" && git -C "$m" pull -q --ff-only origin main && git -C "$m" worktree remove "$m/.worktrees/$sb" && git -C "$m" branch -q -D "$sb"
+  out=$(init "$m" --write --shared); grep -qxF 'Shared: origin/main has the team files already: no team PR.' <<<"$out" && grep -qE '^team.*: section' <<<"$(init "$m" --check)" ||
+    { echo "agents-md --shared again ($k): $out / $(init "$m" --check)"; exit 1; }
+  c=$tmp/init/cl$k; git clone -q "$to" "$c"; c=$(cd "$c" && pwd -P); git -C "$c" remote set-url origin https://github.com/o/app.git
+  grep -qF '(team files: section)' <<<"$(init "$c")" && init "$c" --write >/dev/null && ! grep -q '^## Cross-session' "$c"/*.md && [ -z "$(git -C "$c" status --short)" ] ||
+    { echo "agents-md clone ($k): $(init "$c")"; exit 1; }
+done
 fi
 
 if section plan; then

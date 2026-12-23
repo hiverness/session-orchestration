@@ -230,6 +230,13 @@ git -C "$root" add CLAUDE.local.md
 check "$(w "$root/CLAUDE.local.md")" deny 'a tracked CLAUDE.local.md'
 git -C "$root" add CLAUDE.md
 check "$(w "$root/CLAUDE.md")" deny 'a tracked CLAUDE.md'
+check "$(w "$root/AGENTS.md")" deny 'a new AGENTS.md in a git repo'
+echo '# a' > "$root/AGENTS.md"
+check "$(w "$root/AGENTS.md")" allow 'an untracked AGENTS.md'
+check "$(w "$root/src/AGENTS.md")" deny 'an AGENTS.md below the root'
+git -C "$root" add AGENTS.md
+check "$(w "$root/AGENTS.md")" deny 'a tracked AGENTS.md'
+git -C "$root" rm -q --cached AGENTS.md; rm "$root/AGENTS.md"
 cp "$root/.git/index" "$tmp/index.keep"; printf 'x' > "$root/.git/index"
 check "$(w "$root/CLAUDE.local.md")" deny 'CLAUDE.local.md when git fails (a corrupt index)'
 cp "$tmp/index.keep" "$root/.git/index"
