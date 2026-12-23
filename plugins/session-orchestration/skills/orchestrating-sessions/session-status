@@ -333,7 +333,7 @@ if [ "${1:-}" = --kind ]; then
     CLAIM_RERUN="${CLAIM_RERUN:-session-status --kind $2 $3 --anyway}" bash "$0" --claim "$cn" ${4:+"$4"} >&2; [ $? != 3 ] || exit 3
   fi
   case $sz in S) e=$(effort_step "$e" -1) ;; L) e=$(effort_step "$e" 1) ;; esac
-  e=$(effort_cap "$e" "$m")   # agy's efforts end at xhigh, carbon's and agy-*'s at high
+  e=$(effort_cap "$e" "$m")   # an agy model's top is what agy lists
   # an agy model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
   if agy_model "$m"; then
     [ $# -lt 3 ] || ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}

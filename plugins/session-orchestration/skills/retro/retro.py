@@ -1147,7 +1147,7 @@ def agy_runs():
             pr = next((a for a in reversed(asked) if not pr or a.endswith("#" + pr)), pr)
         u0 = m.get("u0") if isinstance(m.get("u0"), int) and not isinstance(m.get("u0"), bool) else None
         u1 = end.get("u1") if isinstance(end.get("u1"), int) and not isinstance(end.get("u1"), bool) else None
-        pool = "agy-claude" if str(m.get("model", "")).startswith("agy-claude") else "gemini"
+        pool = "agy-claude" if str(m.get("model", "")).startswith("agy-") else "gemini"
         runs.append({
             "name": m["name"], "at": m["at"], "end_at": end_at, "root": m.get("root") or "", "wt": m.get("wt") or "",
             "done": bool(done), "merged": pr if done == "merged" else "", "nudges": nudges, "u0": u0, "u1": u1, "pool": pool,

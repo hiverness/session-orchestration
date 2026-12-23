@@ -4995,7 +4995,7 @@ rc=0; out=$(run --plan "$plan" --check) || rc=$?
 c6: unknown dep 9
 c6: unknown kind planning
 c6: no done-when
-c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort: high for gemini-4-carbon and agy-*, else xhigh)
+c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort in agy models)
 cycle: c6 → c6
 c2 and c3 both touch docs/*.md ~ docs/guide.md
 EOF
@@ -6312,6 +6312,7 @@ cat > "$tmp/bin/agy" <<EOF
 #!/bin/bash
 case "\$1 \${2:-}" in
   "login --status") [ ! -f $tmp/agy-out ] && exit 0 || exit 1 ;;
+  "models ") [ ! -f $tmp/agy-list-slow ] || exec sleep 5; cat $tmp/agy-list 2>/dev/null; exit ;;
   "usage --json") f=\$(cat $tmp/agy-frac 2>/dev/null || echo 0.75)
     t=\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)
     t5=\$(date -u -r $reset5 +%FT%TZ 2>/dev/null || date -u -d @$reset5 +%FT%TZ)
@@ -6320,9 +6321,14 @@ case "\$1 \${2:-}" in
     else cg=; fi
     echo "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":\$f,\"reset_time\":\"\$t\"},{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"\$t5\"}]}\${cg:+,\$cg}]}}}"; exit 0 ;;
 esac
+# an effort the listing hasn't got for the model is refused, as agy does
+if [ -s $tmp/agy-list ] && [[ " \$* " =~ " --model "([^ ]+)" --effort "([^ ]+) ]]; then
+  grep -q "^\${BASH_REMATCH[1]}-\${BASH_REMATCH[2]}	" $tmp/agy-list || { echo "{\"status\":\"ERROR\",\"response\":\"no such effort\"}"; exit 1; }
+fi
 # the canary: agy's hook, as agy runs it (its hooks.json entry's command, via sh, the payload on stdin; agy-nohook: a
 # hook that never loads); a deny is the answer
 if [[ "\$*" == *agy-gate-canary* ]]; then
+  printf '%s\n' "\$@" > $tmp/agy-canary-args
   [ -f $tmp/agy-nohook ] && { echo '{"status":"SUCCESS","response":"ran it"}'; exit 0; }
   c=\$(jq -r '.["session-orchestration"].PreToolUse[0].hooks[0].command' "\$HOME/.gemini/config/hooks.json")
   jq -nc --arg c 'gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase' --arg d "\$(pwd -P)" \
@@ -6479,6 +6485,29 @@ echo 0 > "$tmp/agy-cfrac"; rc=0; out=$(run --launch ABC-73-ac --kind build -- a 
 [ "$rc" = 1 ] && [[ $out == *'"ABC-73-ac" didn'"'"'t start: AI Pro Claude limit: weekly 100%'*'used up'* ]] &&
   run --changes | grep -q 'AI Pro Claude limit: weekly 100%' || { echo "agy-claude used up: $rc $out"; exit 1; }
 rm -f "$tmp/agy-frac" "$tmp/agy-cfrac" "$tmp/.cache/session-status/usage/agy-claude"*
+# what agy lists (usage/agy-models): a model listed with no effort starts, canary too, without --effort; a later GPT
+# model takes its own top effort; one agy doesn't list doesn't start, and says so
+printf 'Fetching available models...\ngemini-pro-orchestrator\tOrchestrator (Carbon)\ngpt-6-high\tGPT 6 (High)\ngpt-6-xhigh\tGPT 6 (XHigh)\n' > "$tmp/agy-list"
+echo '{"plan": {"models": {"build": "gemini-pro-orchestrator/high", "mechanical": "agy-gpt-6/high", "design": "agy-gpt-7/high"}}}' > "$gcf"
+out=$(run --launch ABC-74-orc --kind build -- a b c 2>&1) && wait_end ABC-74-orc && a=$(cat "$tmp/agy-args") &&
+  grep -A1 -x -- --model <<<"$a" | grep -qx gemini-pro-orchestrator && ! grep -qx -- --effort <<<"$a" && ! grep -qx -- --effort "$tmp/agy-canary-args" ||
+  { echo "--launch, a model with no effort: $out"; exit 1; }
+out=$(run --launch ABC-75-gpt --kind mechanical:L -- a b c 2>&1) && wait_end ABC-75-gpt && a=$(cat "$tmp/agy-args") &&
+  grep -A1 -x -- --model <<<"$a" | grep -qx gpt-6 && grep -A1 -x -- --effort <<<"$a" | grep -qx xhigh || { echo "--launch agy-gpt-6: $out"; exit 1; }
+rc=0; out=$(run --launch ABC-76-no --kind design -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *"agy lists no model gpt-7"* ]] || { echo "--launch, an unlisted model: $rc $out"; exit 1; }
+# with no listing yet, a model the table hasn't got passes config at any effort, and the start holds it at its top; an id
+# with agy's effort suffix is refused, not run at that effort; a hung listing doesn't hold up the usage reading
+rm "$tmp/.cache/session-status/usage/agy-models"
+echo '{"plan": {"models": {"build": "agy-gpt-6/max", "mechanical": "agy-gpt-6-high/xhigh", "design": "agy-gpt-6/low"}}}' > "$gcf"
+out=$(run --launch ABC-77-top --kind build -- a b c 2>&1) && [[ $out == *' · build agy-gpt-6/xhigh · '* ]] && wait_end ABC-77-top || { echo "--launch, held at the listed top: $out"; exit 1; }
+rc=0; out=$(run --launch ABC-78-suf --kind mechanical -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *"write agy-gpt-6/high"* ]] || { echo "--launch, a suffixed id: $rc $out"; exit 1; }
+rc=0; out=$(run --launch ABC-79-low --kind design -- a b c 2>&1) || rc=$?
+[ "$rc" = 1 ] && [[ $out == *"with no effort low (it has: high xhigh)"* ]] || { echo "--launch, an effort under the model's lowest: $rc $out"; exit 1; }
+rm "$tmp/.cache/session-status/usage/agy-models"; touch "$tmp/agy-list-slow"; t0=$SECONDS
+out=$(HOME=$tmp AGY=$tmp/bin/agy bash "$here/agy-run" usage 2>&1) && [ $(( SECONDS - t0 )) -lt 4 ] && [[ $out == *weekly* ]] || { echo "agy-run usage waits for the listing: $(( SECONDS - t0 ))s $out"; exit 1; }
+rm -f "$tmp/agy-list" "$tmp/agy-list-slow" "$tmp/.cache/session-status/usage/agy-models"
 # --plan with agy-claude rows: build emits agy-run start, release and xhigh fail --check
 printf '# PROJ-10\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | build | – | `a.sh` | 30K | agy-claude-opus-5-5/high | ok |\n| 2 | b | release | 1 | `b.sh` | 10K | agy-claude-sonnet-5-5/low | ok |\n| 3 | c | build | 1 | `c.sh` | 10K | agy-claude-opus-5-5/xhigh | ok |\n' > "$pd/PROJ-10.md"
 [[ $(run --plan "$pd/PROJ-10.md" --next) == *"cd $root && AGY_ROOT=$root bash $here/agy-run start PROJ-10-c1 build agy-claude-opus-5-5 high $pd 'Session task: PROJ-10"* ]] &&
