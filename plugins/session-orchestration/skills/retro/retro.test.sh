@@ -52,6 +52,15 @@ out=$(retro sessions 7)
   || fail "sessions: window, peak, usd, human, denial, bang" "$out"
 [ "$(row bbbbbbbb | cut -f6,9)" = $'1\t40000' ] || fail "sessions: the other account's tree" "$out"
 
+# the price table's stamp: the same in every $ output, another one for other rates (RATES), so two totals can be told apart
+rates=$(row bbbbbbbb | awk -F'\t' '{print $NF}')
+[[ $rates =~ ^[0-9a-f]{8}$ ]] || fail "sessions: the rates stamp" "$out"
+[ "$(RATES=1,1,1,1 retro sessions 7 | awk -F'\t' 'NR == 2 {print $NF}')" != "$rates" ] || fail "sessions: other rates, another stamp" "$out"
+for c in "triggers aaaaaaaa 7" "chunks 7" "trial 7" "splits" "units 7" "spend 7 $tmp/sp-rates"; do
+  # shellcheck disable=SC2086
+  grep -q "$rates" <<<"$(retro $c 2>&1)" || fail "$c: names its price table" "$(retro $c 2>&1)"
+done
+
 out=$(retro events 7 2>/dev/null)
 for k in human bang self deny bash; do grep -q $'\t'"$k"$'\t' <<<"$out" || fail "events: a $k row" "$out"; done
 grep -q 'old prompt' <<<"$out" && fail "events: the 2020 line is outside the window" "$out"
@@ -270,7 +279,7 @@ printf 'ABC-9\tIn Review\tt\n  1791804600\tapp#30 merged by Rev\n  1791804600\ta
 out=$(retro units 7 --merged "$tmp/merged.txt" --keys "$tmp/keys.txt" 2>&1)
 grep -qw 'ABC-9' "$tmp/keys.txt" && [ "$(wc -l < "$tmp/keys.txt")" -eq 1 ] || fail "units: --keys writes the sessions' keys on one line" "$(cat "$tmp/keys.txt")"
 grep -q $'^merge\tapp#30\thost\t2026-10-12T11:30\tABC-9' <<<"$out" && grep -q $'^merge\tlib#21\thost' <<<"$out" && ! grep -qE $'^merge\tapp#(11|22|31|32)\thost' <<<"$out" &&
-  grep -q 'merge=6 .* merge_ran=4$' <<<"$out" || fail "units: --merged counts reviewer merges once" "$out"
+  grep -q 'merge=6 .* merge_ran=4 rates=[0-9a-f]*$' <<<"$out" || fail "units: --merged counts reviewer merges once" "$out"
 # The hook's heredoc rule: a body is dropped only after a safe line that ends there.
 # A task session whose prompt says review, answering a reviewer on its own PR (--parent-id): no review posted.
 cat > "$a/pppppppp-0001.jsonl" <<'EOF'
@@ -312,7 +321,7 @@ assert f(f(f("", m), "Act as a coordinator"), "later") == "Act as a coordinator"
 assert f(m, "<bash-input>ls</bash-input>") == m and f(r, "go on") == r and f("", m) == m
 assert f(m, "This session is being continued from a previous conversation") == m
 PY
-[ "$(retro units 7 --project nomatch 2>&1 >/dev/null)" = 'usd=0 review_usd=0.0 merge=0 done=0 post=0 merge_gemini=0 merge_host=0 merge_ran=0' ] || fail "units: --project filters" "$(retro units 7 --project nomatch 2>&1)"
+[ "$(retro units 7 --project nomatch 2>&1 >/dev/null)" = 'usd=0 review_usd=0.0 merge=0 done=0 post=0 merge_gemini=0 merge_host=0 merge_ran=0 rates='"$rates" ] || fail "units: --project filters" "$(retro units 7 --project nomatch 2>&1)"
 out=$(retro context 7 2026-10-12T10:30 other)
 grep -q $'^over\thhhhhhhh\t1\t50000\t250000' <<<"$out" || fail "context: the session over 200K" "$out"
 grep -q $'^fork\tiiiiiiii\tjjjjjjjj\t10' <<<"$out" || fail "context: the fork" "$out"
@@ -412,14 +421,14 @@ EOF
 printf '%s\n' '{"t":1791814200,"k":"chunk","what":"build","model":"opus","effort":"medium","est":50,"act":35}' \
   '{"t":1791795600,"k":"chunk","what":"build","model":"opus","effort":"medium","est":20,"act":20}' >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro chunks 7)
-[ "$(grep -v '^key' <<<"$out")" = $'PROJ-1\t1\tbuild/opus/medium\t50\t35\t60000\t20000\t0\t0.93\t6\t1\tafter\t60\nratio\tbuild\t0.85\tn=2' ] \
+[ "$(grep -v '^key' <<<"$out")" = $'PROJ-1\t1\tbuild/opus/medium\t50\t35\t60000\t20000\t0\t0.93\t6\t1\tafter\t60\nrates\t'"$rates"$'\nratio\tbuild\t0.85\tn=2' ] \
   || fail "chunks: two sessions summed, the log line matched, handoff after a compaction, ratio" "$out"
 out=$(retro chunks 7 --session nnnnnnnn)
 grep -q $'^-\tnnnnnnnn\t?/opus/?\t?\t35\t60000\t' <<<"$out" || fail "chunks --session: summed over its Supersedes: chain, no log" "$out"
 # A name prefix; the predecessor, renamed NAME-prev-1 beside NAME, is counted once, in its successor's chain.
 cp "$a/abcdef01-1111.jsonl" "$tmp/abcdef01.bak"; echo '{"type":"agent-name","agentName":"retro-cont-prev-1"}' >> "$a/abcdef01-1111.jsonl"
 out=$(retro chunks 7 --session retro-); mv "$tmp/abcdef01.bak" "$a/abcdef01-1111.jsonl"
-grep -q $'^-\tnnnnnnnn\t?/opus/?\t?\t35\t60000\t' <<<"$out" && [ "$(grep -vc -e '^key' -e '^ratio' <<<"$out")" = 1 ] || fail "chunks --session: a name prefix" "$out"
+grep -q $'^-\tnnnnnnnn\t?/opus/?\t?\t35\t60000\t' <<<"$out" && [ "$(grep -vc -e '^key' -e '^rat[ei][so]' <<<"$out")" = 1 ] || fail "chunks --session: a name prefix" "$out"
 out=$(retro trial 7)
 # The off arm also has the `Work on ABC-n` sessions above (ABC-1, ABC-9 with merge 11; kkkkkkkk has no requests).
 for m in $'tasks\t1\t3' $'units\t1\t2' $'usd_per_unit_median\t0.93\t3.12' $'usd_per_unit_total\t0.93\t' $'compacts_per_session\t0.5\t' \
@@ -485,7 +494,7 @@ printf '%s\n' "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"
   "{\"t\":1791825000,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"opus\",\"effort\":\"high\",\"sess\":\"$(h kind-worker)\"}" \
   "{\"t\":1791820000,\"k\":\"escalate\",\"what\":\"task\",\"model\":\"opus\",\"effort\":\"high\",\"sess\":\"$(h kind-worker)\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-[ "$(grep -v '^kind' <<<"$out")" = $'build\topus\tmedium\t2\t1\t10.0\t10.0\t1.00\t1\t1\t30\t1\t0\t0.0\t-\t-\nscan\thaiku\tlow\t1\t1\t1.0\t1.0\t0.00\t0\t0\t-\t0\t0\t0.0\t-\t-' ] ||
+[ "$(grep -v '^kind' <<<"$out")" = $'build\topus\tmedium\t2\t1\t10.0\t10.0\t1.00\t1\t1\t30\t1\t0\t0.0\t-\t-\t'"$rates"$'\nscan\thaiku\tlow\t1\t1\t1.0\t1.0\t0.00\t0\t0\t-\t0\t0\t0.0\t-\t-\t'"$rates" ] ||
   fail "kinds: join by hashed name and Supersedes:, haiku rates, done, handovers, nudges, minutes, escalations after the start" "$out"
 # --project: a start joined only to another project's sessions is left out (kind-far, in -y-proj); one joined to none
 # (the sess-less build start) stays, unjoined.
@@ -532,7 +541,7 @@ mkdir -p "$a/dddddd05-1111/subagents"
 for i in 1 2; do echo '{"type":"assistant","timestamp":"2026-10-12T17:01:00.000Z","message":{"id":"m7","model":"claude-haiku-5-5","usage":{"iterations":[{"type":"advisor_message","model":"claude-sonnet-5-5","input_tokens":1000000}]}}}'; done > "$a/dddddd05-1111/subagents/agent-x.jsonl"
 echo "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"opus\",\"effort\":\"medium\",\"sess\":\"$(h kind-adv)\",\"advisor\":\"fable\"}" >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t10.0\t-\t-$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
+grep -q $'^build+fable\topus\tmedium\t1\t1\t13.0\t13.0\t0.00\t0\t0\t-\t0\t2\t10.0\t-\t-\t[0-9a-f]*$' <<<"$out" && grep -q $'^build\topus\tmedium\t2\t1\t10.0\t' <<<"$out" ||
   fail "kinds: an advisor start is its own arm; fable and sonnet 5.5 rates; advisor calls and cost, subagents' once each" "$out"
 # A split retro's section session replies nothing: it is done when its group's status file says done. Removed again.
 mkdir -p "$tmp/sr/sections"; echo done > "$tmp/sr/sections/g1.status"
@@ -566,9 +575,9 @@ printf '%s\n' "{\"t\":1791824400,\"k\":\"start\",\"what\":\"build\",\"model\":\"
   "{\"t\":1791828600,\"k\":\"start\",\"what\":\"scan\",\"model\":\"gemini-4-hydrogen\",\"effort\":\"low\",\"sess\":\"$(h gem-ov2)\",\"alt\":0,\"pick\":\"headroom\"}" \
   '{"t":1791828700,"k":"start","what":"mechanical","model":"sonnet","effort":"medium","alt":1,"pick":"order"}' >> "$st/usage.jsonl"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7)
-grep -q $'^build\tgemini-4-neon\thigh\t1\t1\t-\t-\t1.00\t0\t2\t20\t0\t-\t-\t0\t3$' <<<"$out" &&
-  grep -q $'^scan\tgemini-4-hydrogen\tlow\t2\t2\t-\t-\t0.50\t0\t0\t20\t0\t-\t-\t1\t~$' <<<"$out" &&
-  grep -q $'^mechanical\tsonnet\tmedium\t1\t0\t0\t-\t-\t0\t0\t-\t0\t-\t0.0\t1\t-$' <<<"$out" ||
+grep -q $'^build\tgemini-4-neon\thigh\t1\t1\t-\t-\t1.00\t0\t2\t20\t0\t-\t-\t0\t3\t[0-9a-f]*$' <<<"$out" &&
+  grep -q $'^scan\tgemini-4-hydrogen\tlow\t2\t2\t-\t-\t0.50\t0\t0\t20\t0\t-\t-\t1\t~\t[0-9a-f]*$' <<<"$out" &&
+  grep -q $'^mechanical\tsonnet\tmedium\t1\t0\t0\t-\t-\t0\t0\t-\t0\t-\t0.0\t1\t-\t[0-9a-f]*$' <<<"$out" ||
   fail "kinds: agy join, pool_pct, overlap ~, fallback count vs single-value -" "$out"
 out=$(XDG_STATE_HOME=$tmp/state retro kinds 7 --project y-proj)
 ! grep -q 'gemini-4-neon' <<<"$out" || fail "kinds --project: another project's agy start left out" "$out"
@@ -612,9 +621,9 @@ cat > "$m/e4e4e4e4-1111.jsonl" <<'EOF'
 {"type":"assistant","timestamp":"2026-10-12T13:00:04.000Z","requestId":"k3","message":{"model":"claude-opus-5-5","usage":{"input_tokens":35000}}}
 EOF
 out=$(retro marks 7 --project x-marks); rm -rf "$m"
-[ "$(sed -n 2p <<<"$out")" = $'claude-fable-5-2\t2\t5.76\t140000\t190000\t2\t1\t22500\t27500\t1\t40000\t50000\t565920' ] ||
+[ "$(sed -n 2p <<<"$out")" = $'claude-fable-5-2\t2\t5.76\t140000\t190000\t2\t1\t22500\t27500\t1\t40000\t50000\t565920\t'"$rates" ] ||
   fail "marks: model ids joined, hook hits only, growth, a self-handover's successor's B and R, the mark at fable's rates" "$out"
-grep -q $'^claude-opus-5-5\t1\t.*\t1\t150000\t-\t-$' <<<"$out" || fail "marks: a successor compacted before its edit" "$out"
+grep -q $'^claude-opus-5-5\t1\t.*\t1\t150000\t-\t-\t[0-9a-f]*$' <<<"$out" || fail "marks: a successor compacted before its edit" "$out"
 
 # handoff: a coordinated root with one open entry (reworded once) and one resolved twice (recurring), whose history
 # one session read
@@ -1067,6 +1076,9 @@ grep -q '^edits refused as unread 1 (their Read and repeated edit: 2 calls)$' <<
 rm "$a"/ed17000*-1111.jsonl
 grep -q "^deny 1 {'refusal': 1}" <<<"$out" && grep -q "^retries 1 " <<<"$out" && grep -q "^waits 1 minutes 9 \[('ci-watch', 1, 9)\]" <<<"$out" ||
   fail "waste: deny class, retry, waits by class" "$out"
+# its $ carry the stamp of the run that priced sessions.tsv; one from before the stamp says so
+retro sessions 7 > "$tmp/w/sessions.tsv"; grep -q "^sessions .* rates $rates$" <<<"$(retro waste "$tmp/w" 2>&1)" || fail "waste: rates" "$out"
+rm "$tmp/w/sessions.tsv"
 grep -q '^relays verified 1 rejected 1 sessions 1 (with a rejection: 1)$' <<<"$out" &&
   grep -q "^relay rejections by reason: \[(\"source session isn't running, and its transcript never\", 1)\]$" <<<"$out" &&
   grep -q '^relays per session (verified/rejected): c0de0002:1/1$' <<<"$out" || fail "waste: relays verified/rejected" "$(grep relay <<<"$out")"
@@ -1106,6 +1118,7 @@ cat > "$tmp/q/runs.json" <<'EOF'
  {"headBranch":"main","conclusion":"failure","createdAt":"2026-10-12T09:30:00Z"}]
 EOF
 out=$(retro merges "$tmp/q" "$tmp/q/prs.json" 7 o/r "$tmp/q/runs.json" 2>&1)
+grep -q '^Claude \$ per Claude-merged PR .*, rates unknown, n=' <<<"$out" || fail "merges: a sessions.tsv with no stamp" "$out"
 grep -q $'^quality\t#5\ttask\t1\t0\t0\t2\t#8$' <<<"$out" && grep -q $'^quality\t#7\thost\t0\t1\t0\t0\t#9$' <<<"$out" &&
   grep -q $'^quality\t#11\ttask\t-\t-\t-\t0\t-$' <<<"$out" && grep -q $'^quality\t#12\tunknown\t-\t-\t-\t0\t-$' <<<"$out" &&
   grep -q '^quality task n=2: first-try green 0/1, green on a flake.s rerun 0, red 1, changes requested 2 in 1 PRs, follow-up 1, merging session.s \$ per PR merged median 2.00$' <<<"$out" &&
@@ -1169,22 +1182,30 @@ cat > "$a/tt000001-4444.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T09:03:30.000Z","permissionDecision":{"decision":"accept","source":"user_temporary","grantScope":"once","reasonCode":"safetyCheck"},"message":{"content":[{"type":"tool_result","tool_use_id":"k5","content":"ok"}]}}
 {"type":"assistant","timestamp":"2026-10-12T09:04:00.000Z","message":{"content":[{"type":"tool_use","id":"k6","name":"Bash","input":{"command":"gh repo delete x"}},{"type":"tool_use","id":"k7","name":"ToolSearch","input":{"query":"select:Monitor"}}]}}
 {"type":"user","timestamp":"2026-10-12T09:04:01.000Z","permissionDecision":{"decision":"reject","source":"config","reasonType":"classifier","reasonCode":"classifier:auto-mode","classifierCategory":"destructive_or_unwanted_actions"},"message":{"content":[{"type":"tool_result","tool_use_id":"k6","is_error":true,"content":"denied"}]}}
+{"type":"assistant","timestamp":"2026-10-12T09:05:00.000Z","message":{"content":[{"type":"tool_use","id":"k9","name":"Bash","input":{"command":"git diff"}}]}}
+{"type":"user","timestamp":"2026-10-12T09:05:01.000Z","permissionDecision":{"decision":"accept","source":"user_permanent","reasonType":"rule","ruleSource":"userSettings"},"message":{"content":[{"type":"tool_result","tool_use_id":"k9","content":"diff"}]}}
 {"type":"assistant","timestamp":"2026-10-13T11:59:00.000Z","message":{"content":[{"type":"tool_use","id":"k8","name":"Bash","input":{"command":"sleep 120"}}]}}
 {"type":"user","timestamp":"2026-10-13T12:01:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"k8","content":"done"}]}}
+{"type":"api-request-blob","hash":"h","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"k4","is_error":true,"content":"no such file"},{"type":"tool_result","tool_use_id":"k8","content":"done"}]}}
 EOF
-exp=$(printf '%s\n' $'tt000001\t2026-10-12T09:00:00\tBash\t1.5\tok\taccept\thook\thook\t\t\tls x' \
-  $'tt000001\t2026-10-12T09:00:00\tBash\t2.0\tdeny\treject\thook\thook\thook:PreToolUse\t\tgit push' \
-  $'tt000001\t2026-10-12T09:02:00\tRead\t0.2\terr\t\t\t\t\t\t/x/f' \
-  $'tt000001\t2026-10-12T09:03:00\tBash\t30.0\tok\taccept\tuser_temporary\t\tsafetyCheck\t\trm -rf build' \
-  $'tt000001\t2026-10-12T09:04:00\tBash\t1.0\tdeny\treject\tconfig\tclassifier\tclassifier:auto-mode\tdestructive_or_unwanted_actions\tgh repo delete x' \
-  $'tt000001\t2026-10-12T09:04:00\tToolSearch\t\topen\t\t\t\t\t\t{"query": "select:Monitor"}' \
-  $'tt000001\t2026-10-13T11:59:00\tBash\t\topen\t\t\t\t\t\tsleep 120')
+exp=$(printf '%s\n' $'tt000001\t2026-10-12T09:00:00\tBash\t1.5\tok\taccept\thook\thook\t\t\t\tls x' \
+  $'tt000001\t2026-10-12T09:00:00\tBash\t2.0\tdeny\treject\thook\thook\thook:PreToolUse\t\t\tgit push' \
+  $'tt000001\t2026-10-12T09:02:00\tRead\t0.2\terr\t\t\t\t\t\t\t/x/f' \
+  $'tt000001\t2026-10-12T09:03:00\tBash\t30.0\tok\taccept\tuser_temporary\t\tsafetyCheck\t\tyes\trm -rf build' \
+  $'tt000001\t2026-10-12T09:04:00\tBash\t1.0\tdeny\treject\tconfig\tclassifier\tclassifier:auto-mode\tdestructive_or_unwanted_actions\t\tgh repo delete x' \
+  $'tt000001\t2026-10-12T09:04:00\tToolSearch\t\topen\t\t\t\t\t\t\t{"query": "select:Monitor"}' \
+  $'tt000001\t2026-10-12T09:05:00\tBash\t1.0\tok\taccept\tuser_permanent\trule\t\t\t\tgit diff' \
+  $'tt000001\t2026-10-13T11:59:00\tBash\t\topen\t\t\t\t\t\t\tsleep 120')
 out=$(retro tools 7 --session tracer)
 [ "$(tail -n +2 <<<"$out")" = "$exp" ] || fail "tools --session NAME: each call's duration, outcome and verdict" "$out"
 [ "$(retro tools --session tt00 | tail -n +2)" = "$exp" ] || fail "tools --session ID: days default to 7" "$(retro tools --session tt00)"
 out=$(retro tools 7)
-grep -qx $'aaaaaaaa\t2026-10-12T10:00:05\tBash\t1195.0\tdeny\treject\tclassifier\tx\t\t\tgh pr merge 7' <<<"$out" &&
+grep -qx $'aaaaaaaa\t2026-10-12T10:00:05\tBash\t1195.0\tdeny\treject\tclassifier\tx\t\t\t\tgh pr merge 7' <<<"$out" &&
   grep -q '^tt000001' <<<"$out" || fail "tools: every session's calls" "$out"
+# an api-request-blob repeats k4's result (counted once) and k8's, which came after the window (not counted)
+out=$(retro context 7)
+[ "$(grep $'^tool\ttt000001\t' <<<"$out" | cut -f3,4 | grep -e Read -e $'Bash\t4$')" = $'Read\t12\nBash\t4' ] ||
+  fail "context: a blob's untimed copies aren't results" "$(grep tt000001 <<<"$out")"
 out=$(retro tools 7 --sesion tt00 2>&1) && fail "tools: a misspelt option is refused, not read as every session" "$out"
 
 # injections, in a project of its own: a coordinator and a task session before the split (2026-12-11T19:15), one each
@@ -1503,9 +1524,9 @@ retro3 units 7 --prs "$tmp/prs3.json" --repo o/proj > "$tmp/w3/units.tsv" 2> "$t
 out=$(cat "$tmp/w3/units.tsv" "$tmp/w3/units.txt")
 [ "$(grep $'^merge\t' <<<"$out" | cut -f2,3 | sort | tr '\t\n' ' ;')" = 'o/other#5 m0000001;o/proj#1 m0000001;o/proj#10 gemini;o/proj#2 gemini;o/proj#3 gemini;o/proj#4 host;o/proj#5 host;o/proj#9 e0000001;' ] ||
   fail "units: merges a Gemini run's report (or its approval's Action) says, and the host's from a session's branch, each once" "$out"
-grep -q '^usd=24 .*merge=8 per_claude_merge=4.8 .*merge_gemini=3 merge_host=2 merge_ran=3$' <<<"$out" || fail "units: Gemini's merges don't divide the Claude \$" "$out"
+grep -q '^usd=24 .*merge=8 per_claude_merge=4.8 .*merge_gemini=3 merge_host=2 merge_ran=3 rates=[0-9a-f]*$' <<<"$out" || fail "units: Gemini's merges don't divide the Claude \$" "$out"
 out=$(retro3 merges "$tmp/w3" "$tmp/prs3.json" 7 o/proj 2>&1) || true
-grep -qF 'Claude $ per Claude-merged PR (sessions started in proj): 6.00 ($24.00, n=4, 1 of them in other repos; 1 more merged by sessions started elsewhere, left out with their $)' <<<"$out" &&
+grep -qF 'Claude $ per Claude-merged PR (sessions started in proj): 6.00 ($24.00, rates '"$rates"', n=4, 1 of them in other repos; 1 more merged by sessions started elsewhere, left out with their $)' <<<"$out" &&
   grep -qF "Gemini, apart: merged 3, runs 5, weekly pool used ~6% (read on 3); its Claude-side overhead, inside the Claude \$ above: reviewing \$4.00 (2 sessions), coordinating a share of the coordinators' \$4.00" <<<"$out" &&
   grep -q '^quality gemini n=3: ' <<<"$out" || fail "merges: Claude \$ per Claude-merged PR, Gemini apart with its pool share and overhead" "$out"
 out=$(retro3 kinds 7)
@@ -1549,7 +1570,7 @@ split() {   # split N SEAM: task SPLIT-N's two transcripts
 }
 split 1 2; split 9 0; rm "$sp/52222229-1.jsonl"; split 8 0; sed -i.bak 's/split: yes/split: no/' "$sp/51111118-1.jsonl"; rm "$sp"/*.bak
 out=$(retro splits)
-[ "$(grep -v -e '^key' -e '^replay' <<<"$out")" = $'SPLIT-1\t2026-10-12T10:00\t30.0\t10.00\t52.0\t42%\t2\t51111111\t52222221\nmedian\t-\t30.0\t10.00\t-\t42%\t2\t-\t-\ntrial: 1 of 5 splits with a PR, no recommendation yet' ] ||
+[ "$(grep -v -e '^key' -e '^replay' -e '^rates' <<<"$out")" = $'SPLIT-1\t2026-10-12T10:00\t30.0\t10.00\t52.0\t42%\t2\t51111111\t52222221\nmedian\t-\t30.0\t10.00\t-\t42%\t2\t-\t-\ntrial: 1 of 5 splits with a PR, no recommendation yet' ] ||
   fail "splits: one split measured to its PR" "$out"
 for n in 2 3 4 5; do split $n 3; done
 sed -i.bak 's/Seam findings: 3/done/' "$sp/51111115-1.jsonl"; rm "$sp"/*.bak

@@ -32,7 +32,9 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
   tools [days=7] [--session PREFIX]  one row per main-thread tool call started in the window (of the sessions whose id
                                   or a name starts with PREFIX): start, seconds to its result, outcome (ok, err, deny:
                                   its permissionDecision rejected it; open: no result by the window's end), that
-                                  decision's decision, source, reasonType, reasonCode, classifierCategory, input 80 chars
+                                  decision's decision, source, reasonType, reasonCode, classifierCategory, clicked, input
+                                  80 chars. clicked (waits too): `yes` when the user answered a prompt; a user_permanent
+                                  source with reasonType rule is an allow rule that let the call through, no prompt
   bgtasks REGEX [days=7]            background Bash launches vs. their completion notices (SILENT = died with
                                   its session); totals on stderr
   replies [days=7]                task sessions idle > 6 h that never wrote replies/<KEY>* (by hand, or the reply
@@ -167,6 +169,8 @@ sonnet 3,15,0.3,6, sonnet 5 2,10,0.2,4, sonnet 5.5 and 5.6 2,10,0.1,4, haiku 1,5
 fable and mythos 5.2 8,40,0.2,16, 5.1 10,50,0.25,20, 5 10,50,1,20, older opus 4/4.1 and haiku 3/3.5 at theirs; any other model as
 opus; 5-minute cache writes at 1.25x input); env RATES="in,out,cr,cw" prices every model alike. A request's advisor calls
 (usage.iterations of type advisor_message, left out of its totals) are added at the advisor model's rates.
+Every output with USD names its price table, `rates` and a hash of it (`unknown`: a sessions.tsv from before the stamp).
+Two totals compare only when it is the same: else rerun the older window with --until.
 Fast-mode rates are left out: a fast request is priced at its model's standard rates.
 """
 import base64, bisect, calendar, collections, csv, glob, hashlib, html, json, mimetypes, os, re, statistics, sys, time
@@ -184,6 +188,7 @@ RATES = [(r"opus-4-(?:1-)?2025|3-opus", (15, 75, 1.5, 30)), (r"3-5-haiku", (0.8,
          (r"(?:fable|mythos)-5(?!-\d(?!\d))", (10, 50, 1, 20)),   # 5 itself, dated or not: no minor version follows
          (r"fable|mythos-5", (8, 40, 0.2, 16))]
 RATES_ALL = tuple(map(float, os.environ["RATES"].split(","))) if os.environ.get("RATES") else None
+RATES_ID = hashlib.sha256(repr(RATES_ALL or RATES).encode()).hexdigest()[:8]   # names the table in every $ output
 HOME = os.path.expanduser("~")
 P = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
 END = time.time()
@@ -306,16 +311,25 @@ def sub_requests(f, done):
 
 
 def lines(f):
+    """F's lines as (text, object). An `api-request-blob` is left out: it repeats earlier messages with no timestamp, so
+    it would count twice and pass any window."""
     for line in open(f, errors="replace"):
         try:
-            yield line, json.loads(line)
+            o = json.loads(line)
         except Exception:
             continue
+        if not isinstance(o, dict) or o.get("type") != "api-request-blob":
+            yield line, o
 
 
 def usd(i, o, cr, cw, model=""):
     r_in, r_out, r_cr, r_cw = RATES_ALL or next((r for rx, r in RATES if re.search(rx, str(model or ""))), dict(RATES)["opus"])
     return (i * r_in + o * r_out + cr * r_cr + cw * r_cw) / 1e6
+
+
+def rates_of(rows):
+    """The price table(s) that sessions.tsv ROWS were made with, which may not be this script's."""
+    return ",".join(sorted({r.get("rates") or "unknown" for r in rows})) or "-"
 
 
 def brief_key(first):
@@ -360,6 +374,12 @@ def req_usd(u, model):
     return usd(*req_tokens(u), model) + advisor(u)[1]
 
 
+def clicked(pd):
+    """`yes` when the user answered this permissionDecision's prompt. An allow rule in their settings also has a user_*
+    source (user_permanent), with reasonType rule: nobody was asked."""
+    return "yes" if str(pd.get("source") or "").startswith("user") and pd.get("reasonType") != "rule" else ""
+
+
 def clip(s, n=220):
     return re.sub(r"\s+", " ", str(s))[:n]
 
@@ -367,7 +387,7 @@ def clip(s, n=220):
 def sessions(days=7):
     window(days)
     home_enc = re.sub(r"[^A-Za-z0-9]", "-", HOME) + "-"
-    print("project\tsession\tname\tstart\tend\tturns\tpeak_ctx\tcompacts\tout_tok\tcache_write\tcache_read\tusd\thuman_msgs\tdenials\tbang_cmds\tasks\ttool_errs\txmsg_in\tsendmsg\tfirst_prompt")
+    print("project\tsession\tname\tstart\tend\tturns\tpeak_ctx\tcompacts\tout_tok\tcache_write\tcache_read\tusd\thuman_msgs\tdenials\tbang_cmds\tasks\ttool_errs\txmsg_in\tsendmsg\tfirst_prompt\trates")
     done = set()
     for f in transcripts():
         seen, peak, comp, out, cw, cr, inp, cost = set(), 0, 0, 0, 0, 0, 0, 0.0
@@ -431,7 +451,7 @@ def sessions(days=7):
         proj = os.path.basename(os.path.dirname(f)).replace(home_enc, "")
         sid = os.path.basename(f)[:8]
         print("\t".join(map(str, [proj[-45:], sid, name, min(ts)[:16], max(ts)[:16], len(seen), peak, comp, out, cw, cr,
-                                  round(cost, 2), human, den, bang, asks, errs, xin, sm, first.replace("\t", " ")])))
+                                  round(cost, 2), human, den, bang, asks, errs, xin, sm, first.replace("\t", " "), RATES_ID])))
 
 
 SELF = re.compile(r"\b(I was wrong|my mistake|I retract|retracting|I misread|that was wrong|I got that wrong|correction:|I stand corrected|wrongly (said|claimed)|I (incorrectly|wrongly))\b", re.I)
@@ -752,7 +772,7 @@ def units(days=7, *opts):
         cost = f" per_{'claude_merge' if k == 'merge' else k}={(review if k == 'post' else total) / d:.1f}" if d else ""
         return f"{k}={v}{cost}"
     print(f"usd={total:.0f} review_usd={review:.1f} " + " ".join(per(k, v) for k, v in n.items())
-          + "".join(f" merge_{w}={v}" for w, v in by.items()) + f" merge_ran={ran}",
+          + "".join(f" merge_{w}={v}" for w, v in by.items()) + f" merge_ran={ran} rates={RATES_ID}",
           file=sys.stderr)
 
 
@@ -1251,7 +1271,7 @@ def kinds(days=7):
         kind += f"+{o['advisor']}" if o.get("advisor") and isinstance(o["advisor"], str) else ""   # a trial arm: build+fable
         groups.setdefault((kind, model, effort), []).append((o["t"], g, e, alt))
     print("kind\tmodel\teffort\tstarts\tjoined\tusd\tusd_median\tdone_share\thandovers\tnudges\tminutes_to_done\tescalations"
-          "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct")
+          "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct\trates")
     for (kind, model, effort), rows in sorted(groups.items()):
         alts = [a for _, _, _, a in rows if a is not None]
         fallback = sum(1 for a in alts if a > 0) if alts else "-"
@@ -1272,7 +1292,7 @@ def kinds(days=7):
                                       f"{done_n / len(j):.2f}" if j else "-", 0,
                                       sum(r["nudges"] for r in j),
                                       round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
-                                      "-", "-", fallback, pool_pct])))
+                                      "-", "-", fallback, pool_pct, RATES_ID])))
         else:
             j = [(t, g) for t, g, _, _ in rows if g]
             cost = [sum(s["usd"] for s in g) for _, g in j]
@@ -1286,7 +1306,7 @@ def kinds(days=7):
                                       round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
                                       statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
                                       round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2),
-                                      fallback, "-"])))
+                                      fallback, "-", RATES_ID])))
 
 
 def marks(days=28):
@@ -1304,7 +1324,7 @@ def marks(days=28):
     for s in ss.values():
         if s["mids"] and s["ctxs"] and not re.search(r'^(?:Act as a coordinator|You succeed "|Coordinate )', s["first"], re.M):
             by.setdefault(max(s["mids"], key=s["mids"].get), []).append(s)
-    print("model\tsessions\tusd\tpeak_med\tpeak_p90\tsoft_hits\thard_hits\tg_med\tg_mean\tsuccessors\tbase_med\treread_med\tmark")
+    print("model\tsessions\tusd\tpeak_med\tpeak_p90\tsoft_hits\thard_hits\tg_med\tg_mean\tsuccessors\tbase_med\treread_med\tmark\trates")
     for m, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
         ds = [d for d in ([b - a for a, b in zip(s["ctxs"], s["ctxs"][1:]) if b > a] for s in rs) if d]
         peaks = sorted(s["peak"] for s in rs)
@@ -1318,7 +1338,7 @@ def marks(days=28):
         print("\t".join(map(str, [m, len(rs), round(sum(s["usd"] for s in rs), 2), med(peaks),
                                   peaks[min(len(peaks) - 1, int(len(peaks) * .9))], sum(s["soft"] or s["hard"] for s in rs),
                                   sum(s["hard"] for s in rs), med([statistics.median(d) for d in ds]), g, len(succ), B, R,
-                                  mark])))
+                                  mark, RATES_ID])))
 
 
 def chunks(days=7, *opts):
@@ -1374,6 +1394,7 @@ def chunks(days=7, *opts):
                                   sum(s["out"] for s in g), round(sum(s["usd"] for s in g), 2), sum(s["turns"] for s in g),
                                   sum(s["comp"] for s in g), ",".join(s["handoff"] for s in g if s.get("handoff")) or "none",
                                   round((epoch(t1) - epoch(t0)) / 60)])))
+    print(f"rates\t{RATES_ID}")
     by = {}
     for o in log_lines("chunk"):
         if o.get("est") and isinstance(o.get("act"), (int, float)):
@@ -1424,6 +1445,7 @@ def trial(days=28):
              "findings_per_unit", "reviews_per_unit", "stepins_per_unit"]
     for i, m in enumerate(names):
         print(f"{m}\t{rows[0][i]}\t{rows[1][i]}")
+    print(f"rates\t{RATES_ID}\t{RATES_ID}")
 
 
 def splits(days=90):
@@ -1501,6 +1523,7 @@ def splits(days=90):
         print(f"median\t-\t{show(med(0))}\t{med(1):.2f}\t-\t{show(med(2), '{:.0f}%')}\t{show(med(3), '{:g}')}\t-\t-")
     print("replay\t-\t17.2\t11.58\t30.1\t43%\t3\t#675 + #674\n"
           "replay\t-\t31.8\t16.60\t44.8\t30%\t-\t#646, estimated")
+    print(f"rates\t{RATES_ID}")   # the replay's usd are fixed figures, not priced by it
     blind = sum(r[3] is None for r in rows)
     left = f"; {gemini} more with a part on Gemini, not measured" if gemini else ""
     if len(rows) < SPLIT_TRIAL:
@@ -1572,7 +1595,7 @@ def waits(days=7, min_minutes=5):
                     mins = (P(ts) - P(t0)).total_seconds() / 60
                     pd = o.get("permissionDecision") or {}
                     if mins >= MIN and not cp and name not in ("Monitor", "ScheduleWakeup", "Agent"):
-                        rows.append((ts[:16], mins, keep, P(ts).timestamp(), [sid, t0[:16], f"{mins:.0f}", name, f"{pd.get('source')}/{pd.get('reasonType')}", re.sub(r"\s+", " ", arg)[:160]]))
+                        rows.append((ts[:16], mins, keep, P(ts).timestamp(), [sid, t0[:16], f"{mins:.0f}", name, f"{pd.get('source')}/{pd.get('reasonType')}", clicked(pd), re.sub(r"\s+", " ", arg)[:160]]))
         done |= mine
     # A wait half of which the machine slept (pmset's log) is sleep, not a wait. Past that log (macOS keeps about a
     # week; none elsewhere) one ending in the same minute as waits in 2+ other sessions is the machine waking.
@@ -1582,7 +1605,7 @@ def waits(days=7, min_minutes=5):
     for end, _, _, _, r in rows:
         woke.setdefault(end, set()).add(r[0])
     tot = {"waits": 0, "minutes": 0, "sleep": 0, "sleep_minutes": 0}
-    print("session\tts\tminutes\ttool\tdecision\tinput\tsleep")
+    print("session\tts\tminutes\ttool\tdecision\tclicked\tinput\tsleep")
     for end, mins, keep, t1, r in rows:
         if not keep:
             continue
@@ -1603,7 +1626,7 @@ def tools(days=7, *opts):
     pre = dict(zip(opts[::2], opts[1::2])).get("--session", "")
     if len(opts) % 2 or set(opts[::2]) - {"--session"}:
         sys.exit("tools [days=7] [--session PREFIX]")
-    print("session\tts\ttool\tdur_s\toutcome\tdecision\tsource\treason_type\treason_code\tcategory\targ")
+    print("session\tts\ttool\tdur_s\toutcome\tdecision\tsource\treason_type\treason_code\tcategory\tclicked\targ")
     for f in transcripts():
         base = os.path.basename(f)
         # a raw-text test first: most transcripts can't hold the prefix, so they skip the JSON parse
@@ -1628,11 +1651,12 @@ def tools(days=7, *opts):
                 if b.get("type") == "tool_use" and ts and b.get("id") not in calls:
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                     arg = inp.get("command") or inp.get("file_path") or inp.get("pattern") or json.dumps(inp, ensure_ascii=False)
-                    calls[b.get("id")] = [base[:8], ts, b.get("name", ""), "", "open", "", "", "", "", "", clip(arg, 80)]
+                    calls[b.get("id")] = [base[:8], ts, b.get("name", ""), "", "open", "", "", "", "", "", "", clip(arg, 80)]
                 elif b.get("type") == "tool_result" and (r := calls.get(b.get("tool_use_id"))) and r[4] == "open":
                     r[3] = round((P(ts) - P(r[1])).total_seconds(), 1) if ts else ""
                     r[4] = "deny" if pd.get("decision") == "reject" else "err" if b.get("is_error") else "ok"
                     r[5:10] = [str(pd.get(k) or "") for k in ("decision", "source", "reasonType", "reasonCode", "classifierCategory")]
+                    r[10] = clicked(pd)
         if pre and not base.startswith(pre) and not any(n.startswith(pre) for n in names):
             continue
         for r in calls.values():
@@ -2013,7 +2037,7 @@ def triggers(sid, days=7):
     for f in sorted(fs, key=os.path.getmtime):
         triggers_of(f, agg, seen)
     for k, (w, n, d) in sorted(agg.items(), key=lambda x: -x[1][2]):
-        print(f"{sid}\t{k}\twakes={w}\trequests={n}\tusd={d:.2f}\tper_wake={d / max(w, 1):.2f}")
+        print(f"{sid}\t{k}\twakes={w}\trequests={n}\tusd={d:.2f}\tper_wake={d / max(w, 1):.2f}\trates={RATES_ID}")
     if by_name or len(fs) > 1:   # a name always says how many it summed: one is no longer the old newest-only count
         print(f"{len(fs)} sessions: " + " ".join(os.path.basename(f)[:8] for f in sorted(fs)), file=sys.stderr)
 
@@ -3273,7 +3297,7 @@ def edit_waste():
             idle.append((sid, sum(sum(req_tokens(u)) for u, _ in best.values()), sum(req_usd(u, md) for u, md in best.values())))
     print(f"edits refused as unread {unread} (their Read and repeated edit: {follow} calls)")
     print(f"self-handovers before any edit {len(idle)} sessions, tokens {sum(x[1] for x in idle) / 1e6:.1f}M "
-          f"usd {sum(x[2] for x in idle):.2f}:", " ".join(s for s, _, _ in sorted(idle, key=lambda x: -x[1])[:15]))
+          f"usd {sum(x[2] for x in idle):.2f} (rates {RATES_ID}):", " ".join(s for s, _, _ in sorted(idle, key=lambda x: -x[1])[:15]))
 
 
 def waste(d="", days=7, opening_chars=24):
@@ -3290,7 +3314,7 @@ def waste(d="", days=7, opening_chars=24):
         print(f"sessions {len(s)} usd {n('usd'):.2f} out {n('out_tok') / 1e6:.1f}M cw {n('cache_write') / 1e6:.1f}M "
               f"cr {n('cache_read') / 1e6:.1f}M peak_ctx median {int(med([int(r['peak_ctx']) for r in s]))} "
               f"compacted {sum(r['compacts'] not in ('', '0') for r in s)} ({int(n('compacts'))}) "
-              f"coordinator-named {len(co)} usd {sum(float(r['usd']) for r in co):.2f}")
+              f"coordinator-named {len(co)} usd {sum(float(r['usd']) for r in co):.2f} rates {rates_of(s)}")
     live = [r for r in tsv(d, "events.tsv") if not r.get("test")]   # headless test sessions left out
     if live:
         opening = lambda cmd: re.sub(r"\s+", " ", cmd).strip()[:N]
@@ -3342,7 +3366,8 @@ def waste(d="", days=7, opening_chars=24):
                     v[0] += 1; v[1] += int(float(r["minutes"] or 0))
             print(f"waits{' (sleep)' if tag else ''}", sum(v[0] for v in byc.values()), "minutes", sum(v[1] for v in byc.values()),
                   sorted(((k, *v) for k, v in byc.items()), key=lambda x: -x[2])[:10])
-        print("waits by decision:", collections.Counter(r["decision"] for r in w).most_common(6))
+        print("waits by decision:", collections.Counter(r["decision"] for r in w).most_common(6),
+              "clicked", sum(r.get("clicked") == "yes" for r in w))
     relays()
     edit_waste()
     dn, p = [], f"{HOME}/.cache/session-status/denied.jsonl"
@@ -3421,7 +3446,7 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
             and repo and "#" in r["id"] and r["id"].rpartition("#")[0] != repo}
     claude = len(seen) - len(gem) - len(other) + len(away)
     print(f"Claude $ per Claude-merged PR ({f'sessions started in {name}' if mine else 'every session'}): "
-          f"{f'{usd_all / claude:.2f}' if claude else '-'} (${usd_all:.2f}, n={claude}, {len(away)} of them in other repos"
+          f"{f'{usd_all / claude:.2f}' if claude else '-'} (${usd_all:.2f}, rates {rates_of(s)}, n={claude}, {len(away)} of them in other repos"
           + (f"; {len(other)} more merged by sessions started elsewhere, left out with their $" if other else "") + ")")
     # a run without an end lasted at most AGY_TIMEOUT (2h); its worktree is in its repo, its root may be a parent folder
     ran = [r for r in agy_runs() if (r["end_at"] or r["at"] + 7200) >= CUT and (not PROJECT_ROOT or PROJECT_ROOT(r["root"]))
@@ -3829,7 +3854,7 @@ def spend(*a):
 
     say(f"# Spend, {CUT_ISO} → {END_ISO[:16]} (UTC)\n")
     say(f"{len(req):,} requests, ${sum(r['usd'] for r in req):,.0f}, {len({r['sid'] for r in req})} sessions. $ is the list price "
-        "of the tokens (retro.py's rates), a proxy for the plan limit, whose formula isn't visible.")
+        f"of the tokens (retro.py's rates {RATES_ID}), a proxy for the plan limit, whose formula isn't visible.")
     wins = [("all accounts", None)] + [(a_, a_) for a_ in accts]
     rows = []
     for name, acct in wins:
