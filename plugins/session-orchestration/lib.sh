@@ -582,11 +582,11 @@ fable_no() {
 model_ok() {
   local re='^[a-z][a-z0-9.-]*(\[1m\])?$'
   [[ $1 =~ $re ]] && { [ "${FABLE_OK:-}" = 1 ] || [[ $1 != *fable* ]] || fable_ok; } &&
-    { ! agy_model "$1" || { [ "${GEMINI_OK:-}" = 1 ] && [ "${2:-}" != max ]; }; } &&
+    { ! agy_model "$1" || { [ "${GEMINI_OK:-}" = 1 ] && { [ "${2:-}" != max ] || [ "$(top_effort "$1")" = max ]; }; }; } &&
     { [ $# = 1 ] || [[ $2 =~ ^(low|medium|high|xhigh|max)$ ]]; }
 }
 # agy_model MODEL: a model id that runs on the Antigravity CLI (agy-run), never claude --bg: gemini-* or agy-*
-# (agy-claude-opus-5-5, agy-claude-sonnet-5-5; agy-run strips agy- before --model).
+# (agy-claude-opus-5-5, any non-Gemini id agy lists; agy-run strips agy- before --model).
 agy_model() { [[ $1 == gemini-* || $1 == agy-* ]]; }
 # gemini_kind KIND: a kind an agy model may run. Never coordinator, release or retro: they relay approvals, read
 # Claude transcripts or deploy, which an agy worker (and the gate it runs under) cannot cover (features/gemini.md).
@@ -596,8 +596,16 @@ gemini_kind() { case ${1%%:*} in coordinator|release|retro) return 1 ;; esac; }
 # (config: a JSON array, printed as "a/b,c/d", the form a plan cell's list takes too), and pick_model starts KIND on
 # the one whose limit pool has room: claude (the caller's account), gemini (agy's Gemini group) or agy-claude (agy's
 # Claude and GPT group, opt-in).
-# top_effort MODEL: the highest effort MODEL takes. shortcut: from `agy models` on 12-17; add a model when agy lists one
-top_effort() { case $1 in gemini-4-carbon*|agy-*) echo high ;; gemini-*) echo xhigh ;; *) echo max ;; esac; }
+# top_effort MODEL: the highest effort MODEL takes: an agy one's from the ids agy lists (usage/agy-models, which agy-run
+# writes), else (no listing yet, or not in it) this table, from `agy models` on 12-23. One in neither passes at any effort
+# (max): agy-run start reads the listing afresh, and holds the effort at the model's top or refuses the model.
+top_effort() {
+  local l t
+  if agy_model "$1" && l=$(cat "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage/agy-models" 2>/dev/null); then
+    for t in max xhigh high medium low; do [[ $'\n'$l$'\n' != *$'\n'"${1#agy-}-$t"$'\n'* ]] || { echo "$t"; return; }; done
+  fi
+  case $1 in gemini-4-carbon*|agy-claude-*) echo high ;; gemini-4-*|gemini-helium*) echo xhigh ;; *) echo max ;; esac
+}
 # effort_cap EFFORT MODEL: EFFORT, held at MODEL's top effort (the efforts after the top one are capped to it)
 effort_cap() { local t l=" low medium high xhigh max "; t=$(top_effort "$2"); l=${l#* $t }; [[ " $l" == *" $1 "* ]] && echo "$t" || echo "$1"; }
 # agy_cant KIND: why an agy run can't serve KIND here (exit 0), else exit 1. Research reads pages, which agy's

@@ -34,8 +34,8 @@ plan cell takes too); never for `coordinator`, `release` or `retro`. `session-st
 pool has room and says why on one stderr line: a pool is Claude (the usage readings of the account with the most pace
 room among those `features.accounts` lists, where the task then starts: [features/accounts.md](../../features/accounts.md),
 Starting under another account), Gemini (`agy usage`),
-or `agy-claude` (opt-in only, never a default: `agy-claude-opus-5-5` and `agy-claude-sonnet-5-5`, agy's Claude and GPT
-group, [features/gemini.md](../../features/gemini.md)),
+or `agy-claude` (opt-in only, never a default: `agy-` before any non-Gemini id `agy models` lists, as
+`agy-claude-opus-5-5`: agy's Claude and GPT group, [features/gemini.md](../../features/gemini.md)),
 judged by pace, as `/usage` shows it: a window's pace room is what's left over the share of the window still to run
 before its reset (100 on pace). A pool is short when a window's pace room is under 90 (87% with 6 days to go is short,
 87% with 2 hours to go is fine); a window with no clock running doesn't bind; a pool with no reading counts as room.
@@ -44,7 +44,7 @@ most pace room (the lowest of its windows; no reading ranks last). An entry is s
 agy model (`gemini-*` or `agy-*`) for `research` (agy can't read a page headless) or for `scan` under `tracker: jira`; a list with no
 entry but those is invalid. `--plan --next` picks per runnable row the same way ([plans.md](../orchestrating-sessions/plans.md)). Every pool short:
 the one with the most pace room, noted; every one used up: exit 4, naming the resets. An effort is held at its model's top
-(`gemini-4-carbon` and `agy-*` high, other `gemini-*` xhigh). A subagent takes the first Claude entry's family.
+(an agy model's: the highest `agy models` lists it with). A subagent takes the first Claude entry's family.
 
 ## Size the work
 

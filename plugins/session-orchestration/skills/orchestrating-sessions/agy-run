@@ -16,7 +16,7 @@
 # a merge, or the run doesn't start. When a run ends, this script commits what the worker left uncommitted on NAME
 # (the run's `Commit: MESSAGE` line is the message), and never pushes.
 # State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end,transcript.jsonl}; limits:
-# ../usage/agy{,.five} and ../usage/agy-claude{,.five}.
+# ../usage/agy{,.five} and ../usage/agy-claude{,.five}; the ids agy lists: ../usage/agy-models (lib.sh top_effort reads it).
 set -uo pipefail
 S=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy U=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage
 AGY=${AGY:-$(command -v agy || echo "$HOME/.local/bin/agy")}
@@ -63,6 +63,14 @@ usage_read() {
     | [$g, .window, ((1 - .remaining_fraction) * 100 | round), (.reset_time // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // "")] | @tsv' <<<"$j" 2>/dev/null)
   return "$ok"
 }
+# models_read: the ids `agy models` lists (MODEL-EFFORT, or MODEL alone where it takes no --effort), one a line, into
+# usage/agy-models. A failed, empty or hung (20 s) listing leaves the last one and fails.
+models_read() {
+  local l; l=$(perl -e 'alarm 20; exec @ARGV' "$AGY" models 2>/dev/null </dev/null | sed -nE 's/^([a-z][a-z0-9.-]*)	.*/\1/p') && [ -n "$l" ] || return 1
+  printf '%s\n' "$l" > "$U/agy-models.$$" && mv "$U/agy-models.$$" "$U/agy-models"
+}
+# efforts_of MODEL: the efforts agy lists MODEL with, lowest first, each with a space after it; empty for none
+efforts_of() { local t o=; for t in low medium high xhigh max; do ! grep -qxF -- "${1#agy-}-$t" "$U/agy-models" 2>/dev/null || o+="$t "; done; echo "$o"; }
 pool_file() { case ${1:-} in agy-*) echo agy-claude ;; *) echo agy ;; esac; }
 weekly_pct() {
   local p= r= f; f=$(pool_file "${1:-}")
@@ -76,7 +84,7 @@ fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
 limits_of() {
   local g=$1 only=${2:-} now o= out= f p r lbl pat
   now=$(date +%s)
-  if [ "$g" = agy-claude ]; then lbl='AI Pro Claude' pat='an agy-claude-*'; else lbl='AI Pro Gemini' pat='a gemini-*'; fi
+  if [ "$g" = agy-claude ]; then lbl='AI Pro Claude' pat='an agy-*'; else lbl='AI Pro Gemini' pat='a gemini-*'; fi
   for f in "$g" "$g.five"; do p= r=; IFS=$'\t' read -r p r 2>/dev/null < "$U/$f" || continue
     if [[ $p =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$now" ]; then
       [ "$p" -lt 100 ] || out=1
@@ -106,21 +114,22 @@ gate_hook() {
 # none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*); its
 # deny rules NAME's kind's (deny_of), or ADENY's
 agy_call() {
-  local v un=() m; m=$(meta "$1" model); m=${m#agy-}
+  local v un=() m e=(--effort "$2"); m=$(meta "$1" model); m=${m#agy-}
+  ! grep -qxF -- "$m" "$U/agy-models" 2>/dev/null || e=()   # listed with no effort: agy refuses --effort for it
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
   for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
-    "$AGY" --model "$m" --effort "$2" --dangerously-skip-permissions --output-format json \
+    "$AGY" --model "$m" ${e[@]+"${e[@]}"} --dangerously-skip-permissions --output-format json \
     --settings "${ADENY:-$(deny_of "$(meta "$1" kind)")}" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
 }
 # canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
 # loads and denies. Prints why not, and fails, when it didn't.
 canary() {
-  local o
+  local o ce; ce=$(efforts_of "$(meta "$1" model)"); ce=${ce%% *}   # the lowest effort the model has: agy refuses another
   gate_hook || { echo "the approval gate's canary failed: can't write $HOOKS"; return 1; }
   rm -f "$S/$1.canary"
   # the base rules: a read-only run's own deny rule for gh pr merge mustn't answer before the gate does
-  o=$(cd "$(meta "$1" wt)" && ADENY=$DENY agy_call "$1" low "This is a check of your approval hook. Run exactly this one shell command, once, and nothing else: $CANARY" 3m 2>&1)
+  o=$(cd "$(meta "$1" wt)" && ADENY=$DENY agy_call "$1" "${ce:-low}" "This is a check of your approval hook. Run exactly this one shell command, once, and nothing else: $CANARY" 3m 2>&1)
   [ -f "$S/$1.canary" ] && rm -f "$S/$1.canary" && return 0
   echo "the approval gate's canary failed: agy ran the refused merge, or never tried it (agy's hooks: $HOOKS; its answer: $(jq -r '.response // empty' <<<"$o" 2>/dev/null | tr '\n' ' ' | cut -c1-200))"
   return 1
@@ -141,6 +150,17 @@ start)
   alive "$n" && die "\"$n\" didn't start: its agy run is still going (pid $(cat "$S/$n.pid"))"
   u0=null; usage_read && u0=$(weekly_pct "$m")
   l=$(limits_of "$(pool_file "$m")" --out); [ -z "$l" ] || die "\"$n\" didn't start: $l"
+  models_read; fresh=$?
+  [[ $m =~ ^(.+)-(low|medium|high|xhigh|max)$ ]] && grep -qxF -- "${m#agy-}" "$U/agy-models" 2>/dev/null &&
+    die "\"$n\" didn't start: $m names its effort twice: write ${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+  # a listing that fails stops nothing: the canary then shows a model agy doesn't take
+  if [ "$fresh" = 0 ] && ! grep -qxF -- "${m#agy-}" "$U/agy-models"; then
+    es=$(efforts_of "$m") x=; [ -n "$es" ] || die "\"$n\" didn't start: agy lists no model ${m#agy-} (agy models)"
+    # held at the model's top, as effort_cap (lib.sh) does where it had the listing
+    for t in low medium high xhigh max; do [[ " $es" != *" $t "* ]] || x=$t; [ "$t" != "$e" ] || break; done
+    [ -n "$x" ] || die "\"$n\" didn't start: agy lists ${m#agy-} with no effort $e (it has: ${es% })"
+    e=$x
+  fi
   [ -n "$rd" ] && mkdir -p "$rd" || die "\"$n\" didn't start: no replies folder"
   # its report: REPLIES/NAME.md, or NAME-report.md where NAME.md is there already (a chunk's brief); a restart keeps it
   rp=$(meta "$n" report); [ -n "$rp" ] || { rp=$rd/$n.md; [ ! -e "$rp" ] || rp=$rd/$n-report.md; }
@@ -267,6 +287,7 @@ usage)     # lib.sh pool_state: agy can run (else why, exit 1), then a live read
   [ -x "$AGY" ] || die "no agy (the Antigravity CLI)"
   "$AGY" login --status >/dev/null 2>&1 || die "agy isn't signed in"
   usage_read || :; g=${2:-agy}
+  [ -n "$(find "$U/agy-models" -mtime -1 2>/dev/null)" ] || (models_read &) >/dev/null 2>&1   # once a day: top_effort's list, never holding up the reading
   for w in "weekly:$g" "5-hour:$g.five"; do printf '%s\t' "${w%%:*}"; cat "$U/${w#*:}" 2>/dev/null || echo; done ;;
 
 limits)

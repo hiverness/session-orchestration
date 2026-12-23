@@ -8,16 +8,24 @@
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
-suffix (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); the effort is `low` to `xhigh`, `high` for
-`gemini-4-carbon` (agy has no `max`: config and plan rows refuse an effort past the model's top, and `--kind KIND:L`
-stops there).
+suffix (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-helium`, `gemini-4-carbon`). Its top effort is the highest agy
+lists it with (`high` for `gemini-4-carbon`, `xhigh` for the other three): config and plan rows refuse one past it, and `--kind KIND:L`
+stops there. `gemini-pro-orchestrator` and `gemini-pro-orchestrator-neon` are listed with no effort: still write one
+(`gemini-pro-orchestrator/high`), which `agy-run` leaves out, since agy refuses `--effort` for them.
+`agy-run` keeps the listing in `~/.cache/session-status/usage/agy-models` (read at each start, and once a day by a list's
+pick); until there is one, lib.sh `top_effort`'s table holds. A model in neither passes config at any effort, and its
+start reads the listing afresh: an effort past the model's top is held there, and a model agy doesn't list
+(`agy lists no model X`), an effort under its lowest, or an id with the suffix left on (`gemini-4-neon-low`) is refused.
 It needs `agy` installed and signed in (`agy login`) on the AI Pro subscription. Gemini CLI can't stand in for it: it
 stopped taking AI Pro sign-ins on 2026-06-18.
 
-**Claude models on agy (opt-in pool `agy-claude`)**: `agy` also offers `claude-opus-5-5` and `claude-sonnet-5-5` under
+**Non-Gemini models on agy (opt-in pool `agy-claude`)**: `agy` also offers `claude-opus-5-5` and `claude-sonnet-5-5` under
 its separate "Claude and GPT models" weekly and 5-hour quota. Name them with an `agy-` prefix (`agy-claude-opus-5-5`,
 `agy-claude-sonnet-5-5`) so they stay distinct from the host's own model ids (`agy-run` strips `agy-` before
-`--model`). Their efforts end at `high`, and they are opt-in only (never a default). Because they run on agy's
+`--model`). A model agy lists later in that group, such as a GPT one, works the same way with no new code
+(`agy-ID/EFFORT`): the same pool, its efforts from the listing, and the canary at its first start. Should agy give it a
+quota group of its own, `agy-run`'s `usage_read` needs that group's name first: its limit would go unread. The
+Claude models' efforts end at `high`, and all are opt-in only (never a default). Because they run on agy's
 harness rather than the host's, every rule on this page holds: agy's tools, no host skills or plugins, no
 pane, no reply tool, no context watch or handover, `agy-gate.sh` on `run_command` only, and the same kind limits
 (never `coordinator`, `release`, `retro` or `research`, nor `scan` under `tracker: jira`).
@@ -38,7 +46,7 @@ such a row, and every other start (a handover, a successor, `--set`) refuses a G
 
 `session-status --launch NAME --kind KIND -- WHAT WHY DONE` (and a plan chunk's line) runs `agy-run start`, which:
 
-1. refuses when `agy` is missing or signed out, a run of NAME is still going, or the model's AI Pro group (Gemini or
+1. refuses when `agy` is missing or signed out, agy doesn't list the model, a run of NAME is still going, or the model's AI Pro group (Gemini or
    Claude) weekly or 5-hour limit is used up;
 2. makes worktree `.worktrees/NAME` (`.claude/worktrees/NAME` where the project has no `.worktrees/`) on a branch NAME
    from the remote's default branch, reusing either if it is there;

@@ -554,6 +554,9 @@ printf '%s\n' '{"type":"user","message":{"content":"brief"}}' '{"type":"agent-na
   '{"type":"user","origin":{"kind":"peer","from":"uds:agy-run","name":"coord","body":"yes"},"message":{"content":"yes"}}' > "$agy/gem-clean.transcript.jsonl"
 echo 'gem-ov1 · branch gem-ov1 · done' > "$rep/gem-ov1.md"
 echo 'gem-ov2 · branch gem-ov2 · blocked' > "$rep/gem-ov2.md"
+# a GPT run on agy, over gem-clean's time: the agy-claude pool's, so gem-clean stays un-overlapped (3, not ~)
+printf '{"name":"gpt-side","kind":"build","model":"agy-gpt-6","effort":"high","root":"/x/proj","report":"","at":1791824500,"u0":1}\n' > "$agy/gpt-side.meta"
+echo '{"status":"SUCCESS","rc":0,"at":1791825000,"u1":2}' > "$agy/gpt-side.end"
 printf '{"name":"gem-ov1","kind":"scan","model":"gemini-4-hydrogen","effort":"low","root":"/x/proj","report":"%s/gem-ov1.md","at":1791828010,"u0":10}\n' "$rep" > "$agy/gem-ov1.meta"
 echo '{"status":"SUCCESS","rc":0,"at":1791829210,"u1":16}' > "$agy/gem-ov1.end"
 printf '{"name":"gem-ov2","kind":"scan","model":"gemini-4-hydrogen","effort":"low","root":"/x/proj","report":"%s/gem-ov2.md","at":1791828610,"u0":12}\n' "$rep" > "$agy/gem-ov2.meta"
