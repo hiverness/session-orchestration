@@ -135,7 +135,8 @@ and `--changes`. A leftover it leaves stays the user's call: one ask per task co
 - **Run `gh` alone, or piped only into jq, grep, head, tail, wc, cut, tr, uniq or cat**: the approval hook refuses a
   pipe into sed, awk or xargs, which could run gh's output ([README](../../README.md), Approval gate), and asks for
   `$(…)` in gh's own words. A read of several PRs is one plain `gh` call per PR.
-- **Open each report page a reply names** (an HTML file) yourself, once per path, unless the reply says `opened: yes`
+- **Open each report page a reply names** (an HTML file; in the app
+  [don't](../../interfaces/app.md#report-pages)) yourself, once per path, unless the reply says `opened: yes`
   (an older plugin's worker opened it); only you do, not a worker or sub-coordinator. Give the user its path; one you
   opened before (a PR's review ledger at its next round): `<path> (updated: reload it)`.
 - **With `features.answers` on, an answer to the user's question also goes to a file**

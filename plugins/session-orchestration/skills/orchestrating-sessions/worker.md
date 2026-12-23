@@ -86,7 +86,8 @@ beside its `.md`; a screenshot goes in as `![caption](shot.png)`, its path relat
 embedded). Name its path in the reply's text
 and don't open it yourself, even where other instructions say to open a report: the coordinator opens it, once, so
 a page you open reaches the user twice. A page no coordinator gets (`reply` delivered and queued nothing, or the
-user asked you for it in your own session): open it yourself, once.
+user asked you for it in your own session): open it yourself, once (in the app
+[don't](../../interfaces/app.md#report-pages)).
 
 **A report you send unasked:** only when you're done, blocked, a decision waits on the user, or a `handoff ready`
 (Handing off), not a progress update ("batch 3 of 8 ready"): the coordinator would pass it on as noise. `reply`
