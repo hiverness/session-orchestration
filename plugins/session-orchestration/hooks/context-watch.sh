@@ -7,8 +7,10 @@
 #   the self-handover with its handoff in KEY-coordinator.md; never turned coordinator), `Session task: KEY review` a review (no messages), `Session task: retro run, scope S, section group G` a section (key retro-S-G, handoff.at.task, its own
 #   mark text: cut the section short, no handover), else a task (its `Session task: KEY` line names
 #   it, else a `Work on KEY`, `Task KEY (KIND)` or `Task KEY:` start (lib.sh first_key), or a bare `KEY:` one in a coordinated project (an adapter or
-#   key_pattern), else a `Work on NAME`, `Task NAME (KIND)` or `Task NAME:` start naming its own -n name (a tracker-less project: keyed by NAME); a session with none isn't coordinated: no messages, until its name_session call finds a later
-#   `Session task: KEY` line in its tail). A task
+#   key_pattern), else a `Work on NAME`, `Task NAME (KIND)` or `Task NAME:` start naming its own -n name (a tracker-less project: keyed by NAME), else, in a coordinated project, by its given name (lib.sh given_name and
+#   name_kind: the app's `Handoff from your predecessor`, a free-text brief; the coordinator's name makes a coordinator,
+#   KEY-coordinator a sub, any other a task keyed by the whole name, N `named` in .kind); a session with none isn't coordinated: no messages. Either
+#   takes the key of a later `Session task: KEY` line in its tail at its name_session call). A task
 #   or review whose tail matches lib.sh's coord_re (session-status's coordinator test; a keyed task or a review:
 #   coord_pane_re, its open_pane branch alone) is a coordinator from then on;
 #   one without messages tests this call's own stdin instead, so it never reads the transcript.
@@ -62,14 +64,14 @@ emit() { jq -nc --arg e "$ev" --arg m "$1" '{hookSpecificOutput: {hookEventName:
 # next firing.
 if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && [[ $input == *'<cross-session-message from='*'APPROVAL relayed from the user'* ]]; then
   me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1) out=
-  # The task key: a task's or chunk's in .kind; else (keyless there, or no .kind yet) the name a task's first line
+  # The task key: a task's or chunk's in .kind; else (keyless or `named` there, or no .kind yet) the name a task's first line
   # starts with `Work on X`, `Session task: X` or `Task X (KIND)`, in a tracker-less project too (a `Task X:` one only
   # as its name, which $me tries). Not another kind's (a sub-coordinator's KEY is its big task's, not its own).
-  tk=; ck=task; [ ! -f "$s.kind" ] || read -r ck tk _ < "$s.kind"
+  tk= tn=; ck=task; [ ! -f "$s.kind" ] || read -r ck tk tn _ < "$s.kind"
   case $ck in task|chunk) ;; *) tk=- ;; esac
-  if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tk" = - ]; }; then
+  if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tk" = - ] || [ "$tn" = named ]; }; then
     l=$(cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh" >/dev/null 2>&1 && first_prompt "$tp" 50 | grep -m1 .)
-    tk=; [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
+    [ "$tn" = named ] || tk=; [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
             ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}
   fi
   [ "$tk" != - ] || tk=
@@ -218,21 +220,27 @@ fi
 [ ! -e "$s.hard" ] || exit 0   # past the hard stop: told to stop, nothing more (but a card still due)
 # A task or review without messages (no key, a review, handoff.at.task=0) only waits to turn coordinator: its own
 # tool call (stdin, coord_re's tool_name branch) decides, without the tail, grep and jq (~39 ms on a 45 MB transcript).
-# A keyless task's name_session call (a session that learned its key mid-run, worker.md) re-reads the tail for its last
-# `Session task: KEY` line: found, it's that task from then on. Every other keyless call costs one regex test more.
-if (( at <= 0 )); then
-  case $kind in task|review) ;; *) exit 0 ;; esac
-  if [ -n "$re" ] && [[ $input =~ $re ]]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"
-  elif [ "$kind $key" = 'task -' ] && [[ $input =~ \"tool_name\":\"mcp__session-orchestration__name_session\" ]] &&
+# A keyless or `named` task's name_session call (a session that learned its key mid-run, worker.md) re-reads the tail for
+# its last `Session task: KEY` line: found, it's that task from then on. Every other such call costs one regex test more.
+rekey() {
+  local c k
+  [[ $input =~ \"tool_name\":\"mcp__session-orchestration__name_session\" ]] &&
     c=$(tail -c 262144 "$tp" | grep 'Session task: ' | jq -r 'if .type=="assistant" then .message.content[]? | select(.type=="text")
       | .text elif .type=="user" and (.message.content|type)=="string" then .message.content else empty end' 2>/dev/null |
       grep -oE '^Session task: [A-Za-z0-9_.-]+( review([^a-z]|$))?' | tail -1) &&   # its own text and messages, as marks_of
-    [[ $c != *' review'* ]]; then
-    key=${c#*Session task: }; while [[ $key == *. ]]; do key=${key%.}; done; [ -n "$key" ] || exit 0; rm -f "$s.cmdfirst"
-    declare -F coord_pane_re >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }; re=$(coord_pane_re)   # keyed now
+    [[ $c != *' review'* ]] || return 1
+  k=${c#*Session task: }; while [[ $k == *. ]]; do k=${k%.}; done; [ -n "$k" ] || return 1
+  key=$k n=-; rm -f "$s.cmdfirst"
+  declare -F coord_pane_re >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }; re=$(coord_pane_re)   # keyed now
+}
+if (( at <= 0 )); then
+  case $kind in task|review) ;; *) exit 0 ;; esac
+  if [ -n "$re" ] && [[ $input =~ $re ]]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"
+  elif { [ "$kind $key" = 'task -' ] || [ "$kind $n" = 'task named' ]; } && rekey; then :
   else exit 0
   fi
   thresholds; (( at > 0 )) || exit 0
+elif [ "$kind $n" = 'task named' ] && rekey; then thresholds
 fi
 
 say() {

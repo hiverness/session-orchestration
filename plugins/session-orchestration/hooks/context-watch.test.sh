@@ -335,6 +335,10 @@ out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay3 'Work on
 LINE=$nm fire relay3 'Work on fix-relay' 1000 >/dev/null; [ -f "$XDG_CACHE_HOME/session-status/handoff-relay3.kind" ] || fail 'relay3: no .kind'
 out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay3 'Work on fix-relay' 1000 UserPromptSubmit)
 [ "$(grep -c '^relay verified: approve the plan' <<<"$out")" = 3 ] || fail "task-key relay, classified: $out"
+# keyed by its given name (its first line names another): the first line's name still verifies
+printf 'task proj-settler named 0 0 -\n' > "$XDG_CACHE_HOME/session-status/handoff-relay3.kind"
+out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay3 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$(grep -c '^relay verified: approve the plan' <<<"$out")" = 3 ] || fail "task-key relay, keyed by its given name: $out"
 # A yes asked on the pane under the session's name, Action with no "(name)": the name is still tried after the task key.
 q='Approval pane answer for land: Yes, go on. Asked: Go on with the plan?'
 { jq -nc --arg q "$q" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now - 60 | todate), message: {content: $q}}'
@@ -369,6 +373,30 @@ expect bare 'PROJ-1: fix it' 126000 ''
 mkdir -p "$t/proj2/.claude"; printf '#!/bin/sh\nexit 0\n' > "$t/proj2/.claude/session-status-adapter"
 chmod +x "$t/proj2/.claude/session-status-adapter"
 EXTRA="{\"cwd\": \"$t/proj2\"}" expect bare2 'PROJ-1: fix it' 146000 'handoff ready: PROJ-1"'
+# A first line that names no key (the coordinator app's handoff, a free-text brief): the session's given name, in a
+# coordinated project only, from a worktree with no adapter of its own too.
+handoff=$'Handoff from your predecessor (session 12345678-1234-1234-1234-123456789abc):\n\nGo on with the fix.'
+an() { printf '{"type":"agent-name","agentName":"%s"}' "$1"; }
+kindof() { local a b; read -r a b _ < "$t/cache/session-status/handoff-$1.kind"; echo "$a $b"; }
+mkdir -p "$t/proj2/.worktrees/x"; p2="{\"cwd\": \"$t/proj2\"}" wt="{\"cwd\": \"$t/proj2/.worktrees/x\"}"
+EXTRA=$p2 LINE=$(an proj2-fix) expect ho1 "$handoff" 144000 ''
+EXTRA=$p2 LINE=$(an proj2-fix) expect ho1 "$handoff" 146000 'at 146K: hand off.*handoff ready: proj2-fix"'
+EXTRA=$p2 LINE=$(an proj2-fix) expect ho1 "$handoff" 171000 'Stop now'
+EXTRA=$wt LINE=$(an proj2-fix-prev-1) expect ho2 'Build the thing.' 146000 'handoff ready: proj2-fix"'
+EXTRA=$p2 LINE=$(an proj2-coordinator) expect ho3 "$handoff" 146000 'handover file'
+EXTRA=$p2 LINE=$(an PROJ-7-coordinator) expect ho4 "$handoff" 146000 'PROJ-7-coordinator.md'
+[ "$(kindof ho3) $(kindof ho4)" = 'coordinator - subcoordinator PROJ-7' ] || fail "coordinators by name: $(kindof ho3), $(kindof ho4)"
+EXTRA=$p2 LINE=$(an coordinator) expect ho9 "$handoff" 146000 'handover file'
+# the key pattern is the found project's adapter's: a worktree has none
+mkdir -p "$t/proj3/.claude" "$t/proj3/.worktrees/x"; printf '#!/bin/sh\n[ "$1" != key-pattern ] || echo "[a-z]+-[0-9]+"\n' > "$t/proj3/.claude/session-status-adapter"
+chmod +x "$t/proj3/.claude/session-status-adapter"
+EXTRA="{\"cwd\": \"$t/proj3/.worktrees/x\"}" LINE=$(an proj-7-coordinator) expect ho10 "$handoff" 146000 'proj-7-coordinator.md'
+# no name, a generated title, a project that isn't coordinated: keyless, no mark
+EXTRA=$p2 expect ho5 "$handoff" 190000 ''
+EXTRA=$p2 LINE=$(an 'Fix the thing') expect ho6 "$handoff" 190000 ''
+LINE=$(an proj-fix) expect ho7 "$handoff" 190000 ''
+# a first line that names something wins over the name
+EXTRA=$p2 LINE=$(an proj2-coordinator) expect ho8 'Work on PROJ-1: fix it' 146000 'handoff ready: PROJ-1"'
 # `Session task: KEY.` drops the period.
 fire dot $'Session task: PROJ-123.\nFix it.' 1000 >/dev/null; read -r _ k _ < "$t/cache/session-status/handoff-dot.kind"
 [ "$k" = PROJ-123 ] || fail "key kept its period: $k"
@@ -469,6 +497,11 @@ LINE=$late expect late 'Fix the bug.' 126000 ''
 LINE='{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cat <<EOF\nSession task: PROJ-8\nEOF"}}]}}' \
   EXTRA='{"tool_name": "mcp__session-orchestration__name_session"}' expect late2 'Fix the bug.' 126000 ''
 LINE=$late EXTRA='{"tool_name": "mcp__session-orchestration__name_session"}' expect late 'Fix the bug.' 146000 'handoff ready: PROJ-9"'
+# One keyed only by its given name takes the key the same way, at that call only; a named first line keeps its own.
+nmd=$(an find-bug)$'\n'$late ns="{\"cwd\": \"$t/proj2\", \"tool_name\": \"mcp__session-orchestration__name_session\"}"
+EXTRA=$p2 LINE=$nmd expect late3 'Fix the bug.' 126000 ''; [ "$(kindof late3)" = 'task find-bug' ] || fail "late3: $(kindof late3)"
+EXTRA=$ns LINE=$nmd expect late3 'Fix the bug.' 146000 'handoff ready: PROJ-9"'
+EXTRA=$ns LINE=$nmd expect late4 'Work on find-bug: fix it.' 146000 'handoff ready: find-bug"'
 # keyed now: a session-status --start run (testing it) no longer makes it a coordinator, nor a review
 LINE="$late"$'\n'"$start" expect late 'Fix the bug.' 150000 ''
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash ./session-status --start"}}' expect review2 'Session task: PROJ-123 review' 146000 ''

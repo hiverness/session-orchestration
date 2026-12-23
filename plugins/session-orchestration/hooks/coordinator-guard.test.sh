@@ -71,7 +71,7 @@ check "$(g w1 Bash '{"command":"cd /x"}')" allow 'a task session'
 check "$(g nokind Bash '{"command":"cd /x"}')" allow 'no kind cached, no transcript'
 # no .kind yet (context-watch.sh classifies detached): the guard reads the first prompt itself
 # t SID PROMPT: a cd from SID whose transcript's first prompt is PROMPT, with no .kind cached
-t() { jq -nc --arg p "$2" '{type: "user", message: {content: $p}}' > "$tmp/$1.jsonl"
+t() { jq -nc --arg p "$2" --arg n "${NAME:-}" '(select($n != "") | {type: "agent-name", agentName: $n}), {type: "user", message: {content: $p}}' > "$tmp/$1.jsonl"
   jq -nc --arg s "$1" --arg tp "$tmp/$1.jsonl" --arg c "$root/src" '{session_id: $s, transcript_path: $tp, tool_name: "Bash", tool_input: {command: "cd /x"}, cwd: $c}' |
     HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh" | jq -r '.hookSpecificOutput.permissionDecision // empty' | grep . || echo allow; }
 check "$(t nk1 'Act as a coordinator')" deny 'no kind cached, a coordinator first prompt'
@@ -79,6 +79,11 @@ check "$(t nk6 'You succeed "c" (12345678).')" deny 'no kind cached, a successor
 check "$(t nk2 'Work on PROJ-1: fix it.')" allow 'no kind cached, a task first prompt'
 check "$(t nk3 $'Coordinate PROJ-1.\nAct as a coordinator for it')" deny 'no kind cached, a sub-coordinator (the cd rule is its too)'
 check "$(t nk4 $'Chunk: PROJ-1/2\nAct as a coordinator')" allow 'no kind cached, a chunk'
+# the coordinator app's handoff names no role: the session's given name does (NAME: an agent-name row in its transcript)
+handoff=$'Handoff from your predecessor (session 12345678):\n\nGo on.'
+check "$(NAME=proj-coordinator t nk7 "$handoff")" deny "no kind cached, an app coordinator's handoff"
+check "$(NAME=proj-fix t nk8 "$handoff")" allow "no kind cached, an app worker's handoff"
+check "$(t nk9 $'Coordinate the release.')" allow 'no kind cached, a Coordinate line with no key'
 check "$(t w1 'Act as a coordinator')" allow 'a cached task kind wins over the transcript'
 { for i in $(seq 60); do echo '{"type":"attachment"}'; done; jq -nc '{type: "user", message: {content: "Act as a coordinator"}}'; } > "$tmp/nk5.jsonl"
 check "$(jq -nc --arg tp "$tmp/nk5.jsonl" --arg c "$root/src" '{session_id: "nk5", transcript_path: $tp, tool_name: "Bash", tool_input: {command: "cd /x"}, cwd: $c}' |

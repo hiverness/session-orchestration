@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PreToolUse in a coordinator session (context-watch.sh's cached kind; none cached yet: its first prompt starts a line
-# with `Act as a coordinator` or is `You succeed "NAME" (ID8)`): three of SKILL.md's Rules as checks. In a task, chunk or review session: worker.md's
+# PreToolUse in a coordinator session (context-watch.sh's cached kind; none cached yet: lib.sh classify
+# on its first prompt and given name): three of SKILL.md's Rules as checks. In a task, chunk or review session: worker.md's
 # rule that it starts no session (the last bullet).
 # - Bash with a `cd` or `pushd` command word (at the start, or after `;`, `&`, `|`, `(` or a newline): refused (the
 #   Bash tool keeps it, and `claude --bg` then starts outside the project). A quoted `; cd` is refused too.
@@ -296,15 +296,11 @@ kind= skey=
 if [ -f "$k" ]; then read -r kind skey _ < "$k"
 # a subagent's transcript_path is its own: only a cached kind counts for it
 elif [ -n "$sa" ]; then exit 0
-# not cached yet (a first prompt or a resume classifies in a detached job): context-watch.sh's coordinator and
-# sub-coordinator tests inline
+# not cached yet (a first prompt or a resume classifies in a detached job): classify it here
 elif [[ $input =~ \"transcript_path\":\ *\"([^\"]+)\" ]] && [ -f "${BASH_REMATCH[1]}" ]; then
   tp=${BASH_REMATCH[1]} c=.; [[ ! $input =~ \"cwd\":\ *\"([^\"]+)\" ]] || c=${BASH_REMATCH[1]}
-  # in its order: a chunk isn't one, whatever later lines say
   read -r kind skey < <( cd "$c" 2>/dev/null; . "${0%/*}/../lib.sh" && f=$(first_prompt "$tp" 50) && { [ -n "$f" ] || [ -z "$(sed -n '51{p;q;}' "$tp")" ] || f=$(first_prompt "$tp"); } &&
-    ! chunk_of "$f" >/dev/null && if grep -m 1 . <<<"$f" | grep -qE '^[[:space:]]*Coordinate '; then
-      KEYRE=$(key_re "$(adapter_path . 2>/dev/null)") && echo "subcoordinator $(sub_key "$f")"
-    elif grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))' <<<"$f"; then echo coordinator; fi 2>/dev/null )
+    { classify "$f" "$tp" "$(adapter_path . 2>/dev/null)"; [[ $kind == *coordinator ]] && echo "$kind $key"; } 2>/dev/null )
 fi
 # A task, chunk or review session starts no session (worker.md), under start.sidebar too: only its start calls go on.
 # A sub-coordinator (KEY-coordinator, first line `Coordinate KEY`): the coordinator's rules, and its own limits below.

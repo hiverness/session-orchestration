@@ -3,7 +3,7 @@
 # coordinator, approvals.delegate's value, task names, branches, worktrees, the replies folder, project memory and the
 # handoff file), which setup wrote into CLAUDE.md before layout 19 (migration m16), for a coordinated session only. A
 # plain session in a configured project gets none.
-# - Coordinated: its first prompt classifies (lib.sh classify, context-watch.sh's rule) as a chunk, a (sub)coordinator,
+# - Coordinated: its first prompt or given name classifies (lib.sh classify, context-watch.sh's rule) as a chunk, a (sub)coordinator,
 #   a review, a retro section or a keyed task, or it got a peer message (.msg, the module's session.receive hook; or a
 #   prompt holding one), or context-watch.sh's .kind says so (a task that turned coordinator).
 # - startup: nothing (no prompt yet). The first prompt (UserPromptSubmit) classifies and adds it when coordinated, else

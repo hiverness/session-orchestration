@@ -3,7 +3,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-root=$(mkdir -p "$tmp/proj/.claude" "$tmp/proj/mem/memory" && cd "$tmp/proj" && pwd -P)
+export CLAUDE_CONFIG_DIR=$tmp/claude; mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+root=$(mkdir -p "$tmp/proj/.claude" "$tmp/proj/mem/memory" &&cd "$tmp/proj" && pwd -P)
 echo '{}' > "$root/.claude/coordination.local.json"
 printf -- '- Project memory: `mem/memory.md`.\n' > "$root/CLAUDE.md"
 echo 'MEMORY INDEX' > "$root/mem/memory.md"; echo 'COORD TOPIC' > "$root/mem/memory/coordinator.md"
@@ -47,6 +48,20 @@ run s10 new.jsonl 'Act as a coordinator. You succeed "c" (12345678): end your St
 grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s10' "$tmp/out.1" || fail 'the old long successor prompt'
 run s14 new.jsonl $'Background: the app\'s text.\nYou succeed "c" (12345678). First run `x --successor --started c`.'
 grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s14' "$tmp/out.1" || fail 'a Desktop successor: the line after the app text'
+# the coordinator app's handoff: by the session's given name, in the transcript or (none yet) Claude Code's registry
+handoff=$'Handoff from your predecessor (session 12345678-1234-1234-1234-123456789abc):\n\nYou are proj-coordinator, running in the hivemind app (SO_HOST=app). Run the plugin\'s coordinator Start as usual, with no --successor step.'
+named() { printf '{"type":"agent-name","agentName":"%s"}\n{"type":"user","message":{"content":"x"}}\n' "$2" > "$tmp/$1.jsonl"; }
+reg() { jq -nc --arg s "$1" --arg n "$2" --arg o "$3" '{sessionId: $s, name: $n, nameSource: $o}' > "$CLAUDE_CONFIG_DIR/sessions/$1.json"; }
+named h1 proj-coordinator; run h1 h1.jsonl "$handoff"
+grep -q 'sid=h1' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail "an app coordinator's handoff, named in the transcript"
+reg h2 proj-coordinator user; run h2 h2.jsonl "$handoff"
+grep -q 'sid=h2' "$tmp/out.1" || fail "an app coordinator's handoff, named in the registry alone"
+named h3 PROJ-12-coordinator; run h3 h3.jsonl "$handoff"
+grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" || fail "an app sub-coordinator's handoff"
+named h4 proj-fix; reg h5 proj-coordinator auto
+for i in h4 h5 h6; do   # h6: no name at all. A worker's text may quote a coordinator's first line
+  run "$i" "$i.jsonl" "$handoff"$'\nAct as a coordinator.'; [ ! -s "$tmp/out.1" ] || fail "a handoff with no coordinator's name: $i"
+done
 run s11 new.jsonl 'You succeed at this task. Fix it.'
 [ ! -s "$tmp/out.1" ] || fail 'a task prompt starting with You succeed'
 # a project with its own status command: a successor gets its role and step only, no --start
