@@ -235,6 +235,13 @@ pending_path() {
   local p; p=$(config pending.file 2>/dev/null) && [ -n "$p" ] || return 0
   case $p in /*) echo "$p" ;; *) echo "${1:-${ROOT:-$(find_root)}}/$p" ;; esac
 }
+# archive_file [ROOT]: the handoff file whose finished entries `pending` archives: config pending.file, else handoff_path
+# when it is in ROOT's state folder; empty for one a CLAUDE.md line puts in a checkout (an archive there: opt in).
+archive_file() {
+  local root=${1:-${ROOT:-$(find_root)}} r; r=$(handoff_path "$root")
+  [ -n "$(cd "$root" 2>/dev/null && pending_path "$root")" ] || case $r in "$(proj_dir "$root")"/*) ;; *) r= ;; esac
+  echo "$r"
+}
 # plugin_root: the project root of config feedback.repo_dir, whose coordinator is the plugin coordinator
 # (features/plugin-coordinator.md); fails when the key is unset.
 plugin_root() { local d; d=$(config feedback.repo_dir 2>/dev/null) && [ -n "$d" ] && (cd "$d" 2>/dev/null && find_root); }
@@ -537,8 +544,9 @@ detect_host() {
 #                       .claude/coordination.local.json only (report_artifacts_cfg)    default empty: off
 #   report_artifacts.account  the Claude config dir (~ expanded) whose sessions publish them; needed when
 #                       features.accounts is on. The same file only     default empty
-#   pending.file        the coordinator's handoff file, *.md, relative to the project root, ~ or absolute (pending_path): its entries' history
-#                       and archive (skills/orchestrating-sessions/pending); person only    default empty (none)
+#   pending.file        the coordinator's handoff file, *.md, relative to the project root, ~ or absolute (pending_path), with its history and
+#                       archive (skills/orchestrating-sessions/pending); person only    default empty (pending.md in
+#                       the project's state folder, which has both too: archive_file)
 #   history.dirs        JSON list of folders (relative to the root, ~ or absolute) the Stop hook keeps a local git
 #                       history of, besides the replies folder and handoff files (skills/orchestrating-sessions/history-git);
 #                       a folder git tracks is skipped (its history is the project's git); person only   default empty

@@ -5,26 +5,30 @@
 # ("g") prints TIME<TAB>ID8<TAB><TAB><TAB>gap<TAB>COMMAND (LABEL and SLUG empty): what it wrote counts once a later
 # version shows it.
 # LABEL and SLUG follow `pending`'s awk (entries): keep the two in step.
-def entries: reduce (split("\n")[1:][]) as $x ({started: false, stop: false, e: []};
+# Each {l: its first line, t: its text, the indented continuation lines joined on by a newline (a space once printed)}.
+def entries: reduce (split("\n")[1:][]) as $x ({started: false, stop: false, on: false, e: []};
     if .stop then .
-    elif $x | startswith("- ") then .started = true | .e += [$x[2:]]
-    elif .started and ($x | test("^\\s+\\S")) then .   # an indented continuation of the entry above
-    elif .started and ($x | test("^#")) then .stop = true   # a plain line between entries ends nothing
-    else . end) | .e;
+    elif $x | startswith("- ") then .started = true | .on = true | .e += [{l: $x[2:], t: $x[2:]}]
+    elif .on and ($x | test("^\\s+\\S")) then .e[-1].t += "\n" + ($x | sub("^\\s+"; ""))
+    elif ($x | test("^#")) and (.started or ($x | test("^##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$"))) then .stop = true
+    else .on = false end) | .e;   # a plain line between entries ends one, not the entries
 def lab: sub("^[0-9]{4}-[0-9]{2}-[0-9]{2} "; "") | if test(" \\(|:") then capture("^(?<l>.*?)(?: \\(|:)").l else . end;
-def slug: gsub("[^A-Za-z0-9._-]+"; "-") | gsub("^-+|-+$"; "") | .[:60];
-def bylabel: reduce (entries[]) as $e ({}; ($e | lab) as $l | ($l | slug) as $s
-  | .[$s] = {label: $l, lines: ((.[$s].lines // []) + [$e])});
+def slug: gsub("[^A-Za-z0-9._-]+"; "-") | gsub("^-+|-+$"; "") | .[:60] | if . == "" then "entry" else . end;
+def bylabel: reduce (entries[]) as $e ({}; ($e.l | lab) as $l | ($l | slug) as $s
+  | .[$s] = {label: $l, lines: ((.[$s].lines // []) + [$e.t])});
 def when: sub("\\.[0-9]+Z$"; "Z") | fromdate | strflocaltime("%Y-%m-%d %H:%M");
 # the first sentence of the turn's text naming the label and saying it's resolved, else unknown
 def reason($l): [splits("(?<=[.!?])\\s+|\\n") | select(contains($l) and test("(?i)\\b(remov|drop|delet|done|merged|resolv|gone|closed|finished|landed|released|shipped|no longer|out of date|stale\\b|superseded|answered|approved|stopped)"))]
   | first // "unknown"
   | gsub("[\\t\\n]+"; " ") | gsub("^\\s+|\\s+$"; "") | .[:200];
 (map(select(.k == "x") | {key: "\(.s) \(.n)", value: .text}) | from_entries) as $turns |
+# a part's entries, one cut after some of its lines read as the known one whole
+def whole($p): with_entries(.key as $s | .value.lines |= map(. as $x | ($p[$s].lines // []) as $k
+  | if any($k[]; . == $x) then $x else first($k[] | select(startswith($x + "\n"))) // $x end));
 # $v seen at $r's time: its new wordings are changes; a whole version also ends the entries it lacks, a part ($part:
 # Bash output, an Edit's patch) doesn't, and adds its lines to the ones known
 def gone($r; $s; $l): [($r.t | when), $r.s[:8], $l, $s, "gone", ($turns["\($r.s) \($r.n)"] // "" | reason($l))];
-def seen($r; $v; $part): ($v | bylabel) as $n | .m as $p | ($r.t | when) as $t
+def seen($r; $v; $part): .m as $p | ($v | bylabel | if $part then whole($p) else . end) as $n | ($r.t | when) as $t
   | .out += [$n | to_entries[] | .key as $s | .value as $e | $e.lines[] | select(. as $x | ($p[$s].lines // []) | any(. == $x) | not)
       | [$t, $r.s[:8], $e.label, $s, "change", .]]
   | if $part then .m = reduce ($n | to_entries[]) as $e ($p; .[$e.key] = {label: $e.value.label,
@@ -45,9 +49,9 @@ map(select(.k != "x")) | sort_by(.t, .i) | reduce .[] as $r ({cur: null, m: {}, 
         # entry all of whose known lines it removed is gone. ponytail: before any entry is known no hunk counts, as one
         # below the entries can't be told apart; the next whole version shows them
         .stale = true | [.m[].lines[]] as $k
-        | [$h[] | select(any(.pre[]; startswith("- ") and (.[2:] as $x | $k | index([$x]) != null)))] as $u
+        | [$h[] | select(any(.pre[]; startswith("- ") and (.[2:] as $x | any($k[]; . == $x or startswith($x + "\n")))))] as $u
         | ("\n" + ([$u[].pre[]] | join("\n"))) as $pre | ("\n" + ([$u[].post[]] | join("\n"))) as $post
-        | ($pre | bylabel) as $a | ($post | bylabel) as $b
+        | .m as $m | ($pre | bylabel | whole($m)) as $a | ($post | bylabel | whole($m)) as $b
         | seen($r; $pre; true) | seen($r; $post; true)
         | reduce ($a | to_entries[] | {s: .key, label: .value.label, rm: (.value.lines - ($b[.key].lines // []))}
             | select(.rm != [])) as $d (.;
@@ -55,4 +59,4 @@ map(select(.k != "x")) | sort_by(.t, .i) | reduce .[] as $r ({cur: null, m: {}, 
             | if $left == [] and $b[$d.s] == null then .out += [gone($r; $d.s; $d.label)] | .m |= del(.[$d.s])
               else .m[$d.s].lines = $left end) end
   elif $r.k == "b" then seen($r; $r.v; true) | (if .cur == null then .cur = $r.v else . end)
-  else seen($r; $r.v; false) end) | .out[] | @tsv
+  else seen($r; $r.v; false) end) | .out[] | (if .[4] == "change" then .[5] |= gsub("\n"; " ") else . end) | @tsv

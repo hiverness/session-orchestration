@@ -243,7 +243,8 @@ export function parsePending(text: string) {
   const items: { date?: string; text: string; label: string }[] = []
   let last: { date?: string; text: string; label: string } | undefined
   for (const line of text.split('\n')) {
-    if (items.length > 0 && line.startsWith('#')) break
+    // a log's heading (never the `# ` title) ends them even with none above it (`pending`, ends)
+    if (line.startsWith('#') && (items.length > 0 || /^##+ *(log|archived?|done|resolved|history) *([(0-9].*|:? *)$/i.test(line))) break
     const m = /^- (?:(\d{4}-\d\d-\d\d) )?(.*)$/.exec(line)
     // label: from the first line only, as `pending entries` reads it.
     if (m) items.push(last = { date: m[1], text: m[2] ?? '', label: pendingLabel(m[2] ?? '') })
@@ -1369,13 +1370,16 @@ const nestedOpts = async ($: EngineInterface, n: Nested, a: Ask, key: string) =>
   }
 }
 // The queued asks, one line each, for open_pane's result: what a new coordinator inherits.
+// The pane shows each ask whole, so the coordinator's context gets the start of one; an OLD one whole, for its recheck.
+const QUEUED_MAX = 100
 export const queuedText = (as: Ask[], now: number) => {
   if (!as.length) return ''
   let old = 0
   const lines = as.map(a => {
     const o = isOld(a, now)
     if (o) old++
-    return `${a.key} (id ${a.id}${o ? `, queued ${ago(now - a.at)}` : ''}) ${shortShas(oneLine(a.question))}`
+    const q = [...shortShas(oneLine(a.question))]
+    return `${a.key} (id ${a.id}${o ? `, queued ${ago(now - a.at)}` : ''}) ${o || q.length <= QUEUED_MAX ? q.join('') : `${q.slice(0, QUEUED_MAX - 1).join('')}…`}`
   })
   // A coordinator summarized OLD asks as "still apply as far as I can tell": the result names the check itself.
   const recheck = old ? ` ${old} queued over a day ago: before you summarize, look each one up (PR merged or rebased, comment posted, ticket moved), cancel_approval what no longer applies and tell the user which still do.` : ''

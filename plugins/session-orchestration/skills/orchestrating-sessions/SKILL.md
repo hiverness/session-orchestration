@@ -24,8 +24,9 @@ Every coordinator session, first, unasked.
 1. One batch: one tool search for `mcp__session-orchestration__open_pane` (a successor, first prompt `You succeed
    "NAME" (ID8).`, a coordinator too: open_pane and `name_session` in one `select:`; no other schema) and a Read of the project's coordinator doc
    if its `CLAUDE.md` names one. A hook has already put `--start`'s output and the memory files in your context
-   ("Start context, part N of M"): do what its parts say. No Start context: add the status command with `--start` as a
-   background Bash command, a Read each of the memory files and, a successor, [successor.md](successor.md). Read files
+   ("Start context, part N of M"): do what its parts say, and Read neither the handoff file nor the handover note,
+   which `--start` prints. No Start context: add the status command with `--start` as a
+   background Bash command, a Read each of the project memory files and, a successor, [successor.md](successor.md). Read files
    with Read, not `cat`: Bash truncates long output.
 2. Call `open_pane`; in the same batch, when the Start context shows a decision waiting on the user, Read
    [asking.md](asking.md) (once per context) and load `ask_approval`, and each read that decides an action (a reply
@@ -34,8 +35,8 @@ Every coordinator session, first, unasked.
    waits for width, tell the user to run `/coordinator` now, and still queue every decision with `ask_approval`; where
    no pane shows at all, ask in plain text ([asking.md](asking.md)).
 3. One batch, with `--start`'s output (don't poll it): every command its sections and feature lines name, plus what
-   the project's coordinator doc adds; each open decision not on the pane yet; the handoff-file prune against the
-   status; the recheck of each ask `open_pane` lists as OLD ([asking.md](asking.md)); last, the watcher (Watching)
+   the project's coordinator doc adds; each open decision not on the pane yet; each handoff entry the
+   status shows finished, out with `--pending-done`; the recheck of each ask `open_pane` lists as OLD ([asking.md](asking.md)); last, the watcher (Watching)
    and a successor's `--await name` ([successor.md](successor.md)). Leftovers are the watcher's: run none of theirs.
 4. Summarize what needs the user, including open handoff entries (rechecked: memory-rules.md, Handoff file), then end
    the turn.
@@ -77,7 +78,9 @@ Waking a session re-sends its whole context, often hundreds of thousands of toke
 
 The project's handoff file (e.g. `pending.md`, shown by `--start` and the pane) holds only what would otherwise live
 in your conversation alone, so the next coordinator can pick it up: write an entry the moment only your
-conversation holds it. Before you write, resolve or pass on an entry: [memory-rules.md](memory-rules.md#handoff-file).
+conversation holds it, with `session-status --pending-add 'LABEL: what waits, on whom'`, which needs no Read of the file. End
+it with its own sentence, `Drop after DATE` or `Drop once OWNER/REPO#N merged` when that ends it: the entry then leaves by itself. Before
+you resolve, reword or pass on one: [memory-rules.md](memory-rules.md#handoff-file).
 
 **Handing over** (at the context-watch hook's mark, at `Weekly limit:`, or a restart): read
 [handover.md](handover.md) then; the successor's step: [successor.md](successor.md). Do what each step prints.

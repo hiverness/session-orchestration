@@ -22,6 +22,10 @@ test('status rows parse whatever the columns hold', async () => {
   expect(st.sections).toEqual([])
   expect(orderTasks(st.tasks).map(t => t.key)).toEqual(['A-5'])
   expect(parsePending('- one\n\n## Log\n- 2026-01-01 carried 1')?.map(p => p.text)).toEqual(['one'])
+  expect(parsePending('# Pending\n\n## Log\n- 2026-01-01 carried 1')).toBeUndefined()
+  expect(parsePending('# Pending\n\n## Handoff log\n- one')?.map(p => p.text)).toEqual(['one'])
+  expect(parsePending('# Log in and history work\n\n- one')?.map(p => p.text)).toEqual(['one'])
+  expect(parsePending('# Pending\n\n## Done when ops confirm\n- one')?.map(p => p.text)).toEqual(['one'])
 })
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
@@ -1999,6 +2003,10 @@ test('queued asks live in a store per project root: a new coordinator finds them
   expect((await ask('PROJ-1', 'merge app#1')).result).toMatch(/^Re-queued PROJ-1 \(id 7\): it replaces/)
   expect(stored()).toEqual(['6 merge app#5', '7 merge app#1', '8 merge app#3'])
   expect(queuedText(parseAsks(store ?? '') ?? [], t0)).toBe(' Queued in the pane (3): PROJ-5 (id 6) merge app#5; PROJ-1 (id 7, queued 30h ago) merge app#1; PROJ-3 (id 8) merge app#3. 1 queued over a day ago: before you summarize, look each one up (PR merged or rebased, comment posted, ticket moved), cancel_approval what no longer applies and tell the user which still do.')
+  // A long question is cut, on a whole character; an old one stays whole for its recheck.
+  const long = { id: '9', key: 'PROJ-9', question: `merge ${'😀'.repeat(200)}`, options: ['Yes', 'No'], at: t0 }
+  expect(queuedText([long], t0)).toBe(` Queued in the pane (1): PROJ-9 (id 9) merge ${'😀'.repeat(93)}….`)
+  expect(queuedText([{ ...long, at: t0 - 30 * H }], t0)).toContain('😀'.repeat(200))
 
   // Another coordinator queues one meanwhile: this pane has it within a minute.
   store = JSON.stringify([...JSON.parse(store ?? '[]'), { id: '9', key: 'PROJ-4', question: 'merge app#4', options: ['Yes', 'No'], at: t0 }])
