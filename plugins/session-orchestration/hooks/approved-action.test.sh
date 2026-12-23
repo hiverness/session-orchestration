@@ -1312,6 +1312,25 @@ check "gh stack alias gs" deny "gh stack alias writes a wrapper the hook can't s
 check "gh stack unstack 7" deny "gh stack unstack drops the stack on GitHub"
 check "gh stack feedback x" deny "gh stack feedback opens a browser"
 check "gh stack frobnicate" deny "an unknown gh stack verb asks"
+# gh release, gh workflow and gh run rerun: what writes is reserved, what reads passes.
+for v in 'release create' 'release new' 'release edit' 'release delete' 'release delete-asset' 'release upload' 'release frobnicate' \
+    'workflow run' 'workflow enable' 'workflow disable' 'workflow frobnicate' 'run rerun'; do
+  check "gh $v 5 -R acme/app" deny "gh $v"
+  CLAUDE_CODE_SESSION_ATTENDED=1 check "gh $v 5 -R acme/app" ask "attended, gh $v"
+  check "gh $v --help" pass "gh $v help"
+done
+for v in 'release create' 'release delete' 'workflow run' 'run rerun'; do
+  g=${v% *} v=${v#* }
+  for c in "gh $g -R acme/app $v 5" "gh -R acme/app $g $v 5" "gh $g --foo list $v 5" "gh $g $v>log" "gh $g list; gh $g $v 5" "gh run view 5 && gh $g $v 5" \
+      "bash -c 'gh $g $v 5'" "bash -c \"gh $g $v; echo\"" "gh $g '$v' 5" "g''h $g $v 5" "gh $g -R \$(cat f|head -1) $v 5" "gh $g $v 5 --notes --help" "gh $g {$v,5}"; do
+    check "$c" deny "gh $g $v, another spelling"
+  done
+done
+for c in 'gh release list -R acme/app' 'gh release ls' 'gh release view v1 --json assets' 'gh release download v1 -p create' 'gh release verify v1' 'gh release verify-asset v1 a.tgz' \
+    'gh workflow list' 'gh workflow ls --all' 'gh workflow view run' 'gh run list -w run' 'gh run ls' 'gh run view 5 --log-failed | grep rerun' 'gh run watch 5' 'gh run download 5' \
+    'gh run cancel 5' 'gh run delete 5' 'gh release' 'gh workflow --help' 'gh run' "grep -rn 'gh release create' ." 'git commit -m "docs: gh workflow run and gh run rerun"'; do
+  check "$c" pass "a release, workflow or run read, or a mention"
+done
 check "gh api -XPUT repos/acme/app/pulls/99/merge" deny "gh api glued -X"
 check "gh api repos/acme/app/issues/99/comments -fbody=hi" deny "gh api glued -f"
 check "gh api -X GET search/issues -f q=repo:acme/app" pass "gh api GET with query fields"
@@ -1874,6 +1893,8 @@ app_check app "git push --force origin main" ask "app session, force-push alone"
 app_check app "gh api -X POST repos/acme/app/merges -f 'head=a;b'" ask "app session, gh api write with a quoted ;"
 app_check app "gh config set browser x" ask "app session, gh config set"
 app_check app "gh stack merge" ask "app session, gh stack merge"
+app_check app "gh workflow run x.yml -R acme/app" ask "app session, gh workflow run"
+app_says "gh run rerun 5 -R acme/app; echo done" deny "run it alone" "app session, a chained gh run rerun"
 app_check nested "gh pr view 5 -R acme/app | sed 's/a/b/'" deny "nested claude, gh piped into sed"
 grep -qF "app session" <<<"$got" && { echo "FAIL (nested claude's reason names the app): $got"; exit 1; }
 CLAUDE_CODE_SESSION_ATTENDED=1 check "gh pr view 5 -R acme/app | sed 's/a/b/'" ask "attended, gh piped into sed"
@@ -2526,6 +2547,8 @@ r=$(host "gh pr create -R acme/app --title '$t' --body-file $tmp/body.txt")
 [[ $r == "ask Reserved: create pr on acme/app from $tmp/body.txt "*"naming exactly this: "*"$t"* ]] || { echo "FAIL agy --host: a title with the relay wording: $r"; exit 1; }
 r=$(host 'git push --force origin main')
 [[ $r == 'ask Blocked: a force-push '* && $r != *relay* && $r != *hand_command* ]] || { echo "FAIL agy --host: a force-push: $r"; exit 1; }
+for c in 'gh release create v1' 'gh release edit v1' 'gh release delete v1' 'gh workflow run x.yml' 'gh run rerun 5'; do host_check "$c -R acme/app" ask; done
+for c in 'gh release list' 'gh workflow view x.yml' 'gh run watch 5'; do host_check "$c -R acme/app" allow; done
 host_check 'git status' allow; host_check 'git push origin app-role' allow; host_check 'git status' allow scan:M
 for c in 'curl -s https://example.com' 'cd x && /usr/bin/curl y' "c''url y" 'A="b c" wget y' "bash -c 'cd x; ssh h'" 'echo "$(curl y)"' $'echo don\\\'t\ncurl y'; do host_check "$c" deny; done
 # quoting, wrappers and flags that hide it
