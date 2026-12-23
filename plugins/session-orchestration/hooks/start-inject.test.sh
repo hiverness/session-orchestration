@@ -10,7 +10,7 @@ printf -- '- Project memory: `mem/memory.md`.\n' > "$root/CLAUDE.md"
 echo 'MEMORY INDEX' > "$root/mem/memory.md"; echo 'COORD TOPIC' > "$root/mem/memory/coordinator.md"
 # a fake --start: STATUS LINES lines of 100 characters, after SLEEP seconds
 cat > "$tmp/ss" <<'EOF'
-sleep "${SLEEP:-0}"; echo "sid=$CLAUDE_CODE_SESSION_ID"
+sleep "${SLEEP:-0}"; echo "sid=$CLAUDE_CODE_SESSION_ID"; echo "in-prompt=${SS_HANDOFF_IN_PROMPT:-}"
 i=0; while [ "$i" -lt "${LINES_N:-3}" ]; do printf 'row %04d %s\n' "$i" "$(printf '%090d' 0)"; i=$((i + 1)); done
 EOF
 echo '{"type":"user","message":{"content":"x"}}' > "$tmp/new.jsonl"
@@ -29,6 +29,8 @@ run s1 new.jsonl 'Act as a coordinator.'
 grep -q 'sid=s1' "$tmp/out.1" || fail 'status in part 1, run as the session'
 grep -q 'MEMORY INDEX' "$tmp/out.1" && grep -q 'COORD TOPIC' "$tmp/out.1" || fail 'memory index and coordinator topic'
 grep -q 'part 1 of 1' "$tmp/out.1" || fail 'one part when it fits'
+grep -qx 'in-prompt=' "$tmp/out.1" && grep -q 'the handoff file and the handover note: Read neither' "$tmp/out.1" ||
+  fail 'a CLI Start: --start prints the note, and nothing is Read again'
 [ ! -s "$tmp/out.2" ] && [ ! -s "$tmp/out.3" ] && [ ! -s "$tmp/out.4" ] || fail 'parts 2 to 4 silent when one fits'
 ! grep -q -e 'successor.md' -e 'name_session' "$tmp/out.1" || fail 'a plain coordinator gets no successor text'
 run s9 missing.jsonl 'Act as a coordinator.'
@@ -44,6 +46,7 @@ for i in 1 2; do grep -q "part $i of 2" "$tmp/out.$i" || fail "two parts: part $
 grep -q 'select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session' "$tmp/out.1" &&
   grep -q 'You are a coordinator, succeeding "c": act as one, and end your Start with the successor step: successor.md is below' "$tmp/out.1" && grep -q '^# Succeeding a coordinator' "$tmp/out.1" ||
   fail 'a successor: name_session in the first ToolSearch, successor.md in part 1'
+grep -qx 'in-prompt=' "$tmp/out.1" || fail 'a CLI successor: its note comes from --start'
 run s10 new.jsonl 'Act as a coordinator. You succeed "c" (12345678): end your Start with the successor step.'
 grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s10' "$tmp/out.1" || fail 'the old long successor prompt'
 run s14 new.jsonl $'Background: the app\'s text.\nYou succeed "c" (12345678). First run `x --successor --started c`.'
@@ -53,7 +56,7 @@ handoff=$'Handoff from your predecessor (session 12345678-1234-1234-1234-1234567
 named() { printf '{"type":"agent-name","agentName":"%s"}\n{"type":"user","message":{"content":"x"}}\n' "$2" > "$tmp/$1.jsonl"; }
 reg() { jq -nc --arg s "$1" --arg n "$2" --arg o "$3" '{sessionId: $s, name: $n, nameSource: $o}' > "$CLAUDE_CONFIG_DIR/sessions/$1.json"; }
 named h1 proj-coordinator; run h1 h1.jsonl "$handoff"
-grep -q 'sid=h1' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail "an app coordinator's handoff, named in the transcript"
+grep -q 'sid=h1' "$tmp/out.1" && grep -qx 'in-prompt=1' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail "an app coordinator's handoff, named in the transcript"
 reg h2 proj-coordinator user; run h2 h2.jsonl "$handoff"
 grep -q 'sid=h2' "$tmp/out.1" || fail "an app coordinator's handoff, named in the registry alone"
 named h3 PROJ-12-coordinator; run h3 h3.jsonl "$handoff"

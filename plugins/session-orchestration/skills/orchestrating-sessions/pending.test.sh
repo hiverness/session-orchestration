@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for pending: the hook's history and auto-archive, done (exact, prefix, ambiguous, none), history --last
-# and --find, notices, yesterday, and --scan/--seed over a fixture transcript (a full Read, an Edit without its
+# and --find, notices, yesterday, the default archive, tidy, add, brief, and --scan/--seed over a fixture transcript (a full Read, an Edit without its
 # file, a copy swapped in with mv, a test fixture with the same header elsewhere). Run: bash pending.test.sh
 set -euo pipefail; unset XDG_CONFIG_HOME XDG_STATE_HOME CLAUDE_CODE_SESSION_ID
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,9 +37,10 @@ grep -qF '(aaaabbbb) 2026-10-01 ABC-1 (waits on review): first wording' "$root/n
 r2=$(mkroot esc); printf -- '- 2026-10-01 ESC-1: one\n' > "$r2/notes/pending.md"
 printf '{"session_id":"aaaabbbb-1111","cwd":"%s"}' "${r2//\//\\/}" | bash "$here/pending" hook
 [ -f "$r2/notes/pending/ESC-1.history.md" ] || fail "an escaped cwd"
-# entries (stale.jq's feed): LABEL, SLUG, LINE, and the history's last change. A continuation or plain line ends nothing.
+# entries (stale.jq's feed): LABEL, SLUG, LINE (its continuation joined on), and the history's last change. A plain line
+# ends nothing.
 run entries > "$tmp/entries"
-[ "$(grep -c . "$tmp/entries")" = 5 ] && [ "$(sed -n 1,2p "$tmp/entries" | cut -f1-3)" = "$(printf 'ABC-1\tABC-1\t2026-10-01 ABC-1 (waits on review): first wording\ndeploy window\tdeploy-window\t2026-10-02 deploy window: ask ops')" ] &&
+[ "$(grep -c . "$tmp/entries")" = 5 ] && [ "$(sed -n 1,2p "$tmp/entries" | cut -f1-3)" = "$(printf 'ABC-1\tABC-1\t2026-10-01 ABC-1 (waits on review): first wording continued: an indented line of the same entry\ndeploy window\tdeploy-window\t2026-10-02 deploy window: ask ops')" ] &&
   sed -n 1p "$tmp/entries" | cut -f4 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' || fail "entries: $(cat "$tmp/entries")"
 hook   # unchanged: nothing more
 [ "$(grep -c '^- ' "$root/notes/pending/ABC-1.history.md")" = 1 ] || fail "an unchanged file was recorded again"
@@ -179,4 +180,220 @@ printf '# Pending\n\n- 2026-10-01 B-2: 2\n- 2026-10-01 A-1: one more\n- 2026-10-
 scan=$(run history --scan)
 grep -q $'\tF-6\tF-6\tchange\t2026-10-01 F-6: six!$' <<<"$scan" && ! grep -q $'\tgone\t' <<<"$scan" || fail "stale scan: $scan"
 [ "$(grep -c $'\tgap\t' <<<"$scan")" = 1 ] && grep -q $'\tgap\tsed -e' <<<"$scan" || fail "scan's writes: $scan"
-echo ok
+
+# a two-line entry after an unseen write: an Edit's patch with its first line only is no new wording, and one that takes
+# it out counts then
+root=$(mkroot two); P=$root/notes/pending.md
+d=$CLAUDE_CONFIG_DIR/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root"); mkdir -p "$d"
+{ jq -nc --arg f "$P" --arg c $'# Pending\n\n- 2026-10-01 A-1: one\n  more\n- 2026-10-01 B-2: two\n- 2026-10-01 C-3: x\n  y' '{type: "user",
+    message: {content: [{type: "tool_result", tool_use_id: "r1"}]}, toolUseResult: {file: {filePath: $f, content: $c, numLines: 7,
+    totalLines: 7, startLine: 1}}, timestamp: "2026-10-05T10:01:00Z"}'
+  edit 02 'two, unseen' 'two!' '["-- 2026-10-01 B-2: two, unseen", "+- 2026-10-01 B-2: two!", " - 2026-10-01 C-3: x"]'
+  edit 03 $'- 2026-10-01 A-1: one\n  more\n' '' '["-- 2026-10-01 A-1: one", "-  more", " - 2026-10-01 B-2: two!"]'
+} > "$d/77778888-aaaa.jsonl"
+printf '# Pending\n\n- 2026-10-01 B-2: two!\n- 2026-10-01 C-3: x\n  y\n' > "$P"
+scan=$(run history --scan)
+grep -q $'\t77778888\tA-1\tA-1\tgone\t' <<<"$scan" && grep -q $'\tchange\t2026-10-01 A-1: one more$' <<<"$scan" && [ "$(grep -c $'\tC-3\t' <<<"$scan")" = 1 ] ||
+  fail "scan of two-line entries: $scan"
+
+# Without config: pending.md in the project's state folder has its archive too; one a CLAUDE.md line puts in the
+# checkout doesn't.
+root=$(mkdir -p "$tmp/plain/.claude" && cd "$tmp/plain" && pwd -P)
+printf '#!/bin/sh\ncase $1 in key-pattern) echo "ABC-[0-9]+" ;; esac\n' > "$root/.claude/session-status-adapter"; chmod +x "$root/.claude/session-status-adapter"
+S=$HOME/.local/state/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root"); P=$S/pending.md; mkdir -p "$S"
+AR=$S/pending-archive
+# gone_ok TEXT: TEXT is out of FILE and whole in the archive, the history and the index both
+gone_ok() { ! grep -qF -- "$1" "$P" && grep -qF -- "$1" "$AR"/*.history.md && grep -qF -- "$1" "$AR.md"; }
+cat > "$P" <<'EOF'
+# Pending
+
+- 2026-10-01 same: first of two
+- 2026-10-01 same: second of two
+  with more of it
+- 2026-10-01 back\nslash: a \t path
+- 2026-10-01 рахунок: чекає
+EOF
+hook; [ -f "$S/pending/same.history.md" ] && [ -f "$S/pending/entry.history.md" ] || fail "the default archive isn't on"
+# any way out is archived whole: an entry whose label another one keeps, one with a second line, with no ASCII letter
+cp "$P" "$tmp/all"; grep -v 'first of two' "$tmp/all" > "$P"; hook; gone_ok 'same: first of two' || fail "one of two entries with a label left unarchived"
+grep -v -e ' of two' -e 'more of it' -e 'рахунок' "$tmp/all" > "$P"; hook
+gone_ok 'same: second of two with more of it' && gone_ok 'рахунок: чекає' || fail "a two-line entry, another script: $(cat "$AR.md")"
+run done 'back' -- gone >/dev/null; gone_ok 'back\nslash: a \t path' || fail "done left an entry with a backslash: $(cat "$P")"
+# done names one entry of two under a label by the start of its text, and takes neither by the label
+printf -- '- 2026-10-01 two: one\n- 2026-10-01 two: other\n' > "$P"
+rc=0; out=$(run done two -- x) || rc=$?; [ $rc = 2 ] && grep -q 'two: other' <<<"$out" && [ "$(grep -c . "$P")" = 2 ] || fail "done took one of two: $rc $out"
+run done 'two: oth' -- x >/dev/null; gone_ok 'two: other' && grep -q 'two: one' "$P" || fail "done by an entry's text"
+# a text that starts another one's, and a line pasted twice, each leave by their text
+printf -- '- 2026-10-01 p: x\n- 2026-10-01 p: x more\n- 2026-10-01 q: y\n- 2026-10-01 q: y\n' > "$P"
+run done 'p: x' -- x >/dev/null; run done q -- x >/dev/null; [ "$(cat "$P")" = $'- 2026-10-01 p: x more\n- 2026-10-01 q: y' ] || fail "done by a whole text: $(cat "$P")"
+# a LABEL archived already isn't taken for the start of another one
+printf -- '- 2026-10-01 left-1: done\n- 2026-10-01 left-1 follow-up: ask the user\n' > "$P"; hook
+rc=0; out=$(run done left-1 -- why) || rc=$?
+[ $rc = 2 ] && grep -q 'archived already' <<<"$out" && [ "$(cat "$P")" = '- 2026-10-01 left-1 follow-up: ask the user' ] || fail "done took another entry: $rc $out"
+mkdir -p "$tmp/inrepo/.claude"; cp "$root/.claude/session-status-adapter" "$tmp/inrepo/.claude/"; printf 'Coordinator handoff file: `docs/p.md`\n' > "$tmp/inrepo/CLAUDE.md"
+mkdir -p "$tmp/inrepo/docs"; printf -- '- 2026-10-01 A: b\n' > "$tmp/inrepo/docs/p.md"
+printf '{"session_id":"aaaabbbb-1111","cwd":"%s"}' "$tmp/inrepo" | bash "$here/pending" hook
+[ "$(ls "$tmp/inrepo/docs")" = p.md ] || fail "an archive appeared in a checkout: $(ls "$tmp/inrepo/docs")"
+
+# tidy: only an entry that says itself it is over leaves (the hook does it), and each is in the archive
+cat > "$P" <<'EOF'
+# Pending
+
+- 2026-10-01 over-1: DONE
+- 2026-10-01 over-2 (0a1b2c3d): done, merged in app#12 as 1a2b3c4d.
+- 2026-10-01 done: resolved 2026-10-02 at 11:30
+- 2026-10-01 over-4: ask ops. Drop after 2026-01-02.
+- 2026-10-01 open-1: done, tell the user
+- 2026-10-01 open-2: done?
+- 2026-10-01 open-3: done 3 of 5
+- 2026-10-01 open-4: done, чекає на відповідь
+- 2026-10-01 open-5: not done yet
+- 2026-10-01 open-6: PR #3 merged 1a2b3c4d
+- 2026-10-01 open-7: ask ops. Drop after 2999-01-02.
+- 2026-10-01 open-8: Drop after 2026-01-02 unless ops object
+- 2026-10-01 open-9: done
+  then restart the app
+- 2026-10-01 open-10: dropped until a CLI ships it
+- 2026-10-01 open-11: watch it. Drop once app#7 merged.
+- 2026-10-01 open-12: watch it. Drop once #5 merged.
+- 2026-10-01 open-13: watch it. Drop once acme/app#6 merged.
+- 2026-10-01 open-14: watch it. Drop once acme/app#8 is merged.
+- 2026-10-01 open-15: done 1-3
+- 2026-10-01 open-16: done 1.2
+- 2026-10-01 open-17: done, PR #12
+- 2026-10-01 open-18: resolved by #13
+- 2026-10-01 open-19: done by 2026-01-15
+- 2026-10-01 open-20: done 2999-01-15
+- 2026-10-01 open-21: dropped at 14:30
+- 2026-10-01 open-22: dropped in v2.3.1
+- 2026-10-01 open-23: done in v2.3.1
+- 2026-10-01 open-24: done at 18:00
+- 2026-10-01 open-25: done, merged #12, PR #13
+- 2026-10-01 open-26: done, installed, PR #12
+- 2026-10-01 open-27: done
+
+  then tell the user
+- 2026-10-01 open-28: done
+then tell the user
+- 2026-10-01 open-29: done
+* tell ops
+- 2026-10-01 open-30: done, deployed at TODAY 23:59
+- 2026-10-01 open-31 users_old table: drop after 2026-01-02
+- 2026-10-01 open-32: Drop after 2026-01-02
+- 2026-10-01 open-33 bucket (user confirms first): Drop after 2026-01-02
+- 2026-10-01 open-34 flag new_ui: drop once #5 merged
+- 2026-10-01 open-35 (part 2 still waits on you): done
+- 2026-10-01 open-36 steps 1 and 2 of 5: done
+- 2026-10-01 Not yet, open-37: done
+- 2026-10-01 open-38: done 20270115
+- 2026-10-01 open-39: done, released 15.01.2027
+- 2026-10-01 open-40 (waiting): done
+- 2026-10-01 open-41: remove it
+  1. Tell ops.
+  2. Drop after 2026-01-02
+- 2026-10-01 open-42: 1. ask ops 2. Drop after 2026-01-02
+- 2026-10-01 open-43: a. ask ops b. Drop once #5 merged
+- 2026-10-01 open-44: done, report
+- 2026-10-01 open-45: done, see replies/open-45-questions.md
+- 2026-10-01 step-2/open-46: done
+- 2026-10-01 open-47: done
+then tell the user
+- 2026-10-01 open-47: done
+- 2026-10-01 open-48: two parts
+  - staging: open, on the user
+  - prod flag: watch it. Drop after 2026-01-02
+- 2026-10-01 open-49: two parts
+  staging waits on the user
+  watch prod. Drop once #5 merged
+- 2026-10-01 over-5: done, released in v2.3.1
+
+## Log
+- 2026-10-01 over-1: DONE
+EOF
+sed -i.bak "s/TODAY/$(date +%Y-%m-%d)/" "$P"; rm "$P.bak"; cp "$P" "$tmp/tidy"; hook
+for t in 'over-1: DONE' 'over-2 (0a1b2c3d): done, merged' 'done: resolved 2026-10-02' 'over-4: ask ops' 'over-5: done, released'; do
+  grep -qF -- "$t" "$AR"/*.history.md && grep -qF -- "$t" "$AR.md" || fail "tidied but not in the archive: $t"; done
+[ "$(grep -c '^- .* open-' "$P")" = 49 ] && [ "$(grep -c '^- .*over-' "$P")" = 1 ] && grep -q '^  then restart the app$' "$P" || fail "the hook's tidy: $(diff "$tmp/tidy" "$P")"
+# --net asks the tracker: #5 (the project's own repo) and acme/app#6 are merged, #8 is closed or can't be read
+mkdir -p "$tmp/bin"; printf '#!/bin/sh\ncase "$*" in "pr view 5 --json"*|"pr view 6 -R acme/app "*) echo MERGED ;; *) echo CLOSED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+PATH=$tmp/bin:$PATH run tidy --net > "$tmp/out"
+[ "$(sort "$tmp/out")" = "$(printf 'archived "open-12": #5 merged\narchived "open-13": acme/app#6 merged')" ] && gone_ok 'open-12: watch it' && gone_ok 'open-13: watch it' &&
+  [ "$(grep -c '^- .* open-' "$P")" = 47 ] || fail "tidy --net: $(cat "$tmp/out")"
+# the last entry gone, a log below its heading is still no entry: not tidied, not shown, and add goes above it
+printf '# Pending\n\n- 2026-10-01 last-1: done\n\n## Log\n- 2026-10-01 logged: DONE\n' > "$P"; hook; echo >> "$P"; hook
+gone_ok 'last-1: done' && grep -q 'logged: DONE' "$P" && [ -z "$(run entries)" ] && ! run brief < "$P" | grep -q '^- ' || fail "a log read as entries: $(cat "$P")"
+run add 'after: one' >/dev/null; [ "$(grep '^[-#]' "$P" | cut -c1-6 | tr '\n' ' ')" = "# Pend - $(date +%Y | cut -c1-4) ## Log - 2026 " ] || fail "add below a log: $(cat "$P")"
+# a tab inside an entry: archived once, however often the file changes, and its line leaves
+printf -- '- 2026-10-01 tab\there: x\tyes. Drop after 2026-01-02\n- 2026-10-01 tab-2: open\n' > "$P"; hook; echo >> "$P"; hook
+[ "$(grep -c 'tab here: x yes' "$AR.md")" = 1 ] && ! grep -q here "$P" && grep -q 'tab-2: open' "$P" || fail "an entry with a tab: $(cat "$P" "$AR.md")"
+# a byte that isn't UTF-8 hides no entry below it; FILE keeps its mode
+printf -- '- 2026-10-01 byte-1: bad \xff byte\n- 2026-10-01 byte-2: open\n- 2026-10-01 byte-3: done\n' > "$P"; chmod 600 "$P"; LC_ALL=en_US.UTF-8 hook
+gone_ok 'byte-3: done' && ! grep -q 'byte-[12]:' "$AR.md" && [ "$(LC_ALL=C grep -c 'byte-[12]:' "$P")" = 2 ] && [ "$(ls -l "$P" | cut -c1-10)" = -rw------- ] || fail "a bad byte: $(cat "$P" "$AR.md"; ls -l "$P")"
+chmod 644 "$P"
+# a symlinked FILE stays a link: its target is read (the hook too) and written
+printf -- '- 2026-10-01 link-1: open\n- 2026-10-01 link-2: open\n' > "$tmp/target.md"; rm "$P"; ln -s "$tmp/target.md" "$P"; hook
+echo '- 2026-10-01 link-3: done' >> "$tmp/target.md"; hook; run add 'link-4: new' >/dev/null; run done link-2 over >/dev/null
+[ -L "$P" ] && [ "$(cut -d' ' -f3 "$tmp/target.md" | tr '\n' ' ')" = 'link-1: link-4: ' ] || fail "a symlinked file: $(ls -l "$P"; cat "$tmp/target.md")"
+rm "$P"; echo '# Pending' > "$P"
+# labels that differ in case are one file on a Mac: the open one keeps its detail
+printf -- '- 2026-10-01 CASE-1: open\n- 2026-10-01 case-1: done\n' > "$P"; mkdir -p "$S/pending"; echo Detail. > "$S/pending/CASE-1.md"; hook
+gone_ok 'case-1: done' && grep -q 'CASE-1: open' "$P" "$S/pending/CASE-1.history.md" && grep -q Detail "$S/pending/CASE-1.md" || fail "labels that differ in case: $(ls "$S/pending" "$AR")"
+# FILE written by someone else while an entry is taken out (here as awk ends): what they wrote stays
+printf -- '- 2026-10-01 w-1: done\n- 2026-10-01 w-2: open\n' > "$P"; mkdir -p "$tmp/wr"; aw=$(command -v awk)
+printf '#!/bin/sh\n%s "$@"; r=$?\n[ -z "${DROP:-}" ] || [ -f "%s" ] || { : > "%s"; echo "- 2026-10-01 w-3: new" >> "%s"; }\nexit $r\n' "$aw" "$tmp/wrote" "$tmp/wrote" "$P" > "$tmp/wr/awk"; chmod +x "$tmp/wr/awk"
+PATH=$tmp/wr:$PATH hook; [ -f "$tmp/wrote" ] && grep -q 'w-3: new' "$P" && grep -q 'w-2: open' "$P" || fail "a write during the swap was lost: $(cat "$P")"
+hook; gone_ok 'w-1: done' && [ "$(grep -c '^- ' "$P")" = 2 ] || fail "the entry didn't leave at the next look: $(cat "$P")"
+# another matter in an entry's place, its label another one with the same SLUG: the old one is archived
+printf -- '- 2026-10-01 pay api: ask ops\n' > "$P"; hook; printf -- '- 2026-10-01 pay-api: buy a cert\n' > "$P"; hook
+gone_ok 'pay api: ask ops' && ! grep -q 'buy a cert' "$AR.md" && grep -q 'buy a cert' "$S/pending/pay-api.history.md" || fail "swapped under one SLUG: $(cat "$AR.md")"
+# two open entries share a SLUG: the detail and history stay with the one that stays
+printf -- '- 2026-10-01 twin: one\n- 2026-10-01 twin: two. Drop after 2026-01-02\n' > "$P"; mkdir -p "$S/pending"; echo Detail. > "$S/pending/twin.md"; hook
+gone_ok 'twin: two' && grep -q 'twin: one' "$P" && grep -q Detail "$S/pending/twin.md" && grep -q 'twin: one' "$S/pending/twin.history.md" && [ ! -f "$AR/twin.md" ] ||
+  fail "a shared SLUG's files left with one of its entries: $(ls "$S/pending" "$AR")"
+run done twin -- x >/dev/null; gone_ok 'twin: one' && grep -q Detail "$AR/twin.md" || fail "the last of a shared SLUG"
+# an entry another session takes out while an entry is retired is archived too (an mv that writes FILE right after ours)
+printf -- '- 2026-10-01 r-1: done\n- 2026-10-01 r-2: open\n' > "$P"; mkdir -p "$tmp/race"
+printf '#!/bin/sh\n/bin/mv "$@"\n[ "$2" != "%s" ] || [ -f "%s" ] || { : > "%s"; sed -i.bak /r-2/d "$2"; rm "$2.bak"; }\n' "$P" "$tmp/raced" "$tmp/raced" > "$tmp/race/mv"; chmod +x "$tmp/race/mv"
+PATH=$tmp/race:$PATH hook; [ -f "$tmp/raced" ] && gone_ok 'r-1: done' && gone_ok 'r-2: open' && [ "$(grep -c 'r-1: done' "$AR.md")" = 1 ] || fail "an entry removed meanwhile: $(cat "$AR.md")"
+# an archive that can't be written removes nothing
+printf -- '- 2026-10-01 keep-1: DONE\n' > "$P"; mv "$AR" "$AR.was"; : > "$AR"; hook 2>/dev/null
+[ "$(cat "$P")" = '- 2026-10-01 keep-1: DONE' ] || fail "removed with no archive"
+rc=0; run done keep-1 -- x >/dev/null 2>&1 || rc=$?; [ $rc = 1 ] && grep -q keep-1 "$P" || fail "done with no archive: $rc"
+rm "$AR"; mv "$AR.was" "$AR"
+
+# add: no Read of FILE needed; the entry goes after the last one, above a log; a LABEL in use, a long line, none: refused
+printf '# Pending\n\n- 2026-10-01 a: one\n  more\n\n## Log\n- old\n' > "$P"
+run add 'b: ask ops' >/dev/null
+[ "$(cat "$P")" = "$(printf '# Pending\n\n- 2026-10-01 a: one\n  more\n- %s b: ask ops\n\n## Log\n- old' "$(date +%Y-%m-%d)")" ] || fail "add: $(cat "$P")"
+cp "$P" "$tmp/add"
+for a in 'b: another matter' 'no label here' "c: $(printf 'x%.0s' $(seq 300))" $'c: two\nlines' ''; do
+  rc=0; out=$(run add "$a") || rc=$?; [ $rc = 2 ] && cmp -s "$P" "$tmp/add" || fail "add took '$a': $rc $out"; done
+[[ $(run add 'b: another matter' || :) == *'b: ask ops'* ]] || fail "a refused add doesn't show the entry it found"
+run add --replace 'a: two' >/dev/null
+gone_ok 'a: one more' && grep -q 'reason: replaced' "$AR.md" && [ "$(sed -n 3p "$P")" = "- $(date +%Y-%m-%d) a: two" ] || fail "add --replace: $(cat "$P")"
+printf '# Pending\n\n## Handoff log\n' > "$P"; run add 'c: first' >/dev/null; [ "$(tail -1 "$P" | cut -c14-)" = 'c: first' ] || fail "add to an empty file: $(cat "$P")"
+[ "$(cd "$root" && bash "$here/session-status" --pending-add 'd: via the status command' | cut -d' ' -f1)" = added: ] || fail "session-status --pending-add"
+
+# brief: what waits on the user first, then the newest; cut at 300 bytes; every entry printed once over its pages
+{ printf '# Pending\n\nRules: here.\n- 2026-10-01 old: on you\n'
+  for i in $(seq 1 60); do printf -- '- 2026-10-%02d e%s: %s\n' "$(( i % 28 + 2 ))" "$i" "$(printf 'щ%.0s' $(seq 200))"; done; printf '\n## Log\n- x\n'; } > "$tmp/big"
+run brief < "$tmp/big" > "$tmp/b1"; n=$(sed -n 's/.*--brief \([0-9]*\) prints.*/\1/p' "$tmp/b1")
+[ "$(sed -n 1,2p "$tmp/b1")" = $'Rules: here.\n- 2026-10-01 old: on you' ] && [[ $(sed -n 3p "$tmp/b1") == '- 2026-10-29 '* ]] && [ "$(wc -c < "$tmp/b1")" -lt 10500 ] || fail "brief: $(head -3 "$tmp/b1")"
+iconv -f UTF-8 -t UTF-8 "$tmp/b1" >/dev/null || fail "brief cut a character in two"
+while [ -n "$n" ]; do run brief "$n" < "$tmp/big" > "$tmp/b2"; cat "$tmp/b2" >> "$tmp/b1"; n=$(sed -n 's/.*--brief \([0-9]*\) prints.*/\1/p' "$tmp/b2"); done
+[ "$(grep -oE '^- [0-9-]+ (e[0-9]+|old):' "$tmp/b1" | sort | uniq -c | awk '$1 == 1' | grep -c .)" = 61 ] || fail "brief's pages lose or repeat an entry"
+# entries under a later heading show too (Start prints this in place of the file), a log's don't, whatever is below it;
+# a title that starts with a log's word hides nothing
+printf '# Log in and history work\n\n- 2026-10-02 a: x\n\n## Waiting on the user\nnote\n- 2026-10-01 b: y\n  z\n\n## Handoff log\n- l1\n### 2026-10\n- l2\n\n## Later\n- 2026-10-03 c: w\n' > "$tmp/sec"
+[ "$(run brief < "$tmp/sec")" = "$(printf -- '- [Waiting on the user] 2026-10-01 b: y z\n- [Later] 2026-10-03 c: w\n- 2026-10-02 a: x\n(an entry headed [HEADING] is below a later heading, where --pending-done, its Drop words and the pane miss it: move it up to the others)\n(3 more lines that are no entry, under "Waiting on the user", "Handoff log": a log or notes in the file)')" ] ||
+  fail "brief's later headings: $(run brief < "$tmp/sec")"
+for t in Backlog 'Browser history' 'Fix the login dialog' 'Done when ops confirm' 'Resolved? ask the user'; do
+  grep -qF -- "- [$t] 2026-10-01 b: y" <<<"$(printf -- '- 2026-10-02 a: x\n\n## %s\n- 2026-10-01 b: y\n' "$t" | run brief)" || fail "brief hides what is under ## $t"; done
+for t in Log 'Handoff log' Done: 'Archive (12)' 'Resolved 2026-10'; do
+  ! grep -q 'b: y' <<<"$(printf -- '- 2026-10-02 a: x\n\n## %s\n- 2026-10-01 b: y\n' "$t" | run brief)" || fail "brief shows the log under ## $t"; done
+[ "$(printf 'free text\n' | run brief)" = 'free text' ] || fail "brief on a text with no entries"
+
+# a long file: the first look and a one-line change stay inside the hook's timeout (hooks.json)
+{ echo '# Pending'; for i in $(seq 1 260); do echo "- 2026-10-01 long-$i: waits on ops"; done; } > "$P"
+SECONDS=0; hook; a=$SECONDS; echo '- 2026-10-01 long-261: x' >> "$P"; hook; [ -f "$S/pending/long-260.history.md" ] && [ "$SECONDS" -lt 20 ] || fail "260 entries took $a s, then $SECONDS s"
+echo "ok (260 entries: $a s, one more: $((SECONDS - a)) s)"

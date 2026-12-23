@@ -530,6 +530,9 @@ printf '5\tsomeone\n' > "$tmp/issues"; rm -f "${fbd%/*}"/.issues-*
 o=$(run --start 2>&1)
 [[ $o == *$'\n## Feedback (feedback list --plugin)\n(none)\n\n## Issues (feedback issues)\n#5 by someone (https://github.com/'"$repo"$'/issues/5)\n\n## Coordination config\n'* ]] ||
   { echo "--start, plugin coordinator's Feedback and Issues: $o"; exit 1; }
+# A long queue: its first 15 lines and a count.
+for i in $(seq 17); do printf '# C%s\n- status: open\n' "$i" > "$fbd/c$i.md"; done; o=$(run --start 2>&1); rm "$fbd"/c[0-9]*.md
+sed -n '/^## Feedback/,/^## Issues/p' <<<"$o" > "$tmp/o"; [ "$(grep -c . "$tmp/o")" = 18 ] && grep -qx '(and 2 more: feedback list --plugin prints them all)' "$tmp/o" || { echo "--start, 17 cases: $(cat "$tmp/o")"; exit 1; }
 # --start runs feedback sync first: a case whose issue closed as completed is listed under Synced, now fixed.
 printf '# S\n- status: sent https://github.com/%s/issues/6\n' "$repo" > "$fbd/s.md"; cp "$tmp/bin/gh" "$tmp/gh.issues"
 printf '#!/bin/sh\n[ "$1 $2" != "issue view" ] || { echo "CLOSED COMPLETED"; exit 0; }\n[ "$1" != issue ] || cat "%s"\n' "$tmp/issues" > "$tmp/bin/gh"
@@ -2277,12 +2280,15 @@ p=$(pof "$(cd "$root" && pwd -P)"); mkdir -p "$p"; echo "{\"layout\": $(sed -n '
 echo old > "$root/replies/ABC-48.md"; echo 'Live: none.' > "$root/replies/coordinator-handover.md"
 touch -t 202601010000 "$root/replies/ABC-48.md"; sleep 1; printf 'ABC-49 · proj · done\nmore\n' > "$root/replies/ABC-49.md"
 out=$(run --start ABC-12) && [ "$(grep '^## ' <<<"$out" | sed 's/ (.*//')" = "$(printf '## Status\n## Handoff file\n## Handover\n## Purpose\n## Replies written since the handover\n## Coordination config')" ] &&
-  grep -q '^ABC-12 ' <<<"$out" && grep -qx '(none: the adapter gives no pending text)' <<<"$out" && grep -qx 'Live: none.' <<<"$out" &&
+  grep -q '^ABC-12 ' <<<"$out" && grep -qx '(none: the adapter gives no pending text)' <<<"$out" && [ "$(grep -cx 'Live: none.' <<<"$out")" = 1 ] &&
   [ "$(grep -A9 '^## Replies' <<<"$out" | grep -c '\.md: ')" = 1 ] && grep -qx '[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done' <<<"$out" &&
   grep -A1 '^## Coordination config' <<<"$out" | grep -q '^active: ' || { echo "--start: $out"; exit 1; }
 touch -t 202601010000 "$root/replies/coordinator-handover.md"; touch -t 202601020000 "$root/replies/ABC-48.md"; out=$(run --start)
 grep -qx "## Replies written since the handover ($root/replies), newest first" <<<"$out" && grep -q 'ABC-49.md: ' <<<"$out" && grep -q 'ABC-48.md: ' <<<"$out" ||
   { echo "--start, an old handover: $out"; exit 1; }
+# In the app the handoff text is the first prompt (start-inject.sh sets the variable): the note is named, not printed.
+out=$(SS_HANDOFF_IN_PROMPT=1 run --start); ! grep -q 'Live: none' <<<"$out" && grep -A1 "^## Handover ($root/replies/coordinator-handover.md, " <<<"$out" | grep -q '^(not printed, 12 bytes: ' ||
+  { echo "--start after the app's handoff: $out"; exit 1; }
 # The note's file:line spots: their text under it, so the successor reads none of them.
 echo 'Read ABC-49.md:1 first.' >> "$root/replies/coordinator-handover.md"; touch -t 202601010000 "$root/replies/coordinator-handover.md"; out=$(run --start)
 grep -A3 '^## Handover lines' <<<"$out" | grep -qx '1: ABC-49 · proj · done' || { echo "--start, the note's spots: $out"; exit 1; }
@@ -2327,6 +2333,10 @@ printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "- 2026-12-01 ABC-63 (abc
 out=$(run --start)
 [ "$(sed -n '/^Handoff entries past one short line/,/^$/p' <<<"$out" | grep '^  \* ')" = "$(printf '  * "ABC-63": says done\n  * "ABC-68": says done\n  * "ABC-65": 2 lines\n  * "ABC-66": 320 bytes')" ] &&
   grep -q '^Handoff entries past one short line (delete a finished one; ' <<<"$out" || { echo "--start, long handoff entries: $out"; exit 1; }
+# Each entry prints once, cut at 300 bytes; past 10 flagged ones, a count.
+[ "$(grep -c '^- ABC-64: waits on you' <<<"$out")" = 1 ] && [ "$(grep -c 'x\{200\}' <<<"$out")" = 1 ] && [[ $out != *"${long:0:301}"* ]] || { echo "--start, an entry twice or whole: $out"; exit 1; }
+printf '#!/bin/sh\ncase $1 in pending) for i in $(seq 12); do echo "- 2026-12-01 E-$i: x. Done."; done ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
+out=$(run --start); [ "$(grep -c '^  \* "E-.*": says done$' <<<"$out")" = 10 ] && grep -qx '  (and 2 more)' <<<"$out" || { echo "--start, 12 flagged entries: $out"; exit 1; }
 # With pending.file set, the fix names --pending-done.
 echo '{"pending": {"file": "pend.md"}}' > "$root/.claude/coordination.local.json"; : > "$root/pend.md"
 grep -q '^Handoff entries past one short line (archive a finished one: session-status --pending-done LABEL -- REASON; ' <<<"$(run --start)" ||

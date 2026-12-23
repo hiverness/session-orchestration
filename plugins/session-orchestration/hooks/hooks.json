@@ -139,7 +139,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrating-sessions/pending\" hook",
-            "timeout": 5
+            "timeout": 20
           }
         ]
       }

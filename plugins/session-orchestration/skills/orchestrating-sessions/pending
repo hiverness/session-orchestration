@@ -1,18 +1,30 @@
 #!/usr/bin/env bash
-# pending: the coordinator handoff file's per-entry history and archive. The file is config pending.file (lib.sh
-# pending_path), FILE = DIR/NAME.md. Beside it: NAME/SLUG.md (an entry's detail, optional, kept small) and
+# pending: the coordinator handoff file's per-entry history and archive. The file is config pending.file, else
+# pending.md in the project's state folder (lib.sh archive_file), FILE = DIR/NAME.md. Beside it: NAME/SLUG.md (an entry's detail, optional, kept small) and
 # NAME/SLUG.history.md (append-only: `- YYYY-MM-DD HH:MM (ID8) LINE` per wording, `… resolved: REASON` when it
 # leaves); resolved entries' two files in NAME-archive/, one line each in the index NAME-archive.md:
 #   - ADDED → YYYY-MM-DD HH:MM TEXT · reason: REASON → NAME-archive/SLUG.history.md
-# Entries: the `- ` lines up to the first heading after them, a plain line between them skipped (the pane's rule); an indented line
-# continues the entry above, and `done` drops it with it. LABEL: the entry after
-# its date, up to the first ` (` or `:`; SLUG: LABEL with each run of anything but A-Za-z0-9._- as one `-`, at most
+# Entries: the `- ` lines up to the first heading after them, or to a log's heading (ends, below) with none above it; a
+# plain line between them is skipped (the pane's rule); an indented line continues the entry above: it is part of its
+# LINE, joined by a space. LABEL: the entry after its date, up to the first ` (` or `:`; SLUG: LABEL with each run of anything but A-Za-z0-9._- as one `-`, at most
 # 60 characters (pending-diff.jq has the same rules).
 #   pending hook                 PostToolUse, every tool: when FILE changed since the last look (its mtime and
-#                                size), appends each new entry line to its history and archives each entry gone
-#                                from FILE with reason unknown. A stat and nothing more when it didn't change.
-#   pending done LABEL [--] REASON   archives one entry (exact LABEL, else a unique prefix): its files to the archive,
-#                                the index line, the line out of FILE, each a copy swapped in with mv, in that order.
+#                                size), appends each new entry line to its history, archives each entry gone from FILE
+#                                with reason unknown, then tidies. A stat and nothing more when it didn't change.
+#   pending done LABEL [--] REASON   archives one entry (exact LABEL, else a unique prefix of a LABEL, else of an
+#                                entry's text): its files to the archive, the index line, the line out of FILE, each a
+#                                copy swapped in with mv, in that order.
+#   pending add [--replace] 'LABEL: TEXT'   a new entry dated today, after the last one, with no Read of FILE. Refused
+#                                (exit 2): no LABEL, over 300 bytes, or a LABEL an entry has. --replace archives that
+#                                one (reason: replaced) and puts the new one in its place.
+#   pending tidy [--net]         archives the entries that say themselves they are over (over): `Drop after DATE` at
+#                                the end, DATE past; `done` with nothing else to do in the text; with --net also
+#                                `Drop once [OWNER/REPO]#N merged` at the end, once gh says so. Only an entry of one line; any other stays.
+#   pending brief [SKIP]         stdin, a handoff text, for a context: the entries on the user first, then the newest,
+#                                each cut at 300 bytes, 10,000 in all, and how to print the rest. Changes nothing. It is
+#                                printed in place of FILE, so `- ` lines under a later heading that is no log's show
+#                                too, headed [HEADING], with a word that no command here takes them; it names the
+#                                headings of what it leaves out.
 #   pending history LABEL [--last N]  an entry's history (open or archived), or its header and last N changes.
 #   pending history --find KEY   the history file (path from the root) of the entry naming KEY; open ones first.
 #   pending history --scan       every version of FILE in its folder's git history (history-git), else in the project's transcripts, every account (lib.sh
@@ -24,10 +36,41 @@
 #   pending notices              a line per detail file over 4 KB.
 #   pending yesterday EPOCH KEYRE  index lines resolved since EPOCH: KEY (else "LABEL")<TAB>EPOCH<TAB>TEXT.
 # Self-test: bash pending.test.sh
+# A heading that ends the entries even before the first one: once the last entry leaves, a log below it isn't the entries.
+# Not a `# ` title, nor a heading that says more ("## Done when ops confirm"): only a count or a date may follow.
+ends='^##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$'
 case $0 in /*) here=${0%/*} ;; *) here=$(cd "$(dirname "$0")" && pwd) ;; esac
+if [ "${1:-}" = brief ]; then
+  LC_ALL=C exec awk -v ends="$ends" -v skip="${2:-0}" -v each=300 -v max=10000 '
+    # at most n bytes, back to a character start (no UTF-8 continuation byte after the cut)
+    function clip(s, n) { if (length(s) <= n) return s
+      while (n > 0 && substr(s, n + 1, 1) ~ /^[\200-\277]/) n--; cuts++; return substr(s, 1, n) "…" }
+    { all = all $0 "\n" }
+    # h: in a log, by its heading level; a deeper heading is still that log
+    /^#/ { c = 0; match($0, /^#+/); v = RLENGTH; if (h && v > h) next
+      h = ($0 ~ ends || (n && tolower($0) ~ /^#+ *handoff log[ :]*$/)) ? v : 0; if (h) logs = 1
+      t = $0; sub(/^#+ */, "", t); sec = n ? "[" t "] " : ""; top = t; next }
+    !h && /^- / { if (sec != "") below++; E[++n] = "- " sec substr($0, 3); c = 1; if ($0 ~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /) day = substr($0, 3, 10)
+      K[n] = day; next }   # an undated entry sorts with the one above it
+    !h && c && /^[[:space:]]+[^[:space:]]/ { x = $0; sub(/^[[:space:]]+/, "", x); E[n] = E[n] " " x; next }
+    { c = 0 } /^[[:space:]]*$/ { next }
+    !n && !h && pre < 5 { P[++pre] = $0; next } { other++; if (!(top in T)) { T[top]; under = under (under == "" ? "" : ", ") "\"" clip(top, 60) "\"" } }
+    END {
+      if (!n && !logs) { printf "%s", substr(all, 1, max); if (length(all) > max) print "\n(cut at " max " bytes: session-status --pending prints it whole)"; exit }
+      for (i = 1; i <= n; i++) K[i] = (tolower(E[i]) ~ /(^|[^a-z0-9_])(the user|on you|your call)([^a-z0-9_]|$)/ ? "1" : "0") K[i]
+      for (i = 1; i <= n; i++) { for (j = i; j > 1 && K[O[j - 1]] <= K[i]; j--) O[j] = O[j - 1]; O[j] = i }
+      if (!skip) for (i = 1; i <= pre; i++) print clip(P[i], each)
+      for (i = skip + 1; i <= n; i++) { s = clip(E[O[i]], each); if (sum && sum + length(s) > max) break; print s; sum += length(s) + 1 }
+      if (i <= n) printf "(%d of %d entries not shown: session-status --pending --brief %d prints the next)\n", n - i + 1, n, i - 1
+      if (cuts) print "(… ends a line cut at " each " bytes: grep its label in the file when you need the rest)"
+      if (below && !skip) print "(an entry headed [HEADING] is below a later heading, where --pending-done, its Drop words and the pane miss it: move it up to the others)"
+      if (other) printf "(%d more lines that are no entry, under %s: a log or notes in the file)\n", other, clip(under, each) }'
+fi
 C=${XDG_CACHE_HOME:-$HOME/.cache}/session-status
 sum() { printf %s "$1" | cksum | cut -d' ' -f1; }
-stamp() { case $(uname) in Darwin|*BSD) stat -f '%Fm %z' "$1" ;; *) stat -c '%y %s' "$1" ;; esac 2>/dev/null; }
+# swap FILE: FILE.$$ in its place, in the file a symlink points to
+swap() { local t=$1; [ ! -L "$1" ] || t=$(readlink -f "$1"); mv "$1.$$" "$t"; }
+stamp() { case $(uname) in Darwin|*BSD) stat -Lf '%Fm %z' "$1" ;; *) stat -Lc '%y %s' "$1" ;; esac 2>/dev/null; }
 
 if [ "${1:-}" = hook ]; then
   # every tool call of every session: cat and builtins up to the find (jq only for a cwd holding an escape)
@@ -40,7 +83,7 @@ if [ "${1:-}" = hook ]; then
   [ -d "$C" ] || mkdir -p "$C"; w=$C/pending-where-$k
   # Where this cwd's FILE is, looked up again after 10 minutes. ponytail: a config change shows within 10 minutes.
   if [ -z "$(find "$w" -mmin -10 2>/dev/null)" ]; then
-    (. "$here/../../lib.sh" && pending_path) > "$w.$$" 2>/dev/null; mv "$w.$$" "$w"
+    (. "$here/../../lib.sh" && archive_file) > "$w.$$" 2>/dev/null; mv "$w.$$" "$w"
   fi
   read -r P < "$w" 2>/dev/null; [ -n "${P:-}" ] && [ -f "$P" ] || exit 0
   s=$C/pending-snap-$(sum "$P")
@@ -50,24 +93,33 @@ fi
 . "$here/../../lib.sh" || exit 1
 ROOT=$(find_root)
 if [ -z "${P:-}" ]; then
-  P=$(pending_path "$ROOT")
-  [ -n "$P" ] || { echo "no handoff file: set pending.file in the coordination config (setting-up-coordination, Config)" >&2; exit 2; }
-  [ -f "$P" ] || { echo "pending.file $P: no such file" >&2; exit 2; }
+  P=$(archive_file "$ROOT")
+  [ -n "$P" ] || { echo "no handoff file with an archive: set pending.file in the coordination config (setting-up-coordination, Config)" >&2; exit 2; }
+  [ -f "$P" ] || { echo "handoff file $P: no such file" >&2; exit 2; }
   s=$C/pending-snap-$(sum "$P")
 fi
 rel=${P#"$ROOT"/}
+# In a UTF-8 locale awk, sed and cut stop at a byte that is not UTF-8, and every entry after it would look gone. Not for
+# history: it names project folders (enc_path, by character).
+[ "${1:-}" = history ] || export LC_ALL=C
 D=${P%.md}; A=$D-archive; AI=$A.md; DN=${D##*/}; AN=${A##*/}
 mkdir -p "$C"
 now() { date '+%Y-%m-%d %H:%M'; }
 who=${sid:-${CLAUDE_CODE_SESSION_ID:-}}; who=${who:0:8}; who=${who:-user}
 
-# entries FILE: LABEL<TAB>SLUG<TAB>LINE (LINE without its `- `) per entry.
+# entries FILE: LABEL<TAB>SLUG<TAB>LINE (LINE without its `- `, its continuation lines joined on) per entry. LABEL is
+# the first line's; one with no A-Za-z0-9._- (another script) has the SLUG `entry`. entries FILE whole: one-line entries
+# only: a line below, up to the next entry or heading, may say what is still to do, or the mark may be that line's alone.
 entries() {
-  awk '/^- / { e = 1; line = substr($0, 3); l = line; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
+  awk -v ends="$ends" -v whole="${2:-}" 'function flush() { if (c && !(o && whole != "")) print (l == "" ? "entry" : l) "\t" (s == "" ? "entry" : substr(s, 1, 60)) "\t" line; c = b = o = 0 }
+    { gsub(/\t/, " ") }   # a tab separates the output
+    /^- / { flush(); c = e = 1; line = substr($0, 3); l = line; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
       i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1)
-      s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); print l "\t" substr(s, 1, 60) "\t" line; next }
-    e && /^[[:space:]]+[^[:space:]]/ { next }   # an indented continuation of the entry above (the pane folds it in)
-    e && /^#/ { exit }' "$1" 2>/dev/null   # a plain line (the template's Rules: under a new entry) is skipped, as parsePending does
+      s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); next }
+    c && /^[[:space:]]*$/ { b = 1; next }
+    c && !/^#/ && (b || !/^[[:space:]]/) { b = o = 1; next }   # a plain line (the Rules: line under a new entry) is skipped, as parsePending does
+    c && /^[[:space:]]+[^[:space:]]/ { x = $0; sub(/^[[:space:]]+/, "", x); line = line " " x; o = 1; next }
+    { flush() } /^#/ && (e || $0 ~ ends) { exit } END { flush() }' "$1" 2>/dev/null
 }
 # The lock FILE's writers share (this hook in every session, done, seed). ponytail: one lock per FILE, stale after a minute.
 lock() {
@@ -85,8 +137,9 @@ wordings() { grep '^- ' "$1" 2>/dev/null | awk '/\) resolved: / { n = 0; next } 
 # one label alternate without repeating; ponytail: so a return to an earlier wording isn't recorded either).
 record() {
   local h=$D/$2.history.md
-  [ -f "$h" ] || { mkdir -p "$D"; printf '# %s: history\n\n' "$1" > "$h"; }
-  wordings "$h" | grep -qxF -- "$3" || printf -- '- %s (%s) %s\n' "${4:-$(now)}" "${5:-$who}" "$3" >> "$h"
+  if [ -f "$h" ]; then ! wordings "$h" | grep -qxF -- "$3" || return 0
+  else { [ -d "$D" ] || mkdir -p "$D"; } && printf '# %s: history\n\n' "$1" > "$h" || return 1; fi
+  printf -- '- %s (%s) %s\n' "${4:-$(now)}" "${5:-$who}" "$3" >> "$h"
 }
 # pointer SLUG: the detail file's last line names its history and size.
 pointer() {
@@ -106,29 +159,91 @@ index_add() {
       sort -s -t$'\t' -k1,1 | cut -f2-; } > "$AI.$$" && mv "$AI.$$" "$AI"
 }
 # archive LABEL SLUG LINE REASON [TIME [WHO]]: the entry's history (made from LINE when it has none) and detail to
-# the archive (appended to an earlier round's), then its index line. FILE is the caller's.
+# the archive (appended to an earlier round's), then its index line. FILE is the caller's, who keeps the entry when
+# this fails. While another entry in FILE has the SLUG (in any case: one file on a Mac), the two files stay with that one and the archive gets this
+# entry's own lines. IN=1: LINE is still in FILE.
 archive() {
-  local h=$D/$2.history.md f=$D/$2.md t=${5:-$(now)} added first text
-  record "$1" "$2" "$3" "$t" "${6:-$who}"
-  printf -- '- %s (%s) resolved: %s\n' "$t" "${6:-$who}" "$4" >> "$h"
+  local h=$D/$2.history.md f=$D/$2.md t=${5:-$(now)} added first text a=$A/$2.history.md
+  if [ "$(entries "$P" | cut -f2 | grep -cixF -- "$2")" -gt "${IN:-0}" ]; then
+    mkdir -p "$A" && record "$1" "$2" "$3" "$t" "${6:-$who}" && { [ -f "$a" ] || printf '# %s: history\n\n' "$1" > "$a"; } &&
+      { grep -F -- ") $3" "$h" | L=") $3" awk 'substr($0, index($0, ") ")) == ENVIRON["L"]'
+        printf -- '- %s (%s) resolved: %s\n' "$t" "${6:-$who}" "$4"; } >> "$a" || return 1
+    added=$(grep -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2}' <<<"$3")
+    index_add "$(index_line "${added:-${t%% *}}" "$t" "$(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} //' <<<"$3")" "$4" "$2")"; return
+  fi
+  record "$1" "$2" "$3" "$t" "${6:-$who}" && printf -- '- %s (%s) resolved: %s\n' "$t" "${6:-$who}" "$4" >> "$h" || return 1
   added=$(grep -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2}' <<<"$3"); first=$(grep -m1 '^- ' "$h" | cut -c3-12)
   [ -n "$added" ] && { [ -z "$first" ] || [[ ! $first < $added ]]; } || added=$first
   text=$(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} //' <<<"$3")
-  mkdir -p "$A"
-  if [ -f "$A/$2.history.md" ]; then grep '^- ' "$h" >> "$A/$2.history.md" && rm "$h"; else mv "$h" "$A/"; fi
+  mkdir -p "$A" || return 1
+  if [ -f "$A/$2.history.md" ]; then grep '^- ' "$h" >> "$A/$2.history.md" && rm "$h"; else mv "$h" "$A/"; fi || return 1
   if [ -f "$f" ]; then
     { [ ! -f "$A/$2.md" ] || { cat "$A/$2.md"; printf '\n## Detail, resolved %s\n\n' "$t"; }
       sed "s#^History: .*#History: $AN/$2.history.md#" "$f"; } > "$A/$2.md.$$" && mv "$A/$2.md.$$" "$A/$2.md" && rm "$f"
   fi
   index_add "$(index_line "$added" "$t" "$text" "$4" "$2")"
 }
-# FILE without LINE (exact text): its first copy among the entries, not one in a log below them; swapped in
+# drop_lines FILE LINE [NEW]: FILE without the entry LINE (as entries gives it), or with NEW in its place: its first copy
+# among the entries, not one in a log below them; swapped in, and only when it was there and nobody (an Edit takes no lock) wrote FILE meanwhile. cp -p keeps FILE's mode. ENVIRON: -v reads backslashes.
 drop_lines() {
-  # An indented line continues the entry above: it goes with it, and ends nothing; a plain or blank line ends the
-  # entry, a heading the entries (as entries and parsePending read them).
-  awk -v d="- $1" 'b != 2 && /^- / { b = 1; s = 0; if ($0 == d && !x) { x = 1; s = 1; next } }
-    b == 1 && /^[[:space:]]+[^[:space:]]/ { if (s) next; print; next }
-    b == 1 && /^#/ { b = 2 } b == 1 && !/^- / { s = 0 } { print }' "$P" > "$P.$$" && mv "$P.$$" "$P"
+  local m; m=$(stamp "$1"); cp -p "$1" "$1.$$" || return 1
+  DROP=$2 NEW=${3:-} awk -v ends="$ends" 'function flush() { if (c) { if (!x && t == ENVIRON["DROP"]) { x = 1; if (ENVIRON["NEW"] != "") print "- " ENVIRON["NEW"] }
+      else printf "%s", raw }; c = 0 }
+    !h && /^- / { flush(); c = e = 1; t = substr($0, 3); gsub(/\t/, " ", t); raw = $0 "\n"; next }
+    c && /^[[:space:]]+[^[:space:]]/ { l = $0; sub(/^[[:space:]]+/, "", l); gsub(/\t/, " ", l); t = t " " l; raw = raw $0 "\n"; next }
+    { flush() } /^#/ && (e || $0 ~ ends) { h = 1 } { print }
+    END { flush(); exit !x }' "$1" > "$1.$$" && [ "$(stamp "$1")" = "$m" ] && swap "$1" || { rm -f "$1.$$"; return 1; }
+}
+# retire LABEL SLUG LINE REASON [NEW]: an entry out of FILE (NEW in its place), only once the archive holds its text. Out of
+# the snapshot too: the next update then sees only what others changed meanwhile.
+retire() {
+  entries "$P" | cut -f3- | grep -xF -- "$3" >/dev/null || return 1
+  IN=1 archive "$1" "$2" "$3" "$4" && grep -qF -- ") $3" "$A/$2.history.md" && drop_lines "$P" "$3" "${5:-}" || return 1
+  drop_lines "$s.snap" "$3" || :
+}
+# over: the entries that say themselves they are over, REASON<TAB>LABEL<TAB>SLUG<TAB>LINE each; REASON `ref REF` for one
+# over once PR REF is merged. A mark counts only when each word after it is a known one (merged, a PR, a sha, a
+# date): "done 1-3" (steps, or a day), "done, tell X", "done, see FILE", "done?" or a word in another language is an entry the script can't tell, so it stays.
+# So do "done, PR #12" (open, for all it says: one PR, and `merged` or `landed`), "done in v2.3" (a plan?), a date to come and a time with no day before today.
+# "LABEL: done" counts only after a LABEL that is a name (a letter first, a digit or one of -_# in it, no space; a session id may follow in
+# brackets): "Steps 1 and 2 of 5: done" and "app-1 (part 2 waits): done" stay. A Drop mark is a sentence of its own: after a
+# colon it reads as the task ("old table: drop after 2026-12-20"), after "2." or "b." as a step.
+over() {
+  entries "$P" whole | LC_ALL=C awk -F'\t' -v today="$(date +%Y-%m-%d)" '
+    BEGIN { n = split("done resolved cancelled canceled merged landed released live installed deployed in as at pr sha", a, " ")
+      for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+    function marked(b,  w, n, i, prs, ver, day, at, S) { b = tolower(b); gsub(/—|–|→|·|`/, " ", b)
+      if (b !~ /^(done|resolved|cancelled|canceled)([^a-z]|$)/ || b ~ /[^a-z0-9#._\/:,;()! -]/) return 0
+      n = split(b, w, /[ ,;()!]+/)
+      for (i = 1; i <= n; i++) { gsub(/^[.:-]+|[.:-]+$/, "", w[i]); S[w[i]]
+        if (w[i] ~ /^[a-z0-9._\/-]*#[0-9]+$/) { prs++; continue }
+        if (w[i] ~ /^(v[0-9]+|[0-9]+\.[0-9]+)\.[0-9.]+$/ && w[i] !~ /[0-9][0-9][0-9][0-9]/) { ver = 1; continue }   # not 15.01.2027
+        if (w[i] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { if (w[i] > today) return 0; if (w[i] > day) day = w[i]; continue }
+        if (w[i] ~ /^[0-9][0-9]:[0-9][0-9]$/) { at = 1; continue }
+        if (w[i] == "" || w[i] in ok || (length(w[i]) >= 7 && w[i] ~ /^[0-9a-f]+$/ && w[i] ~ /[0-9]/ && w[i] ~ /[a-f]/)) continue   # not 20270115
+        return 0 }
+      if ((prs || "pr" in S) && (prs != 1 || !("merged" in S || "landed" in S))) return 0
+      if (ver && !("merged" in S || "landed" in S || "released" in S || "live" in S || "deployed" in S || "installed" in S)) return 0
+      if (at && (day == "" || day == today)) return 0
+      return 1 }
+    function name(l) { if (match(l, / \([0-9a-f]+\)$/) && RLENGTH == 11) l = substr(l, 1, RSTART - 1)
+      return l ~ /^[A-Za-z][A-Za-z0-9._#-]*$/ && l ~ /[0-9_#-]/ }
+    { line = $0; sub(/^[^\t]*\t[^\t]*\t/, "", line); t = line; sub(/[. ]+$/, "", t); why = ""
+      b = line; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", b); i = index(b, ": ")
+      if (t ~ /[^ ][^ 0-9][.!] Drop after [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { d = substr(t, length(t) - 9); if (d < today) why = "its Drop after " d }
+      else if (t ~ /[^ ][^ 0-9][.!] Drop once ([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)?#[0-9]+ (is )?merged$/) { sub(/ (is )?merged$/, "", t); sub(/^.* /, "", t); why = "ref " t }
+      else if (marked(b) || (i && name(substr(b, 1, i - 1)) && marked(substr(b, i + 2)))) why = "marked done"
+      if (why) print why "\t" $0 }'
+}
+# tidy [REF…]: retires what over lists; one waiting on a PR only when its REF is given (merged). A line per entry.
+tidy() {
+  local why l sl line
+  over | while IFS=$'\t' read -r why l sl line; do
+    # pasted twice: the other copy may have more below it, and which one leaves can't be told
+    [ "$(entries "$P" | cut -f3- | grep -cxF -- "$line")" = 1 ] || continue
+    case $why in "ref "*) [[ " $* " == *" ${why#ref } "* ]] || continue; why="${why#ref } merged" ;; esac
+    retire "$l" "$sl" "$line" "$why" && printf 'archived "%s": %s\n' "$l" "$why"
+  done
 }
 
 # merged LABEL EVENTS HISTORY: a history file from pending-diff.jq's EVENTS (one slug) and HISTORY's lines, by time,
@@ -141,46 +256,98 @@ merged() {
     awk '{ t = $0; sub(/^- [0-9-]+ [0-9:]+ \([^)]*\) /, "", t) } t != p { print } { p = t }'
 }
 
-# update: FILE against the last snapshot: new lines recorded, gone entries archived (reason unknown).
+# update: FILE against the last snapshot: new lines recorded, gone entries archived (reason unknown). Only a line that
+# changed costs a process, and a first look (all new) next to none, so a long file stays inside the hook's timeout.
 update() {
-  local l sl line
-  entries "$P" > "$s.cur"
-  while IFS=$'\t' read -r l sl line; do record "$l" "$sl" "$line"; done < "$s.cur"
-  if [ -f "$s.snap" ]; then
-    entries "$s.snap" | awk -F'\t' 'NR == FNR { c[$2]; next } !($2 in c)' "$s.cur" - |
-      while IFS=$'\t' read -r l sl line; do
-        [ -f "$D/$sl.history.md" ] || [ ! -f "$A/$sl.history.md" ] || continue   # archived by done already
-        archive "$l" "$sl" "$line" unknown
-      done
-  fi
-  cut -f2 "$s.cur" | sort -u | while read -r sl; do pointer "$sl"; done
-  snapshot; rm -f "$s.cur"
+  local k l sl line f t; t=$(now)
+  entries "$P" > "$s.cur"; entries "$s.snap" > "$s.old"
+  # A SLUG with one entry before and one now, of the same LABEL, was reworded (its history has both). Under one several entries share, which
+  # one left can't be told from a rewording, so every gone line is archived, before the new ones start the next history.
+  awk -F'\t' -v cur="$s.cur" -v old="$s.old" 'BEGIN {
+    while ((getline x < cur) > 0) { C[x]++; CL[++nc] = x; split(x, p, "\t"); now[p[2]]++; nl[p[2]] = p[1] }
+    while ((getline x < old) > 0) { O[x]++; OL[++no] = x; split(x, p, "\t"); was[p[2]]++; wl[p[2]] = p[1] }
+    for (i = 1; i <= nc; i++) if (++a[CL[i]] > O[CL[i]] + 0) N[++nn] = CL[i]
+    for (i = 1; i <= no; i++) if (++b[OL[i]] > C[OL[i]] + 0) { split(OL[i], p, "\t"); if (was[p[2]] != 1 || now[p[2]] != 1 || wl[p[2]] != nl[p[2]]) print "gone\t" OL[i] }
+    for (i = 1; i <= nn; i++) print "new\t" N[i] }' > "$s.diff"
+  while IFS=$'\t' read -r k l sl line; do
+    if [ "$k" = new ]; then record "$l" "$sl" "$line" "$t"; continue; fi
+    # archived already, by a run cut off before its snapshot: in the index (the history alone may be there with another
+    # entry of its SLUG)
+    [ ! -f "$D/$sl.history.md" ] && grep -qF -- " $(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} //' <<<"$line") · reason: " "$AI" 2>/dev/null || archive "$l" "$sl" "$line" unknown
+  done < "$s.diff"
+  for f in "$D"/*.md; do case $f in *.history.md) ;; *) [ ! -f "$f" ] || { f=${f##*/}; pointer "${f%.md}"; } ;; esac; done
+  snapshot; rm -f "$s.cur" "$s.old" "$s.diff"
 }
 
 case ${1:-} in
   hook)
     lock 1 || exit 0
     m=$(stamp "$P"); update; [ "$(stamp "$P")" = "$m" ] || update   # changed while we read it: once more
+    [ -z "$(tidy)" ] || update   # not snapshot: another session may have written FILE since
     exit 0 ;;
+  tidy)
+    refs=
+    if [ "${2:-}" = --net ]; then   # looked up before the lock, together, 10 s each
+      # shortcut: 10 PRs a run, picked at random so each gets its turn; look all up when more than 10 often wait
+      refs=$(cd "$ROOT" && over | sed -n 's/^ref \([^[:cntrl:]]*\)[[:cntrl:]].*/\1/p' | sort -u | sort -R | head -10 | { while read -r r; do
+        repo=(); [ -z "${r%#*}" ] || repo=(-R "${r%#*}")
+        { [ "$(capped 10 gh pr view "${r#*#}" ${repo[@]+"${repo[@]}"} --json state -q .state </dev/null 2>/dev/null)" != MERGED ] || echo "$r"; } &
+      done; wait; } | tr '\n' ' ')
+    fi
+    lock || { echo "$rel is locked by another writer; not tidied"; exit 1; }
+    update; out=$(tidy $refs); [ -z "$out" ] || { update; printf '%s\n' "$out"; }
+    exit 0 ;;
+  add)
+    shift; rep=; [ "${1:-}" != --replace ] || { rep=1; shift; }
+    new=${1:-}; new=${new#- }; [[ $new =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\  ]] || new="$(date +%Y-%m-%d) $new"
+    [ $# = 1 ] && [[ $new != *$'\n'* && $new != *$'\t'* && ${new:11} =~ ^[^:\ ][^:]*:\ *[^\ ] ]] ||
+      { echo "usage: session-status --pending-add [--replace] 'LABEL: what waits, on whom' (one line)"; exit 2; }
+    b=$(printf %s "$new" | wc -c | tr -d ' ')
+    [ "$b" -le 298 ] || { echo "not added: $b bytes, over 298: cut it to what waits and on whom (detail goes in a replies file it names)"; exit 2; }
+    l=$(entries <(printf -- '- %s\n' "$new") | cut -f1)
+    lock || { echo "$rel is locked by another writer; try again"; exit 1; }
+    update
+    hits=$(entries "$P" | L=$l awk -F'\t' '$1 == ENVIRON["L"]'); n=$(grep -c . <<<"$hits")
+    if [ "$n" = 0 ]; then
+      m=$(stamp "$P"); cp -p "$P" "$P.$$"
+      NEW="- $new" awk -v ends="$ends" '{ L[NR] = $0 } !h && /^- / { c = e = 1; last = NR; next } c && /^[[:space:]]+[^[:space:]]/ { last = NR; next }
+        { c = 0 } !h && /^#/ && (e || $0 ~ ends) { h = NR }
+        END { if (!last) last = h ? h - 1 : NR; if (h == 1) print ENVIRON["NEW"]; for (i = 1; i <= NR; i++) { print L[i]; if (i == last) print ENVIRON["NEW"] } if (!NR) print ENVIRON["NEW"] }' "$P" > "$P.$$" &&
+        [ "$(stamp "$P")" = "$m" ] && swap "$P" || { rm -f "$P.$$"; echo "couldn't write $rel, or someone else just did: try again"; exit 1; }
+    elif [ -n "$rep" ] && [ "$n" = 1 ]; then
+      IFS=$'\t' read -r l sl line <<<"$hits"
+      retire "$l" "$sl" "$line" replaced "$new" || { echo "couldn't archive the old $l, so it stays; not added"; exit 1; }
+    else
+      echo "not added: $rel has $n open under \"$l\":"; cut -f3- <<<"$hits" | sed 's/^/  /'
+      if [ "$n" = 1 ]; then echo "The same matter: --pending-add --replace. Another one: give it its own LABEL."
+      else echo "Give it its own LABEL, or resolve the one it replaces first (--pending-done)."; fi; exit 2
+    fi
+    update; echo "added: $new" ;;
   done)
     shift; label=${1:-}; shift; [ "${1:-}" = -- ] && shift; reason=$(tr '\n\t' '  ' <<<"$*" | sed 's/ *$//')
     [ -n "$label" ] && [ -n "$reason" ] || { echo "usage: session-status --pending-done LABEL [--] REASON"; exit 2; }
     lock || { echo "$rel is locked by another writer; try again"; exit 1; }
     update   # catch up first, so the history has the current wording
-    hits=$(entries "$P" | awk -F'\t' -v l="$label" '$1 == l'); [ -n "$hits" ] ||
-      hits=$(entries "$P" | awk -F'\t' -v l="$label" 'index($1, l) == 1 && substr($1, length(l) + 1, 1) !~ /[A-Za-z0-9]/')
     sl=$(sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g' <<<"$label" | cut -c1-60)
+    hits=$(entries "$P" | L=$label awk -F'\t' '$1 == ENVIRON["L"]')
+    # before the prefix: "ABC-1", archived by its own mark, is not "ABC-1 follow-up"
     [ -n "$hits" ] || [ -f "$D/$sl.history.md" ] || [ ! -f "$A/$sl.history.md" ] ||
-      { echo "$label is archived already (its line left $rel before): ${AI#"$ROOT"/}"; exit 2; }
-    n=$(cut -f2 <<<"$hits" | sort -u | grep -c .)
+      { echo "$label is archived already (its line left $rel before): ${AI#"$ROOT"/}. Another entry that starts with it: give its whole label"; exit 2; }
+    [ -n "$hits" ] ||
+      hits=$(entries "$P" | L=$label awk -F'\t' 'BEGIN { l = ENVIRON["L"] } index($1, l) == 1 && substr($1, length(l) + 1, 1) !~ /[A-Za-z0-9]/')
+    [ -n "$hits" ] || [[ $label != *[:\(]* ]] || hits=$(entries "$P" |   # past its LABEL: its text whole, else its start
+      L=$label awk -F'\t' 'BEGIN { l = ENVIRON["L"] } { t = $3; if (l !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /) sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", t) }
+        t == l { w = w $0 "\n" } index(t, l) == 1 { p = p $0 "\n" } END { printf "%s", (w != "" ? w : p) }')
+    hits=$(awk '!s[$0]++' <<<"$hits")   # a line pasted twice: its first copy
+    n=$(grep -c . <<<"$hits")   # entries, not labels: two may share one
     case $n in
       0) echo "no entry labelled $label in $rel; its labels:"; entries "$P" | cut -f1 | sed 's/^/  /'; exit 2 ;;
       1) ;;
-      *) echo "$label matches several entries in $rel; give one label exactly:"; cut -f1 <<<"$hits" | sed 's/^/  /'; exit 2 ;;
+      *) echo "$label matches several entries in $rel; give one label exactly, or the start of its text:"; cut -f3- <<<"$hits" | sed 's/^/  /'; exit 2 ;;
     esac
     IFS=$'\t' read -r l sl line <<<"$hits"
-    archive "$l" "$sl" "$line" "$reason"
-    drop_lines "$line"; snapshot
+    retire "$l" "$sl" "$line" "$reason" || { echo "couldn't archive $l, so it stays in $rel"; exit 1; }
+    update
     echo "archived $l → ${AI#"$ROOT"/} ($AN/$sl.history.md)" ;;
   history)
     shift
@@ -275,5 +442,5 @@ case ${1:-} in
         l=$(entries <(printf -- '- %s\n' "$text") | cut -f1); k=$(grep -m1 -oE -- "$kre" <<<"$l" | head -1)
         printf '%s\t%s\tresolved from pending: %s\n' "${k:-\"$l\"}" "$e" "$why"
       done ;;
-  *) echo "usage: pending hook | done LABEL [--] REASON | history … | entries | notices | yesterday EPOCH KEYRE"; exit 2 ;;
+  *) echo "usage: pending hook | done LABEL [--] REASON | add [--replace] 'LABEL: TEXT' | tidy [--net] | brief [SKIP] | history … | entries | notices | yesterday EPOCH KEYRE"; exit 2 ;;
 esac

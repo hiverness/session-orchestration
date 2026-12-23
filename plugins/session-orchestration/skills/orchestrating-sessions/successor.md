@@ -22,6 +22,7 @@ the next once they have answered (your host's doc, Succeeding).
 
 - Your wait ends only on its step (or a refusal or timeout); coordinator inbox entries that came meanwhile print after
   its outcome: act on each, then mark it read (`session-status --inbox --read N`).
+- `--start` prints the note and the handoff file: Read neither.
 - The note's blockers (a login out, a session stuck, a PR failing) are claims from when it was written: check each
   against `--start`'s output (a login: whether its source's notices line still starts `(failed)`; a session: its
   row) before you tell the user, and drop the ones that cleared.

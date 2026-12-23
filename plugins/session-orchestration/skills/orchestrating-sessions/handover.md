@@ -5,8 +5,8 @@ The coordinator's rules for replacing itself. Read this at the context-watch hoo
 Repeats and reloads). The successor's side: [successor.md](successor.md). The status command here is
 `session-status`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
 
-In the coordinator app only the handover note below is yours: the app starts your successor when it asks for the handoff
-([app.md](../../interfaces/app.md), Handover), and `--successor` refuses.
+In the coordinator app the handoff text replaces all of this, the note too: the app starts your successor when it asks
+for it ([app.md](../../interfaces/app.md), Handover), and `--successor` refuses.
 
 A `Cache:` wake is not a handover: it says to re-arm the watcher and end the turn, which keeps the prompt cache warm
 for a few cents where the turn after an hour idle writes the whole context again ($0.5-1).
@@ -19,8 +19,8 @@ overwrite it with the state that's in no file: live sessions worth knowing and w
 each waits on, and why the restart. Pane asks and their answers carry over by themselves, but your successor's `--start`
 lists an answer clicked before your note only when the note or the handoff file names its key: name each one you
 haven't acted on yet ([relaying.md](relaying.md#the-relay-block)). An approval the user gave you in chat or
-the question box that a session will still need: ask it again on the pane first. No rules and no files to read: the next
-coordinator's Start reads those, and each restated rule is re-sent on its every wake. A `path:N-M` spot you name is
+the question box that a session will still need: ask it again on the pane first. No rules, no handoff-file entries and no files to read: the next
+coordinator's Start brings those, and each restated rule is re-sent on its every wake. A `path:N-M` spot you name is
 pasted under the note in its `--start` (within 8000 characters with the note), so it reads none. Once that Write has
 succeeded (not in the same batch of calls), start your successor:
 

@@ -8,7 +8,8 @@
 #   coordinator`, `You succeed "NAME" (ID8)` (a successor), `Coordinate KEY: …` (a sub-coordinator: the header
 #   alone, no --start), or the coordinator app's `Handoff from your predecessor (session ID):` where the session's given
 #   name is a (sub)coordinator's (lib.sh name_kind: the name alone, since a worker's handoff may quote the other forms;
-#   no successor step, the app keeps the name). In a project with its own status command (adapter status-names) its Start runs that, as
+#   no successor step, the app keeps the name; --start then only names the handover note, which that handoff replaces:
+#   SS_HANDOFF_IN_PROMPT). In a project with its own status command (adapter status-names) its Start runs that, as
 #   before: a successor there gets only its role and step.
 # - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
 #   run goes on, never killed mid-migration, and the text says how to wait for it) and writes the whole text to
@@ -67,7 +68,7 @@ if [ "$part" = 1 ]; then
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
   set -m   # its own process group: a run past the budget (or the hook's end) goes on; --start may be migrating files
   # off the hook's stdout and stderr: Claude Code reads them to their end, so a run holding them times out every part
-  (CLAUDE_CODE_SESSION_ID=$sid bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
+  (CLAUDE_CODE_SESSION_ID=$sid SS_HANDOFF_IN_PROMPT=${named:+1} bash "$ss" --start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
   while [ ! -e "$out.rc" ] && (( SECONDS < budget )); do sleep 0.5; done
   root=$(find_root)
   mem=$(memory_path "$root")
@@ -75,12 +76,12 @@ if [ "$part" = 1 ]; then
     echo "# Start context (session-orchestration hook)"
     if [ -z "$succ" ]; then ts='ToolSearch mcp__session-orchestration__open_pane'
     else ts='one ToolSearch select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session (your name wake calls name_session)'; fi
-    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below.${succ:+ $role: successor.md is below, no Read of it.}"
+    echo "Injected at your first prompt so your Start needs no --start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below. It holds the handoff file and the handover note: Read neither.${succ:+ $role: successor.md is below, no Read of it.}"
     [ -z "$succ" ] || printf '\n## %s\n%s\n' "$skill/successor.md" "$(cat "$skill/successor.md")"
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
       printf '\n## session-status --start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
     else
-      printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat %s; ls %s.rc`, and use its output as Start step 3 says; no .rc file after those 5 minutes: that run died or hangs, so run `session-status --start` yourself)\n' "$budget" "$out" "$out" "$out" "$out"
+      printf '\n## session-status --start\n(still running after %s s, writing %s: in your first batch, wait for it as Bash run_in_background: `while [ ! -e %s.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat %s; ls %s.rc`, and use its output as Start step 3 says: it prints the handoff file and the handover note, so Read neither meanwhile; no .rc file after those 5 minutes: that run died or hangs, so run `session-status --start` yourself)\n' "$budget" "$out" "$out" "$out" "$out"
     fi
     if [ -z "$mem" ]; then printf '\n(no project memory found: read the memory files yourself, if the project has any)\n'; fi
     for m in "$mem" "${mem%/*}/memory/coordinator.md"; do

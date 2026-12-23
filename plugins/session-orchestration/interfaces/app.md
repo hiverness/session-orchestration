@@ -168,6 +168,10 @@ refuses a `settings-…` ask too: `session-status --set` outside the policy need
 session and `start_session` it with the model or effort instead.
 **Ask once**, by card or by AskUserQuestion, never both.
 
+**A card stays in the Inbox**: never copy one into the handoff file, a handoff or a note, since the app keeps it across
+handovers. To check cards, read only what is new: call `app_status` and `list_sessions` without `all`, and with
+`all: true` only for a question the short form can't answer.
+
 The click arrives as a message whose first line is this one:
 
     Answer to your ask KEY (id N), clicked in the app: OPTION. Asked: QUESTION
@@ -257,7 +261,8 @@ approves it in Decisions; never one the user declined. Don't queue an ask or ask
 
 The app hands over at its context mark (`HIVEMIND_HANDOVER_PCT`, default 60%): it asks the session for a handoff
 through its `handoff` tool, starts a fresh session under the same name and worktree with it, and keeps the old id. When
-asked for the handoff, write it as handover.md says for the handoff text, call the tool, and end your turn.
+asked for the handoff, write it as handover.md says for the handover note, call the tool, and end your turn. A
+coordinator leaves out what its successor's Start prints (the handoff file, the status, the replies) and the Inbox's cards.
 `session-status --handover` (`--self` or an id, so `--set --how fresh` too) and `--successor` refuse in an app session. To
 give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
 
@@ -280,6 +285,8 @@ first messages it.
 Your first prompt is the handoff: go on from it. No `--successor --started` step: the app keeps the name. Its first
 line (`Handoff from your predecessor (session ID):`) names no role, so the plugin's hooks go by the `--name` the app
 passes: `<project>-coordinator` gets the Start context, any other role its context mark, under its name as the key.
+That Start context has the handoff file once and only names `coordinator-handover.md`, which your first prompt replaces:
+Read neither.
 
 ## Install and update
 

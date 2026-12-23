@@ -1555,7 +1555,8 @@ if [ "${1:-}" = --await ]; then
 fi
 
 # --start [args]: what a coordinator reads at Start, in one run, so it needn't pick files: the status (args as for a
-# sweep), the handoff file (the adapter's pending; its entries marked done or past one short line flagged), the last handover note, the replies written since that note (else
+# sweep), the handoff file (the adapter's pending, tidied and bounded; its entries past one short line flagged), the last handover note
+# (named only, when the first prompt is the app's handoff: SS_HANDOFF_IN_PROMPT), the replies written since that note (else
 # in the last day; 20 at most, newest first, each with its first line) and the coordination config (setup's check:
 # the config in effect, its warnings, each enabled feature's start step). Exits with the status's code.
 # --start and --resume-ended (before the sweep's helpers): a session that ended while the background service was off.
@@ -1831,8 +1832,11 @@ if [ "${1:-}" = --start ]; then
     cap && /^  / { if (++k <= 5) print; next } { more() }
     $0 == "Leftovers (task finished):" { print; print note; cap = 1; next }
     $0 == "Other sessions:" { cap = 1 } { print } END { more() }'; rc=${PIPESTATUS[0]}
-  pf=$(config pending.file 2>/dev/null); printf '\n## Handoff file%s\n' "${pf:+ ($pf)}"
-  prc=0; pend=$("$SELF" --pending) || prc=$?; [ -z "$pend" ] || printf '%s\n' "$pend"
+  pf=$(archive_file "$ROOT"); [ -f "$pf" ] || pf=
+  printf '\n## Handoff file%s\n' "${pf:+ ($pf)}"
+  [ -z "$pf" ] || bash "$(dirname "$SELF")/pending" tidy --net 2>/dev/null
+  # Bounded (pending brief), so a long file can't flood the context; $pend keeps the whole text for the checks below.
+  prc=0; pend=$("$SELF" --pending) || prc=$?; [ -z "$pend" ] || bash "$(dirname "$SELF")/pending" brief <<<"$pend"
   [ "$prc" = 0 ] || echo '(none: the adapter gives no pending text)'
   # Entries past one short line (memory-rules.md): one marked done (the word, any case, before `.`, `:`, `!` or the
   # end: "merged, Done." but not "not done yet"), over 300 bytes, or run onto an indented line. Entries and LABEL as
@@ -1846,13 +1850,13 @@ if [ "${1:-}" = --start ]; then
       if (n > 1) why = why (why ? ", " : "") n " lines"
       # A long LABEL cut at 60 bytes, back to a character start (no UTF-8 continuation byte after the cut).
       if (length(l) > 60) { c = 60; while (c > 0 && substr(l, c + 1, 1) ~ /^[\200-\277]/) c--; l = substr(l, 1, c) "..." }
-      if (why) out = out "  * \"" l "\": " why "\n"; t = "" }
+      if (why && ++nf <= 10) out = out "  * \"" l "\": " why "\n"; t = "" }
     h { next }
     /^- / { flush(); e = 1; n = 1; t = $0; l = substr($0, 3); sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
       i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1); next }
     /^[[:space:]]+[^[:space:]]/ { if (t != "") { t = t "\n" $0; n++ }; next }
     { flush() } e && /^#/ { h = 1 }
-    END { flush(); if (out != "") printf "Handoff entries past one short line (%s):\n%s", fix, out }' <<<"$pend"
+    END { flush(); if (nf > 10) out = out "  (and " nf - 10 " more)\n"; if (out != "") printf "Handoff entries past one short line (%s):\n%s", fix, out }' <<<"$pend"
   # Sessions of this project that ended while the background service was off, or crashed (`claude agents` shows both
   # as state failed, no process), and still have an open task: a status row whose session column is that closed
   # session, or its key (first prompt, else name) or short id in the handoff file; ended_free. Shown only when there
@@ -1873,7 +1877,9 @@ if [ "${1:-}" = --start ]; then
   [ ! -e "$TMP/ask.failed" ] || ended="  (couldn't list an account's sessions: ended ones there are unknown; run --start again)${ended:+$'\n'$ended}"
   [ -z "$ended" ] || printf '\n## Ended while the background service was off (or failed), task still open\n%s\n' "$ended"
   [ ! -s "$TMP/ids" ] || echo "One ask for them all, key resume-after-restart (resuming.md, After a restart); on its yes: session-status --resume-ended $(sed 's/ $//' "$TMP/ids")"
-  if [ -n "$h" ] && [ -f "$h" ]; then printf '\n## Handover (%s, written %s)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')"; cat "$h"
+  if [ -n "$h" ] && [ -f "$h" ] && [ -n "${SS_HANDOFF_IN_PROMPT:-}" ]; then   # start-inject.sh: the app's handoff text
+    printf '\n## Handover (%s, written %s)\n(not printed, %s bytes: the handoff in your first prompt replaces it. Open it only for a detail that handoff sends you there for)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')" "$(wc -c < "$h" | tr -d ' ')"
+  elif [ -n "$h" ] && [ -f "$h" ]; then printf '\n## Handover (%s, written %s)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')"; cat "$h"
     # the text of the spots the note names, within what's left of BRIEF_MAX: no Read call for them
     hx=$(handoff_excerpts $(( BRIEF_MAX - $(wc -m < "$h") )) "$ROOT" "plain:$rd" < "$h")
     [ -z "$hx" ] || printf '\n## Handover lines (the spots it names, as they read now)\n%s\n' "$hx"
@@ -1950,7 +1956,8 @@ if [ "${1:-}" = --start ]; then
   if [ "$(plugin_root)" = "$ROOT" ]; then
     # sent cases whose PR merged or issue closed become fixed first, so the lists below read current
     u=$(bash "$(dirname "$SELF")/feedback" sync 2>&1); [ -z "$u" ] || printf '\n## Synced (feedback sync)\n%s\n' "$u"
-    printf '\n## Feedback (feedback list --plugin)\n'; u=$(bash "$(dirname "$SELF")/feedback" list --plugin 2>/dev/null) || u="(failed, exit $?: run feedback list --plugin yourself)"; echo "${u:-(none)}"
+    printf '\n## Feedback (feedback list --plugin)\n'; u=$(bash "$(dirname "$SELF")/feedback" list --plugin 2>/dev/null) || u="(failed, exit $?: run feedback list --plugin yourself)"
+    n=$(grep -c . <<<"$u"); head -15 <<<"${u:-(none)}"; [ "$n" -le 15 ] || echo "(and $((n - 15)) more: feedback list --plugin prints them all)"
     printf '\n## Issues (feedback issues)\n'; u=$(bash "$(dirname "$SELF")/feedback" issues 2>/dev/null) || u="(failed, exit $?: run feedback issues yourself)"; echo "${u:-(none)}"
   fi
   printf '\n## Coordination config\n'; c=$("$SELF" --init --check 2>&1) && sed 1d <<<"$c" || echo "$c"
@@ -3127,12 +3134,15 @@ adapter() {
   return $rc
 }
 [ "${1:-}" = --root ] && { echo "$ROOT"; exit; }
-[ "${1:-}" = --pending ] && { adapter pending 2>/dev/null; exit; }
-# The handoff file's archive and per-entry history (config pending.file): next to this script, `pending`.
-case ${1:-} in --pending-done|--pending-history) a=${1#--pending-}; shift; bash "$(dirname "$SELF")/pending" "$a" "$@"; exit ;; esac
+if [ "${1:-}" = --pending ]; then
+  [ "${2:-}" = --brief ] || { adapter pending 2>/dev/null; exit; }
+  adapter pending 2>/dev/null | bash "$(dirname "$SELF")/pending" brief "${3:-0}"; exit "${PIPESTATUS[0]}"
+fi
+# The handoff file's archive and per-entry history (lib.sh archive_file): next to this script, `pending`.
+case ${1:-} in --pending-done|--pending-history|--pending-add) a=${1#--pending-}; shift; bash "$(dirname "$SELF")/pending" "$a" "$@"; exit ;; esac
 # The replies folder's and the handoff files' local git history (the Stop hook keeps it): `history-git`.
 [ "${1:-}" = --git-history ] && { shift; bash "$(dirname "$SELF")/history-git" run "$@"; exit; }
-PENDING=$(config pending.file 2>/dev/null)
+PENDING=$(archive_file "$ROOT"); [ -f "$PENDING" ] || PENDING=
 [ "${1:-}" = --urls ] && { adapter urls 2>/dev/null; exit; }
 [ "${1:-}" = --agents ] && { cat ~/.cache/session-status/"$ENC".agents 2>/dev/null; exit; }
 [ "${1:-}" = --messages-file ] && { echo ~/.cache/session-status/"$ENC".messages/notices.jsonl; exit; }
@@ -3683,7 +3693,7 @@ if [ -n "$YDAY" ]; then
     END { for (g in n) { split(g, x, "\t"); subj = s[g]; sub("^" x[1] "[: ]*", "", subj)
       printf "worked\tcommit\t%s\t%s\t%d commit%s %s %s%s — last: %s\n", x[1], t[g], n[g], (n[g] == 1 ? "" : "s"),
         (up[g] == n[g] ? "on" : "pushed to"), x[2], (up[g] && up[g] < n[g] ? " (" up[g] " not pushed)" : up[g] ? " (not pushed)" : ""), subj } }' >> "$TMP/yd.events"
-  # Handoff entries resolved since (pending.file's archive): under their key, else as a task of their own.
+  # Handoff entries resolved since (the handoff file's archive): under their key, else as a task of their own.
   [ -z "$PENDING" ] || bash "$(dirname "$SELF")/pending" yesterday "$from" "$KEYRE" 2>/dev/null | sed $'s/^/moved\tpending\t/' >> "$TMP/yd.events"
   # The adapter's items and task heads, for the keys found here and its own. No `brief` (an exit other than 0 or
   # 1): an older adapter's `yesterday` rows.

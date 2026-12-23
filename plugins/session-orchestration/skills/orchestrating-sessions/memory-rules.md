@@ -11,24 +11,31 @@ or act on a retro's approved proposals.
   when there is one. A landing waiting on its relay names the key, the session and the PR, never a ready relay command
   or block: the successor runs `session-status --relay` itself. Write "on you", "the user" or "your call" in an
   entry that waits on the user: that puts it at the top of the pane.
-- Each entry is one short line: what waits, on whom. Add it among
-  the others, above any heading after them: the pane reads entries only up to the first heading, so one appended at
-  the end of the file (`>>`) doesn't show.
-- Resolve an entry once it's done (PR merged, session replied, ticket moved): delete it, or, with config
-  `pending.file` set, run `session-status --pending-done LABEL -- REASON` (below). At Start, check each entry
-  against the status and the replies, and fix each one `--start` lists under "Handoff entries past one short line"
-  (marked done, over 300 bytes, or run onto an indented line). A decision still waiting on the user stays.
+- **`--start` prints the file, so don't Read it**: what waits on the user first, then the newest, each cut at 300
+  bytes; `session-status --pending --brief N` prints the next ones, a grep of the label one whole.
+- Add an entry with `session-status --pending-add 'LABEL: what waits, on whom'`: it dates the line, puts it where the
+  pane reads it (above any heading after the entries) and refuses one over 298 bytes or a LABEL in use, whose
+  entry it shows. The same matter in new words: `--pending-add --replace`. An Edit costs a Read of the whole file first.
+- Say in the entry when it ends, as its last sentence (after a word and a full stop: `LABEL: ask ops. Drop after …`), and a script takes it out (an entry of one line only):
+  - `Drop after 2026-12-31`: the first look after that day.
+  - `Drop once OWNER/REPO#12 merged` (`#12` alone: this project's repo): the first Start after the merge.
+- Any other entry: `session-status --pending-done LABEL -- REASON` once it's done (PR merged, session replied,
+  ticket moved). One reworded to just `KEY: done` leaves too, but one with anything more in it, a label of several
+  words, or a PR it doesn't call merged, stays. At Start, check
+  each entry against the status and the replies, and fix each one `--start` lists under "Handoff entries past one short
+  line". A decision still waiting on the user stays.
+- A card is on the Inbox or the pane already: never copy it into an entry, not its text nor its key.
 - **A PR waiting for a human reviewer is "waiting on review", not "on you"**, until a human approved it and the
   merge call is due. Before passing on an "on you" entry a day or more old, recheck it: the task may have moved.
 
-## Handoff file with `pending.file`
+## The handoff file's archive
 
-- Without config `pending.file`, delete an entry the moment it's resolved. With it (the file is `DIR/NAME.md`),
-  resolve it with `session-status --pending-done LABEL -- REASON` instead of deleting the line: the entry moves to
-  the archive (`NAME-archive.md`, one line each, with its dates and REASON) with its files. LABEL is the entry's
-  text after its date, up to the first ` (` or `:` (`PROJ-12 (abc): …` → `PROJ-12`). Adding or rewording an entry
-  stays a plain edit, but keep its LABEL: a new LABEL is a new entry, and the old one is archived with reason
-  `unknown`.
+- The file is `DIR/NAME.md`: `pending.md` in the project's state folder, or config `pending.file`. A handoff file that
+  a `CLAUDE.md` line puts in the checkout has no archive: delete its finished entries by hand.
+- Whatever way an entry leaves, it moves to the archive (`NAME-archive.md`, one line each, with its dates and REASON)
+  with its files, so nothing is lost. LABEL is the entry's text after its date, up to the first ` (` or `:`
+  (`PROJ-12 (abc): …` → `PROJ-12`); where two entries share one, `--pending-done` takes the start of the text. A
+  reworded entry keeps its LABEL: a new LABEL is a new entry, and the old one is archived with reason `unknown`.
 - Detail that doesn't fit the line goes in `NAME/SLUG.md` beside the file. SLUG is LABEL with each run of characters
   other than `A-Za-z0-9._-` turned into `-` (`deploy window` → `deploy-window`). Keep it under 4 KB, with only
   what's current (Notices says when it grows past).
