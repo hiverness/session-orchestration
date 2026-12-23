@@ -10,7 +10,7 @@ where each one goes, applies what the user approves, and empties what it resolve
 
 ## 1. Gather
 
-- **Memory**: the index the project's `CLAUDE.md` or the session-start context names (`Project memory: …`) and every topic file. The index's
+- **Memory**: the index the project's `CLAUDE.md`, the `AGENTS.md` it imports or the session-start context names (`Project memory: …`) and every topic file. The index's
   Graduation section states the thresholds (default: 7+ days old and still true, or cited by 3+ sessions) and how to
   count citations (a `grep -l` over the project's transcripts). Then the other way round, with no LLM call:
   `unused memory INDEX` (beside the project-memory skill) lists each entry no session cited in 14 days (`stale`), or
@@ -28,16 +28,16 @@ where each one goes, applies what the user approves, and empties what it resolve
   propose it with the rest, the entries as drops once it's a skill.
 - **Plugin lessons** (with session-orchestration; its `feedback` files them): the candidates for the Plugin block
   (Propose) are every memory entry, plus
-  - the setup section of `CLAUDE.local.md` or `CLAUDE.md` (`## Cross-session messages`, or the team section): only the
+  - the setup section of `CLAUDE.local.md`, `CLAUDE.md` or `AGENTS.md` (`## Cross-session messages`, or the team section): only the
     lines and words its template (`setting-up-coordination/templates/claude-section.md` of the installed plugin) doesn't
     write. Template lines are the plugin's pointer and stay;
-  - any other `CLAUDE.md` or `CLAUDE.local.md` line that names a plugin script, hook or config key (a grep);
+  - any other `CLAUDE.md`, `AGENTS.md` or `CLAUDE.local.md` line that names a plugin script, hook or config key (a grep);
   - project cases whose `where` or evidence is a plugin file (misfiled);
   - a deferred task or skill draft about the plugin;
   - the ledger `upstream.tsv`, private, beside the tasks folder `cases tasks` prints (never in git): one row per
     earlier filing or link (date, source file, the line's exact text with tabs as spaces, case path, kind, and
     `declined` once its case is dropped), for the re-check.
-- **The tracker**: does the project have one? The project's `CLAUDE.md` or config names it (session-orchestration's
+- **The tracker**: does the project have one? The project's `CLAUDE.md` (or its `AGENTS.md`) or config names it (session-orchestration's
   `tracker`: `jira` or `github`), or a GitHub remote with issues on. Note the CLI that files a ticket; none found: no
   tracker.
 
@@ -68,7 +68,7 @@ Plugin
 13. link      memory/misc.md "a literal --start draws reports" → open case a-worker-reply-reached-… (feedback seen)
 ```
 
-- **graduate** names the doc and section that owns the situation (a `CLAUDE.md`, a doc, a skill); a topic past ~15
+- **graduate** names the doc and section that owns the situation (a `CLAUDE.md` or the `AGENTS.md` it imports, a doc, a skill); a topic past ~15
   entries can become its own doc. **drop**: wrong, superseded, about a resolved task state, or already in a doc.
   **merge**: two entries about the same trap. **archive**: an `unused memory` line that is still true but nobody reads
   (a `stale` one is "drop?" unless you graduate it): it moves to the `archive/` folder beside its file, out of every
@@ -148,7 +148,7 @@ Only the numbers the user approved; ask again for anything new you find on the w
   - `link`: `feedback seen FILE`. An outdated case: `feedback mark FILE fixed '<what shipped>'`.
   - Each `upstream` and `link` appends its ledger row (the first one creates the file with Write, the rest with Edit).
   - `drop` and the re-check's drops: delete the memory line and the ledger row. A source line in a person file is a
-    pair (below); one in a committed `CLAUDE.md` goes by the project's PR.
+    pair (below); one in a committed `CLAUDE.md` or `AGENTS.md` goes by the project's PR.
 - **Person files** (untracked `CLAUDE.local.md`, `.claude/coordination.local.json`): never edit them from a worktree
   or background session, and never through a script or a full-file copy. Write each approved change in the report as
   an exact old → new pair (new may be empty; old unique in the file); the coordinator applies it with Edit. With no

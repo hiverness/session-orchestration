@@ -40,8 +40,8 @@ file, one line per entry:
 `memory-init DIR [--topic FILE TITLE TRIGGER]…` (beside this file) writes the index and a topic file per `--topic`,
 plus the catch-all `misc.md`, only where missing; `--dry-run` lists them first. Propose a folder (`docs/claude/` or
 wherever the project keeps notes for Claude) and two or three topics from the project's areas, write on the user's
-yes, then add the `Project memory:` line to the project's `CLAUDE.md` (or `CLAUDE.local.md` when the memory is
-personal). session-orchestration's setup does this for you.
+yes, then add the `Project memory:` line to the project's `CLAUDE.md` (its `AGENTS.md` when
+`CLAUDE.md` imports or links to that; `CLAUDE.local.md` when the memory is personal). session-orchestration's setup does this for you.
 
 ## Pruning
 

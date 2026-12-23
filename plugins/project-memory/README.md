@@ -42,7 +42,7 @@ Third-party marketplaces do not auto-update by default: turn on auto-update in `
 [CHANGELOG.md](../../CHANGELOG.md).
 
 Then ask a session to "set up project memory": it proposes a folder and topics, writes them on your yes, and adds the
-`Project memory:` line to your `CLAUDE.md`.
+`Project memory:` line to your `CLAUDE.md` (or the `AGENTS.md` it imports).
 
 ## Requirements
 
