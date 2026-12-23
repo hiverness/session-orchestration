@@ -1116,8 +1116,8 @@ person_set() {
 # --handover --escalate: NAME task or chunk, then the successor's model and effort and the old session's name, as
 # sess) or auto (the watcher acting on its own: NAME stop, a finished task's session at rest, or remove, its
 # landed worktree). With telemetry=full only, the fault kinds too, as `usage NAME KIND [N [AT]]`, each with the plugin's version
-# as v: block (a hook's deny or ask: NAME approved-action-deny|-ask or coordinator-guard-cd|-edit|-sidebar, AT the hook file:line
-# that decided), refuse (Claude Code refused a tool call, the PermissionDenied hook: NAME the tool's name), relay (the
+# as v: block (a hook's deny or ask: NAME approved-action-deny|-ask or coordinator-guard-cd|-edit|-sidebar or live-app-guard,
+# AT the hook file:line that decided), refuse (Claude Code refused a tool call, the PermissionDenied hook: NAME the tool's name), relay (the
 # approval hook passed over a relayed approval: NAME why: used-once, no-key, not-landing, unverified), wake
 # (session-status --watch: NAME wake with N the lines it reports, poll-failed or gave-up with N the poll's exit code)
 # and error (a script's non-zero exit: NAME the script, N its exit code, AT its first argument when a --flag, or the
