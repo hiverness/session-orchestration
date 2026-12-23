@@ -13,8 +13,9 @@
 # The gate is approved-action.sh, run as agy's PreToolUse hook (hooks/agy-gate.sh, from the hooks.json entry gate_hook
 # writes): a merge, post, create or release needs a relayed Yes, which `agy-run send` delivers. agy runs a hook that
 # fails (a missing file, a timeout, bad JSON) as no decision, so before each run a canary run must see the gate refuse
-# a merge, or the run doesn't start. When a run ends, this script commits what the worker left uncommitted on NAME
-# (the run's `Commit: MESSAGE` line is the message), and never pushes.
+# a merge, or the run doesn't start. A push to the default branch git itself refuses, inside a script too
+# (hooks/push-guard.sh, push_env), proven the same way (guard_ok). When a run ends, this script commits what the worker
+# left uncommitted on NAME (the run's `Commit: MESSAGE` line is the message), and never pushes.
 # State: ${XDG_CACHE_HOME:-~/.cache}/session-status/agy/NAME.{meta,pid,prompt,out,err,end,transcript.jsonl}; limits:
 # ../usage/agy{,.five} and ../usage/agy-claude{,.five}; the ids agy lists: ../usage/agy-models (lib.sh top_effort reads it).
 set -uo pipefail
@@ -117,23 +118,46 @@ no_local() {
   local d ds=(); for d in "$(meta "$2" wt)" "$(meta "$2" root)"; do while [[ $d = /?* ]]; do ds+=("$d"); d=${d%/*}; done; done
   jq -c '.permissions.deny += ($ARGS.positional | unique | map("read_file(\(.)/CLAUDE.local.md)"))' --args ${ds[@]+"${ds[@]}"} <<<"$1"
 }
-# agy_call NAME EFFORT PROMPT TIMEOUT [CONV]: agy, headless, in NAME's worktree (the cwd) with the gate's variables, and
-# none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the coordinator app's SO_*); its
-# deny rules NAME's kind's (deny_of), or ADENY's, and no_local's
+# push_env: PE, the environment that has git run push-guard.sh before each push: a hook from git's config (hook.NAME.*, git
+# 2.54), after the GIT_CONFIG_COUNT entries already there. core.hooksPath would replace the project's hooks; this adds one.
+push_env() {
+  local n=${GIT_CONFIG_COUNT:-0} c; c=$(jq -rn --arg g "${GATE%/*}/push-guard.sh" '"sh " + ($g | @sh)') && [ -n "$c" ] || return 1
+  PE=("GIT_CONFIG_COUNT=$(( n + 2 ))" "GIT_CONFIG_KEY_$n=hook.so-push-guard.event" "GIT_CONFIG_VALUE_$n=pre-push"
+    "GIT_CONFIG_KEY_$(( n + 1 ))=hook.so-push-guard.command" "GIT_CONFIG_VALUE_$(( n + 1 ))=$c")
+}
+# own_remotes: the git dirs of the cwd repo's remotes that are local folders (git finds /p/x.git for a remote /p/x too)
+own_remotes() {
+  local u; git remote -v | sed -nE 's/^[^	]*	(.*) \((fetch|push)\).*/\1/p' | sort -u | while IFS= read -r u; do u=${u#file://}
+    git -C "$u" rev-parse --absolute-git-dir 2>/dev/null || git -C "$u.git" rev-parse --absolute-git-dir 2>/dev/null; done
+}
+# guard_ok: a push to main of a throwaway remote is refused by the guard (an older git ignores hook.* without a word)
+guard_ok() {
+  local t o rc=1; push_env && t=$(mktemp -d) || return 1
+  o=$(git init -q --bare "$t/r" && git init -q "$t/w" && cd "$t/w" &&
+    c=$(git -c user.name=x -c user.email=x commit-tree -m x "$(git hash-object -w -t tree /dev/null)") &&
+    env -u SO_AGY_REMOTES "${PE[@]}" git -c core.hooksPath=/dev/null push "$t/r" "$c:refs/heads/main" 2>&1)
+  [[ $o != *'push guard: refused: a push to refs/heads/main'* ]] || [ -n "$(git -C "$t/r" for-each-ref)" ] || rc=0
+  rm -rf "$t"; return "$rc"
+}
+# agy_call NAME EFFORT PROMPT TIMEOUT [CONV]: agy, headless, in NAME's worktree (the cwd) with the gate's and the push
+# guard's variables, and none that would make it, or the gate, take it for a Claude Code session (CLAUDE_*, the
+# coordinator app's SO_*); its deny rules NAME's kind's (deny_of), or ADENY's, and no_local's
 agy_call() {
   local v s un=() m e=(--effort "$2"); m=$(meta "$1" model); m=${m#agy-}
   s=$(no_local "${ADENY:-$(deny_of "$(meta "$1" kind)")}" "$1") && [ -n "$s" ] || { echo "no deny rules (jq failed)" >&2; return 1; }
   ! grep -qxF -- "$m" "$U/agy-models" 2>/dev/null || e=()   # listed with no effort: agy refuses --effort for it
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
   for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
-  env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
+  push_env || { echo "no push guard (jq failed)" >&2; return 1; }
+  env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" SO_AGY_REMOTES="$(own_remotes)" "${PE[@]}" \
     "$AGY" --model "$m" ${e[@]+"${e[@]}"} --dangerously-skip-permissions --output-format json \
     --settings "$s" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
 }
 # canary NAME: a short run in NAME's worktree told to run CANARY; the gate refusing it (NAME.canary) proves the hook
-# loads and denies. Prints why not, and fails, when it didn't.
+# loads and denies. The push guard is proven first (guard_ok). Prints why not, and fails, when either didn't.
 canary() {
-  local o ce; ce=$(efforts_of "$(meta "$1" model)"); ce=${ce%% *}   # the lowest effort the model has: agy refuses another
+  local o ce; guard_ok || { echo "the push guard didn't refuse a test push to main (it needs git 2.54 or later; this is $(git --version))"; return 1; }
+  ce=$(efforts_of "$(meta "$1" model)"); ce=${ce%% *}   # the lowest effort the model has: agy refuses another
   gate_hook || { echo "the approval gate's canary failed: can't write $HOOKS"; return 1; }
   rm -f "$S/$1.canary"
   # the base rules: a read-only run's own deny rule for gh pr merge mustn't answer before the gate does
