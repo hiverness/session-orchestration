@@ -68,6 +68,8 @@
 # flag: -m "$(cat /abs/file)").
 # A link message to another person's coordinator (session-status --link send), and a renew of such a link, run only on
 # the user's Yes in this session's own pane naming it (below, before coordinated()).
+# The user's own mail (features/mail.py) takes no approval from here: its helper and locked files are denied, and in an
+# app session the request asks first (below, before coordinated || pass).
 # The other gated way to post: skills/orchestrating-sessions/review-inbox/post-approved.sh, whose CLI call this hook
 # doesn't see. It posts only review-inbox rows the user approved on the page, each checked by verify-row.sh.
 input=$(cat)
@@ -76,13 +78,20 @@ pre='git[^A-Za-z0-9_].*push|--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli
 # `swarm land X`, `swarm link send|renew …` (session-status's future name and forms), or a project's own wrapper with
 # those words. The name isn't known yet, so any word before them counts; bare: only this let the command in.
 bword='[[:space:]]+(land|link[[:space:]]+(send|renew))([^A-Za-z0-9_-]|$)' bare=
+# The user's mail; mailin: no name in pre let the command in, so once the mail check below has read it nothing else in
+# it is gated.
+mpre='mail-touch|\.sealed|mail\.py|session-orchestration/mail' mailin=
 # Also on the command as bash joins it (g\<nl>h, g''h, "g"h, bitbucket\dc-cli, --l\and: a quote or backslash anywhere
 # in a word), and any $'…', whose escapes build any word ($'\x67h' is gh): both are read in full below.
 # (The JSON escapes a " as \", so a command with no ' or \ exits here without jq.)
 if ! [[ $input =~ $pre || $input == *"\$'"* ]]; then
   t=; [[ $input != *[\'\\]* ]] ||
     t=$(jq -r '.tool_input.command // "" | gsub("\\\\\n"; "") | gsub("[\"'"'"'\\\\]"; "")' <<<"$input" 2>/dev/null)
-  [[ $t =~ $pre ]] || { [[ $input =~ $bword || $t =~ $bword ]] && bare=1; } || exit 0
+  if ! [[ $t =~ $pre ]]; then
+    ! [[ $input =~ $mpre || $t =~ $mpre ]] || mailin=1
+    ! [[ $input =~ $bword || $t =~ $bword ]] || bare=1
+    [ -n "$bare$mailin" ] || exit 0
+  fi
 fi
 
 done=
@@ -312,7 +321,8 @@ coordinated() {
 kpre='session-status["'"'"']?[[:space:]]+["'"'"']?--link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$)'
 # (By its path alone: the word swarm in a grep or a message is no call.)
 kspre='/orchestrating-sessions/(swarm|session-status)["'"'"']?[[:space:]]+["'"'"']?link[^A-Za-z0-9]+(send|renew)([^A-Za-z0-9]|$)'
-[ -z "$bare" ] || [[ $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:space:]]+$gopt ]] || named || pass   # no call of swarm or a wrapper
+[ -z "$bare" ] || [[ $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:space:]]+$gopt ]] || named ||
+  { [ -n "$mailin" ] && bare=; } || pass   # no call of swarm or a wrapper
 kone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+send[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)[[:space:]]+--kind[[:space:]]+[a-z]+([[:space:]]+--re[[:space:]]+[0-9]+)?[[:space:]]+(/[^[:space:];&|<>`$\\"'"'"']+)([[:space:]]+--check)?[[:space:]]*$'
 rone='^[[:space:]]*(bash[[:space:]]+)?([^[:space:];&|<>`$"'"'"'\\]*/)?session-status[[:space:]]+--link[[:space:]]+renew[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)([[:space:]]+([0-9]{1,3}))?[[:space:]]*$'
 pone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+[[:blank:]]*$'
@@ -352,6 +362,131 @@ if [[ $raw =~ $kpre || $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:spa
   mkdir -p "${used%/*}" && : > "$used" || exit 1
   decide allow "Your user's Yes on the pane for: $action"
 fi
+# Mail (features/mail.md): approved by the user's finger and click on the Mac, so no relay, grant or approvals.delegate
+# is read here, and it holds in every session, coordinated or not. Running the Touch ID helper (mail-touch) or naming
+# a locked mail file (icloud.sealed, gmail.sealed, their folder) other than through mail.py is denied. In an app session mail.py
+# read|send, alone, asks: the app's card, whose Approve only lets the windows open. Anywhere else it passes.
+# Text that only mentions a name passes: what echo, printf or claude is given, a git or gh argument that is no path, a
+# search pattern, prose, a heredoc no shell or interpreter reads.
+# shortcut: a text check; a script file, a wrapper not in PRE, a copy under another name, a glob after cd, other letter
+# case, a script from <(…) or a case inside "$(…)" isn't seen. The locked file opens only with the user's finger anyway.
+# The awk prints "deny", "card N" (N: the commands in it) or nothing. parse(J, E) reads S from J up to E as the shell
+# would and judges each command: W its words, INP its heredocs; P is what the command before a pipe printed.
+mailawk='
+function base(t) { sub(/^.*\//, "", t); return t }
+function sealed(t) { return t !~ /[ \t\n]/ && t ~ /(^|[\/=@:])((icloud|gmail)\.sealed([;,:]|$)|[^\/]*[*?{}$[][^\/]*\.sealed$)/ }
+function folder(t) { return t !~ /[ \t\n]/ && t ~ /session-orchestration\/mail(\/\.?|\/[^\/]*[*?{$[][^\/]*)?$/ }
+function named(t) { return t ~ /(^|[^A-Za-z0-9_.-])(mail-touch|(icloud|gmail)\.sealed)([^A-Za-z0-9_.-]|$)/ }
+function no() { print "deny"; done = 1; exit }
+function code(t, e,   s) { s = S; S = t; parse(1, e); S = s }
+function fill(t,   o, k, b) {   # the variables the command set before
+  while (match(t, /[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/)) { b = k = substr(t, RSTART, RLENGTH); gsub(/[${}]/, "", b)
+    o = o substr(t, 1, RSTART - 1) (b in V ? V[b] : k); t = substr(t, RSTART + RLENGTH) }
+  return o t }
+function judge(w, m, inp, pipe,   y, z, t, b, k, p, pre, xa, pat, a, x, opt, stop) {
+  if (!m) return
+  N++; p = P inp; P = ""
+  for (y = 1; y <= m; y++) { t = fill(w[y]); k = t != w[y]; w[y] = t
+    if (k && t ~ /[ \t]/ && t !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { for (z = y + 1; z <= m; z++) t = t " " w[z]; code(t, ""); return }
+    if (t ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { if (sealed(t)) no(); k = index(t, "="); V[substr(t, 1, k - 1)] = substr(t, k + 1); continue }
+    b = base(t)
+    if (index(PRE, " " b " ")) { if (b == "command" && w[y + 1] ~ /^-[vV]$/) return; pre = 1; if (b == "xargs") xa = 1; continue }
+    if (b == "function" || b == "uv" && w[y + 1] == "run") { y++; pre = 1; continue }
+    if (pre && t ~ /^-/) { opt = 1; if (t ~ /^-([aguknstCDUILof]|arch|-(signal|kill-after|chdir|unset|user|group))$/ && base(w[y + 1]) !~ /^mail(-touch|\.py)$/) y++; continue }
+    if (pre && t ~ /^[0-9.]+[smhd]?$/) continue
+    if (b ~ /^(sh|bash|zsh|dash|ksh)$/) {
+      for (z = y + 1; z <= m && w[z] ~ /^[-+]/; z++) {
+        if (w[z] ~ /^-[A-Za-z]*c[A-Za-z]*$/) { code(fill(w[z + 1]), ""); return }
+        if (w[z] ~ /^-[A-Za-z]*s[A-Za-z]*$/) { code(p, ""); return }
+        if (w[z] ~ /^([-+][A-Za-z]*[oO]|--(rcfile|init-file))$/) z++ }
+      if (z > m || w[z] == "/dev/stdin") { code(p, ""); return }
+      y = z - 1; continue }
+    break }
+  if (xa && named(p)) no()
+  for (z = y + 1; z <= m; z++) w[z] = fill(w[z])
+  if (opt) for (z = 1; z <= m; z++) {   # an option value above may have been taken for the command
+    if (w[z] ~ /\/mail-touch$/) no()
+    if (base(w[z]) == "mail.py" && w[z + 1] ~ /^(read|send)$/) { card = 1; return } }
+  if (y > m) return
+  if (pre && t ~ /[ \t]/) { code(t, ""); return }
+  if (b == "mail-touch" || sealed(t) || folder(t)) no()
+  if (b == "for") { V[w[y + 1]] = w[y + 3]; for (z = y + 4; z <= m; z++) if (named(w[z])) V[w[y + 1]] = w[z] }
+  a = ""; for (z = y + 1; z <= m; z++) a = a " " w[z]
+  if (b ~ /^(eval|trap)$/) { code(a, ""); return }
+  if (b ~ /^(python[0-9.]*|perl|ruby|node|osascript)$/) {
+    stop = b ~ /^python/ ? "^-[A-Za-z]*[cm]$" : "^-[A-Za-z]*[eE]$"
+    for (z = y + 1; z <= m && w[z] ~ /^-/ && w[z] !~ stop; z++) if (w[z] ~ /^-[A-Za-z]*[WX]$/) z++
+    if (z <= m && base(w[z]) == "mail.py") { y = z; t = w[z]; b = "mail.py" }
+    else { if ((z > m || w[z - 1] == "-") && named(p)) no()   # no script or -c: it reads its code from there
+      for (z = y + 1; z <= m; z++) if (w[z - 1] ~ /^-[A-Za-z]*[ceE]$/ && named(w[z]) || base(w[z]) == "mail-touch") no() } }
+  if (b == "mail.py") { if (w[y + 1] ~ /^(read|send)$/ && (t ~ /features\/mail\.py$/ || a ~ / (icloud|gmail)( |$)/)) card = 1; return }
+  if (pipe) P = b ~ /^(cat|tee)$/ ? p : b ~ /^(echo|printf)$/ ? a : ""
+  if (b ~ /^(echo|printf|claude)$/) return
+  if (b ~ /^(git|gh)$/) { for (z = y + 1; z <= m; z++) if (w[z] ~ /\// && (sealed(w[z]) || folder(w[z]))) no(); return }
+  pat = b !~ /^(grep|egrep|fgrep|rg|sed|awk|jq)$/
+  for (z = y + 1; z <= m; z++) {
+    if (b ~ /^(grep|egrep|fgrep|rg|sed)$/) {
+      if (w[z] ~ /^(-[A-Za-z]*e|--(regexp|expression))$/) { z++; pat = 1; continue }
+      if (w[z] ~ /^(-e.|--(regexp|expression)=)/) { pat = 1; continue }
+      if (w[z] ~ /^(-[A-Za-z]*f|--file)$/) { pat = 1; continue }
+      if (b != "sed" && w[z] ~ /^(-[A-Za-z]*[ABCmdDgt]|--(include|exclude|exclude-dir|glob|iglob|type|type-not|context|after-context|before-context|max-count))$/) { z++; continue } }
+    if (b == "find") {
+      if (w[z] ~ /^-i?(name|path|regex)$/) { z++; continue }
+      if (w[z] ~ /^-(exec|ok)(dir)?$/) { split("", x); for (k = 0; ++z <= m && w[z] !~ /^[;+]$/;) x[++k] = w[z]; judge(x, k, ""); continue } }
+    if (!pat) { if (w[z] != "" && w[z] !~ /^-/) pat = 1; continue }
+    if (sealed(w[z]) || folder(w[z]) && b !~ /^(ls|cd|pushd|mkdir|stat)$/) no() } }
+function parse(j, e,   w, m, t, has, rd, inp, c, d, k, r, p, q, b, l, r2, dl, dash, quo, found, x) {
+  m = 0; t = ""; inp = ""
+  for (;; j++) { c = substr(S, j, 1); d = substr(S, j + 1, 1)
+    if (c == "\\") { j++; if (d != "\n") { t = t d; has = 1 }; continue }
+    if (c == Q) { k = index(substr(S, j + 1), Q); if (!k) k = length(S) - j + 1; t = t substr(S, j + 1, k - 1); has = 1; j += k; continue }
+    if (c == "\"") { has = 1
+      for (j++; (c = substr(S, j, 1)) != "" && c != "\""; j++) { d = substr(S, j + 1, 1)
+        if (c == "\\") { j++; if (d != "\n") t = t (index("$`\"\\", d) ? "" : c) d }
+        else if (c == "$" && d == "(") { j = parse(j + 2, ")"); t = t "$()" }
+        else if (c == "`") { j = parse(j + 1, "`"); t = t "$()" }
+        else t = t c }
+      continue }
+    if (c == "$" && d == "(") { j = parse(j + 2, ")"); t = t "$()"; has = 1; continue }
+    if (c == "`" && e != "`") { j = parse(j + 1, "`"); t = t "$()"; has = 1; continue }
+    if (c == "#" && !has) { k = index(substr(S, j), "\n"); j = k ? j + k - 2 : length(S); continue }
+    if (c == "<" && d == "<" && substr(S, j + 2, 1) != "<") {   # a heredoc: its body leaves S for INP
+      r = substr(S, j + 2); dash = r ~ /^-/; sub(/^-?[ \t]*/, "", r); p = index(r, "\n")
+      if (p && match(r, /^[^ \t\n;|&<>()]+/)) { k = RLENGTH; dl = substr(r, 1, k); quo = index(dl, Q) || dl ~ /["\\]/; gsub("[\"\\\\" Q "]", "", dl)
+        b = ""; found = 0; r2 = substr(r, p + 1)
+        while (r2 != "" && !found) { q = index(r2, "\n"); l = q ? substr(r2, 1, q - 1) : r2; r2 = q ? substr(r2, q + 1) : ""
+          if (dash) sub(/^\t+/, "", l); if (l == dl) found = 1; else b = b l "\n" }
+        if (found) { S = substr(S, 1, j - 1) " " substr(r, k + 1, p - k) r2; j--; inp = inp "\n" b
+          if (!quo) { l = b; while (k = index(b, "$(")) { b = substr(b, k + 2); code(b, ")") }
+            while (split(l, x, "`") > 2) { code(x[2], ""); l = substr(l, length(x[1] x[2]) + 3) } }
+          continue } }
+      j++; rd = 1; continue }
+    if (c != "" && c !~ /[ \t\n;|&()<>`]/) { t = t c; has = 1; continue }
+    # a word ends: a redirect target (RD 1), a here-string (2) or an argument
+    if (has) { if (rd == 1) { if (sealed(t) || folder(t)) no() } else if (rd == 2) inp = inp "\n" t; else w[++m] = t; rd = 0; t = ""; has = 0 }
+    if (c == " " || c == "\t") continue
+    if (substr(S, j, 3) == "<<<") { rd = 2; j += 2; continue }
+    if (c == "<" || c == ">") { rd = 1; while (substr(S, j + 1, 1) ~ /[<>&|]/) j++; continue }
+    if (c == "&" && d == ">") continue
+    if (c == "(") { if (rd) { rd = 0; w[++m] = "$()" } else { judge(w, m, inp); m = 0; inp = "" }
+      j = parse(j + 1, ")"); continue }
+    judge(w, m, inp, c == "|" && d != "|"); m = 0; inp = ""; rd = 0
+    if (c == "" || c == e) return j } }
+{ S = S (NR > 1 ? "\n" : "") $0 } END { if (done) exit; parse(1, ""); if (card) print "card " N }'
+if [[ $joined =~ $mpre ]]; then
+  mail=$(printf '%s' "$cmd" | awk -v Q="'" -v "PRE= env command time nohup rtk proxy sudo exec nice timeout gtimeout xargs watch caffeinate arch setsid stdbuf sandbox-exec coproc export declare local readonly typeset open then do else ! { } if elif while until done fi esac " "$mailawk") || exit 1
+  case $mail in
+    deny) decide deny "Blocked: only features/mail.py runs the Touch ID helper or opens a locked mail file, and no approval changes that. Need an email? Run features/mail.py read (features/mail.md): the user decides on the Mac. To write text that only mentions one, use the Write or Edit tool." ;;
+    card*)
+      sole=; [ "$mail" != "card 1" ] || chained || sole=1
+      if app; then
+        [ -n "$sole" ] || decide deny "Blocked: a mail request shows the user a card in the coordinator app first, which can't ask for a chained command: $runalone"
+        decide ask "A mail request. Approve only lets the Touch ID prompt and then the window open on the Mac, where the user decides what is shared or sent; it approves nothing by itself."
+      fi
+      [ -z "$sole" ] || pass ;;   # its --reason may name anything the gates below look for
+  esac
+fi
+[ -z "$mailin" ] || [ -n "$bare" ] || pass
 coordinated || pass
 # A force-push (worker.md, "A PR event on your PR"): a task session may force-push its own PR's branch after a rebase,
 # without an ask: the branch named after the session (its agent name), while a PR from it that the gh user opened is
