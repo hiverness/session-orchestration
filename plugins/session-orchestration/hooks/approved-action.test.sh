@@ -780,9 +780,14 @@ w0=$w w=$tmp/worker-fp.jsonl
 { typed "Work on claude-plugins-z: fix it" "$old"
   echo '{"type":"agent-name","agentName":"claude-plugins-x"}'
   relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix f\""
+  relay "Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix g\""
 } > "$w"
 got=$(SID=t2 run "gh pr create -R acme/app --base main --title 'Fix f' -F $tmp/body.txt")
 [ "$got" = allow ] || { echo "FAIL (a keyless create verified with the first prompt's task key): got $got"; exit 1; }
+echo 'task claude-plugins-x named 0 0' > "$home/.cache/session-status/handoff-t2.kind"
+got=$(SID=t2 run "gh pr create -R acme/app --base main --title 'Fix g' -F $tmp/body.txt")
+[ "$got" = allow ] || { echo "FAIL (the same, its cached key only its given name): got $got"; exit 1; }
+rm "$home/.cache/session-status/handoff-t2.kind"
 w=$w0
 fi
 

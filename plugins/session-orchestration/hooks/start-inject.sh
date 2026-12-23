@@ -5,8 +5,10 @@
 # session-status --successor puts in its prompt) gets its coordinator role and the successor step from here, carries
 # successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
 # - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is `Act as a
-#   coordinator`, `You succeed "NAME" (ID8)` (a successor), or `Coordinate KEY: …` (a sub-coordinator: the header
-#   alone, no --start). In a project with its own status command (adapter status-names) its Start runs that, as
+#   coordinator`, `You succeed "NAME" (ID8)` (a successor), `Coordinate KEY: …` (a sub-coordinator: the header
+#   alone, no --start), or the coordinator app's `Handoff from your predecessor (session ID):` where the session's given
+#   name is a (sub)coordinator's (lib.sh name_kind: the name alone, since a worker's handoff may quote the other forms;
+#   no successor step, the app keeps the name). In a project with its own status command (adapter status-names) its Start runs that, as
 #   before: a successor there gets only its role and step.
 # - Part 1 runs `session-status --start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
 #   run goes on, never killed mid-migration, and the text says how to wait for it) and writes the whole text to
@@ -19,7 +21,7 @@
 SECONDS=${START_INJECT_ELAPSED:-0}   # the tests' clock offset
 part=${1:-1} input=$(cat)
 # cheap gate first: this runs on every prompt of every session
-[[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|You\ succeed\ |[[:space:]]*Coordinate\ ) ]] ||
+[[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|You\ succeed\ |Handoff\ from\ your\ predecessor\ \(session\ |[[:space:]]*Coordinate\ ) ]] ||
   [[ $input == *'\nYou succeed \"'* ]] || exit 0
 { read -r sid; read -r tp; read -r cwd; read -r agent; } < <(jq -r '.session_id // "", .transcript_path // "", .cwd // "",
   .agent_id // ""' <<<"$input" 2>/dev/null)
@@ -34,17 +36,23 @@ d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 p
 # which loses every part. The cap leaves part 1 time to write the text and the other parts time to read it
 budget=${START_INJECT_BUDGET:-90}; (( budget <= 110 )) || budget=110
 cd "${cwd:-.}" 2>/dev/null || exit 0
+# a successor: a line that starts with the line (a Desktop app's own text may come first; briefs defuse it)
+succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt") || [[ $first != 'Act as a coordinator'* ]] || sl=$prompt
+key= named=
 if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
   . "$here/../lib.sh"; KEYRE=$(key_re "$(adapter_path . 2>/dev/null)"); key=$(sub_key "$prompt") || exit 0
+elif [ -z "$sl" ] && [[ $first == 'Handoff from your predecessor (session '* ]]; then
+  . "$here/../lib.sh"; read -r named key < <(name_kind "$(given_name "$tp")")
+  case $named in coordinator) key= ;; subcoordinator) ;; *) exit 0 ;; esac
+fi
+if [ -n "$key" ]; then
   [ "$part" = 1 ] || exit 0
   jq -nc --arg m "Start context (session-orchestration hook): you are $key's sub-coordinator. In your first batch, load the orchestrating-sessions skill and Read $skill/subcoordinator.md whole (and the KEY-coordinator.md your prompt names, if any). SKILL.md's Start isn't yours: no --start, no open_pane." \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
   exit 0
 fi
-# a successor: a line that starts with the line (a Desktop app's own text may come first; briefs defuse it)
-succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt") || [[ $first != 'Act as a coordinator'* ]] || sl=$prompt
 [[ $sl =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
-[[ $first == 'Act as a coordinator'* ]] || [ -n "$succ" ] || exit 0
+[[ $first == 'Act as a coordinator'* ]] || [ -n "$succ$named" ] || exit 0
 role="You are a coordinator, succeeding \"$succ\": act as one, and end your Start with the successor step"
 # a project with its own status command (adapter status-names) runs Start as before: the hook can't call it
 . "$here/../lib.sh"; a=$(adapter_path . 2>/dev/null)

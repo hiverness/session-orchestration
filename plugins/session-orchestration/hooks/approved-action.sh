@@ -166,16 +166,16 @@ first_prompt() {
     | select(.[0] != "peer") | .[1]' 2>/dev/null
 }
 # own_key: this session's task key as context-watch.sh's relay check takes it: a task's or chunk's in its cached .kind,
-# else (a keyless task, or no .kind yet) the one its first prompt starts with (`Work on X`, `Session task: X`,
+# else (a keyless task, one keyed only by its given name (N `named`), or no .kind yet) the one its first prompt starts with (`Work on X`, `Session task: X`,
 # `Task X (KIND)`; a `Task X:` one only as the session's name, which the caller tries anyway); none for another kind (a sub-coordinator's KEY is its big task's).
 own_key() {
-  local ck=task tk= l
+  local ck=task tk= tn= l
   [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 0
   [ ! -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" ] ||
-    read -r ck tk _ < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" || :
+    read -r ck tk tn _ < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" || :
   case $ck in task|chunk) ;; *) return 0 ;; esac
   [ "$tk" != - ] || tk=
-  if [ "$ck" = task ] && [ -z "$tk" ] && [ -f "$tp" ]; then
+  if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tn" = named ]; } && [ -f "$tp" ]; then
     l=$(first_prompt "$tp" | grep -m1 . || :)
     [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
        ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}

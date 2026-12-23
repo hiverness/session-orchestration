@@ -1187,11 +1187,34 @@ chunk_of() {
   local c k; c=$(grep -m1 -oE '^Chunk: [^/]+/[A-Za-z0-9]+' <<<"$1") || return 1
   c=${c#Chunk: }; k=${c%%/*}; k=${k//[^A-Za-z0-9_.-]/}; [ -n "$k" ] && echo "$k ${c#*/}"
 }
+# given_name TRANSCRIPT: the name its session was started with (claude -n, the coordinator app's --name), less -next and
+# -prev-K: its first agent-name row, else (no prompt in the file yet: a first prompt's hook) Claude Code's session
+# registry. Fails for none and for a generated title (spaces, nameSource auto).
+given_name() {
+  local n f id=${1##*/}; id=${id%.jsonl}
+  n=$(head -n 50 "$1" 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""' 2>/dev/null)
+  if [ -z "$n" ] && ! grep -q -m1 '"type":"user"' "$1" 2>/dev/null; then
+    f=$(grep -lF "\"sessionId\":\"$id\"" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/sessions/*.json 2>/dev/null | head -1)
+    [ -z "$f" ] || n=$(jq -r 'select(.nameSource == "user") | .name // ""' "$f" 2>/dev/null)
+  fi
+  [[ ! $n =~ ^(.+)-prev-[0-9]+$ ]] || n=${BASH_REMATCH[1]}
+  n=${n%-next}
+  [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && echo "$n"
+}
+# name_kind NAME: "KIND KEY" of a session by its given name alone, in a coordinated project (find_root, since a worktree
+# has no adapter; its key pattern too); fails elsewhere. `coordinator`: the name an older app page gives the role.
+name_kind() {
+  local r; [ -n "$1" ] && r=$(find_root) && { is_root "$r" || [ -n "$(config key_pattern 2>/dev/null)" ]; } || return 1
+  if [ "$1" = coordinator ] || [ "$1" = "$(coord_name "$r")" ]; then echo 'coordinator -'
+  elif [[ $1 == *-coordinator ]] && grep -qxE "$(key_re "$(adapter_path "$r" 2>/dev/null)")" <<<"${1%-coordinator}"; then echo "subcoordinator ${1%-coordinator}"
+  else echo "task $1"; fi
+}
 # classify FIRST TRANSCRIPT ADAPTER: sets kind (chunk, subcoordinator, coordinator, review, section or task), key (- for
-# none) and n (a chunk's) from a session's first prompt; the rules are context-watch.sh's header. Sets KEYRE when it
-# needs one. context-watch.sh (the .kind cache) and section.sh (its coordinated-only gate) share it.
+# none) and n (a chunk's; `named` for a task keyed only by its given name) from a session's first prompt, or from its given name when that names nothing; the rules are
+# context-watch.sh's header. Sets KEYRE when it needs one. context-watch.sh (the .kind cache), section.sh (its
+# coordinated-only gate) and coordinator-guard.sh (no .kind yet) share it.
 classify() {
-  local c sk nm l
+  local c sk nm nk l
   kind=task key=- n=-
   if [ -z "$1" ]; then :
   elif c=$(chunk_of "$1"); then kind=chunk; key=${c% *}; n=${c#* }
@@ -1213,6 +1236,8 @@ classify() {
     if [ -z "$key" ] && nm=$(head -n 50 "$2" 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | select(.type == "agent-name") | .agentName) // ""') &&
       [ -n "$nm" ] && l=$(grep -m1 . <<<"$1") && l=${l#"${l%%[![:space:]]*}"} && { [[ $l != "Task $nm ("* && $l != "Task $nm:"* ]] || l="Work on $nm"; } &&
       [[ $l == [Ww]"ork on $nm" || $l == [Ww]"ork on $nm"[!A-Za-z0-9_-]* ]]; then key=$nm; fi
+    # nothing in its first line (the app's `Handoff from your predecessor`, a free-text brief): its given name
+    if [ -z "$key" ] && nm=$(given_name "$2") && nk=$(name_kind "$nm"); then kind=${nk% *} key=${nk#* }; [ "$kind" != task ] || n=named; fi
   fi
   key=${key//[^A-Za-z0-9_.-]/}; while [[ $key == *. ]]; do key=${key%.}; done; key=${key:--}   # retro.py strips .,;:!) too
 }

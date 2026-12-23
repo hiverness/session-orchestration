@@ -265,7 +265,9 @@ first messages it.
 
 ## Succeeding
 
-Your first prompt is the handoff: go on from it. No `--successor --started` step: the app keeps the name.
+Your first prompt is the handoff: go on from it. No `--successor --started` step: the app keeps the name. Its first
+line (`Handoff from your predecessor (session ID):`) names no role, so the plugin's hooks go by the `--name` the app
+passes: `<project>-coordinator` gets the Start context, any other role its context mark, under its name as the key.
 
 ## Install and update
 

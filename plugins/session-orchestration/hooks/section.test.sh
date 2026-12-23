@@ -4,7 +4,8 @@ set -euo pipefail
 unset CLAUDE_PROJECT_DIR   # a session running this has it set to its own project
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-export XDG_STATE_HOME=$tmp/state XDG_CONFIG_HOME=$tmp/cfg XDG_CACHE_HOME=$tmp/cache
+export XDG_STATE_HOME=$tmp/state XDG_CONFIG_HOME=$tmp/cfg XDG_CACHE_HOME=$tmp/cache CLAUDE_CONFIG_DIR=$tmp/claude
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
 st=$XDG_CACHE_HOME/session-status; mkdir -p "$st"
 # root: set up (an adapter and setup's section); bare: an adapter but no section; plain: neither
 root=$(mkdir -p "$tmp/proj/.claude" && cd "$tmp/proj" && pwd -P)
@@ -35,6 +36,9 @@ o=$(fire UserPromptSubmit k1 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.'
 for p in 'Act as a coordinator.' 'Coordinate PROJ-9: the big one.' 'Chunk: PROJ-1/2' 'Session task: PROJ-1 review'; do
   [ -n "$(fire UserPromptSubmit "c$RANDOM" '' "$tmp/none.jsonl" "$p")" ] || fail "a coordinated first prompt: $p"
 done
+# the coordinator app's handoff names no key: the session's given name does (no transcript yet: Claude Code's registry)
+echo '{"sessionId":"named","name":"proj-fix","nameSource":"user"}' > "$CLAUDE_CONFIG_DIR/sessions/1.json"
+o=$(fire UserPromptSubmit h1 '' "$tmp/named.jsonl" $'Handoff from your predecessor (session 12345678):\n\nGo on.'); [ "$(head -1 <<<"$o")" = "$head" ] || fail 'a named session with a handoff first line'
 [ -z "$(fire UserPromptSubmit p1 '' "$tmp/none.jsonl" 'What does this function do?')" ] && [ "$(cat "$st/handoff-p1.section")" = - ] || fail 'a plain first prompt: nothing, stamped plain'
 [ -z "$(fire UserPromptSubmit p1 '' "$chat" 'Work on PROJ-1: later.')" ] || fail 'a later keyed prompt does not reclassify'
 [ -z "$(fire PostToolUse p1 '' "$chat")" ] || fail 'a plain tool call'

@@ -50,7 +50,7 @@ a started task: it takes the same flags without running `--kind` again, so the t
   runs (`claim`), before the start: the start is their yes to it, by `start.mode` or their own request; a start
   dropped after that leaves it assigned, so unassign it in the tracker. A GitHub issue (`#N`) can't lead a session
   name: check and claim it with `session-status --claim '#N'` before the start.
-- The first prompt names the task. `-n` names the session by its ticket (e.g. `PROJ-1234-fix-settler`: no spaces).
+- The first prompt starts by naming the task (`Work on NAME: …`): the status and `--owner` find its owner by that line. `-n` names the session by its ticket (e.g. `PROJ-1234-fix-settler`: no spaces).
   With the key not known yet, leave it out, and the session names itself with `name_session` once it finds it.
   Without `-n` the real name shows in the host's session list a few seconds later and may repeat one: then message `name [ref]`.
 
