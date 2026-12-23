@@ -3,7 +3,7 @@
 The plugin's skills, feature docs and the reply card are prompts: Claude follows them. Write them by Anthropic's
 prompting guides, Agent Skills pages and the pages listed below.
 
-Last reviewed 2026-12-21 against: blog/unhobbling-agent-harnesses, prompt-engineering/overview,
+Last reviewed 2026-12-23 against: blog/unhobbling-agent-harnesses, prompt-engineering/overview,
 prompt-engineering/claude-prompting-best-practices, agent-skills/overview, agent-skills/quickstart,
 agent-skills/best-practices, agent-skills/enterprise, agent-skills/claude-api-skill,
 strengthen-guardrails/mitigate-jailbreaks, strengthen-guardrails/reduce-hallucinations,
@@ -14,7 +14,7 @@ cc/large-codebases, cc/agent-teams, cc/workflows, cc/goal, cc/plugins/components
 prompt-engineering/prompting-claude-fable-5-2, prompt-engineering/prompting-claude-opus-5-6,
 prompt-engineering/prompting-claude-sonnet-5-6, prompt-engineering/prompting-claude-haiku-5-5,
 blog/the-new-rules-of-context-engineering-for-claude-5-generation-models, blog/rethinking-claude-code-best-practices,
-blog/getting-the-most-out-of-opus-5-5, blog/building-with-claude-sonnet-5-5,
+blog/getting-the-most-out-of-opus-5-5, blog/getting-the-most-out-of-opus-5-6, blog/building-with-claude-sonnet-5-5,
 blog/which-claude-model-should-you-build-with, blog/spending-your-effort, blog/what-a-task-costs-on-opus-5-5,
 blog/lessons-from-building-claude-code-how-we-use-skills,
 blog/lessons-from-building-claude-code-prompt-caching-is-everything, blog/seeing-like-an-agent,
@@ -84,14 +84,19 @@ current page contradicts it or the current models no longer show the behavior.
   until done or blocked" do this: keep them. Going on has its own edge: an unclear detail is settled and named in
   the report, a change or message outside the task is suggested, not made (Sonnet 5.6).
 - **A caution says what to do about it** (Opus 5.6 can take a note, another agent's warning or its own earlier plan
-  as a rule and leave the work unfinished): in a brief, a memory entry or a message, write "check X, then go on" or
-  "ask before X", not only "X is risky".
+  as a rule and leave the work unfinished, and can stop when another agent objects, even wrongly): in a brief, a
+  memory entry or a message, write "check X, then go on" or "ask before X", not only "X is risky". A rule that must
+  hold goes in a hook or an always-on line, not in a message one session passes to another (Getting the most out of
+  Opus 5.6). Leave out that post's own line against trusting other bots: here a coordinator's message can carry the
+  user's approval.
 - **No instructions to think more or less, or to write reasoning into a reply** (Opus 5.6, Sonnet 5.6, Fable 5.2):
   effort is the control, and asking for written-out reasoning can be refused. Sonnet 5.6 does follow a "minimal
   thinking" line, but it is meant for fast chat: replies get less thorough and strict formats slip, so lower the
   kind's effort instead. The one exception is narrow: an ask for a bare number says to work it out first, with a
   tool or a script (Opus 5.6 at low and medium effort can skip steps and miscalculate).
-- **No standing instruction to delegate to subagents** (Fable 5.2).
+- **No standing instruction to delegate to subagents** (Fable 5.2). A single review at a named point is fine: a fresh
+  subagent that saw none of the work checks the result (worker.md's blind acceptance check; Getting the most out of
+  Opus 5.6 advises it for anything people will see).
 - **No hard sentence-style limits** such as "one instruction per sentence, at most 20 words" (Fable 5.2: they make
   the prose choppy), nor lines that drop grammar for brevity (Opus 5.6 writes more readably without them). A format
   rule says where it applies: Sonnet 5.6 follows one so closely that "minimize Markdown" all but ended its lists.
@@ -118,7 +123,8 @@ current page contradicts it or the current models no longer show the behavior.
 - **A research instruction says what settles the question and caps the reading** (Opus 5.6 can read more than the
   task needs; Sonnet 5.6 can search until its context runs out, or give up early on a hard answer): cap searches and
   reads, not time, since a time limit also makes it stop early, and have the report name what stayed open. The
-  research skill's caps and "Not checked" do this.
+  research skill's caps and "Not checked" do this. Given several sources, also ask where they disagree: the answer
+  shows faults in the sources, and whether they were read (Getting the most out of Opus 5.6).
 - **A handoff or progress note lists the outside actions already done, each with its result** (a PR number, a SHA, a
   comment's URL), **and names files by full path** (Sonnet 5.6 can repeat an action after its context is reset, and
   loses paths in a compaction).
@@ -142,6 +148,11 @@ current page contradicts it or the current models no longer show the behavior.
   Opus 5.5 write more and repeat tool calls (What a task costs on Opus 5.5), and an eval hillclimb cut such rituals
   first (Automating eval design). A procedure whose order matters goes in a script, or stays the numbered steps of
   the skill or linked doc that owns it (the table above), never in a brief or an always-on line.
+- **An instruction to test or review says how much**: which checks, how often, and which work gets more (Opus 5.6
+  checks its work more than 5.5 did and waits for each check, so some tasks take longer: Getting the most out of Opus
+  5.6). "Run the suites for what you changed, once" does this, "test it thoroughly" doesn't. Leave a bug that is hard
+  to reproduce or a risky change, such as a migration, as many checks as it needs, and give a review loop a number of
+  rounds. The limit goes in the project's CLAUDE.md; a brief names only what differs.
 - **Write only what a session can't see or infer**: no folder tours, no restating default behavior; the
   gotchas are the highest-signal lines (Context engineering for Claude 5, Skills).
 - **No two layers that contradict**: a skill saying one thing and CLAUDE.md another makes the model weigh both
