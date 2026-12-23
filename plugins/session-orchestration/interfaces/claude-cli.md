@@ -84,7 +84,9 @@ project-memory adds its background guards: `PreToolUse` on `AskUserQuestion`, `E
   --effort E …`; every kind but `coordinator` adds `--disallowedTools=…` (lib.sh `denied_tools`): `AskUserQuestion`,
   `ScheduleWakeup`, `Agent` except for `research`, `review`, `build` and `design`, and `EnterWorktree` where the project root has
   `.worktrees/`. The `=` form keeps the list from taking the brief that follows as one more tool. `--handover`'s
-  successor line adds none.
+  successor line adds none. Every kind but `coordinator` and `research` also adds
+  `--settings='{"env":{"PLAYWRIGHT_MCP_HEADLESS":"true"}}'` (lib.sh `headless_flag`; the Playwright MCP server reads the
+  variable), printed backslash-escaped: paste it as printed, the approval hook knows only that form. It is left out by `--launch --visible-browser`; `--handover` adds it when the old session's `respawnFlags` have it.
 - `--successor`'s command is `claude --model M --effort E [--remote-control] -n NAME-next 'You succeed
   "NAME" (ID8).'`; a coordinator by hand is `claude --model M --effort E [--remote-control] 'Act as a coordinator'` in
   the project folder; `standup-summary` and the msgraph triage run `claude -p --model haiku` with no tools.

@@ -24,6 +24,9 @@ host's doc says what such a session lacks. The status lists an app session only 
 replies, and name each one (title and what it works on) in your handoff file for your successor. A started session
 needs no "started" line in your handoff file: the status lists it and `--owner` gives its first prompt.
 
+**A browser the user acts in**: a task's Playwright browser runs headless (`research` and coordinators keep the window).
+When the user must log in, pay or watch in it, add `--visible-browser` before the `--`; a resume or handover keeps it.
+
 **Later, not now**: add `--at 'HH:MM'` (today, tomorrow when that is past), `--at 'YYYY-MM-DD HH:MM'` or
 `--after-reset [ACCOUNT]` (a minute after that account's weekly limit resets; ACCOUNT is its config dir, default
 yours) before the `--`. It

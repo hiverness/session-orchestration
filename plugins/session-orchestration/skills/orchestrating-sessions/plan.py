@@ -193,7 +193,7 @@ elif mode == "--next":
                     try: os.unlink(pf)
                     except OSError: pass
             started += 1
-            deny = f" --disallowedTools={DENY[r['kind']]}" if DENY.get(r["kind"]) else ""
+            deny = f" --disallowedTools={DENY[r['kind']]}{os.environ.get('PLAN_HEADLESS', '')}" if DENY.get(r["kind"]) else ""   # and lib.sh headless_flag
             prompt = f"Session task: {key}\nChunk: {key}/{n}\nRead {d}/{key}-c{n}.md and do it."
             if m.startswith(("gemini-", "agy-")):   # an agy worker (agy-run): the plan's folder is the one it may use outside its worktree
                 print(f"cd {shlex.quote(os.environ['PLAN_ROOT'])} && AGY_ROOT={shlex.quote(os.environ['PLAN_ROOT'])} bash {shlex.quote(os.environ['PLAN_AGY'])} start {shlex.quote(f'{key}-c{n}')} {shlex.quote(r['kind'])} {shlex.quote(m)} {shlex.quote(e)} {shlex.quote(d)} {shlex.quote(prompt)}"); continue

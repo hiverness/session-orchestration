@@ -105,7 +105,7 @@ words() {
   local m a
   if [ -n "$dry" ]; then
     m=$(cfg plan.models.retro) && { a=$(cfg plan.advisor.retro 2>/dev/null) && (cd "$root" && advisor_ok "${m%%/*}" "$a") && a=" --advisor $a" || a=
-      m="--model ${m%%/*} --effort ${m#*/}$a$(cd "$root" && denied_tools retro)"; } || m=
+      m="--model ${m%%/*} --effort ${m#*/}$a$(cd "$root" && denied_tools retro; headless_flag retro)"; } || m=
   else m=$(cd "$root" && bash "$ss" --kind retro "$1") || m=; fi
   read -ra me <<<"$m"   # words, not globs: a [1m] model stays literal
   [ ${#me[@]} = 0 ] || me=("${me[@]//\\/}")   # --kind prints them %q-escaped (opus\[1m\])

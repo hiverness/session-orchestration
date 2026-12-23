@@ -108,7 +108,9 @@ gate_hook() {
 agy_call() {
   local v un=() m; m=$(meta "$1" model); m=${m#agy-}
   # CLAUDE_CONFIG_DIR stays: the gate finds the coordinator's transcript and session list in that account
-  for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
+  for v in $(compgen -e); do [[ ! $v =~ ^(CLAUDE|SO_|VISIBLE_BROWSER$) || $v = CLAUDE_CONFIG_DIR ]] || un+=(-u "$v"); done
+  # its Playwright browser opens no window, unless started with --launch --visible-browser (lib.sh headless_flag)
+  [ -n "$(meta "$1" visible_browser)" ] && un+=(-u PLAYWRIGHT_MCP_HEADLESS) || un+=(PLAYWRIGHT_MCP_HEADLESS=true)
   env ${un[@]+"${un[@]}"} SO_AGY_RUN="$1" SO_AGY_GATE="$GATE" \
     "$AGY" --model "$m" --effort "$2" --dangerously-skip-permissions --output-format json \
     --settings "${ADENY:-$(deny_of "$(meta "$1" kind)")}" --add-dir "$(meta "$1" replies)" --print-timeout "$4" ${5:+--conversation "$5"} -p "$3"
@@ -155,8 +157,8 @@ start)
     else out=$(git -C "$top" worktree add -q --no-track -b "$n" "$wt" "$base" 2>&1); fi || die "\"$n\" didn't start: git worktree add: $out"
   fi
   jq -n --arg name "$n" --arg kind "$k" --arg model "$m" --arg effort "$e" --arg wt "$wt" --arg replies "$rd" --arg root "$root" --arg report "$rp" \
-    --argjson at "$(date +%s)" --argjson u0 "$u0" \
-    '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0}' > "$S/$n.meta"
+    --argjson at "$(date +%s)" --argjson u0 "$u0" --arg vis "${VISIBLE_BROWSER:-}" \
+    '{name: $name, kind: $kind, model: $model, effort: $effort, wt: $wt, replies: $replies, report: $report, root: $root, at: $at, u0: $u0} + if $vis == "" then {} else {visible_browser: true} end' > "$S/$n.meta"
   cat > "$S/$n.prompt" <<EOF
 You are a worker session of the session-orchestration plugin, running on the Antigravity CLI; your session name is $n. Your folder is $wt, a git worktree on branch $n.
 - Land your work as the instructions say (~/.claude/CLAUDE.md, the project's CLAUDE.md and CLAUDE.local.md, and the docs they name): commit on $n, push $n, open its pull request (a title of one idea, the body opening with \`TL;DR:\`), and merge it once its checks pass. Never push to the default branch, never force-push, never deploy.

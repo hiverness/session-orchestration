@@ -824,6 +824,14 @@ denied_tools() {
   [ ! -d "$(find_root)/.worktrees" ] || t+=,EnterWorktree
   printf ' --disallowedTools=%s' "$t"
 }
+# headless_flag KIND: the `--settings=…` flag that makes a task session of KIND run the Playwright MCP server's browser
+# headless, so it opens no window on the user's screen; nothing for coordinator and research (the user may log in there),
+# nor with VISIBLE_BROWSER set (--launch --visible-browser). A setting, not the caller's environment: it is saved with
+# the session's options, so a resume keeps it. %q: it is pasted, and run through bash -c.
+headless_flag() {
+  case $1 in coordinator|research) return 0 ;; esac
+  [ -n "${VISIBLE_BROWSER:-}" ] || printf ' --settings=%q' '{"env":{"PLAYWRIGHT_MCP_HEADLESS":"true"}}'
+}
 # last_advisor TRANSCRIPT: the advisor (fable, opus or sonnet) its session last ran with (advisorModel on its last
 # main-thread reply), else nothing.
 last_advisor() {
