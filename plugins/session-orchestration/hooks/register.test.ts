@@ -2529,6 +2529,33 @@ test('ask_approval with no pane in this session and no project store is refused:
   expect(r.deny).toContain('no coordinator pane shows an ask from here')
 })
 
+test('ask_approval refuses a key that starts with another registered project\'s name, and names its coordinator', async ($, on) => {
+  mock.clock(on)
+  on('env.get', async (_, e) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
+  const wrote: string[] = []
+  on('fs.read', async () => { throw new Error('ENOENT') })
+  on('fs.write', async (_, e) => { wrote.push(e.path); return { value: undefined } })
+  on('session.id', async () => ({ value: 'sess-c' }))
+  let owner = { exitCode: 0, stdout: 'crypto_trader\tcrypto-trader-coordinator\n' }
+  const asked: string[] = []
+  on('process.run', async (_, e) => {
+    const lib = e.argv.some(a => a.includes('foreign_owner'))
+    if (lib) asked.push(e.argv.slice(-2).join(' '))
+    return { value: { ...(lib ? owner : { exitCode: 0, stdout: e.argv.includes('root') ? '/work' : '' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  const ask = (key: string) => $.tool.call({ tool: 'mcp__session-orchestration__ask_approval', key, question: 'Merge?', options: ['Yes', 'No'] })
+  const no = (await ask('crypto-trader-fix')).deny
+  expect(no).toContain('crypto-trader-fix belongs to crypto_trader, another project')
+  expect(no).toContain('Send the matter to crypto-trader-coordinator')
+  expect(wrote.filter(p => p.includes('/asks/'))).toEqual([])
+  owner = { exitCode: 1, stdout: '' } // none, the project's own, or one above or below it (lib.sh foreign_owner)
+  expect((await ask('own-fix')).result).toStartWith('Queued own-fix (id ')
+  expect(asked).toEqual(['crypto-trader-fix /work', 'own-fix /work'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS }) // lets the pane's first refresh finish in this test
+  await ui.unmount()
+})
+
 test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, never a feature ask, and hand_command refuses', async ($, on) => {
   mock.clock(on)
   const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }

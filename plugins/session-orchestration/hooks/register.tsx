@@ -1849,6 +1849,13 @@ const homePath = async ($: EngineInterface, rel: string) => `${(await $.env.get(
 // grants.sh app_hosted decides.
 const inApp = async ($: EngineInterface) => (await $.env.get('SO_HOST').catch(() => undefined)) === 'app' &&
   runBash($, ['-c', '. "$1" && app_hosted', '_', `${$.plugin.root}/hooks/grants.sh`]).then(r => r.exitCode === 0, () => true)
+// The other registered project a key starts with the name of (lib.sh foreign_owner); undefined for none, or no answer.
+// From projectRoot, not the cwd: a coordinator that went into a nested project still asks for its own.
+const foreignOwner = async ($: EngineInterface, key: string) => {
+  const r = await runBash($, ['-c', '. "$1" && foreign_owner "$2" "$3"', '_', `${$.plugin.root}/lib.sh`, key, (await projectRoot($).catch(() => undefined)) ?? ''], { timeoutMs: 20_000 }).catch(() => undefined)
+  const m = r?.exitCode === 0 ? /^([^\t\n]+)\t([a-z0-9-]+-coordinator)\n?$/.exec(r.stdout) : null
+  return m ? { name: m[1] ?? '', coordinator: m[2] ?? '' } : undefined
+}
 const handedDir = ($: EngineInterface) => homePath($, HANDED_DIR)
 const handedDoneDir = ($: EngineInterface) => homePath($, HANDED_DONE_DIR)
 // Permission prompts (hooks/blocked.sh): its records, and the grants an Allow this call press writes, the only writer.
@@ -3148,6 +3155,10 @@ export const register: Register = on => {
     // The question and options are submitted as the answer as written: no control or bidi character to hide in.
     if ([key, question, ...labels].some(x => clean(x) !== x)) {
       return { deny: 'ask_approval: key, question and options may not hold control or bidi characters (but tab and newline).' }
+    }
+    const other = await foreignOwner($, key)
+    if (other) {
+      return { deny: `ask_approval: ${key} belongs to ${other.name}, another project, so nothing was queued. Send the matter to ${other.coordinator}, which queues its own card (sessions.md, Another project's matter), and don't ask it here another way. A task of this project's own: give it a key that doesn't start with ${other.name}.` }
     }
     const { details, target, body_file, kind, still_applies, action, session } = e
     const opt = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined)

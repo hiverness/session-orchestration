@@ -144,7 +144,8 @@ Installing the plugin adds these to every session, in every project:
   auto-mode denials and who interrupted a turn, so the coordinator sees them without attaching. In a CLI session's
   main thread it holds a permission prompt for up to 30 minutes, waiting for your Allow on the pane, which answers it.
 - **Handoff history** (`skills/orchestrating-sessions/pending hook`, after each edit or command): when the coordinator
-  handoff file changed, appends each new entry's line to its history and archives each entry gone from it.
+  handoff file changed, appends each new entry's line to its history and archives each entry gone from it. A new entry
+  that waits on you but starts with another project's name gets the session a note to send it to that project.
 
 Which host event runs each one: your host doc's Events table ([interfaces/](interfaces/README.md)).
 

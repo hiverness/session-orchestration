@@ -393,6 +393,25 @@ for t in Log 'Handoff log' Done: 'Archive (12)' 'Resolved 2026-10'; do
   ! grep -q 'b: y' <<<"$(printf -- '- 2026-10-02 a: x\n\n## %s\n- 2026-10-01 b: y\n' "$t" | run brief)" || fail "brief shows the log under ## $t"; done
 [ "$(printf 'free text\n' | run brief)" = 'free text' ] || fail "brief on a text with no entries"
 
+# another registered project's matter: a new entry on the user that starts with its name gets the session a note, once,
+# past a leading date and time; own, parent and nested projects, an unregistered name and one not on the user get none
+reg=$tmp/.local/state/session-orchestration/coordinators.tsv; mkdir -p "${reg%/*}"
+for r in "$(mkroot crypto_trader)" "$(mkroot crypto)" "$root" "$(mkroot plain/nested)" "$(mkroot plain-b)" "$(cd "$tmp" && pwd -P)" "$tmp/gone"; do printf '%s\t%s\t1\n' "$r" "$tmp/cfg"; done > "$reg"
+mkdir "$tmp/.claude"; echo '{}' > "$tmp/.claude/coordination.local.json"
+note() { hook | jq -er 'select(.hookSpecificOutput.hookEventName == "PostToolUse") | .hookSpecificOutput.additionalContext' || :; }
+printf '# Pending\n\n- 2026-10-01 seed: x\n' > "$P"; hook
+for e in '2026-12-23 06:35 crypto-trader waits on the user: merge it' '2026-12-23 crypto_trader-fix: on you' '06:35 Crypto Trader: your call' '2026-12-23T06:35Z crypto-trader: the user picks'; do
+  echo "- $e" >> "$P"; cp "$P" "$tmp/before"; out=$(note)
+  [[ $out == *'belongs to crypto_trader: send it to crypto-trader-coordinator'* ]] && cmp -s "$P" "$tmp/before" || fail "no note for '$e': $out"; done
+[ -z "$(note)" ] || fail "the note came twice"
+CLAUDE_CODE_SESSION_ID=aaaabbbb-1111 run add 'crypto: the user picks one' >/dev/null
+out=$(printf '{"session_id":"ccccdddd-2222","cwd":"%s"}' "$root" | bash "$here/pending" hook); [ -z "$out" ] || fail "another session's hook took the adder's note: $out"
+out=$(note)
+[[ $out == *'"crypto: the user picks one" belongs to crypto: send it to crypto-coordinator'* ]] || fail "no note after add: $out"
+for e in 'plain-a: on you' 'plain-b-c: on you' 'nested-a: on you' "$(basename "$tmp")-a: on you" 'gone-a: on you' 'cryptography: on you' 'ABC-9: on you, crypto-trader' 'crypto-trader-b: waits on ops'; do
+  echo "- 2026-12-23 $e" >> "$P"; out=$(note); [ -z "$out" ] || fail "a note for '$e': $out"; done
+rm "$reg"
+
 # a long file: the first look and a one-line change stay inside the hook's timeout (hooks.json)
 { echo '# Pending'; for i in $(seq 1 260); do echo "- 2026-10-01 long-$i: waits on ops"; done; } > "$P"
 SECONDS=0; hook; a=$SECONDS; echo '- 2026-10-01 long-261: x' >> "$P"; hook; [ -f "$S/pending/long-260.history.md" ] && [ "$SECONDS" -lt 20 ] || fail "260 entries took $a s, then $SECONDS s"
