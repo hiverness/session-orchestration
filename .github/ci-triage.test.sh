@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ci-triage.sh with gh and curl stubbed: a skip with no key, the request it sends, and a flake, a real and a failed
-# verdict. No network, no real key.
+# verdict, a log with colour codes on a new and an old gh, and the TRIAGE_* settings. No network, no real key.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
@@ -9,11 +9,22 @@ fail() { echo "ci-triage.test: $1${2:+: $2}" >&2; exit 1; }
 mkdir "$t/bin"
 cat > "$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
+# As gh 2.97.0+: a log with colour codes needs the flag. STUB_OLD_GH=1: a gh that doesn't know the flag.
+case "${STUB_OLD_GH:-} $*" in
+  '1 '*--allow-escape-sequences*) echo 'unknown flag: --allow-escape-sequences' >&2; exit 1 ;;
+  ' '*--allow-escape-sequences*) ;;
+  ' '*jobs/7/logs*) echo 'the response contains terminal escape sequences' >&2; exit 1 ;;
+esac
 case "$*" in
+  'api --help') [ -n "${STUB_OLD_GH:-}" ] || echo '      --allow-escape-sequences   Allow printing terminal escape sequences' ;;
   *runs/42/jobs*) printf '7\tshell (ubuntu-latest)\n' ;;
-  *jobs/7/logs*) printf '2026-12-08T10:00:00.1234567Z == plugins/x/foo.test.sh\n2026-12-08T10:00:01.5Z FAIL: foo prints bar\n2026-12-08T10:00:02.5Z ##[error]Process completed with exit code 1.\n' ;;
+  *jobs/7/logs*)
+    [ -z "${STUB_NO_LOG:-}" ] || exit 1
+    printf '2026-12-08T10:00:00.1234567Z == plugins/x/foo.test.sh\n2026-12-08T10:00:00.2Z item[3] broke\n'
+    printf '2026-12-08T10:00:00.3Z filler %s\n' 1 2 3 4 5 6
+    printf '2026-12-08T10:00:01.5Z \033[36;1mFAIL: foo prints bar\033[0m\n2026-12-08T10:00:02.5Z ##[error]Process completed with exit code 1.\n' ;;
   *pulls/5/files*) echo plugins/x/foo.sh ;;
-  *workflows/test.yml/runs*) echo 'success abc1234 earlier landing' ;;
+  *workflows/*/runs*) printf '%s\n' "$@" > "$STUB_DIR/runs.args"; echo 'success abc1234 earlier landing' ;;
   *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
 EOF
@@ -32,6 +43,7 @@ reply() { jq -n --arg s "$1" '{content: [{type: "text", text: $s}]}' > "$t/reply
 : > "$t/summary"
 ANTHROPIC_API_KEY='' run || fail "a skip exited non-zero"
 grep -q 'skipped: no ANTHROPIC_API_KEY' "$t/summary" || fail "no skip line" "$(cat "$t/summary")"
+grep -q '^::notice title=ci-triage::skipped: no ANTHROPIC_API_KEY' "$t/out" || fail "no skip notice" "$(cat "$t/out")"
 [ ! -e "$t/curl.args" ] || fail "called the API with no key"
 
 # flake: the request's shape, and the verdict in the summary and an annotation, the key in neither
@@ -41,7 +53,7 @@ b=$t/curl.body
 [ "$(jq -r .model "$b")" = claude-haiku-5-5 ] && [ "$(jq -r .max_tokens "$b")" = 300 ] || fail "model or max_tokens" "$(cat "$b")"
 [ "$(jq -r '.messages | length' "$b")" = 1 ] && [ "$(jq -r '.messages[0].role' "$b")" = user ] || fail "messages"
 u=$(jq -r '.messages[0].content' "$b")
-grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the FAIL line, timestamp stripped" "$u"
+grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the FAIL line, colour codes and timestamp stripped" "$u"
 grep -q '### job: shell (ubuntu-latest)' <<<"$u" && grep -qx plugins/x/foo.sh <<<"$u" && grep -q 'success abc1234' <<<"$u" ||
   fail "job name, changed files or main's runs missing" "$u"
 jq -r .system "$b" | grep -q 'Is it yours' || fail "the skill's step 3 isn't in the system prompt"
@@ -50,11 +62,38 @@ grep -qx 'https://api.anthropic.com/v1/messages' "$t/curl.args" && grep -qx 'x-a
 grep -q '^## CI triage: flake$' "$t/summary" || fail "flake summary" "$(cat "$t/summary")"
 grep -qx '::notice title=ci-triage::flake: foo.test.sh timed out on the runner' "$t/out" || fail "flake notice" "$(cat "$t/out")"
 ! grep -q sk-test-123 "$t/out" "$t/summary" || fail "the key was printed"
+# with no TRIAGE_* set, this repo's own URL and wording
+grep -qxF 'repos/o/r/actions/workflows/test.yml/runs?branch=main&per_page=6' "$t/runs.args" || fail "default URL" "$(cat "$t/runs.args")"
+grep -qxF '## Recent test.yml runs on main, newest first (conclusion, sha, title)' <<<"$u" || fail "default heading" "$u"
+s=$(jq -r .system "$b")
+grep -qxF 'You triage a failed CI run of a shell-script repository (test.yml: shell suites on Ubuntu and macOS, and a plugin job).' <<<"$s" ||
+  fail "default repo kind" "$s"
+grep -qxF "_One Haiku call on the failed jobs' logs: a hint, check it before a rerun or fix._" "$t/summary" ||
+  fail "the summary's last line" "$(cat "$t/summary")"
 
-# real
-: > "$t/summary"; reply 'real: foo.test.sh fails on the line foo.sh changed'
+# a gh too old to know the flag: the log still arrives
+rm "$b"
+STUB_OLD_GH=1 ANTHROPIC_API_KEY=sk-test-123 run || fail "an old-gh run exited non-zero"
+u=$(jq -r '.messages[0].content' "$b")
+grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the log on an old gh" "$u"
+
+# another repo's settings. Only the pattern's second branch matches, so an altered | or [ ] would bring the log's end
+rm "$b"
+TRIAGE_WORKFLOW=other.yml TRIAGE_REPO_KIND='a web app (unit tests)' TRIAGE_PATTERN='no such line|item\[[0-9]\] broke' \
+  ANTHROPIC_API_KEY=sk-test-123 run || fail "a run with settings exited non-zero"
+u=$(jq -r '.messages[0].content' "$b"); s=$(jq -r .system "$b")
+grep -qxF 'item[3] broke' <<<"$u" && grep -qx 'filler 5' <<<"$u" && ! grep -q -e 'filler 6' -e FAIL <<<"$u" ||
+  fail "TRIAGE_PATTERN" "$u"
+grep -qxF 'repos/o/r/actions/workflows/other.yml/runs?branch=main&per_page=6' "$t/runs.args" || fail "TRIAGE_WORKFLOW in the URL" "$(cat "$t/runs.args")"
+grep -q '^## Recent other\.yml runs on main' <<<"$u" || fail "TRIAGE_WORKFLOW in the heading" "$u"
+grep -qxF 'You triage a failed CI run of a web app (unit tests).' <<<"$s" || fail "TRIAGE_REPO_KIND" "$s"
+
+# real, its % plain in the summary and escaped in the notice
+: > "$t/summary"; reply 'real: foo.test.sh fails 100% on the line foo.sh changed'
 ANTHROPIC_API_KEY=sk-test-123 run || fail "a real run exited non-zero"
 grep -q '^## CI triage: real$' "$t/summary" || fail "real summary" "$(cat "$t/summary")"
+grep -qxF 'foo.test.sh fails 100% on the line foo.sh changed' "$t/summary" || fail "a % in the summary" "$(cat "$t/summary")"
+grep -qxF '::notice title=ci-triage::real: foo.test.sh fails 100%25 on the line foo.sh changed' "$t/out" || fail "a % in the notice" "$(cat "$t/out")"
 
 # an API error: unknown with its message, still exit 0
 : > "$t/summary"; echo '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' > "$t/reply"
@@ -68,7 +107,6 @@ grep -qx '::notice title=ci-triage::real: foo.test.sh broke' "$t/out" || fail "m
 
 # no readable log: unknown, and no API call
 : > "$t/summary"; rm -f "$t/curl.args"
-sed -i.bak 's/^  \*jobs\/7\/logs\*).*/  *jobs\/7\/logs*) exit 1 ;;/' "$t/bin/gh"
-ANTHROPIC_API_KEY=sk-test-123 run || fail "a no-log run exited non-zero"
+STUB_NO_LOG=1 ANTHROPIC_API_KEY=sk-test-123 run || fail "a no-log run exited non-zero"
 grep -q '^## CI triage: unknown$' "$t/summary" && [ ! -e "$t/curl.args" ] || fail "no-log run" "$(cat "$t/summary")"
 echo "ci-triage.test: ok"
