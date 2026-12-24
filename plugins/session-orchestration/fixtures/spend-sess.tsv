@@ -1,0 +1,5 @@
+project	sid	name	kind	task	entry	sup	job_accts	job_model	job_effort	ts0	ts1	owners	names	first_edit
+other	dddddddd	other-fix	task	other-fix						2026-10-13T11:01:00	2026-10-13T11:01:00		other-fix	
+proj	bbbbbbbb	proj-cart-review-proj-5-r1	other							2026-10-13T09:31:00	2026-10-13T09:31:00		proj-cart-review-proj-5-r1	
+proj	c0c0c0c0	proj-coordinator	coordinator							2026-10-13T08:00:20	2026-10-13T08:00:20		proj-coordinator	
+proj--worktrees-proj-cart	aaaaaaaa	proj-cart	task	proj-cart						2026-10-13T09:00:10	2026-10-13T11:50:00		proj-cart	

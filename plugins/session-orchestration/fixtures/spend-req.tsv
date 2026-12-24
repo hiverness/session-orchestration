@@ -1,0 +1,9 @@
+sid	sub	ts	acct	model	effort	inp	out	cr	cw	cw5	ctx	usd	turn	trig	gap_s	flag
+aaaaaaaa	0	2026-10-13T09:00:10	~/.claude	claude-opus-5-6		1000	500	20000	30000	0	51000	0.258	1	start		first
+aaaaaaaa	0	2026-10-13T09:20:00	~/.claude	claude-opus-5-6		10	800	60000	4000	0	64010	0.06004	1	start	1190	
+aaaaaaaa	0	2026-10-13T10:00:00	~/.claude	claude-opus-5-6		10	200	64000	900	0	64910	0.02404	1	start	2400	
+aaaaaaaa	0	2026-10-13T10:05:00	~/.claude	claude-opus-5-6		10	100	65000	300	0	65310	0.01744	1	start	300	
+aaaaaaaa	0	2026-10-13T11:50:00	~/.claude	claude-opus-5-6		10	90	65400	200	0	65610	0.01652	1	start	6300	
+bbbbbbbb	0	2026-10-13T09:31:00	~/.claude	claude-sonnet-5-6		2000	1000	0	20000	0	22000	0.188	1	start		first
+c0c0c0c0	0	2026-10-13T08:00:20	~/.claude	claude-opus-5-6[1m]		500	300	15000	25000	0	40500	0.211	1	start		first
+dddddddd	0	2026-10-13T11:01:00	~/.claude	claude-haiku-5-5		3000	100	0	0	0	3000	0.014	1	start		first

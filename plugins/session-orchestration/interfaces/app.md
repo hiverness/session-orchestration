@@ -6,7 +6,7 @@
 > wherever it runs, and the app moves it in when it runs elsewhere. A worker reports with `reply`, as anywhere. There
 > is no pane: the coordinator asks with `ask_approval` where the app shows queued asks as cards, else with
 > AskUserQuestion (Queued asks), a worker in plain text; a reserved action the approval
-> hook asks about waits for the user's click in the app's Decisions column, with no relay. A session the app moved in
+> hook asks about waits for the user's click in the app's Inbox, with no relay. A session the app moved in
 > is an app session from then on: the same rules hold for it.
 > **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`,
 > `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, a report page is ready for the user, you hand over, you were moved into the app, or a
@@ -76,7 +76,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 - **Tabs**: None here: each role's conversation is in the app's page.
 - **App sessions**: every session the app hosts is one (App sessions).
 - **Approvals**: the approval hook runs before each Bash command; a reserved action it can't pass asks (it denies
-  in a `--bg` session), and the app shows the ask in its Decisions column until the user clicks (Permission prompts
+  in a `--bg` session), and the app shows the ask in its Inbox until the user clicks (Permission prompts
   and trust). `approvals.delegate` (on by default) holds here too: it lets the coordinator decide what isn't
   reserved, and a reserved action still asks the user in the app, so turning it off only adds asks.
 
@@ -134,6 +134,38 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
   ([app.md](../skills/retro/sections/app.md)), with `--state FOLDER` for the state folder the app's fake prints.
 - Everything else: as claude-cli.md.
 
+### What the app reads from the plugin
+
+The app parses the output of the commands below. **Agree a format change with hivemind before making it**, by the
+project's coordinator; a new column or field goes last. Each command has one sample in [fixtures](../fixtures/), and
+`fixtures/fixtures.test.sh` fails when its output differs (its header says how to rewrite the samples once agreed). A
+program reads columns by the header's names, never by position.
+
+| Command | Sample |
+|---------|--------|
+| `swarm status activity --all-projects` | `activity.tsv`; with `--header`: `activity-header.tsv` |
+| `swarm status activity --header --roots DIR DIR` | `activity-roots.tsv` |
+| `swarm coord list --tsv` | `coordinators.tsv`; with `--header`: `coordinators-header.tsv` |
+| `swarm model pick KIND` | `model-pick.txt` |
+| `swarm model pick KIND[:S\|M\|L] --json` | `model-pick.json` (with an advisor), `model-pick-gemini.json`, `model-pick-none.json` (every pool used up, exit 4) |
+| `swarm config get KEY` | `config-models.txt` (`plan.models.build`), `config-tracker.txt` (`tracker`), `config-batch.txt` (`events.batch_s`), `config-telemetry.txt` (`telemetry`) |
+| `swarm session resume-limit` | `resume-limit.txt` |
+| `swarm session stop ID` on a busy session, exit 3 | `stop-busy.txt` |
+| `swarm inbox take-held` | `take-held.txt` |
+| `retro.py tools DAYS`, `units DAYS`, `sessions DAYS` | `tools.tsv`, `units.tsv`, `sessions.tsv` |
+| `retro.py kinds DAYS` | `kinds.tsv`; with `--json`: `kinds.json`, and `kinds-unmeasured.json` with no usage log |
+| `retro.py spend DAYS DIR` | The files it writes in DIR: `spend-req.tsv`, `spend-sess.tsv` |
+| `retro.py merges DIR PRS_JSON DAYS OWNER/REPO RUNS_JSON` | `merges.txt`; with `--json`: `merges.json` |
+
+It also relies on these, which have no sample. The same rule holds for them:
+
+- **Places in the plugin**: `session-status` in `skills/orchestrating-sessions/`, `feedback` beside it,
+  `../retro/retro.py` from there, and `hooks/agy-gate.sh` (its JSON `{decision, reason}`) and `hooks/agy-reach.sh`.
+- **Files in `~/.cache/session-status/`**: `denied.jsonl` (JSON lines, read by field name), `handoff-<sid>.kind` (its
+  4th field) and the asks ([The ask file](#the-ask-file)).
+- **The replies folder**: its path, and the first line of a report, shown on the role's row.
+- **Names**: `-prev-K` and `-next` at a role's end, and the worktree `.worktrees/NAME`.
+
 ## Resuming
 
 The app resumes its sessions by their session id, under their role's name: when a message reaches an asleep role,
@@ -147,7 +179,7 @@ again resumes the ones that were live.
 
 ## Permission prompts and trust
 
-- Every prompt goes to the app's `canUseTool`, shown in the Decisions column with Approve and Deny: the auto-mode
+- Every prompt goes to the app's `canUseTool`, shown in the Inbox with Approve and Deny: the auto-mode
   classifier's asks and the approval hook's asks (its reason says which reserved action). `AskUserQuestion` shows
   there as a question card that returns the user's answers (project-memory's no-question-box hook lets it through
   in an app session only). It waits with no deadline. The pane's Allow this call has nothing here.
@@ -156,7 +188,7 @@ again resumes the ones that were live.
   Approvals). agy's hook, its canary and the relay are only for a run `agy-run` starts outside the app.
 - A mail request (`features/mail.py`), run alone, shows a card first; Approve only lets Touch ID and the window open on
   the Mac, where the user decides. A Gemini role's request gets no card, only Touch ID and the window.
-- The page's Approve takes a cookie only the user's browser holds (the token the app prints once), so a session
+- The page's Approve takes a cookie only the user's browser holds (it logs in with a one-time code), so a session
   can't approve its own call over localhost.
 - Trust: as claude-cli.md, per folder.
 
@@ -256,7 +288,7 @@ closed, so a CLI coordinator's watcher stops before its project moves (Moving th
 
 If you were moved in (your transcript shows `claude --bg` or a terminal start, and now `SO_HOST=app`): this doc holds
 from here on. A reserved action that was blocked waiting for a relayed approval asks now: run it again and the user
-approves it in Decisions; never one the user declined. Don't queue an ask or ask for a relay for it.
+approves it in the Inbox; never one the user declined. Don't queue an ask or ask for a relay for it.
 
 ## Handover
 
@@ -293,4 +325,4 @@ Read neither.
 
 Install the plugin as claude-cli.md says: the app's sessions run the installed `claude` and its plugins. A plugin
 update reaches a session the app starts after it. The app itself: its README (`npm install`, then `npm start`, and
-open the URL it prints once).
+open the URL it prints: its one-time code works once, within 10 minutes).

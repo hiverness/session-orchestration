@@ -1,0 +1,3 @@
+name	root	account	state	host	address	this	inbox	parent	purpose	live_name
+proj-coordinator	/home/u/proj	/home/u/.claude	running	app		1	1	org-coordinator	the web shop	proj-coordinator
+other-coordinator	/home/u/other	/home/u/.claude	not-running				1		the API	

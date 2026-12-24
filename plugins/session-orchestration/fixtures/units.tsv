@@ -1,0 +1,3 @@
+kind	id	session	ts	command
+merge	o/proj#5	aaaaaaaa	2026-10-13T10:00	gh pr merge 5 -R o/proj --rebase
+merge	o/proj#6	gemini	2026-10-13T10:20	proj-stock: merged by a Gemini run

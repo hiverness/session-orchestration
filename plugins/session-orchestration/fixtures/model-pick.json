@@ -1,0 +1,1 @@
+{"model":"sonnet","effort":"high","runner":"claude","account":"/home/u/.claude","flags":{"disallowedTools":["Agent","AskUserQuestion","ScheduleWakeup"],"advisor":"opus"},"why":"mechanical: sonnet/high (plan.models.mechanical)"}

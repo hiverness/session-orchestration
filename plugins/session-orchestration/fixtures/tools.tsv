@@ -1,0 +1,8 @@
+session	ts	tool	dur_s	outcome	decision	source	reason_type	reason_code	category	clicked	arg
+aaaaaaaa	2026-10-13T09:00:10	Bash	2.0	deny	reject	hook	hook	hook:PreToolUse			git push origin main
+aaaaaaaa	2026-10-13T09:20:00	Bash	5.0	ok	accept	user_temporary		safetyCheck		yes	gh pr create -R o/proj --title cart --body x
+aaaaaaaa	2026-10-13T10:00:00	Bash	4.0	ok							gh pr merge 5 -R o/proj --rebase
+aaaaaaaa	2026-10-13T10:05:00	mcp__session-orchestration__reply	2.0	ok							{"text": "proj-cart done", "done": "pr"}
+aaaaaaaa	2026-10-13T11:50:00	TodoWrite		open							{"todos": [{"content": "Watch main", "status": "in_progress", "activeForm": "Wat
+c0c0c0c0	2026-10-13T08:00:20	Bash		open							/p/swarm coord start
+dddddddd	2026-10-13T11:01:00	Bash		open							npm test

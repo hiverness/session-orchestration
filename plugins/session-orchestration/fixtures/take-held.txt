@@ -1,0 +1,3 @@
+Held messages (1, oldest first; none needs an action or a reply):
+[10-13 12:00 proj-cart] proj-cart · proj-cart · merged
+  Done: the totals

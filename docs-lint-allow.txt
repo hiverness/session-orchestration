@@ -50,3 +50,7 @@ host	plugins/session-orchestration/skills/orchestrating-sessions/status-referenc
 host	plugins/session-orchestration/skills/setting-up-coordination/SKILL.md: sidebar
 # The provider's name as a value of plan.providers, not the CLI's command.
 host	plugins/session-orchestration/skills/setting-up-coordination/SKILL.md: `claude`
+
+# A sample of what `swarm model pick` prints for the app to parse: its flags name the host's tools.
+host	plugins/session-orchestration/fixtures/model-pick.txt: AskUserQuestion
+host	plugins/session-orchestration/fixtures/model-pick.txt: ScheduleWakeup

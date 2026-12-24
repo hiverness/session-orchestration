@@ -223,7 +223,7 @@ if [ "$how" = resume ]; then
     [ "$status" != waiting ] || { echo "$who is waiting on a prompt: not stopped; answer it first ($pre attach ${id:0:8})"; exit 3; }
     [ "$status" = idle ] || { echo "$who is ${status:-$st}, not idle: not stopped; try when it is idle"; exit 3; }
   fi
-  max=${SESSION_STATUS_MAX_RESUME:-200000}
+  max=$MAX_RESUME
   [ "$ctx" -le "$max" ] ||
     { echo "$who holds $ctx tokens of context, over $max: not resumed to change its settings. Hand its task to a fresh session: $(app_hosted && echo "$app_fresh" || echo "this --set with --how fresh -- '<what next>'")$([ -n "$mode" ] || echo ', or --how live')"; exit 4; }
   # Resumed with flags, it starts a copy under a new id (engine facts above): the copy gets its saved options, read

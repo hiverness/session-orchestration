@@ -1,0 +1,9 @@
+merge rows 2 distinct 2 dup [] not merged []
+merge cmd -> merged min: median 2 p90 2; open -> merged median 36; first activity in window -> merge cmd median 60 (n=1)
+host: merged in window 2 opened 3
+Claude $ per Claude-merged PR (sessions started in proj): 0.78 ($0.78, rates 85ac98fa, n=1, 0 of them in other repos)
+Gemini, apart: merged 1, runs 1, weekly pool used 3% (read on 1); its Claude-side overhead, inside the Claude $ above: reviewing $0.00 (0 sessions), coordinating a share of the coordinators' $0.21 (all tasks, not split)
+quality	#5	task	1	0	0	1	#7
+quality	#6	gemini	0	0	1	0	-
+quality gemini n=1: first-try green 1/1, green on a flake's rerun 0, red 0, changes requested 0 in 0 PRs, follow-up 0, merging session's $ per PR merged median -
+quality task n=1: first-try green 0/1, green on a flake's rerun 0, red 1, changes requested 1 in 1 PRs, follow-up 1, merging session's $ per PR merged median 0.38
