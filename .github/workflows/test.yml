@@ -57,7 +57,8 @@ jobs:
           .github/suites.sh run ${{ matrix.shard }} ${{ strategy.job-total }}
   # macOS runs on Intel: GitHub's arm64 macOS pool (macos-latest) is capacity-constrained, and a job it doesn't
   # pick up in about 15 minutes is cancelled with 0 steps ("not acquired by Runner of type hosted"). The suites
-  # need macOS's BSD tools, not arm64. Five shards: the account runs 5 macOS jobs at once, the rest wait.
+  # need macOS's BSD tools, not arm64. Five shards: the account runs 5 macOS jobs at once, the rest wait. An Intel
+  # job can be left without a runner too: rerun-runnerless.yml reruns a PR's.
   # shortcut: this pins macOS 15 (macos-15-intel is GitHub's last Intel image, retired August 2027); back to
   # arm64 once its queue holds, or before then.
   macos:
