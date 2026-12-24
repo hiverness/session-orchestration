@@ -62,7 +62,7 @@ Read this before your first commit on a plugin change, and before you install or
    `gh run watch <id> -R OWNER/REPO --exit-status --interval 60` waits; the default 3 s polls spend the account's API
    limit, and the watch then exits 1 on HTTP 403, which reads as red; on a rerun run it can exit 0 with a job still
    running, so trust only `gh run view <id> -R OWNER/REPO --json status,conclusion` saying `completed`). A job cancelled for want of a runner ("not
-   acquired by Runner of type hosted") is re-run with `gh run rerun <id> --failed` (denied in a background session: hand the user the command), not reported as a red main.
+   acquired by Runner of type hosted") is rerun by itself on a PR (`rerun-runnerless.yml`, up to 3 times: wait for it) and once by `swarm land` on `main`; still red after that, it is re-run with `gh run rerun <id> --failed` (denied in a background session: hand the user the command), not reported as a red main.
    A run cancelled with a later run of its workflow on `main` (the next push's release run took over): watch that
    later run instead, since it covers your commit too. Red, with the run on the commit before yours green: your
    change broke `main` together with one that landed before it. Tell the coordinator, then fix it forward in a new PR
