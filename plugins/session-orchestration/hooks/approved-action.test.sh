@@ -992,7 +992,37 @@ deny|$(which session-status) --land main|$(which swarm) land main
 deny|bash -c 'X=session-status; $X --land main'|bash -c 'X=swarm; $X land main'
 deny|session-status >log --land main|swarm >log land main
 deny|session-status --land>log main|swarm land>log main
+deny|/bin/bash S/session-status --land main|/bin/bash S/swarm land main
+deny|/usr/bin/env bash S/session-status --land main|/usr/bin/env bash S/swarm land main
+deny|/usr/bin/env S/session-status --land main|/usr/bin/env S/swarm land main
+deny|bash -c '/bin/bash S/session-status --land main'|bash -c '/bin/bash S/swarm land main'
+deny|bash -euo pipefail S/session-status --land main|bash -euo pipefail S/swarm land main
+deny|dash S/session-status --land main|dash S/swarm land main
+deny|f() { session-status "$@"; }; f --land main|f() { swarm "$@"; }; f land main
+deny|session-status ${Z:---land} main|swarm ${Z:-land} main
+deny|X=--land; session-status $X main|X=land; swarm $X main
+deny|X=land; S/session-status --$X main|X=land; S/swarm "$X" main
+deny|X=--l"an"d; session-status $X main|X=la\nd; swarm $X main
+deny|X=--land; s'essi'on-status $X main|X=land; s'w'arm $X main
+deny|X="${1:---land}"; session-status $X main|X=${1:-land}; swarm $X main
+deny|for x in --land; do session-status $x main; done|for x in land; do swarm $x main; done
+deny|set -- --land main; session-status "$@"|set -- land main; swarm "$@"
+deny|bash -c 'session-status $0 main' --land|bash -c 'swarm "$@"' x land main
+deny|bash -O extglob S/session-status --land main|zsh -o EXTENDED_GLOB S/swarm land main
+deny|bash --rcfile /dev/null S/session-status --land main|bash --rcfile /dev/null S/swarm land main
+pass|for a in x y; do session-status $a; done; grep -n land docs/a.md|for a in x y; do swarm $a list; done; cat docs/land.md
+pass|B=fix-land; session-status --peek $B; session-status $A|B=fix-land; swarm session peek $B; swarm $A
+pass|session-status $A --help >f; grep -c land f|swarm $A --help >f; grep -c land f
+pass|node x.js "docs: (session-status $s) and land"|node x.js "docs: (swarm $s) and land"
+pass|for k in A B; do session-status --peek $k; done; echo land|for k in A B; do swarm session peek $k; done; echo land
+pass|for a in x y; do session-status $a; done|for a in x y; do swarm $a list; done
+deny|session-status "${Z:---land}" main|swarm "${Z:-land}" main
+deny|session-status "$(echo --land)" main|swarm "$(echo land)" main
+deny|session-status `echo --land` main|swarm `echo land` main
+pass|/bin/bash S/test.sh --peek; echo land|/usr/bin/env bash S/test.sh land
 EOF
+check $'python3 - <<\'E\'\ns = "and the same for `swarm land` and a wrapper"\nE' pass "a \`swarm land\` mention in a script's text"
+check $'python3 - <<\'E\'\ns = "use `swarm $area` before you land"\nswarm `land` runs alone\nE' pass "swarm \$area beside land in a script's text"
 fi
 
 if section swarm-link; then
@@ -1140,6 +1170,13 @@ check "for n in 116; do echo \$n \$(gh pr merge \$n -R acme/app); done" deny "an
 check "gh config set browser \"sh -c 'gh pr merge 9 -R acme/app'\"" deny "gh config set (the browser --web runs)"
 check "gh pr view 5 -R acme/app --web" deny "--web opens the configured browser"
 check "gh pr view 5 -R acme/app \"--web\"" deny "a quoted --web"
+for c in 'gh pr view 5 -R acme/app --web>log' 'gh pr view 5 -R acme/app -w</dev/null' 'gh browse>log' 'gh config >log set browser x' \
+    'gh pr view 5 -R acme/app >f; /bin/bash f' 'gh pr view 5 -R acme/app >f; /usr/bin/env bash f' 'gh pr view 5 -R acme/app >f; bash<f'; do
+  check "$c" deny "a redirect glued to an opener, or a shell by its path"
+done
+for c in 'gh pr view 5 -R acme/app --json state>log' 'gh run list -R acme/app -w>runs.txt' "rg -n 'gh pr view --web>log' docs"; do
+  check "$c" pass "a read into a file, or a mention"
+done
 check "gh pr view 5 -R acme/app -cw" deny "-w in a short-flag cluster"
 check "gh repo view acme/app -w" deny "repo view -w"
 check "gh browse 5 -R acme/app" deny "gh browse opens the browser"
@@ -1244,6 +1281,14 @@ check "ls ~/T/gh; /opt/bin/gh pr view 5 -R acme/app -q .body | xargs env" deny "
 check "g''h pr view 5 -R acme/app -q .body | xargs env" deny "a quote-split gh piped into xargs env"
 check "env -i /opt/bin/gh pr view 5 -R acme/app -q .body | sort" deny "gh behind env -i piped into sort"
 check "watch \"gh pr view 5 -R acme/app --web\"" deny "a quoted gh run by watch"
+for c in 'jiradc-cli issue comment create' 'bitbucketdc-cli pr merge' 'forgejo-cli pr review' 'msgraph mail send' 'npx -y msgraph-cli@latest message send'; do
+  check "watch '$c; x'" deny "a verb with a glued ; in a string watch runs"
+  check "watch '$c>log --to a'" deny "a verb with a glued > in a string watch runs"
+  check "sort f | grep -E '$c;|x'" pass "a pattern naming it"
+done
+check 'M=x; $M mail send>log --to a' deny "a send through a variable, a redirect glued to its verb"
+check 'M=x; bash -c "$M mail send>log --to a"' deny "the same in bash -c"
+check "bash -euo pipefail -c 'echo \`forgejo-cli pr merge\`'" deny "backticks in the text of a bash -euo pipefail -c"
 check "env -S \"PATH=/x gh pr view 5 -R acme/app\"" deny "a quoted gh run by env -S"
 check "gh>/dev/null pr view 5 -R acme/app --web" deny "gh with a redirect glued on"
 check "export PATH=/x; echo \"\$(case x in x) gh pr view 5 -R acme/app;; esac)\"" deny "a case pattern's ) inside echo's \$(…)"
