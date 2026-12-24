@@ -25,7 +25,9 @@ Read this before your first commit on a plugin change, and before you install or
    links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`). Before the PR, only the shell suites
    in the folder of each file you changed, every `*.test.sh` there (`session-status.test.sh` and `approved-action.test.sh`: only the
    sections your change touches, `.claude/rules/shell-tests.md`; `agy-run.test.sh` only when `agy-run` or the agy gate
-   changed: it starts real workers on the AI Pro quota). The full suite is CI's (`test.yml`, macOS and Ubuntu), not a local step.
+   changed: it starts real workers on the AI Pro quota). The full suite is CI's, not a local step: `test.yml` splits every tracked `*.test.sh` over
+   parallel Ubuntu and macOS jobs (`.github/suites.sh`); a PR that changes only `*.md` files runs them on Ubuntu alone, and macOS follows on `main`.
+   A release commit gets no `test` run: the landing it numbers had its own.
    Once the change is complete and in one commit, start those suites in the background, then run the `/code-review`
    you owe the PR while they run: the suites take most of a small task's time. Start none a second time for this, and
    add no parallel runs: the slow suites wait for the 3 test slots, the others run one after another in a single

@@ -1,56 +1,109 @@
 name: test
 # A branch is tested by its pull_request run only; push runs are main's, and catch two landings that pass apart and fail
 # together (a branch need not be up to date with main to merge). A new push to a PR cancels its older
-# run; a run on main never is (each gets its own group via run_id). The job names are the ruleset's required checks.
+# run; a run on main never is (each gets its own group via run_id). The ruleset requires `shell (ubuntu-latest)`,
+# `shell (macos-latest)` and `plugin`.
+# A release commit (release.yml: version numbers only) gets no run: the landing it numbers had its own.
 on:
   push:
     branches: [main]
+    paths-ignore: ['plugins/*/.claude-plugin/plugin.json']
   pull_request:
 concurrency:
   group: test-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  shell:
-    strategy:
-      fail-fast: false
-      # macOS runs on Intel: GitHub's arm64 macOS pool (macos-latest) is capacity-constrained, and a job it doesn't
-      # pick up in about 15 minutes is cancelled with 0 steps ("not acquired by Runner of type hosted"). The suites
-      # need macOS's BSD tools, not arm64. `os` is only the check name, kept "macos-latest" because the ruleset
-      # requires `shell (macos-latest)`: renaming it blocks every PR until the ruleset changes too.
-      # shortcut: this pins macOS 15 (macos-15-intel is GitHub's last Intel image, retired August 2027); back to
-      # arm64 once its queue holds, or before then.
-      matrix:
-        include:
-          - {os: ubuntu-latest, runner: ubuntu-latest}
-          - {os: macos-latest, runner: macos-15-intel}
-    name: shell (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
-    # The private deny pattern scrub-check.sh and stranger.test.sh read (kept out of the repo). A fork's PR gets no
-    # secrets: there alone scrub-check skips; anywhere else a missing secret fails it.
-    env:
-      SCRUB_DENY: ${{ secrets.SCRUB_DENY }}
-      SCRUB_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
+  # `docs` for a PR that changes only .md files (suites.sh scope): its macOS shards are skipped, and every suite still
+  # runs on Ubuntu. A push to main is always `full`, so a skip never stands between two red macOS runs as a green one.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
-      - run: ./scrub-check.sh
+        with:
+          fetch-depth: 0
+      - id: scope
+        run: |   # HEAD^1: the PR's merge commit's first parent, main
+          scope=full
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || scope=$(.github/suites.sh scope HEAD^1)
+          echo "scope=$scope" | tee -a "$GITHUB_OUTPUT"
+  # Every *.test.sh, split over the shards by suites.sh. More or fewer shards: change the list, nothing else.
+  ubuntu:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The private deny pattern scrub-check.sh and stranger.test.sh read (kept out of the repo). A fork's PR gets no
+    # secrets: there alone scrub-check skips; anywhere else a missing secret fails it.
+    env: &shard-env
+      SCRUB_DENY: ${{ secrets.SCRUB_DENY }}
+      SCRUB_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
+    steps: &shard-steps
+      - uses: actions/checkout@v4
+      - if: ${{ matrix.shard == 1 }}
+        run: ./scrub-check.sh
       - name: docs lint
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: ./docs-lint.py
       - name: shell suites
         if: ${{ !cancelled() }}   # independent of the scrub: a failed scrub still shows these
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-          fail=0
-          while IFS= read -r t; do
-            echo "== $t"
-            bash "$t" || fail=1
-          done < <(git ls-files '*.test.sh')
-          exit $fail
+          .github/suites.sh run ${{ matrix.shard }} ${{ strategy.job-total }}
+  # macOS runs on Intel: GitHub's arm64 macOS pool (macos-latest) is capacity-constrained, and a job it doesn't
+  # pick up in about 15 minutes is cancelled with 0 steps ("not acquired by Runner of type hosted"). The suites
+  # need macOS's BSD tools, not arm64. Five shards: the account runs 5 macOS jobs at once, the rest wait.
+  # shortcut: this pins macOS 15 (macos-15-intel is GitHub's last Intel image, retired August 2027); back to
+  # arm64 once its queue holds, or before then.
+  macos:
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env: *shard-env
+    steps: *shard-steps
+  # The ruleset's required checks, by these exact names: renaming one blocks every PR until the ruleset changes too.
+  # always(), because GitHub counts a required job that was skipped as passed: a shard that failed, timed out, was
+  # cancelled or never started must reach the test here and turn it red. PRs only: on main nothing requires them, and
+  # there each would report its red shard a second time.
+  shell-ubuntu:
+    name: shell (ubuntu-latest)
+    needs: ubuntu
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "ubuntu shards: ${{ needs.ubuntu.result }}"
+          [ "${{ needs.ubuntu.result }}" = success ]
+  shell-macos:
+    name: shell (macos-latest)
+    needs: [plan, macos]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          got="plan ${{ needs.plan.result }}, scope ${{ needs.plan.outputs.scope }}, macos shards ${{ needs.macos.result }}"
+          echo "$got"
+          case $got in
+            'plan success, scope full, macos shards success') ;;
+            'plan success, scope docs, macos shards skipped') echo 'docs only: the suites ran on Ubuntu, none on macOS' ;;
+            *) exit 1 ;;
+          esac
   # A red run's flake-or-real label (.github/ci-triage.sh): one Haiku Messages API call on the API credit. With no
   # ANTHROPIC_API_KEY (unset, or a fork's PR) it only says it skipped; it never fails the run itself.
   triage:
-    needs: [shell, plugin]
+    needs: [plan, ubuntu, macos, plugin]
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
