@@ -107,18 +107,23 @@ PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PR
 B64 = re.compile(r"(?<![\w+/])(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*[A-Z])[A-Za-z0-9+/]{40,}={0,2}")
 
 
-def scrub(s, n):
-    """S masked (retro.mask, PEM blocks, base64 runs, the private pattern), whitespace-collapsed, clipped to N."""
-    s, cap = str(s), max(4 * n, 2000)
-    if len(s) > cap:   # the token the cap splits could be a key's head, too short left for a mask to know it: dropped
-        s = re.sub(r"\S+$", "", s[:cap])
+def clean(s):
+    """S masked: PEM blocks, the home, base64 runs, retro.mask, the private pattern (bug-batch.py's too)."""
     s = PEM.sub("<masked>", s)
     s = re.sub(re.escape(retro.HOME) + r"(?![\w.-])", "~", s)   # before B64: a long home (e.g. macOS $TMPDIR) can read as base64
     s = s.replace(re.sub(r"[^A-Za-z0-9]", "-", retro.HOME), "~")   # the home as Claude Code names its folders
     s = retro.mask(B64.sub("<masked>", s))
     if PRIVATE:
         s = PRIVATE.sub("<private>", s)
-    return retro.clip(s, n)
+    return s
+
+
+def scrub(s, n):
+    """S masked (clean), whitespace-collapsed, clipped to N."""
+    s, cap = str(s), max(4 * n, 2000)
+    if len(s) > cap:   # the token the cap splits could be a key's head, too short left for a mask to know it: dropped
+        s = re.sub(r"\S+$", "", s[:cap])
+    return retro.clip(clean(s), n)
 
 
 def call(b):
@@ -363,8 +368,8 @@ def fetch(d):
             print(f"  results -> {out}")
 
 
-def report(d):
-    ix = {r["custom_id"]: r for r in retro.tsv(d, "sessions.tsv")}
+def answers(d):
+    """DIR's results: ({custom_id: its JSON answer}, {custom_id: why it has none}, $ spent at batch rates)."""
     models = {l.split("\t")[0]: l.split("\t")[1] for l in open(os.path.join(d, "batches.tsv"))}
     got, failed, spent = {}, {}, 0.0   # a request sent again counts once: its answer, else its last failure
     for p, rs in results(d):
@@ -380,6 +385,12 @@ def report(d):
                 got[r["custom_id"]] = json.loads(next(b["text"] for b in m.get("content", []) if b.get("type") == "text"))
             except (StopIteration, ValueError):
                 failed[r["custom_id"]] = f"no JSON report ({m.get('stop_reason')})"   # max_tokens: a cut answer
+    return got, failed, spent
+
+
+def report(d):
+    ix = {r["custom_id"]: r for r in retro.tsv(d, "sessions.tsv")}
+    got, failed, spent = answers(d)
     bad = collections.Counter(v for c, v in failed.items() if c not in got)
     fs = [(c, x) for c, v in got.items() for x in v.get("findings") or []]
     cell = lambda v: retro.clip(v, 160).replace("|", "/")
