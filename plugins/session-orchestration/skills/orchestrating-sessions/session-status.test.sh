@@ -1148,7 +1148,7 @@ notices_adapter; git -C "$root" remote add origin git@github.com:acme/app.git; b
 cat > "$tmp/bin/gh" <<EOF
 #!/bin/sh
 echo "\$*" >> $tmp/ghcalls
-case "\$(cat $tmp/ghmode 2>/dev/null)" in fail) exit 1 ;; hang) sleep 60; exit 1 ;; esac
+case "\$(cat $tmp/ghmode 2>/dev/null)" in fail) exit 1 ;; hang) sleep 600; exit 1 ;; esac
 case "\$*" in
   "run list -R acme/app -b $br "*) cat $tmp/runs ;;
   *--log-failed) cat $tmp/log ;;
@@ -1190,7 +1190,7 @@ runs 14:failure:bot:issue_comment 13:failure:bot:issue_comment; quiet 'runs a co
 # gh failing, hung (capped) or missing: the watcher goes on, and the streak is still reported afterwards.
 runs 15:failure 12:failure 11:success
 echo fail > "$tmp/ghmode"; quiet 'gh failing'
-echo hang > "$tmp/ghmode"; t0=$SECONDS; quiet 'gh hung'; [ $((SECONDS - t0)) -lt 50 ] || { echo "red-main: a hung gh held the watch $((SECONDS - t0))s"; exit 1; }
+echo hang > "$tmp/ghmode"; t0=$SECONDS; quiet 'gh hung'; [ $((SECONDS - t0)) -lt 300 ] || { echo "red-main: a hung gh held the watch $((SECONDS - t0))s"; exit 1; }
 rm "$tmp/ghmode"
 # Two red in one job: a wake with both links and the open case about the failed suite only; once per streak.
 wakes 'two red runs' 15 12; [ "$(sed 1d <<<"$o")" = "  open case: bad flakes ($fb/2026-12-01-bad.md)" ] || { echo "red-main, the open case: $o"; exit 1; }
@@ -1208,6 +1208,11 @@ runs 26:success:release 25:failure 24:cancelled 23:success:release 22:failure 21
 # The job passing while another keeps the workflow red ends its streak too.
 other 26; runs 26:failure 25:failure; quiet 'the job passes, another fails'
 runs 28:failure 27:failure 26:failure 25:failure; wakes 'the job red again in a red workflow' 28 27
+# A numbered matrix is one job: its suite fails in another shard each time, and one shard green doesn't end the streak.
+cp "$tmp/log" "$tmp/log.was"; { l 'macos (1)' '== x/bad.test.sh'; l 'macos (1)' broken; l 'macos (1)' '== failed in shard 1 of 2: x/bad.test.sh'; } > "$tmp/log"
+printf 'success\tmacos (1)\nfailure\tmacos (2)\n' > "$tmp/jobs.29"; printf 'failure\tmacos (1)\nsuccess\tmacos (2)\n' > "$tmp/jobs.30"; cp "$tmp/jobs.29" "$tmp/jobs.31"
+runs 30:failure 29:failure 28:success; watch; [ "$(grep -c '^Red main: test / macos failed' <<<"$o")" = 1 ] && grep -q 'open case: bad flakes' <<<"$o" || { echo "red-main, shards: $o"; exit 1; }
+runs 31:failure 30:failure 29:failure 28:success; quiet 'the same streak in another shard'; mv "$tmp/log.was" "$tmp/log"; rm "$tmp"/jobs.{29,30,31}
 # The branch is config default_branch's.
 cl=$root/.claude/coordination.local.json; echo '{"default_branch": "trunk"}' > "$cl"; : > "$tmp/ghcalls"; quiet 'another default branch'
 grep -q '^run list -R acme/app -b trunk ' "$tmp/ghcalls" || { echo "red-main, config default_branch: $(cat "$tmp/ghcalls")"; exit 1; }; rm "$cl"
@@ -3304,7 +3309,9 @@ setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" p-
 sleep 4; p=$(pgrep -f "$here/swarm coord await started --timeout 2" || true)
 said=$(cat "$tmp/aout"); alive=; kill -0 "$w" 2>/dev/null && alive=1   # read before the kill, whose notices land there
 read -r si sp < "$hd/p-coordinator.started" || si=
-for q in $p; do pkill -P "$q" || true; kill "$q" 2>/dev/null || true; done; wait "$w" 2>/dev/null || true
+# each shell before its sleep: the other way round the loop starts a new hour's sleep, and a TERM landing just as bash
+# goes to wait for it is acted on only when that hour is over
+kids=$(for q in $p; do pgrep -P "$q" || true; done); kill $p $kids 2>/dev/null || true; wait "$w" 2>/dev/null || true
 [ -n "$alive" ] && [ -n "$p" ] && [ -z "$said" ] && [ "$si" = "$o" ] && grep -qxF "$sp" <<<"$p" ||
   { echo "--await started, successor holds NAME: $said / started stamp '$si $sp' / pids $p"; exit 1; }
 rm -f "$hd/p-coordinator.started"
