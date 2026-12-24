@@ -12,8 +12,8 @@
 > `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, a report page is ready for the user, you hand over, you were moved into the app, or a
 > project's coordinator moves to the app.
 
-The coordinator app (a separate project, `hivemind`): one local Node process that hosts every session through the
-Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
+The coordinator app (a separate project, `hivemind`, not published: this doc is for its owner's sessions): one local
+Node process that hosts every session through the Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
 extends [claude-cli.md](claude-cli.md): each section says where it differs. The app sets `SO_HOST=app` and
 `SO_APP_PID` (its own process id) in each session's environment, and passes the role's name as `--name` (the SDK's
 `extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`. `session-init` reads `SO_HOST` for this doc's line, the listings read it for

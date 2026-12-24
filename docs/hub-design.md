@@ -29,7 +29,7 @@ The work is code in git repos. Leads and workers run on WSL Ubuntu, macOS or Lin
 | Live model, effort and mode changes | [features/agent-settings.md](../plugins/session-orchestration/features/agent-settings.md) | built |
 | Phone inbox, a private claude.ai page | [features/phone-inbox.md](../plugins/session-orchestration/features/phone-inbox.md), behind `features.phone_inbox` | built |
 | One signed approval record for every answer source | this document | not built |
-| Hub server (Phase 3) | its own repo, not yet created | not built |
+| Hub server (Phase 3) | its own repo, `hiverness/congregation`, empty so far | not built |
 | Departments on the hub (Phase 4) | this document; behind `features.hub` | not built |
 | Judgement on the hub (Phase 5) | this document | decided once Phases 3 and 4 are in use |
 
@@ -86,7 +86,7 @@ says when a step down pays. Each switch is logged with the context size it appli
 
 ## Answer sources
 
-An approval is a Yes from the user. Today it comes from one of two places, both tied to the user's own machine.
+An approval is a Yes from the user. Today it comes from one of these places, all tied to the user's own machine.
 
 1. **The pane click.** A click on an option starting "Yes" writes a grant, as
    [relaying.md](../plugins/session-orchestration/skills/orchestrating-sessions/relaying.md#grants) describes.
@@ -94,6 +94,13 @@ An approval is a Yes from the user. Today it comes from one of two places, both 
    same answer text as a click ([asking.md](../plugins/session-orchestration/skills/orchestrating-sessions/asking.md)).
    It writes no grant, so a Yes from the phone goes the relay way. See
    [features/phone-inbox.md](../plugins/session-orchestration/features/phone-inbox.md).
+3. **A click in the coordinator app** (`hivemind`), for a session the app hosts. The approval hook asks instead of
+   denying, and Approve in the app's Inbox answers that one call: no grant, no relay. The app logs each answer in its
+   `decisions.jsonl` with the sha256 of the call's input. See
+   [app.md](../plugins/session-orchestration/interfaces/app.md#permission-prompts-and-trust).
+4. **A yes in the session itself**: typed in chat, given in the question box
+   ([asking.md](../plugins/session-orchestration/skills/orchestrating-sessions/asking.md)), or a click in the
+   terminal's own permission dialog, where the approval hook asks in a session someone is attending.
 
 **The phone's trust store.** The paired phone's public key lives in the plugin's store file, a plain JSON file under
 `~/.claude/plugins/store/`. The coordinator guard refuses tool writes to that file, as it does for grants. The guard
@@ -107,7 +114,7 @@ refused correct approvals, such as a comment post refused as a review's because 
 "review" (issue #263). Hub answers arriving as prompt text with a prefix to match would extend that to approvals
 from other people.
 
-So every source makes the same record, and the hooks check the record instead of text:
+So every source whose answer a hook checks makes the same record, and the hooks check the record instead of text:
 - **Fields.** The action, the sha256 of the exact content it approves (a body file, a diff), the session, an expiry,
   the signing key's id, and a signature over all of them.
 - **One verifier** in the approval hooks for every source. The pane, the phone and the hub differ only in whose key
@@ -115,23 +122,27 @@ So every source makes the same record, and the hooks check the record instead of
 - **The pane** signs with a key the hooks module holds. That key sits under the same user as the model, so for the
   pane this is one format and one verifier, not extra security: it is protected as grants are today.
 - **The phone** signs with its paired key, as it does now. Its answer becomes a record instead of answer text.
+- **The app** adds the record's missing fields (the expiry, the key id and the signature) to its `decisions.jsonl` line.
+  There it is an audit record only: the click answers the waiting call after the hook has run, so no hook checks it.
+  The terminal's permission dialog answers the same way and leaves no record.
 - **The hub** signs with its own key, which the department pinned at enrollment.
 
-The plugin builds the record first, for the pane and the phone, as a change of its own before Phase 4; it fixes the
-local pane by the same work. From Phase 3 the hub repo's published schema carries the same format.
+The plugin builds the record first, for the pane and the phone, as a change of its own before Phase 4 (the app's side
+is hivemind's change, on the same schema); it fixes the local pane by the same work. From Phase 3 the hub repo's
+published schema carries the same format.
 
 **Hub answers are a new kind of approver.** Today approvals never cross machines: only a machine's own user, on its
-pane or paired phone, can answer for it. A hub answer comes from any allowlisted login. So a hub answer approves only
-what happens on the hub, such as who takes a task or which answer wins. A department's own actions (a merge, a post,
-a mode change) still need its own user's Yes. Before a hub answer may approve anything on a machine, the approval
-docs must say:
+pane or paired phone, in the app or in the session, can answer for it. A hub answer comes from any allowlisted
+login. So a hub answer approves only what happens on the hub, such as who takes a task or which answer wins. A
+department's own actions (a merge, a post, a mode change) still need its own user's Yes. Before a hub answer may
+approve anything on a machine, the approval docs must say:
 - who counts as the user for that approval;
 - what a hub answer may approve;
 - how the hub key is rotated or revoked.
 
 ## The hub server (Phase 3)
 
-The hub lives in its own repo (working name `session-orchestration-hub`), not in this one. It is a different runtime
+The hub lives in its own repo, `hiverness/congregation`, not in this one. It is a different runtime
 with its own CI and releases: a deploy, not a plugin version. It has a public surface with OAuth and secrets. This
 repo's CI, scrub, docs-lint and releases are built around `plugins/`, which the marketplace ships to every user.
 
@@ -212,6 +223,10 @@ Routing, queues and timeouts stay in the hub's own code.
 - **Who pays for the hub's model calls**, if Phase 5 is built. One call per judgement costs far less than an
   always-on session, but it still needs an account, probably with API billing rather than a personal login. The group
   decides before Phase 5.
+- **Whether the hub's dashboard starts from hivemind's page**, which already shows roles, asks and answers for one
+  person on one machine, or is written new. Decide before Phase 3 starts.
+- **What a yes typed in chat or given in the question box becomes** once the hooks check records: no key signs it.
+  Until that is decided, its text check stays.
 - **The hooks-module API still changes.** The plugin checks for a feature at runtime and falls back to the resume
   tier. `--init --check` can check the Claude Code version.
 - **Cloudflare sees dashboard traffic.** Use Caddy if that is not acceptable.

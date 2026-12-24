@@ -46,7 +46,7 @@ Then ask a session to "set up project memory": it proposes a folder and topics, 
 
 ## Requirements
 
-bash, git, jq, python3; macOS or Linux.
+bash, git, jq, python3; macOS or Linux (Windows through WSL).
 
 ## License
 
