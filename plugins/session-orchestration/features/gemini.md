@@ -8,7 +8,7 @@
 
 A Gemini model is chosen like any other: `"plan": {"models": {"build": "gemini-4-neon/high"}}` in the config, or
 `gemini-4-neon/medium` in a plan row's Model/effort cell. The model is an id `agy models` lists, without its effort
-suffix (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-helium`, `gemini-4-carbon`). Its top effort is the highest agy
+suffix (`gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, and the older `gemini-4-hydrogen`). Its top effort is the highest agy
 lists it with (`high` for `gemini-4-carbon`, `xhigh` for the other three): config and plan rows refuse one past it, and `--kind KIND:L`
 stops there. `gemini-pro-orchestrator` and `gemini-pro-orchestrator-neon` are listed with no effort: still write one
 (`gemini-pro-orchestrator/high`), which `agy-run` leaves out, since agy refuses `--effort` for them.
@@ -25,12 +25,14 @@ its separate "Claude and GPT models" weekly and 5-hour quota. Name them with an 
 `--model`). A model agy lists later in that group, such as a GPT one, works the same way with no new code
 (`agy-ID/EFFORT`): the same pool, its efforts from the listing, and the canary at its first start. Should agy give it a
 quota group of its own, `agy-run`'s `usage_read` needs that group's name first: its limit would go unread. The
-Claude models' efforts end at `high`, and all are opt-in only (never a default). Because they run on agy's
+Claude models' efforts end at `high`, and all are opt-in only (never a default). Keep the Claude ones a last fallback:
+agy has them at 5.5 only, where the host's `opus` and `sonnet` run 5.6, and their effort stops there. So list them last,
+under the default `plan.pick` `order`; `headroom` can pick them from any position. Because they run on agy's
 harness rather than the host's, every rule on this page holds: agy's tools, no host skills or plugins, no
 pane, no reply tool, no context watch or handover, `agy-gate.sh` on `run_command` only, and the same kind limits
 (never `coordinator`, `release`, `retro` or `research`, nor `scan` under `tracker: jira`).
 
-**In a list** (`"build": ["gemini-4-neon/high", "agy-claude-opus-5-5/high", "opus/medium"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
+**In a list** (`"build": ["gemini-4-neon/high", "opus/medium", "agy-claude-opus-5-5/high"]`, [choosing-model-effort](../skills/choosing-model-effort/SKILL.md)):
 the Gemini and `agy-claude` pools come from one live `agy usage` reading at the pick (an unused group with no reset
 clock reads 0%); every pool, Claude's and both agy groups, is judged by pace: what's left against the time to its
 reset ([choosing-model-effort](../skills/choosing-model-effort/SKILL.md)); signed out, agy entries are skipped. **Not for `research`**: headless agy runs `search_web` but not

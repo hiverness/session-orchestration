@@ -29,7 +29,7 @@ leaves it off and says why on stderr. A successor or handed-over session keeps i
 still pairs. Don't set it yourself unless the user asks.
 
 **A list** (model pools): `plan.models.<kind>` may be a JSON array of 2 to 4 `model/effort` entries, each on a
-different model (`["gemini-4-neon/high", "opus/medium"]`; `session-status --config` prints it as `a/b,c/d`, the form a
+different model (`["gemini-4-neon/high", "opus/medium", "agy-claude-opus-5-5/high"]`; `session-status --config` prints it as `a/b,c/d`, the form a
 plan cell takes too); never for `coordinator`, `release` or `retro`. `session-status --kind` then takes the entry whose
 pool has room and says why on one stderr line: a pool is Claude (the usage readings of the account with the most pace
 room among those `features.accounts` lists, where the task then starts: [features/accounts.md](../../features/accounts.md),
@@ -45,6 +45,9 @@ agy model (`gemini-*` or `agy-*`) for `research` (agy can't read a page headless
 entry but those is invalid. `--plan --next` picks per runnable row the same way ([plans.md](../orchestrating-sessions/plans.md)). Every pool short:
 the one with the most pace room, noted; every one used up: exit 4, naming the resets. An effort is held at its model's top
 (an agy model's: the highest `agy models` lists it with). A subagent takes the first Claude entry's family.
+Order a list by what each entry does at the effort written, since effort counts as much as the model: a stronger model
+at a low effort can trail a weaker one at a high effort. agy's Opus is 5.5 while the host's `opus` is 5.6, which is
+still preferred at `medium` to 5.5 at `high`, so `agy-claude-opus-5-5` goes last.
 
 ## Size the work
 
