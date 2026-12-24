@@ -105,7 +105,9 @@ jobs:
   # ANTHROPIC_API_KEY (unset, or a fork's PR) it only says it skipped; it never fails the run itself.
   triage:
     needs: [plan, ubuntu, macos, plugin]
-    if: failure()
+    # failure() misses a job that hit its time limit, which GitHub calls cancelled. A run cancelled by hand or by a newer
+    # push stays out (cancelled() is the run's), and so does a job with no runner (`abandoned`): it has no log.
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
