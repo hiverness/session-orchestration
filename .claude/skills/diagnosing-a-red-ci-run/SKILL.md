@@ -9,7 +9,8 @@ LANDING.md says what to do once you know whose red it is (rerun a runner-less jo
 coordinator). This is how sessions found out. Run each `gh` command alone in its own call.
 
 1. **Which job and step.** `gh pr checks <N> -R OWNER/REPO` names the failing check; `gh run view <RUN> -R OWNER/REPO`
-   lists its jobs (macOS, Ubuntu) with their ids. A job with no failed-step log (cancelled, timed out):
+   lists its jobs with their ids. `shell (ubuntu-latest)` and `shell (macos-latest)` only sum up the `ubuntu (N)` and
+   `macos (N)` jobs that ran the suites: read the red one of those (its last lines name the failed suites). A job with no failed-step log (cancelled, timed out):
    `gh api repos/OWNER/REPO/actions/jobs/<JOB> --jq '.steps[] | "\(.name)\t\(.conclusion)"'`. A failed job (not a
    cancelled one) gets a label from the run's `triage` job (`.github/ci-triage.sh`, Haiku on step 3 below): `gh run view <RUN> -R OWNER/REPO` lists its
    `ci-triage` notice, `flake: …` or `real: …`. A hint that tells you where to look first; step 3 still decides.
