@@ -53,6 +53,7 @@ Messaging another project's coordinator), which needs features.accounts on in yo
 turn it on) and refuses a target marked `no inbox` (ask the user to route that one). Write a handoff entry
 (`sent to NAME: <matter>`) and resolve it when its answer reaches your inbox. None fits, or two do: ask the user which.
 Never start, message or resume that project's sessions yourself, and never pass an approval along.
+A decision in NAME's answer stays NAME's: ask NAME to queue it, and don't list, carry or ask it.
 
 When the user added any, a `Remote` block follows: their coordinators on their other computers
 (`NAME · another computer (Remote Control) · PURPOSE`, added with `swarm coord remote add`). Message one by

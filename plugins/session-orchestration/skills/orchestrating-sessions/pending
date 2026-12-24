@@ -10,7 +10,8 @@
 # 60 characters (pending-diff.jq has the same rules).
 #   pending hook                 PostToolUse, every tool: when FILE changed since the last look (its mtime and
 #                                size), appends each new entry line to its history, archives each entry gone from FILE
-#                                with reason unknown, then tidies. A stat and nothing more when it didn't change.
+#                                with reason unknown, then tidies. A stat and nothing more when it didn't change. A new
+#                                entry on the user that starts with another project's name: a note to the session (foreign).
 #   pending done LABEL [--] REASON   archives one entry (exact LABEL, else a unique prefix of a LABEL, else of an
 #                                entry's text): its files to the archive, the index line, the line out of FILE, each a
 #                                copy swapped in with mv, in that order.
@@ -88,7 +89,7 @@ if [ "${1:-}" = hook ]; then
   fi
   read -r P < "$w" 2>/dev/null; [ -n "${P:-}" ] && [ -f "$P" ] || exit 0
   s=$C/pending-snap-$(sum "$P")
-  [ "$(stamp "$P")" = "$(cat "$s.stamp" 2>/dev/null)" ] && exit 0
+  [ "$(stamp "$P")" = "$(cat "$s.stamp" 2>/dev/null)" ] && [ ! -s "$s.foreign.${sid:0:8}" ] && exit 0
 fi
 
 . "$here/../../lib.sh" || exit 1
@@ -257,6 +258,19 @@ merged() {
     awk '{ t = $0; sub(/^- [0-9-]+ [0-9:]+ \([^)]*\) /, "", t) } t != p { print } { p = t }'
 }
 
+# foreign LINE: a new entry that waits on the user and starts, past its dates and times, with another registered project's
+# name (lib.sh foreign_owner) is kept in $s.foreign.$who for that session's hook to tell it: `add` and `done` take the
+# snapshot themselves, so the hook after them finds no change of its own.
+foreign() {
+  local o x on
+  shopt -s nocasematch; [[ $1 =~ (^|[^a-z0-9_])(the\ user|on\ you|your\ call)([^a-z0-9_]|$) ]]; on=$?; shopt -u nocasematch   # register.tsx pendingOf
+  [ "$on" = 0 ] || return 0
+  x=$(sed -E -e ':a' -e 's/^[^A-Za-z0-9]*([0-9]{4}-)?[0-9]{2}-[0-9]{2}(T|[^A-Za-z0-9-]+)//' -e 'ta' \
+    -e 's/^[^A-Za-z0-9]*[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(Z| ?UTC)?[^A-Za-z0-9]+//' -e 'ta' <<<"$1")
+  o=$(foreign_owner "$x") || return 0
+  printf '"%s" belongs to %s: send it to %s\n' "$(cut -c1-80 <<<"$x")" "${o%%$'\t'*}" "${o#*$'\t'}" >> "$s.foreign.$who"
+}
+
 # update: FILE against the last snapshot: new lines recorded, gone entries archived (reason unknown). Only a line that
 # changed costs a process, and a first look (all new) next to none, so a long file stays inside the hook's timeout.
 update() {
@@ -271,7 +285,7 @@ update() {
     for (i = 1; i <= no; i++) if (++b[OL[i]] > C[OL[i]] + 0) { split(OL[i], p, "\t"); if (was[p[2]] != 1 || now[p[2]] != 1 || wl[p[2]] != nl[p[2]]) print "gone\t" OL[i] }
     for (i = 1; i <= nn; i++) print "new\t" N[i] }' > "$s.diff"
   while IFS=$'\t' read -r k l sl line; do
-    if [ "$k" = new ]; then record "$l" "$sl" "$line" "$t"; continue; fi
+    if [ "$k" = new ]; then record "$l" "$sl" "$line" "$t"; foreign "$line"; continue; fi
     # archived already, by a run cut off before its snapshot: in the index (the history alone may be there with another
     # entry of its SLUG)
     [ ! -f "$D/$sl.history.md" ] && grep -qF -- " $(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} //' <<<"$line") · reason: " "$AI" 2>/dev/null || archive "$l" "$sl" "$line" unknown
@@ -285,6 +299,9 @@ case ${1:-} in
     lock 1 || exit 0
     m=$(stamp "$P"); update; [ "$(stamp "$P")" = "$m" ] || update   # changed while we read it: once more
     [ -z "$(tidy)" ] || update   # not snapshot: another session may have written FILE since
+    [ ! -s "$s.foreign.$who" ] || { m=$(head -c 3000 "$s.foreign.$who" | iconv -c -f UTF-8 -t UTF-8); rm -f "$s.foreign.$who"
+      jq -nc --arg m "Handoff file: a new entry waits on the user but is another project's matter (sessions.md, Another project's matter). That project's coordinator queues its own ask: send it the matter, then take the entry out (${o_pending_done:-swarm pending done}); don't list, carry or ask it here. Your own task's entry: ignore this.
+$m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}'; }
     exit 0 ;;
   tidy)
     refs=

@@ -396,6 +396,25 @@ parent_set() {
 # dir and time of its coordinator's last --start). In the state dir, per person, never committed: it names the
 # person's projects, so only their own sessions read it (swarm coord list).
 coord_registry() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/session-orchestration/coordinators.tsv"; }
+# foreign_owner TEXT [ROOT]: the other registered project TEXT (a task key, a handoff entry) starts with the name of, as
+# FOLDER<TAB>ITS COORDINATOR; the longest name when several fit. Fails for none, for a TEXT that starts with ROOT's own
+# name, or with one of a project above or below ROOT.
+foreign_owner() {
+  local r n root=${2:-${ROOT:-$(find_root)}}
+  # one awk for the whole registry: the hook runs this per entry. norm is slug (above), which names the coordinators.
+  while IFS= read -r r; do
+    [ "$r" != own ] || return 1
+    is_root "$r" || continue   # set up no more, or gone
+    n=${r##*/}; printf '%s\t%s\n' "$n" "$(coord_name "$r")"; return 0
+  done < <({ printf '%s\n' "$root"; cat "$(coord_registry)" 2>/dev/null; } | T=$1 R=$root awk -F'\t' '
+    function norm(s) { s = tolower(s); gsub(/[^a-z0-9]+/, "-", s); gsub(/^-|-$/, "", s); return s }
+    BEGIN { t = norm(ENVIRON["T"]) "-"; root = ENVIRON["R"] }
+    { n = $1; sub(/.*\//, "", n); n = norm(n); if (n == "" || index(t, n "-") != 1) next
+      if ($1 == root || index($1, root "/") == 1 || index(root, $1 "/") == 1) { own = 1; exit }
+      print length(n) "\t" $1 }
+    END { if (own) print "999\town" }' | sort -t$'\t' -k1,1nr | cut -f2)
+  return 1
+}
 # tsv_put FILE KEY [LINE]: FILE's line whose first field is KEY replaced by LINE (no LINE: dropped), under a flock on
 # FILE.flock (two writers at once each keep their line), in a subshell so fd 9 closes with it.
 tsv_put() {
