@@ -1,28 +1,40 @@
 #!/usr/bin/env bash
-# Labels a red test.yml run flake or real: one Messages API call (Haiku, on the API credit, not Claude Code) on the
+# Labels a red CI run flake or real: one Messages API call (Haiku, on the API credit, not Claude Code) on the
 # failed jobs' logs trimmed to the failing part, judged by diagnosing-a-red-ci-run's step 3. The verdict goes to the
 # job summary and a notice annotation (`gh run view <RUN>` lists it). Never fails the job: a skip or an API error
 # only says so. Env: GITHUB_REPOSITORY, RUN_ID, PR (empty on main), ANTHROPIC_API_KEY, GITHUB_STEP_SUMMARY.
+# Another repo can run it from a checkout of this one (it reads that skill from there), with these optional settings:
+# TRIAGE_WORKFLOW (the workflow's file name), TRIAGE_REPO_KIND (completes "a failed CI run of …"), TRIAGE_PATTERN (the
+# grep -E pattern of a failing line).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  echo "ci-triage skipped: no ANTHROPIC_API_KEY secret (unset, or a fork's PR)" >> "$summary"
+  skip="skipped: no ANTHROPIC_API_KEY secret (unset, or a fork's PR)"
+  echo "ci-triage $skip" >> "$summary"
+  echo "::notice title=ci-triage::$skip"   # gh can't read the job summary
   exit 0
 fi
 repo=$GITHUB_REPOSITORY
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+workflow=${TRIAGE_WORKFLOW:-test.yml}
+kind=${TRIAGE_REPO_KIND:-"a shell-script repository ($workflow: shell suites on Ubuntu and macOS, and a plugin job)"}
 pat='section .* failed|FAIL|not ok|##\[error\]'
+pat=${TRIAGE_PATTERN:-$pat}
+# gh 2.97.0+ refuses a log with colour codes without this flag, even into a pipe; an older gh doesn't know the flag.
+case $(gh api --help 2>&1) in *--allow-escape-sequences*) raw=--allow-escape-sequences ;; *) raw='' ;; esac
+esc=$'\033'
 
-# Each failed job's log, timestamps stripped, the lines around each failure (or its tail), at most 12 KB a job.
+# Each failed job's log, colour codes and timestamps stripped, the lines around each failure (or its tail), at most 12 KB a job.
 gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)"' |
   while IFS=$'\t' read -r id name; do
     echo "### job: $name"
-    gh api "repos/$repo/actions/jobs/$id/logs" | sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > "$t/job.log"
+    gh api ${raw:+"$raw"} "repos/$repo/actions/jobs/$id/logs" |
+      sed -E -e "s/$esc\\[[0-9;?]*[A-Za-z]//g" -e 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > "$t/job.log"
     # The head: the first failure is usually the cause, later ones its fallout.
     if [ ! -s "$t/job.log" ]; then echo "(log unavailable)"
-    elif grep -qE "$pat" "$t/job.log"; then grep -B30 -A5 -E "$pat" "$t/job.log" | head -c 12000
+    elif grep -qE -e "$pat" "$t/job.log"; then grep -B30 -A5 -E -e "$pat" "$t/job.log" | head -c 12000
     else tail -n 150 "$t/job.log" | head -c 12000; fi
   done > "$t/logs"
 {
@@ -36,14 +48,14 @@ gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusio
     echo "(a push run on main: no PR)"
   fi
   echo
-  echo "## Recent test.yml runs on main, newest first (conclusion, sha, title)"
-  gh api "repos/$repo/actions/workflows/test.yml/runs?branch=main&per_page=6" \
+  echo "## Recent $workflow runs on main, newest first (conclusion, sha, title)"
+  gh api "repos/$repo/actions/workflows/$workflow/runs?branch=main&per_page=6" \
     --jq '.workflow_runs[] | "\(.conclusion // .status) \(.head_sha[0:7]) \(.display_title)"'
 } > "$t/user"
 
 # The criteria live in the skill (one doc owns them): its step 3, verbatim.
 criteria=$(awk '/^3\. \*\*Is it yours/ {on=1} /^4\. / {on=0} on' "$here/../.claude/skills/diagnosing-a-red-ci-run/SKILL.md")
-system="You triage a failed CI run of a shell-script repository (test.yml: shell suites on Ubuntu and macOS, and a plugin job).
+system="You triage a failed CI run of $kind.
 Label it flake (a timeout, a runner or network problem, a race, a failure unrelated to the change that a rerun would likely pass) or real (a break a rerun won't fix: in the PR's change, or already red on main).
 You can't run commands: judge from the trimmed logs, the PR's changed files and main's recent runs below, by these criteria from the repo's diagnosing-a-red-ci-run skill:
 $criteria
@@ -64,11 +76,12 @@ else
     *) verdict=unknown; reason="no verdict: $(jq -r '.error.message // empty' <<<"$resp" 2>/dev/null)${line:+ (answer: $line)}" ;;
   esac
 fi
-reason=${reason//%/%25}; reason=${reason//$'\r'/%0D}; reason=${reason//$'\n'/%0A}
 {
   echo "## CI triage: $verdict"
   echo "$reason"
   echo
-  echo "_One Haiku call on the failed jobs' logs; diagnosing-a-red-ci-run decides before a rerun or fix._"
+  echo "_One Haiku call on the failed jobs' logs: a hint, check it before a rerun or fix._"
 } >> "$summary"
+# Only the notice needs a workflow command's escapes.
+reason=${reason//%/%25}; reason=${reason//$'\r'/%0D}; reason=${reason//$'\n'/%0A}
 echo "::notice title=ci-triage::$verdict: $reason"
