@@ -48,3 +48,5 @@ host	plugins/session-orchestration/skills/orchestrating-sessions/status-referenc
 host	plugins/session-orchestration/skills/orchestrating-sessions/status-reference.md: CLAUDE_CONFIG_DIR
 # Setup's summary line, its start= value naming the start.sidebar key.
 host	plugins/session-orchestration/skills/setting-up-coordination/SKILL.md: sidebar
+# The provider's name as a value of plan.providers, not the CLI's command.
+host	plugins/session-orchestration/skills/setting-up-coordination/SKILL.md: `claude`

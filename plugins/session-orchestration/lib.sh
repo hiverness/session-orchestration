@@ -15,7 +15,7 @@
 #                                            terminal, messages, keep_awake
 #                                            (and its module's block, e.g. msgraph), trusted, team, feedback.mode,
 #                                            feedback.send, feedback.repo_dir, feedback.project_dir, telemetry, handoff.*, compact.window,
-#                                            pending.file, history.dirs, policy.*, coordinator.* (always excluded;
+#                                            pending.file, history.dirs, policy.*, plan.providers, coordinator.* (always excluded;
 #                                            the repo file can't set them)
 # No file means every default. `config KEY` prints the key's value; an unknown value prints the default and one
 # warning line on stderr.
@@ -85,7 +85,7 @@ user_config() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/co
 # person_keys_drop [MODULE]: the jq filter that drops the person keys (and MODULE's messages block) from a repo file;
 # coord_json reads the repo file through it, and --shared refuses a team file it would change.
 person_keys_drop() {
-  echo "del(.approvals, .keep_awake, .terminal, .ui, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.mail, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end"
+  echo "del(.approvals, .keep_awake, .terminal, .ui, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.mail, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end | if .plan | type == \"object\" then del(.plan.providers) else . end"
 }
 
 coord_memo= coord_memo_pwd=   # never inherited: valid only for the cwd its caller built it in
@@ -584,6 +584,10 @@ detect_host() {
 #   plan.pick.KIND      order | headroom: how pick_model takes from a plan.models list (the first pool on pace, or
 #                       the one with the most pace room: pool_state; a Claude entry weighs every listed account,
 #                       claude_pool, features/accounts.md)                                 default order
+#   plan.providers      JSON list of claude and google, claude always in it: the providers this project's work may go
+#                       to (both agy pools are google). Without google the pick skips agy models and agy-run refuses
+#                       (google_cant). Person only; a mistyped value or an unreadable person file: claude only
+#                       (plan_providers)                                                   default both
 #   plan.advisor.KIND   fable | opus | sonnet: swarm model pick KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -662,9 +666,43 @@ top_effort() {
 }
 # effort_cap EFFORT MODEL: EFFORT, held at MODEL's top effort (the efforts after the top one are capped to it)
 effort_cap() { local t l=" low medium high xhigh max "; t=$(top_effort "$2"); l=${l#* $t }; [[ " $l" == *" $1 "* ]] && echo "$t" || echo "$1"; }
-# agy_cant KIND: why an agy run can't serve KIND here (exit 0), else exit 1. Research reads pages, which agy's
+# plan_providers: config plan.providers, one per line, from the person's files alone (the project's over the person-wide
+# one): merged with a repo file (coord_json), a committed `"plan": null` would lift the limit. It fails closed: a linked
+# worktree reads its main checkout's file too, a committed person file doesn't hide the one above it, and one naming the
+# key is claude only.
+plan_providers() {
+  local f l d p v='[null]' bad= u files
+  u=$(user_config) files=$u
+  for d in "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/.." .; do
+    while l=$(cd "$d" 2>/dev/null && coord_file coordination.local.json); do
+      files+=$'\n'$l
+      tracked "$l" 2>/dev/null || break
+      d=${l%/.claude/*}/..
+    done
+  done
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    p=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then [.[0].plan | if type == "object" then .providers else . end] else error end' "$f" 2>/dev/null) ||
+      { bad=" ($f is not a JSON object)"; break; }
+    [ "$p" != '[null]' ] || continue
+    [ "$f" = "$u" ] || ! tracked "$f" 2>/dev/null || { bad=" ($f is committed: a personal file is never read from git)"; break; }
+    v=$p
+  done <<<"$files"
+  [ -n "$bad" ] || jq -r '.[0] | if . == null then ["claude", "google"]
+    elif type == "array" and any(.[]; . == "claude") and all(.[]; IN("claude", "google")) then unique else error end | .[]' <<<"$v" 2>/dev/null ||
+    bad="=$(jq -c '.[0]' <<<"$v") (a JSON list of claude and google, claude always in it)"
+  [ -z "$bad" ] || { echo "warning: config plan.providers$bad is not valid: claude only" >&2; echo claude; }
+}
+# google_cant: why nothing of this project may go to Google (exit 0), else exit 1
+google_cant() {
+  local l; l=$(plan_providers 2>&1)
+  ! grep -qxF google <<<"$l" || return 1
+  if [[ $l == *'is not valid: claude only'* ]]; then echo "plan.providers is not valid, so it allows only claude"; else echo "plan.providers allows only claude"; fi
+}
+# agy_cant KIND: why an agy run can't serve KIND here (exit 0), else exit 1: config plan.providers first. Research reads pages, which agy's
 # read_url_content doesn't do headless (probe P0); a scan where tracker is jira needs Jira, and agy has no MCP servers.
 agy_cant() {
+  google_cant && return
   case ${1%%:*} in
     research) echo "agy can't read a page headless" ;;
     scan) [ "$(config tracker 2>/dev/null)" = jira ] && echo "agy has no Jira" ;;
@@ -921,10 +959,11 @@ config() {
     policy.models|policy.max_effort|policy.modes) ;;
     events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
     pane.sections) pane_sections; return 0 ;;
+    plan.providers) plan_providers; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -989,7 +1028,8 @@ config() {
   esac
   [ -n "$ok" ] && { echo "$v"; return 0; }
   local kind=; [ "$key" = terminal ] && kind=terminals; [ "$key" = messages ] && kind=messages
-  [ -z "$v" ] || echo "warning: config $key=$v is not valid${kind:+ (no $kind/$v.sh found)}: using the default" >&2
+  local why=; [[ $key != plan.models.* || $v != *gemini-* && $v != *agy-* ]] || why=$(google_cant)
+  [ -z "$v" ] || echo "warning: config $key=$v is not valid${kind:+ (no $kind/$v.sh found)}${why:+ ($why)}: using the default" >&2
   case $key in
     tracker) echo none ;; host) detect_host ;; key_pattern|tasks.example|worktrees.command) ;; features.notify) echo 0 ;;
     tasks.branch) echo '<key>' ;; default_branch) git_default_branch "$(find_root)" ;;

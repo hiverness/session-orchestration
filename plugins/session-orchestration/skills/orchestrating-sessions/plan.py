@@ -124,7 +124,7 @@ if mode == "--check":
         out += [f"c{n}: unknown dep {x}" for x in r["deps"] if x not in R]
         if r["kind"] not in KINDS: out.append(f"c{n}: unknown kind {r['kind'] or '(none)'}")
         if not r["done"]: out.append(f"c{n}: no done-when")
-        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort in agy models)")
+        if r["model"] != "default" and not okme(r["model"], r["kind"]): out.append(f"c{n}: model/effort {r['model'] or '(none)'} is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort in agy models, nor where plan.providers leaves google out)")
         if r["est"] is None: out.append(f"c{n}: est {r['raw_est'] or '(none)'} is not like 60K")
     for cy in cycles:
         k = frozenset(cy)

@@ -397,8 +397,10 @@ bg_cmd() {
 if [ "${1:-}" = --kind ]; then
   k=${2:-} sz=; [[ $k =~ ^(.+):([SML])$ ]] && { k=${BASH_REMATCH[1]}; sz=${BASH_REMATCH[2]}; }
   { { [ $# = 2 ] && [ -z "$sz" ]; } || { { [ $# = 3 ] || { [ $# = 4 ] && [ "$4" = --anyway ]; }; } && [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; }; } &&
-    me=$(config "plan.models.$k" 2>/dev/null) ||
+    me=$(config "plan.models.$k" 2>&1) ||
     { echo "usage: ${O_kind:-swarm model pick} design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L] [SESSION-NAME [--anyway]] (SESSION-NAME: a letter or digit, then letters, digits, \`.\`, \`_\`, \`-\`, at most 80)" >&2; exit 2; }
+  grep -F '(plan.providers ' <<<"$me" >&2 || :   # why a kind of Google models only starts on its default
+  me=${me##*$'\n'}
   # a list (lib.sh pick_model): the pick first, so a refused one (exit 4) claims nothing; its reason on stderr, and in
   # PICK_FILE for --launch's started line
   m=${me%%/*} e=${me#*/} alt= pr= acct=
