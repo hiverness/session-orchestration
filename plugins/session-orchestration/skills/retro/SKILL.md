@@ -117,6 +117,10 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   scrubbed timeline by the Message Batches API (about 2¢ a session on Sonnet 5.5). It spends the user's money and
   sends transcripts off the machine, so a run never sends it, scheduled or not: propose it, and the user runs it.
   Its flow: `sections/waste.md`.
+- `bug-batch.py`, beside it: not a retro section but the same batch code, over a repo's merged code: a model reads what
+  landed on origin/main since the last hunt together and a second batch checks each bug it names (`python3 -I
+  bug-batch.py` prints its usage and settings). It spends the user's money and sends code off the machine, so a run
+  never starts it: propose it with `bug-batch.py dry ROOT`'s estimate, and the user runs it.
 - Replies folder: the one your session-start context names (its "Replies folder" line). None named: stop and
   say so. Below, `<R>` is that folder.
 - Reports, one series per scope, each with its own number, baselines and "Next run" section:
