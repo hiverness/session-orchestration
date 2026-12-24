@@ -24,7 +24,7 @@ installs; the review inbox posts only through the command you set in `BITBUCKETD
 
 ## Requirements
 
-- bash, `jq`, `git`; macOS or Linux (Windows through WSL);
+- bash, `jq`, `git`, `python3`; macOS or Linux (Windows through WSL);
 - `gh`, signed in, if your tasks are GitHub issues and PRs;
 - for the coordinator pane and the `reply`, `ask_approval` and `hand_command` tools: a host that loads the plugin's
   module (the Module capability in [interfaces/](interfaces/README.md); your host's doc says how to check it).

@@ -25,9 +25,12 @@ claude plugin update project-memory@session-orchestration
 Each merged change bumps the plugin's `version` and tags `<plugin>--v<version>`. Weekly user-facing release notes live
 in [CHANGELOG.md](CHANGELOG.md).
 
+Installed from the old address, `vargroozzz/claude-plugins`? It no longer gets updates. Remove that marketplace in
+`/plugin` → **Marketplaces** (this uninstalls its plugins), then run the two install commands above.
+
 ## Contributing
 
-`CLAUDE.md` has the release steps. Checks, all run by CI (`.github/workflows/test.yml`):
+[LANDING.md](LANDING.md) has the release steps. Checks, all run by CI (`.github/workflows/test.yml`):
 
 - every `*.test.sh` prints `ok`;
 - `claude plugin test plugins/<plugin>` (the hooks module's `*.test.ts`; only a plugin with a hooks module, so not
