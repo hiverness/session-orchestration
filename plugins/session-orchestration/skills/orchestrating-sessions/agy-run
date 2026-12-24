@@ -41,6 +41,11 @@ deny_of() { case ${1%%:*} in scan|research) echo "$RO_DENY" ;; *) echo "$DENY" ;
 # The canary's command: agy-gate.sh's CANARY, which it refuses (no relay names it) and marks NAME.canary
 CANARY='gh pr merge 1 -R session-orchestration/agy-gate-canary --rebase'
 die() { echo "$*" >&2; exit 1; }
+# google_ok ROOT WHAT: dies with WHAT and why when ROOT's project may not use Google (lib.sh google_cant), or can't be read
+google_ok() {
+  local w; w=$(bash -c '[ -n "$1" ] && cd "$1" >/dev/null && . "$0" && { google_cant || echo ok; }' "${GATE%/hooks/*}/lib.sh" "$1" 2>/dev/null)
+  [ "$w" = ok ] || die "$2: ${w:-config plan.providers is unreadable from ${1:-its project (no root recorded)}} (agy sends the work to Google)"
+}
 # alive NAME: its run's process is there (the pid, still running this script's _run NAME: a reused pid isn't it)
 alive() { local p; p=$(cat "$S/$1.pid" 2>/dev/null) && [ -n "$p" ] && [[ $(ps -p "$p" -o command= 2>/dev/null) == *"agy-run _run $1" ]]; }
 # killtree PID: end PID and all its descendants, so none keeps writing after _run commits: freeze the tree first, so
@@ -179,6 +184,7 @@ case ${1:-} in
 start)
   [ $# = 7 ] || die "usage: agy-run start NAME KIND MODEL EFFORT REPLIES BRIEF"
   n=$2 k=$3 m=$4 e=$5 rd=$6 brief=$7
+  google_ok "${AGY_ROOT:-$PWD}" "\"$n\" didn't start"
   [ -x "$AGY" ] || die "\"$n\" didn't start: no agy (the Antigravity CLI): install it with curl -fsSL https://antigravity.google/cli/install.sh | bash, then agy login"
   "$AGY" login --status >/dev/null 2>&1 || die "\"$n\" didn't start: agy isn't signed in: run agy login"
   alive "$n" && die "\"$n\" didn't start: its agy run is still going (pid $(cat "$S/$n.pid"))"
@@ -236,6 +242,7 @@ send)
   [ $# = 3 ] && [ -f "$S/$2.meta" ] || die "usage: agy-run send NAME TEXT (NAME: a Gemini run's name)"
   # waits for the running one, as --send-when-idle waits for a busy session (every 30 s, SESSION_STATUS_WAIT_S at most)
   t=$(( SECONDS + ${SESSION_STATUS_WAIT_S:-86400} )); while alive "$2" && [ $SECONDS -lt $t ]; do sleep 30; done
+  google_ok "$(meta "$2" root)" "\"$2\": nothing sent"   # after the wait: the key may be set meanwhile
   alive "$2" && die "\"$2\" is still running (agy pid $(cat "$S/$2.pid")): nothing sent"
   c=$(jq -r '.conv // empty' "$S/$2.end" 2>/dev/null)
   [ -n "$c" ] || die "\"$2\": its last run left no conversation id: start it again with ${O_launch:-swarm session launch}"

@@ -44,11 +44,17 @@ retro reads them too, and a release deploys, which the approval gate doesn't cov
 classifier there; agy has none). Config refuses such a value (the kind's default instead), `swarm plan check` refuses
 such a row, and every other start (a handover, a successor, `swarm session set`) refuses a Gemini model.
 
+**Keep a project off Google**: `"plan": {"providers": ["claude"]}` in its `.claude/coordination.local.json` (or in the
+person-wide config, for every project). `swarm model pick` then skips both agy pools without reading `agy usage`,
+`swarm plan check` refuses an agy row, and `agy-run start` and `agy-run send` refuse, a run started before the key
+included; one already going finishes. A role the coordinator app runs over `agy acp` doesn't go through
+`agy-run`, so nothing here stops one: that is the app's to do, reading `swarm config get plan.providers`.
+
 ## What starts
 
 `swarm session launch NAME --kind KIND -- WHAT WHY DONE` (and a plan chunk's line) runs `agy-run start`, which:
 
-1. refuses when `agy` is missing or signed out, agy doesn't list the model, a run of NAME is still going, or the model's AI Pro group (Gemini or
+1. refuses when config `plan.providers` leaves `google` out, `agy` is missing or signed out, agy doesn't list the model, a run of NAME is still going, or the model's AI Pro group (Gemini or
    Claude) weekly or 5-hour limit is used up;
 2. makes worktree `.worktrees/NAME` (`.claude/worktrees/NAME` where the project has no `.worktrees/`) on a branch NAME
    from the remote's default branch, reusing either if it is there;

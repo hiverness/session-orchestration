@@ -40,8 +40,8 @@ judged by pace, as `/usage` shows it: a window's pace room is what's left over t
 before its reset (100 on pace). A pool is short when a window's pace room is under 90 (87% with 6 days to go is short,
 87% with 2 hours to go is fine); a window with no clock running doesn't bind; a pool with no reading counts as room.
 `plan.pick.<kind>` is the rule: `order` (the default) takes the first entry with room, `headroom` the one with the
-most pace room (the lowest of its windows; no reading ranks last). An entry is skipped where it can't run: fable on no listed account, agy signed out, an
-agy model (`gemini-*` or `agy-*`) for `research` (agy can't read a page headless) or for `scan` under `tracker: jira`; a list with no
+most pace room (the lowest of its windows; no reading ranks last). An entry is skipped where it can't run: fable on no listed account, agy signed out,
+any agy model where `plan.providers` leaves `google` out, an agy model (`gemini-*` or `agy-*`) for `research` (agy can't read a page headless) or for `scan` under `tracker: jira`; a list with no
 entry but those is invalid. `swarm plan next` picks per runnable row the same way ([plans.md](../orchestrating-sessions/plans.md)). Every pool short:
 the one with the most pace room, noted; every one used up: exit 4, naming the resets. An effort is held at its model's top
 (an agy model's: the highest `agy models` lists it with). A subagent takes the first Claude entry's family.

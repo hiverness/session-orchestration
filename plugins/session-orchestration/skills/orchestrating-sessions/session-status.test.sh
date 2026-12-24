@@ -3748,6 +3748,49 @@ mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
 cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; echo '{"policy":{"max_effort":"low"}}' > "$a/.claude/coordination/coordination.json"
 [ "$(cfg "$a" policy.max_effort)" = max ] || { echo "config: the repo file set policy.max_effort"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"
+# plan.providers (person only): both unset, one per line; anything but a list of the two with claude in it, or a person
+# file that isn't an object, is claude only with a warning; the repo file neither sets it nor lifts a person-wide one
+cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; cp "$a/.claude/coordination.local.json" "$tmp/person.json"
+both=$'claude\ngoogle'; pvs() { (XDG_CONFIG_HOME=$tmp/pvc; export XDG_CONFIG_HOME; cfg "$a/sub" plan.providers 2>&1); }
+[ "$(pvs)" = "$both" ] || { echo "plan.providers unset: $(pvs)"; exit 1; }
+for v in '["claude"]=claude' '["google","claude"]=both' 'null=both'; do
+  jq --argjson v "${v%=*}" '.plan.providers = $v' "$tmp/person.json" > "$a/.claude/coordination.local.json"
+  w=${v#*=}; [ "$w" != both ] || w=$both; [ "$(pvs)" = "$w" ] || { echo "plan.providers $v: $(pvs)"; exit 1; }
+done
+for v in '["google"]' '["claud"]' '["claude","gogle"]' '"claude"' '[]' '""' false '{"claude":true}'; do
+  jq --argjson v "$v" '.plan.providers = $v' "$tmp/person.json" > "$a/.claude/coordination.local.json"
+  [ "$(pvs)" = "warning: config plan.providers=$v (a JSON list of claude and google, claude always in it) is not valid: claude only"$'\nclaude' ] || { echo "plan.providers $v: $(pvs)"; exit 1; }
+done
+echo '{"plan": {' > "$a/.claude/coordination.local.json"
+[ "$(pvs)" = "warning: config plan.providers ($a/.claude/coordination.local.json is not a JSON object) is not valid: claude only"$'\nclaude' ] || { echo "plan.providers, a broken person file: $(pvs)"; exit 1; }
+echo '{"plan":{"providers":["claude"]}} {}' > "$a/.claude/coordination.local.json"
+[ "$(pvs)" = "warning: config plan.providers ($a/.claude/coordination.local.json is not a JSON object) is not valid: claude only"$'\nclaude' ] || { echo "plan.providers, two objects: $(pvs)"; exit 1; }
+# a linked worktree outside the project reads the main checkout's person file
+jq '.plan.providers = ["claude"]' "$tmp/person.json" > "$a/.claude/coordination.local.json"
+git -C "$a" worktree add -q --detach "$tmp/beside"
+out=$(XDG_CONFIG_HOME=$tmp/pvc; export XDG_CONFIG_HOME; cfg "$tmp/beside" plan.providers 2>&1)
+[ "$out" = claude ] || { echo "plan.providers, a worktree beside the project: $out"; exit 1; }
+# also where the worktree commits a person file of its own without the key
+mkdir -p "$tmp/beside/.claude"; echo '{}' > "$tmp/beside/.claude/coordination.local.json"; git -C "$tmp/beside" add -f .claude/coordination.local.json
+out=$(XDG_CONFIG_HOME=$tmp/pvc; export XDG_CONFIG_HOME; cfg "$tmp/beside" plan.providers 2>&1)
+[ "$out" = claude ] || { echo "plan.providers, a committed person file in a worktree: $out"; exit 1; }
+git -C "$a" worktree remove --force "$tmp/beside"
+# a committed person file that names the key: claude only; without it, ignored as every committed one
+git -C "$a" add -f .claude/coordination.local.json
+[ "$(pvs)" = "warning: config plan.providers ($a/.claude/coordination.local.json is committed: a personal file is never read from git) is not valid: claude only"$'\nclaude' ] || { echo "plan.providers, a committed person file: $(pvs)"; exit 1; }
+cp "$tmp/person.json" "$a/.claude/coordination.local.json"
+[ "$(pvs)" = "$both" ] || { echo "plan.providers, a committed person file without the key: $(pvs)"; exit 1; }
+git -C "$a" rm -q --cached -f .claude/coordination.local.json
+echo '{"plan":{"providers":["claude"]}}' > "$a/.claude/coordination/coordination.json"
+[ "$(pvs)" = "$both" ] || { echo "plan.providers: the repo file set it: $(pvs)"; exit 1; }
+mkdir -p "$tmp/pvc/session-orchestration"; echo '{"plan":{"providers":["claude"]}}' > "$tmp/pvc/session-orchestration/config.json"
+for v in '{"plan":null}' '{"plan":{"providers":["claude","google"]}}'; do
+  echo "$v" > "$a/.claude/coordination/coordination.json"
+  [ "$(pvs)" = claude ] || { echo "plan.providers: the repo file's $v lifted the person-wide one: $(pvs)"; exit 1; }
+done
+jq '.plan.providers = ["claude","google"]' "$tmp/person.json" > "$a/.claude/coordination.local.json"
+[ "$(pvs)" = "$both" ] || { echo "plan.providers: the project's person file over the person-wide one: $(pvs)"; exit 1; }
+mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; mv "$tmp/person.json" "$a/.claude/coordination.local.json"
 # ui.language (person only): en by default, uk when set, a language it has no labels for falls back with a warning
 cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; cp "$a/.claude/coordination.local.json" "$tmp/person.json"
 jq '.ui.language = "uk"' "$tmp/cfg.json" > "$a/.claude/coordination/coordination.json"
@@ -4153,6 +4196,9 @@ out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never g
 jq '.policy.modes = ["default"]' "$tmp/sj" > "$sj"
 out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never go in a team file: policy.modes' <<<"$out" ||
   { echo "init (s1) policy person key: $out"; exit 1; }
+jq '.plan.providers = ["claude"]' "$tmp/sj" > "$sj"
+out=$(init "$s" --write --shared) || :; grep -qF 'has person keys, which never go in a team file: plan.providers' <<<"$out" ||
+  { echo "init (s1) plan.providers person key: $out"; exit 1; }
 cp "$tmp/sj" "$sj"
 # the facts are scrubbed too: one with a home path never reaches the committed repo file
 out=$(init "$s" --write --shared 'branch_pattern=~/b/<key>') || :
@@ -5208,7 +5254,7 @@ rc=0; out=$(run --plan "$plan" --check) || rc=$?
 c6: unknown dep 9
 c6: unknown kind planning
 c6: no done-when
-c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort in agy models)
+c6: model/effort opus is not like opus/medium (efforts: low medium high xhigh max; fable only under an account fable.accounts lists; gemini-*/agy-* never for release or research, nor past its top effort in agy models, nor where plan.providers leaves google out)
 cycle: c6 → c6
 c2 and c3 both touch docs/*.md ~ docs/guide.md
 EOF
@@ -6824,6 +6870,25 @@ printf '# PROJ-10\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Mode
   out=$({ run --plan "$pd/PROJ-10.md" --check || :; }) &&
   grep -q '^c2: model/effort agy-claude-sonnet-5-5/low is not like' <<<"$out" &&
   grep -q '^c3: model/effort agy-claude-opus-5-5/xhigh is not like' <<<"$out" || { echo "--plan agy-claude: $out"; exit 1; }
+# plan.providers without google: no way in reaches agy (this one logs every call): agy-run start, also as a plan row's
+# line, a follow-up to an earlier run, by name or by agy-run send; --launch starts the default, --plan writes no agy line
+printf '#!/bin/sh\necho "$*" >> %s/agy-calls; exit 1\n' "$tmp" > "$tmp/bin/agy"; chmod +x "$tmp/bin/agy"
+echo brief > "$tmp/brief"; why='plan.providers allows only claude (agy sends the work to Google)'
+ar() { (cd "$root" && HOME=$tmp AGY=$tmp/bin/agy AGY_ROOT=$root bash "$here/agy-run" "$@" 2>&1); }
+echo '{"plan": {"providers": ["claude"], "models": {"build": "gemini-4-neon/high"}}}' > "$gcf"
+[ -f "$tmp/.cache/session-status/agy/ABC-60-gem.end" ] || { echo "no earlier run to follow up"; exit 1; }
+rc=0; out=$(ar start PROJ-9-c1 build gemini-4-neon medium "$pd" "$tmp/brief") || rc=$?
+[ "$rc" = 1 ] && [ "$out" = "\"PROJ-9-c1\" didn't start: $why" ] || { echo "plan.providers, agy-run start: $rc $out"; exit 1; }
+rc=0; out=$(ar send ABC-60-gem more) || rc=$?
+[ "$rc" = 1 ] && [ "$out" = "\"ABC-60-gem\": nothing sent: $why" ] || { echo "plan.providers, agy-run send: $rc $out"; exit 1; }
+rc=0; out=$(run --send-when-idle ABC-60-gem more 2>&1) || rc=$?
+[ "$rc" != 0 ] && [[ $out == *"nothing sent: $why"* ]] || { echo "plan.providers, --send-when-idle: $rc $out"; exit 1; }
+out=$(run --plan "$pd/PROJ-10.md" --next 2>&1) || :; [[ $out != *'agy-run start'* ]] || { echo "plan.providers, a plan row: $out"; exit 1; }
+out=$({ run --plan "$pd/PROJ-10.md" --check || :; }); grep -q '^c1: model/effort agy-claude-opus-5-5/high is not like .*plan.providers' <<<"$out" || { echo "plan.providers, --check: $out"; exit 1; }
+out=$(run --launch ABC-82-prov --kind build -- a b c 2>&1) && [[ $out == *'started "ABC-82-prov" (abcdef12) · build opus/medium'* ]] || { echo "plan.providers, --launch: $out"; exit 1; }
+[ ! -e "$tmp/agy-calls" ] || { echo "plan.providers: agy was called: $(cat "$tmp/agy-calls")"; exit 1; }
+echo '{"plan": {"models": {"build": "gemini-4-neon/high"}}}' > "$gcf"; ar start PROJ-9-c1 build gemini-4-neon medium "$pd" "$tmp/brief" >/dev/null || :
+[ -e "$tmp/agy-calls" ] || { echo "without the key, agy-run start never got to agy: the checks above prove nothing"; exit 1; }
 rm -f "$tmp/agy-frac"; mv "$tmp/claude.keep" "$tmp/bin/claude"
 fi
 
@@ -6952,6 +7017,24 @@ cfg '{"tracker": "jira", "plan": {"models": {"research": ["agy-claude-opus-5-5/h
   [ "$(pk scan)" = '--model haiku --effort low' ] && grep -q 'skipped agy-claude-sonnet-5-5/low: agy has no Jira' "$tmp/err" ||
   { echo "agy-claude research/jira: $(cat "$tmp/err")"; exit 1; }
 rm -f "$tmp/cw" "$tmp/c5" "$tmp/cnull" "$tmp/pool-agy-reads"
+# plan.providers ["claude"]: both agy pools are skipped, however much room they have, and agy isn't asked; a list or a
+# single value of agy models only starts on the kind's default, with the reason; both named is as unset
+P='"providers": ["claude"]'; gm 4 0; cl 50 5; why='plan.providers allows only claude'
+cfg "{\"plan\": {$P, \"models\": {\"build\": [\"gemini-4-neon/high\", \"agy-claude-opus-5-5/high\", \"opus/medium\"]}}}"
+[ "$(pk build)" = '--model opus --effort medium' ] && grep -q "^build: opus/medium (order, 3rd of 3): .*; skipped gemini-4-neon/high: $why; skipped agy-claude-opus-5-5/high: $why" "$tmp/err" ||
+  { echo "plan.providers, order: $(cat "$tmp/err")"; exit 1; }
+[ ! -e "$tmp/pool-agy-reads" ] || { echo "plan.providers: the pick asked agy"; exit 1; }
+cfg "{\"plan\": {$P, \"models\": {\"build\": [\"gemini-4-neon/high\", \"opus/medium\"]}, \"pick\": {\"build\": \"headroom\"}}}"
+[ "$(pk build)" = '--model opus --effort medium' ] && grep -q "gemini-4-neon/high: $why" "$tmp/err" || { echo "plan.providers, headroom: $(cat "$tmp/err")"; exit 1; }
+for v in '["gemini-4-neon/high", "agy-claude-opus-5-5/high"]' '"gemini-4-neon/high"' '"agy-claude-opus-5-5/high"'; do
+  cfg "{\"plan\": {$P, \"models\": {\"build\": $v}}}"
+  [ "$(pk build)" = '--model opus --effort medium' ] && grep -q "^warning: config plan.models.build=.* is not valid ($why): using the default$" "$tmp/err" ||
+    { echo "plan.providers, only agy models $v: $(pk build; cat "$tmp/err")"; exit 1; }
+done
+[ ! -e "$tmp/pool-agy-reads" ] || { echo "plan.providers: a default start asked agy"; exit 1; }
+cfg '{"plan": {"providers": ["claude", "google"], "models": {"build": ["gemini-4-neon/high", "opus/medium"]}}}'
+[ "$(pk build)" = '--model gemini-4-neon --effort high' ] || { echo "plan.providers, both: $(cat "$tmp/err")"; exit 1; }
+rm -f "$tmp/pool-agy-reads"
 # Another account (features.accounts on, .claude-work sharing the transcripts): a Claude entry starts under the
 # account with the most pace room, ties to this one, never under one with no live reading (none, or its reset
 # passed). The pick's first line gains the account; --kind says so on stderr, --launch starts under it, --plan --next
