@@ -1,0 +1,5 @@
+project	session	name	start	end	turns	peak_ctx	compacts	out_tok	cache_write	cache_read	usd	human_msgs	denials	bang_cmds	asks	tool_errs	xmsg_in	sendmsg	first_prompt	rates
+other	dddddddd	other-fix	2026-10-13T11:00	2026-10-13T11:01	1	3000	0	100	0	0	0.01	1	0	0	0	0	0	0	Work on other-fix: the parser	85ac98fa
+proj	bbbbbbbb	proj-cart-review-proj-5-r1	2026-10-13T09:30	2026-10-13T09:31	1	22000	0	1000	20000	0	0.19	1	0	0	0	0	0	0	Review o/proj#5	85ac98fa
+proj	c0c0c0c0	proj-coordinator	2026-10-13T08:00	2026-10-13T08:00	1	40500	0	300	25000	15000	0.21	1	0	0	0	0	0	0	Act as a coordinator.	85ac98fa
+proj--worktrees-proj-cart	aaaaaaaa	proj-cart	2026-10-13T09:00	2026-10-13T11:50	5	65610	0	1690	35400	274400	0.38	1	1	0	0	1	0	1	Work on proj-cart: round the totals	85ac98fa

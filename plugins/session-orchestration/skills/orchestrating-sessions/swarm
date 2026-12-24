@@ -236,6 +236,9 @@ exit_fault() {
 exit() { local r=$?; SS_AT=${BASH_SOURCE[1]:-}:${BASH_LINENO[0]:-}; builtin exit "${1:-$r}"; }
 trap 'exit_fault $?' EXIT
 [ "${1:-}" = --config ] && { config "${2:-}"; exit; }
+MAX_RESUME=${SESSION_STATUS_MAX_RESUME:-200000}
+# --resume-limit: the tokens of context over which a session isn't resumed for a follow-up, for the app
+[ "${1:-}" = --resume-limit ] && { [ $# = 1 ] || { echo "usage: ${O_resume_limit:-swarm session resume-limit}" >&2; exit 2; }; echo "$MAX_RESUME"; exit; }
 [ "${1:-}" = --section ] && { section_text "$(find_root)"; exit 0; }
 # --remote add NAME --purpose 'LINE' | --remote remove NAME: the person's remote.tsv row (lib.sh remote_registry) for
 # one of their coordinators on another computer, same claude.ai account (features/remote.md): added once ListAgents lists
@@ -394,18 +397,26 @@ bg_cmd() {
 # start_session's model and effort too. Then lib.sh denied_tools' flag: the tools a task of KIND goes without.
 # A plan.models list: lib.sh pick_model takes the entry, its reason one stderr line, its index and rule logged as alt
 # and pick; exit 4 when every pool is used up or can't run KIND. The effort is held at the model's top (effort_cap).
+# --json in place of NAME: the same lookup as one JSON object (status-reference.md; a size too), nothing claimed or logged.
 if [ "${1:-}" = --kind ]; then
   k=${2:-} sz=; [[ $k =~ ^(.+):([SML])$ ]] && { k=${BASH_REMATCH[1]}; sz=${BASH_REMATCH[2]}; }
-  { { [ $# = 2 ] && [ -z "$sz" ]; } || { { [ $# = 3 ] || { [ $# = 4 ] && [ "$4" = --anyway ]; }; } && [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; }; } &&
+  json=; [ "$#:${3:-}" != 3:--json ] || { json=1; set -- "$1" "$2"; }
+  { { [ $# = 2 ] && { [ -z "$sz" ] || [ -n "$json" ]; }; } || { { [ $# = 3 ] || { [ $# = 4 ] && [ "$4" = --anyway ]; }; } && [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; }; } &&
     me=$(config "plan.models.$k" 2>&1) ||
-    { echo "usage: ${O_kind:-swarm model pick} design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L] [SESSION-NAME [--anyway]] (SESSION-NAME: a letter or digit, then letters, digits, \`.\`, \`_\`, \`-\`, at most 80)" >&2; exit 2; }
+    { echo "usage: ${O_kind:-swarm model pick} design|build|mechanical|review|release|scan|coordinator|retro|research[:S|M|L] [SESSION-NAME [--anyway] | --json] (SESSION-NAME: a letter or digit, then letters, digits, \`.\`, \`_\`, \`-\`, at most 80)" >&2; exit 2; }
   grep -F '(plan.providers ' <<<"$me" >&2 || :   # why a kind of Google models only starts on its default
   me=${me##*$'\n'}
   # a list (lib.sh pick_model): the pick first, so a refused one (exit 4) claims nothing; its reason on stderr, and in
   # PICK_FILE for --launch's started line
-  m=${me%%/*} e=${me#*/} alt= pr= acct=
+  m=${me%%/*} e=${me#*/} alt= pr= acct= pk= af=
   if [[ $me == *,* ]]; then
-    pk=$(pick_model "$k" "$me") || { echo "$pk" >&2; exit 4; }
+    [ -z "$json" ] || af=$(mktemp) || exit 1
+    pk=$(AT_FILE=$af pick_model "$k" "$me") || {
+      echo "$pk" >&2
+      [ -z "$json" ] || { jq -nc --arg why "$pk" --arg at "$(cat "$af")" '{why: $why} + if $at == "" then {} else {at: ($at | tonumber)} end'; rm -f "$af"; }
+      exit 4
+    }
+    [ -z "$af" ] || rm -f "$af"
     read -r m e alt acct <<<"${pk%%$'\n'*}"; pr=$(config "plan.pick.$k"); pk=${pk#*$'\n'}
     echo "$pk" >&2; [ -z "${PICK_FILE:-}" ] || printf '%s\n' "$pk" ${acct:+"$acct"} > "$PICK_FILE"
     # another account (features/accounts.md, Starting under another account): --launch reads it from PICK_FILE; a
@@ -422,8 +433,16 @@ if [ "${1:-}" = --kind ]; then
   fi
   case $sz in S) e=$(effort_step "$e" -1) ;; L) e=$(effort_step "$e" 1) ;; esac
   e=$(effort_cap "$e" "$m")   # an agy model's top is what agy lists
+  # the --json answer: kind_json RUNNER [ADVISOR]
+  kind_json() {
+    local d; d=$(denied_tools "$k")
+    jq -nc --arg m "$m" --arg e "$e" --arg r "$1" --arg acct "$([ "$1" = agy ] || echo "${acct:-$(pre_dir claude)}")" --arg d "${d#*=}" --arg a "${2:-}" --arg why "${pk:-$k: $m/$e (plan.models.$k)}" '
+      {model: $m, effort: $e, runner: $r} + (if $acct == "" then {} else {account: $acct} end) +
+      {flags: ({disallowedTools: ($d | split(","))} + if $a == "" then {} else {advisor: $a} end), why: $why}'
+  }
   # an agy model (features/gemini.md): no advisor, no tool flags; it starts on agy, so a hand-pasted claude --bg won't do
   if agy_model "$m"; then
+    [ -z "$json" ] || { kind_json agy; exit; }
     [ $# -lt 3 ] || ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
     echo "--model $m --effort $e"
     # (not under --launch, which starts it so: CLAIM_RERUN is its)
@@ -435,6 +454,7 @@ if [ "${1:-}" = --kind ]; then
   elif ! FABLE_OK=1 advisor_ok "$m" "$a"; then echo "plan.advisor.$k=$a doesn't pair with $m (an advisor ranks at or above the model, none on fable): no --advisor" >&2
   elif ! FABLE_ACCT=${acct:-${FABLE_ACCT:-}} advisor_ok "$m" "$a"; then echo "plan.advisor.$k=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor" >&2
   else adv=$a; fi
+  [ -z "$json" ] || { kind_json claude "$adv"; exit; }
   [ $# -lt 3 ] || ADVISOR=$adv ALT=$alt PICK=$pr usage "$k" start "$m" "$e" "$3" ${sz:+"$sz"}
   echo "--model $(printf %q "$m") --effort $e${adv:+ --advisor $adv}$(denied_tools "$k")"   # %q: a [1m] model would glob where it's pasted
   # Desktop with sidebar tasks: the pair as start_session's arguments too (stderr: stdout stays the flags to paste)
@@ -738,8 +758,10 @@ sent_marks() {
 # Under any account sharing this transcript store, whatever this project's features.accounts says (as coord_live).
 # Then a Remote block, whatever the registry holds: remote.tsv's rows (--remote add).
 if [ "${1:-}" = --coordinators ]; then
-  tsv=; [ "${2:-}" != --tsv ] || { tsv=1; set -- "$1"; }
-  [ $# = 1 ] || { echo "usage: ${O_coordinators:-swarm coord list} [--tsv]" >&2; exit 2; }
+  tsv= hdr=; [ "${2:-}" != --tsv ] || { tsv=1; [ "${3:-}" != --header ] || { hdr=1; set -- "$1" "$2" "${@:4}"; }; set -- "$1" "${@:3}"; }
+  [ $# = 1 ] || { echo "usage: ${O_coordinators:-swarm coord list} [--tsv [--header]]" >&2; exit 2; }
+  # the names of the printf fields below: status-reference.md, fixtures/
+  [ -z "$hdr" ] || echo $'name\troot\taccount\tstate\thost\taddress\tthis\tinbox\tparent\tpurpose\tlive_name'
   # Remote Control rows are SendMessage names; link rows (features/remote.md, Links) go through --link send.
   remote_block() {
     local l; l=$(awk -v cmd="${O_link__send:-swarm link send}" -F'\t' '$2 == "rc" { print "  " $1 " · another computer (Remote Control): SendMessage by name while this session is connected to Remote Control · " $3 }
@@ -2634,7 +2656,7 @@ pr_triage() {
   u=$(git -C "$cwd" remote get-url origin 2>/dev/null); u=${u%.git}; [ "${u##*[/:]}" = "${pr%%#*}" ] || return 0
   # the whole context goes to haiku uncached: none over what --send-when-idle resumes
   c=$(activity_of "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id"*.jsonl 2>/dev/null | head -1)" 2>/dev/null | cut -f4)
-  [ "${c:-0}" -le "${SESSION_STATUS_MAX_RESUME:-200000}" ] || return 0
+  [ "${c:-0}" -le "$MAX_RESUME" ] || return 0
   prompt="PR event triage, before this event reaches you: PR $pr ($key): $ev on $sha. You are a read-only copy of this session on a small model, and only your last line is read. Change nothing and post nothing: only gh pr checks/view/diff and gh run list/view run (pipe into grep, head or tail; a > redirect is denied). (1) Which check and step failed: gh pr checks ${pr##*#}; gh run view RUN; gh run view RUN --log-failed | grep -n -m20 -e FAIL -e 'not ok' -e error. (2) Is it this PR's change? Compare the failing test or file with gh pr diff ${pr##*#} --name-only, and whether the base branch or other PRs failed the same way lately: gh run list --status failure -L 10. (3) Changes requested: gh pr view ${pr##*#} --comments; a person's request not yet addressed at this head is real. Verdicts: flake: not from this PR's change, and a rerun would likely pass (a timeout, a runner, network or service error, a test failing the same way elsewhere); noise: nothing for this session to do (already fixed at the PR's head, an old run, a bot's comment that asks nothing of this PR); real: anything else, and whenever you couldn't read the failure or are unsure. Last line, alone: the verdict word, a colon, and the reason in one line under 200 characters (the failing line, or the run that failed the same way)."
   # dontAsk with no hooks (a hook's allow beats a deny rule): only the allowed commands and Claude Code's read-only
   # ones run (a pipe into grep too; a > redirect is denied), but git is denied: its diff/log --output writes a file and
@@ -3283,7 +3305,7 @@ KEYRE=$(key_re "$ADAPTER")
 ACT=; SEND=; COMPACT=; HANDOVER=; PEEK=; WHERE=; ALLP=; YDAY=; SET=
 case "${1:-}" in --activity) ACT=1; shift ;; --send-when-idle) SEND=1; shift ;; --compact|--stop) COMPACT=$1; shift ;; --handover) HANDOVER=1; shift ;;
   --peek) PEEK=1; shift ;; --dir|--diff) WHERE=$1; shift ;; --yesterday) YDAY=1; shift ;; --set) SET=1; shift ;; esac
-[ -n "$ACT" ] && [ "${1:-}" = --all-projects ] && { ALLP=1; shift; }
+HDR=; while [ -n "$ACT" ]; do case "${1:-}" in --header) HDR=1 ;; --all-projects) ALLP=1 ;; *) break ;; esac; shift; done
 # --activity --roots DIR…: one listing and one read per transcript for several projects. $TMP/roots: DIR<TAB>ROOT per
 # root and each of its adapter's session-dirs (the adapters asked at once).
 ROOTS=
@@ -3880,7 +3902,7 @@ fi
 # in the resume's text or printed above its `send:` line. A relay is never held (exit 6), nor sent beside held ones.
 if [ -n "$SEND" ]; then
   too_big() {  # TRANSCRIPT NAME ID
-    local c max=${SESSION_STATUS_MAX_RESUME:-200000}
+    local c max=$MAX_RESUME
     c=$(activity_fields "$1" | cut -f4); [ "${c:-0}" -gt "$max" ] || return 1
     echo "\"$2\" (${3:0:8}) holds $c tokens of context, over $max: not resumed for a follow-up. Hand its task to a fresh session: $(app_hosted && echo "$app_fresh" || echo "bash $(printf %q "$SELF") ${o_handover:-session handover} $3 -- '<what next>'")"
   }
@@ -4244,6 +4266,8 @@ fi
 awk -F'\t' -v r="$ROOT" 'index($6, r) == 1' "$TMP/agents.all" > "$TMP/agents"
 
 if [ -n "$ACT" ]; then
+  # the names of the printf fields below: status-reference.md, fixtures/
+  [ -z "$HDR" ] || echo $'id\tname\tstate\twritten\tdoing\tsince\tlast\tcontext\twindow\tstatus\tkind\tcwd\tprefix\thost'"${ROOTS:+$'\t'root}"
   tr '\t' '\037' < "$TMP/agents.all" | while IFS=$'\037' read -r id name st pre _ cwd kind status _ _ host rt; do
     f=$(transcript_of "$id"); [ -n "$f" ] || continue
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "$id" "$name" "$st" "$(mtime "$f")" "$(activity_fields "$f")" "$status" "$kind" "$cwd" "$pre" "$host" "${ROOTS:+	$rt}"

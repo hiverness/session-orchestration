@@ -1,0 +1,4 @@
+id	name	state	written	doing	since	last	context	window	status	kind	cwd	prefix	host	root
+c0c0c0c0-1111-4111-8111-111111111111	proj-coordinator	idle	1791892200	Bash: /p/swarm coord start	1791878420	One task runs: proj-cart.	40500	200000	idle	interactive	/home/u/proj	claude	app	/home/u/proj
+aaaaaaaa-1111-4111-8111-111111111111	proj-cart	working	1791892200	Watching main	1791892200	Watching the run on main.	65610	200000	busy	background	/home/u/proj/.worktrees/proj-cart	claude	background	/home/u/proj
+dddddddd-1111-4111-8111-111111111111	other-fix	waiting	1791892200	Run the tests	1791889260		3000	200000	waiting	interactive	/home/u/other	claude	terminal	/home/u/other

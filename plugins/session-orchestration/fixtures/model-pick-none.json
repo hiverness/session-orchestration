@@ -1,0 +1,1 @@
+{"why":"plan.models.build: every pool is used up or can't run build (gemini-4-neon/high: Gemini weekly 100% (resets in 3d 12h) (as of 12:00); opus/medium: Claude ~/.claude weekly 100% (resets in 1d 0h) (as of 12:00)): swarm session launch NAME --kind build --at '2026-10-14 12:01' … starts it then","at":1791979200}

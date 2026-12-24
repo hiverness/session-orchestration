@@ -1,0 +1,1 @@
+{"model":"gemini-4-neon","effort":"high","runner":"agy","flags":{"disallowedTools":["AskUserQuestion","ScheduleWakeup"]},"why":"build: gemini-4-neon/high (order, 1st of 2): Gemini weekly 4% (resets in 3d 12h) (as of 12:00)"}

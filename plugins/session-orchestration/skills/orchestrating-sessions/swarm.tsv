@@ -29,6 +29,7 @@ session overlap	--overlap
 session remove-worktree	--remove-worktree
 session open	--open
 session prev-name	--prev-name
+session resume-limit	--resume-limit
 model pick	--kind
 land	--land
 approval list	--approvals

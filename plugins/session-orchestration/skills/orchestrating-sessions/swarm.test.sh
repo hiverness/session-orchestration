@@ -178,6 +178,7 @@ session overlap|
 session remove-worktree|
 session open|
 session prev-name|
+session resume-limit|x
 model pick|
 land|
 approval relay|

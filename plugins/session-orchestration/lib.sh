@@ -839,7 +839,7 @@ claude_pool() {
 # pace): the one with the most pace room that isn't used up, noted. Two lines on stdout: "MODEL EFFORT ALT [DIR]"
 # (ALT: its index, 0 the first; DIR: the config dir of the account it starts under, only when not the caller's) and
 # the reason (`KIND: M/E (RULE, Nth of N): …`, never `—`). None: exit 4 with one line naming each entry's state and
-# the --at that starts it after the first reset.
+# the --at that starts it after the first reset (AT_FILE, when set, gets that reset itself: epoch s, else empty).
 pick_model() {
   local k=${1%%:*} rule l i m p s cs= fs= gs= as= pick= best=-1 unk= sp= spl=-1 note= why at= r
   local POOL_CACHE=${POOL_CACHE:-} _pc= own=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
@@ -870,6 +870,7 @@ pick_model() {
     why=; for i in "${!l[@]}"; do why+="${why:+; }${l[i]}: ${D[i]}"
       [ -z "${R[i]}" ] || [ "${R[i]}" -ge "${at:-9999999999}" ] || at=${R[i]}; done
     [ -z "$_pc" ] || rm -rf "$_pc"
+    [ -z "${AT_FILE:-}" ] || printf '%s' "$at" > "$AT_FILE"
     echo "plan.models.$k: every pool is used up or can't run $k ($why)${at:+: ${O_launch:-swarm session launch} NAME --kind $1 --at '$(epochfmt $(( at + 60 )) '%Y-%m-%d %H:%M')' … starts it then}"
     return 4
   fi

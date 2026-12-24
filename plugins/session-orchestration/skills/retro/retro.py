@@ -58,7 +58,9 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   rounds past the first, with OWNER/REPO), follow-up PRs (same branch later, or fixes/reverts/follow-up next to #N); `-`
                                   when none or unmeasured. PRS_JSON adds headRefName, isCrossRepository, reviews, title,
                                   body; RUNS_JSON: headBranch, conclusion, attempt, createdAt. A `quality KIND n=…` line
-                                  per kind ends with the merging sessions' median $ per PR they merged
+                                  per kind ends with the merging sessions' median $ per PR they merged.
+                                  --json: one object instead, {totals, gemini (or null), quality: [per PR], kinds: [per
+                                  kind]}, null for unmeasured (../../fixtures/merges.json)
   spend [days=7] DIR              where the window's spend went, as Markdown: by account, project, session, kind,
                                   model, trigger and context size; rebuilds of big contexts, wakes, test runs, gh
                                   calls and why they failed, handovers (--handover, a coordinator's --successor). Writes
@@ -111,6 +113,8 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   Claude or unmeasured); a sized start (--kind build:L) groups as build:L, one with an
                                   advisor (plan.advisor.KIND) as build+fable. No usage log, or one starting after the
                                   window's end: `unmeasured: WHY` on stderr, exit 2 (chunks says it too, and goes on).
+                                  --json: {unmeasured: WHY or null, rows: [one object per row, by column name]}, null
+                                  for `-`, exit 0
                                   With --project, starts joined only to other projects' sessions are left out
   marks [days=28]                 per model id (as handoff.models keys it), non-coordinator sessions: sessions, USD,
                                   peak context (median, p90), soft and hard context-watch hits, growth per request
@@ -192,6 +196,7 @@ RATES_ID = hashlib.sha256(repr(RATES_ALL or RATES).encode()).hexdigest()[:8]   #
 HOME = os.path.expanduser("~")
 P = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
 END = time.time()
+JSON = False   # --json: kinds and merges print one JSON object in place of their lines
 
 
 def window(days):
@@ -1222,6 +1227,9 @@ def kinds(days=7):
     joins none (a failed launch, a start without sess) stays, unjoined."""
     window(days)
     if gap := log_gap():   # empty rows would read as no starts: a measured zero
+        if JSON:
+            print(json.dumps({"unmeasured": gap, "rows": []}))
+            return
         print(f"unmeasured: {gap}", file=sys.stderr)
         sys.exit(2)
     ss = stats()
@@ -1270,8 +1278,8 @@ def kinds(days=7):
         kind = o.get("what", "?") + (f":{o['size']}" if o.get("size") in ("S", "L") else "")   # M: as configured
         kind += f"+{o['advisor']}" if o.get("advisor") and isinstance(o["advisor"], str) else ""   # a trial arm: build+fable
         groups.setdefault((kind, model, effort), []).append((o["t"], g, e, alt))
-    print("kind\tmodel\teffort\tstarts\tjoined\tusd\tusd_median\tdone_share\thandovers\tnudges\tminutes_to_done\tescalations"
-          "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct\trates")
+    out = ["kind\tmodel\teffort\tstarts\tjoined\tusd\tusd_median\tdone_share\thandovers\tnudges\tminutes_to_done\tescalations"
+           "\tadvisor_calls_median\tadvisor_usd\tfallback\tpool_pct\trates"]
     for (kind, model, effort), rows in sorted(groups.items()):
         alts = [a for _, _, _, a in rows if a is not None]
         fallback = sum(1 for a in alts if a > 0) if alts else "-"
@@ -1288,25 +1296,32 @@ def kinds(days=7):
                 pool_pct = "~"
             else:
                 pool_pct = "-"
-            print("\t".join(map(str, [kind, model, effort, len(rows), len(j), "-", "-",
-                                      f"{done_n / len(j):.2f}" if j else "-", 0,
-                                      sum(r["nudges"] for r in j),
-                                      round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
-                                      "-", "-", fallback, pool_pct, RATES_ID])))
+            out.append("\t".join(map(str, [kind, model, effort, len(rows), len(j), "-", "-",
+                                           f"{done_n / len(j):.2f}" if j else "-", 0,
+                                           sum(r["nudges"] for r in j),
+                                           round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
+                                           "-", "-", fallback, pool_pct, RATES_ID])))
         else:
             j = [(t, g) for t, g, _, _ in rows if g]
             cost = [sum(s["usd"] for s in g) for _, g in j]
             done = [min((s["done_at"] for s in g if s["done_at"]), default="") for _, g in j]
             mins = [(epoch(d) - t) / 60 for (t, _), d in zip(j, done) if d]
-            print("\t".join(map(str, [kind, model, effort, len(rows), len(j), round(sum(cost), 2),
-                                      round(statistics.median(cost), 2) if cost else "-",
-                                      f"{len(mins) / len(j):.2f}" if j else "-",
-                                      sum(1 for _, g in j for s in g if s.get("handoff")),
-                                      sum(s["nudges"] for _, g in j for s in g),
-                                      round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
-                                      statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
-                                      round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2),
-                                      fallback, "-", RATES_ID])))
+            out.append("\t".join(map(str, [kind, model, effort, len(rows), len(j), round(sum(cost), 2),
+                                           round(statistics.median(cost), 2) if cost else "-",
+                                           f"{len(mins) / len(j):.2f}" if j else "-",
+                                           sum(1 for _, g in j for s in g if s.get("handoff")),
+                                           sum(s["nudges"] for _, g in j for s in g),
+                                           round(statistics.median(mins)) if mins else "-", sum(e for _, _, e, _ in rows),
+                                           statistics.median(sum(s["adv"] for s in g) for _, g in j) if j else "-",
+                                           round(sum((s["adv_usd"] for _, g in j for s in g), 0.0), 2),
+                                           fallback, "-", RATES_ID])))
+    if not JSON:
+        print("\n".join(out))
+        return
+    head, *rows = [l.split("\t") for l in out]
+    text = ("kind", "model", "effort", "rates")   # the rest are numbers, but for pool_pct's `~`
+    print(json.dumps({"unmeasured": None, "rows": [
+        {k: v if k in text or v == "~" else None if v == "-" else json.loads(v) for k, v in zip(head, r)} for r in rows]}))
 
 
 def marks(days=28):
@@ -3445,20 +3460,30 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
         m2m.append(mins(p["mergedAt"], r["ts"]))
         if r["session"] in sstart:
             s2m.append(mins(r["ts"], sstart[r["session"]]))
-    print(f"merge rows {len(ms)} distinct {len(nums)} dup {sorted(n for n, c in nums.items() if c > 1)} not merged {sorted(notm)}")
-    print(f"merge cmd -> merged min: median {med(m2m):.0f} p90 {p90(m2m):.0f}; open -> merged median {med(o2m):.0f}; "
-          f"first activity in window -> merge cmd median {med(s2m):.0f} (n={len(s2m)})")
+    say = (lambda *_: None) if JSON else print
+    some = lambda xs, f: round(f(xs), 2) if xs else None
+    say(f"merge rows {len(ms)} distinct {len(nums)} dup {sorted(n for n, c in nums.items() if c > 1)} not merged {sorted(notm)}")
+    say(f"merge cmd -> merged min: median {med(m2m):.0f} p90 {p90(m2m):.0f}; open -> merged median {med(o2m):.0f}; "
+        f"first activity in window -> merge cmd median {med(s2m):.0f} (n={len(s2m)})")
     inwin = lambda ts: bool(ts) and not out_of(ts[:19])
     gm = [p for p in prs.values() if inwin(p.get("mergedAt"))]
-    print(f"host: merged in window {len(gm)} opened {sum(inwin(p.get('createdAt')) for p in prs.values())}")
+    opened = sum(inwin(p.get("createdAt")) for p in prs.values())
+    say(f"host: merged in window {len(gm)} opened {opened}")
     cost = {r["session"]: float(r["usd"] or 0) for r in mine or s}
     # the $ paid for the PRs those sessions merged in other repos too (their merge isn't checked: PRS_JSON lacks them)
     away = {r["id"] for r in tsv(d, "units.tsv") if r["kind"] == "merge" and r["session"] in cost and num(r).isdigit()
             and repo and "#" in r["id"] and r["id"].rpartition("#")[0] != repo}
     claude = len(seen) - len(gem) - len(other) + len(away)
-    print(f"Claude $ per Claude-merged PR ({f'sessions started in {name}' if mine else 'every session'}): "
-          f"{f'{usd_all / claude:.2f}' if claude else '-'} (${usd_all:.2f}, rates {rates_of(s)}, n={claude}, {len(away)} of them in other repos"
-          + (f"; {len(other)} more merged by sessions started elsewhere, left out with their $" if other else "") + ")")
+    say(f"Claude $ per Claude-merged PR ({f'sessions started in {name}' if mine else 'every session'}): "
+        f"{f'{usd_all / claude:.2f}' if claude else '-'} (${usd_all:.2f}, rates {rates_of(s)}, n={claude}, {len(away)} of them in other repos"
+        + (f"; {len(other)} more merged by sessions started elsewhere, left out with their $" if other else "") + ")")
+    obj = {"totals": {
+        "merge_rows": len(ms), "distinct": len(nums), "duplicates": sorted(n for n, c in nums.items() if c > 1), "not_merged": sorted(notm),
+        "command_to_merged_min_median": some(m2m, med), "command_to_merged_min_p90": some(m2m, p90),
+        "open_to_merged_min_median": some(o2m, med), "start_to_command_min_median": some(s2m, med), "start_to_command_n": len(s2m),
+        "host_merged": len(gm), "host_opened": opened, "claude_usd_per_pr": round(usd_all / claude, 2) if claude else None,
+        "claude_usd": round(usd_all, 2), "claude_merged": claude, "claude_merged_other_repos": len(away),
+        "claude_merged_elsewhere": len(other), "claude_scope": name if mine else None, "rates": rates_of(s)}, "gemini": None}
     # a run without an end lasted at most AGY_TIMEOUT (2h); its worktree is in its repo, its root may be a parent folder
     ran = [r for r in agy_runs() if (r["end_at"] or r["at"] + 7200) >= CUT and (not PROJECT_ROOT or PROJECT_ROOT(r["root"]))
            and (not name or name in (r["wt"] or r["root"]).split("/"))]
@@ -3472,20 +3497,25 @@ def merges(d="", prs_json="", days=7, repo="", runs_json=""):
                 and int(m.group(2)) in gem and (not repo or m.group(1) in (None, repo.split("/")[-1]))}
         pool, read = pool_used(ran), [r for r in ran if r["pool"] == "gemini" and None not in (r["u0"], r["u1"], r["end_at"])]
         about = "~" if any(r["nudges"] for r in read) else ""
-        print(f"Gemini, apart: merged {len(gem)}, runs {len(ran)}, weekly pool used {'-' if pool is None else f'{about}{pool}%'} (read on {len(read)}); its "
-              f"Claude-side overhead, inside the Claude $ above: reviewing ${sum(cost.get(x, 0) for x in rev):.2f} ({len(rev)} "
-              f"sessions), coordinating a share of the coordinators' ${coord:.2f} (all tasks, not split)")
-    quality(ms, prs, s, runs_json, repo)
+        obj["gemini"] = {"merged": len(gem), "runs": len(ran), "pool_pct": pool, "pool_pct_about": bool(about), "pool_read": len(read),
+                         "reviewing_usd": round(sum(cost.get(x, 0) for x in rev), 2), "reviewing_sessions": len(rev), "coordinating_usd": round(coord, 2)}
+        say(f"Gemini, apart: merged {len(gem)}, runs {len(ran)}, weekly pool used {'-' if pool is None else f'{about}{pool}%'} (read on {len(read)}); its "
+            f"Claude-side overhead, inside the Claude $ above: reviewing ${sum(cost.get(x, 0) for x in rev):.2f} ({len(rev)} "
+            f"sessions), coordinating a share of the coordinators' ${coord:.2f} (all tasks, not split)")
+    obj["quality"], obj["kinds"] = quality(ms, prs, s, runs_json, repo, say)
+    if JSON:
+        print(json.dumps(obj))
 
 
-def quality(ms, prs, s, runs_json="", repo=""):
+def quality(ms, prs, s, runs_json, repo, say):
     """Per merged PR of the merge rows: CI runs on its branch from its opening to its merge that failed (re-runs that
     failed too), CI flakes (re-runs that passed on the same commit), first-try green when neither (`-` without
     RUNS_JSON, runs, or for a fork's PR), review rounds sent back (CHANGES_REQUESTED reviews, or a sessions.tsv
     review session's round K, review-REPO-N-rK, past the first; only with OWNER/REPO, whose REPO it must be), and
     follow-ups opened by the window's end: a later PR on the same branch (the task reopened) or one whose title or body
     says fixes/reverts/follow-up next to #N. Its kind is the merging session's, as spend reads it (`host`: a reviewer
-    merged; `gemini`: a Gemini run did; `unknown`: no transcript). Then one line per kind, with n and the merging sessions' median $ per PR merged."""
+    merged; `gemini`: a Gemini run did; `unknown`: no transcript). Then one line per kind, with n and the merging sessions' median $ per PR merged.
+    SAY prints a line; returns the same as dicts, per PR and per kind (merges --json)."""
     runs = collections.defaultdict(list)
     for r in json.load(open(runs_json)) if runs_json else []:
         runs[r.get("headBranch")].append(r)
@@ -3496,7 +3526,7 @@ def quality(ms, prs, s, runs_json="", repo=""):
             rerev[int(m.group(2))] = max(rerev.get(int(m.group(2)), 1), int(m.group(3) or 1))
     sids = {r["session"] for r in ms}
     kinds = {os.path.basename(f)[:8]: scan(f)["kind"] for f in transcripts() if os.path.basename(f)[:8] in sids}
-    rows, seen = [], set()
+    rows, prows, krows, seen = [], [], [], set()
     for r in ms:
         n = int(r["id"].rpartition("#")[2])
         p = prs.get(n) or {}
@@ -3523,17 +3553,25 @@ def quality(ms, prs, s, runs_json="", repo=""):
         sid = r["session"]
         kind = kinds.get(sid) or (sid if sid in ("host", "gemini") else "unknown")
         rows.append([kind, n, fails if rs else None, rounds, fu, sid, flakes])
-        print("\t".join(map(str, ["quality", f"#{n}", kind, "-" if not rs else fails, "-" if not rs else flakes,
-                                  "-" if not rs else int(not fails and not flakes), rounds, ",".join(f"#{x}" for x in fu) or "-"])))
+        prows.append({"pr": n, "kind": kind, "ci_failed": fails if rs else None, "ci_flakes": flakes if rs else None,
+                      "first_try_green": not fails and not flakes if rs else None, "rounds": rounds, "follow_ups": fu})
+        say("\t".join(map(str, ["quality", f"#{n}", kind, "-" if not rs else fails, "-" if not rs else flakes,
+                                "-" if not rs else int(not fails and not flakes), rounds, ",".join(f"#{x}" for x in fu) or "-"])))
     merged = collections.Counter(x[5] for x in rows)
     for k in sorted({x[0] for x in rows}):
         g = [x for x in rows if x[0] == k]
         ci = [x for x in g if x[2] is not None]
         cost = [usd[x[5]] / merged[x[5]] for x in g if x[5] in usd and x[5] in kinds]
-        print(f"quality {k} n={len(g)}: first-try green {sum(not x[2] and not x[6] for x in ci)}/{len(ci)}, green on a "
-              f"flake's rerun {sum(not x[2] and x[6] > 0 for x in ci)}, red {sum(x[2] > 0 for x in ci)}, changes requested "
-              f"{sum(x[3] for x in g)} in {sum(x[3] > 0 for x in g)} PRs, follow-up {sum(bool(x[4]) for x in g)}, "
-              f"merging session's $ per PR merged median {f'{med(cost):.2f}' if cost else '-'}")
+        row = {"kind": k, "n": len(g), "first_try_green": sum(not x[2] and not x[6] for x in ci), "ci_measured": len(ci),
+               "green_on_rerun": sum(not x[2] and x[6] > 0 for x in ci), "red": sum(x[2] > 0 for x in ci),
+               "changes_requested": sum(x[3] for x in g), "changes_requested_prs": sum(x[3] > 0 for x in g),
+               "follow_up_prs": sum(bool(x[4]) for x in g), "usd_per_pr_median": round(med(cost), 2) if cost else None}
+        krows.append(row)
+        say(f"quality {k} n={row['n']}: first-try green {row['first_try_green']}/{row['ci_measured']}, green on a "
+            f"flake's rerun {row['green_on_rerun']}, red {row['red']}, changes requested "
+            f"{row['changes_requested']} in {row['changes_requested_prs']} PRs, follow-up {row['follow_up_prs']}, "
+            f"merging session's $ per PR merged median {f'{med(cost):.2f}' if cost else '-'}")
+    return prows, krows
 
 
 TEST_RX = [(k, re.compile(rx)) for k, rx in [
@@ -4577,6 +4615,8 @@ if __name__ == "__main__":
         if a[i + 1][:1] in "/~.":
             ROOT = os.path.expanduser(a[i + 1])
         a = a[:i] + a[i + 2:]
+    if a[:1] in (["kinds"], ["merges"]) and "--json" in a:
+        JSON = True; a.remove("--json")
     if not a or a[0] not in CMDS:
         sys.exit(__doc__)
     CMDS[a[0]](*a[1:])
