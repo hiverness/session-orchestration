@@ -55,19 +55,24 @@ sends transcript text off the machine, so it is off until the user sets both `re
 - **What it sends**: sessions of `retro.waste.projects` only. One stays back when it ran in another project, a tool call
   (a subagent's too) or the excerpt points at one, or the excerpt matches a line of
   `${XDG_CONFIG_HOME:-~/.config}/waste-hold` (one regex per line, `#` a comment). The run folder's `held.tsv` says why, with the match.
+  Another project is one a session ran in, or a repo cloned right in the home or in a folder of it that holds a known
+  project; its name, a folder above it (`~/clients/globex/`), the first word of either alone (`globex` for `globex-crm`),
+  its `OWNER/REPO` and any other repo of an allowed repo's owner count. A worktree of an allowed repo is that repo, wherever it is.
   From a folder above an allowed one, a recursive search or copy, or a path that leads elsewhere, holds the session too.
-  Not seen: a script's own walk through such a folder, a path glued to a flag (`-C../x`), and a path outside the home or
-  in a dot folder of it (`/opt/x`, `~/.dotfiles`) no session here ever ran in. A path after a variable (`$ROOT/../x`), or a
+  Not seen: a tool's output (it isn't sent, bar what the excerpt quotes), a script's own walk through such a folder, a path glued to a flag (`-C../x`), and a path outside the home or
+  in a dot folder, `~/Library` or Go's module cache (`/opt/x`, `~/.dotfiles`) no session here ever ran in, and a package's name inside another repo. A path after a variable (`$ROOT/../x`), or a
   `../` one in the excerpt's prose, is seen when it leads to a project known here or a folder still there.
-  Add to `waste-hold` what the run can't know: a client's or organisation's name (for `clientco/app` only `app` is taken),
-  a repo no session was started in, a folder named as an allowed one plus a space, and where a symlink in an allowed folder leads.
-  A project named with an ordinary or common technical word (`api`, `docs`) is caught by its path only, and one
-  made of such words (`billing-core`) isn't caught written with a space; the run prints both, to add to `waste-hold`.
+  Add to `waste-hold` what the run can't know: a client's or organisation's name that no folder has, or that is written
+  another way (`Globex Bank` for `globexbank/`), a folder named as an allowed one plus a space, and where a symlink in an allowed folder leads.
+  A project named with an ordinary or common technical word (`api`, `docs`) is caught by its path or `OWNER/REPO` only, and one
+  made of such words (`billing-core`) isn't caught written with a space. A first word of three letters, in the dictionary or in an allowed repo's files isn't
+  caught alone. The run prints all three, to add to `waste-hold`.
 - **When it stops**: no list, no cap, no deny pattern, no API key, or an estimate over the cap: nothing is sent, and
   `--status --waste` or the log says why. After a stop on the cap it tries again in 7 days, or once the keys change.
 - **Cut off**: the next call picks up the batch already sent and never sends it again. When it can't tell whether a
   batch was made, it stops and says what to look for in the Console. After a 5xx answer it settles this itself: with no
-  batch listed an hour on, the call after that builds and sends again.
+  batch listed an hour on, the call after that builds and sends again; one as large within a day of it, no other run's and at a
+  time that doesn't fit (this machine's clock is off), stops it too.
 - `--dry-run` builds and prints the estimate, sending nothing; `--now` skips the month.
 
 ## Your part

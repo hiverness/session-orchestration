@@ -8,7 +8,7 @@ tmp=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$tmp"' EXIT; trap 'echo "faile
 out=
 fail() { echo "FAIL: $1"; echo "$out"; exit 1; }
 export HOME=$tmp/home SCRUB_DENY=zzprivate TZ=UTC WM=$here/waste-monthly.py API=$tmp/api.json WORDS=$tmp/words
-printf 'table\nnotes\n' > "$WORDS"
+printf 'table\nnotes\npo\n' > "$WORDS"
 cat > "$tmp/drv.py" <<'PY'
 import importlib.util, json, os, sys, time
 real, off = time.time, float(os.environ.get("DAYS") or 0) * 86400
@@ -123,8 +123,8 @@ out=$(go --now); is "picked up" 'run 1: report'
 reset; sess s1 "$ok" 2 hello
 out=$(CUT=lost go) && fail "the cut run finished"
 out=$(wm status "$w"); is "status: cut off" 'its send was cut off'
-out=$(go) && fail "a lost send was repeated"; is "lost" '0 batches of 1 requests match it: not sent again'; [ "$(posts)" = 1 ] || fail "sent twice"
-out=$(wm status "$w"); is "status: lost" 'match it: not sent again'
+out=$(go) && fail "a lost send was repeated"; is "lost" '0 batches of 1 requests match its time: not sent again'; [ "$(posts)" = 1 ] || fail "sent twice"
+out=$(wm status "$w"); is "status: lost" 'match its time: not sent again'
 # cut off while the batch's id was being written: an empty file counts as none
 reset; sess s1 "$ok" 2 hello
 out=$(CUT=sent go) && fail "the cut run finished"
@@ -137,12 +137,30 @@ out=$(go); is "after a refusal" 'run 1: report'
 # an error answer: sent again only once an hour has shown no batch, by itself; a batch made all the same is picked up
 reset; sess s1 "$ok" 2 hello
 out=$(CUT=529 go) && fail "a 529 passed"
-out=$(go) && fail "sent again at once"; is "just after a 529" 'no batch is listed yet'; [ "$(posts)" = 1 ] || fail "sent again at once"
+out=$(go) && fail "sent again at once"; is "just after a 529" 'no batch made then is listed yet'; [ "$(posts)" = 1 ] || fail "sent again at once"
+out=$(wm status "$w"); is "status: after a 529" 'no batch made then is listed yet'
 out=$(DAYS=1 go) && fail "the look passed"; is "a day after a 529" 'made no batch: the next call builds and sends again'
 out=$(DAYS=1 go); is "after a 529" 'run 1: report'; [ "$(posts)" = 2 ] || fail "one send after the 529"
 reset; sess s1 "$ok" 2 hello
 out=$(CUT=500 go) && fail "a 500 passed"
 out=$(DAYS=1 go); is "a 500 after the batch was made" 'picked up batch msgbatch_1'; [ "$(posts)" = 1 ] || fail "sent twice"
+# an earlier run's batch of the same size isn't this one's
+reset; sess s1 "$ok" 2 hello; out=$(go); sess s2 "$ok" -0.01 later
+out=$(DAYS=0.02 CUT=529 go --now) && fail "a 529 passed"
+out=$(DAYS=0.02 go) && fail "sent again at once"; is "beside an earlier batch" 'no batch made then is listed yet'
+out=$(DAYS=0.5 go) && fail "the look passed"; is "beside an earlier batch" 'made no batch: the next call builds'
+# the same with this Mac's clock an hour off: the batch may be it, so it stops and asks
+reset; sess s1 "$ok" 2 hello
+out=$(CUT=500 go) && fail "a 500 passed"
+python3 -I - "$w/1/sending" <<'PY'
+import sys
+t, code = open(sys.argv[1]).read().split()
+open(sys.argv[1], "w").write(f"{float(t) + 3600} {code}")
+PY
+out=$(DAYS=1 go) && fail "sent again beside a batch of the same size"; is "a wrong clock" 'match its time: not sent again'; [ -f "$w/1/sending" ] || fail "the mark went"
+out=$(wm status "$w"); is "status: a wrong clock" 'not sent again'
+: > "$w/1/sending"
+out=$(go); is "an empty mark" 'picked up batch msgbatch_1'; [ "$(posts)" = 1 ] || fail "sent twice"
 # no answer at all: closed as failed, its window goes into the next run
 reset; sess s1 "$ok" 2 hello
 out=$(ERRORED=1 go) && fail "a run with no answers passed"; is "failed" 'no session was classified'
@@ -261,6 +279,83 @@ out=$(go --allow "$long" --allow "$m/packages/acme"); is "less plain" 'run 1: re
 is "the spaced name" 'written with a space (waste-hold can add it): table api'
 [ "$(jq -c '.batches[0].ids | sort' "$API")" = '["go-api","go-cd","go-clip","go-edit","go-guess","go-library","go-more","go-parent","go-search","go-tilde"]' ] || fail "which go: $(ids 0) $(cat "$w/1/held.tsv")"
 grep -q "^no-sibling.*name	Initech$" "$w/1/held.tsv" || fail "held.tsv names the match: $(cat "$w/1/held.tsv")"
+
+# D3, names and folders the transcripts alone don't give: repos only cloned, a client's folder, remotes, worktrees; the
+# command's own cd; odd input
+reset; c=$HOME/clients
+repo() { git init -q "$1"; git -C "$1" remote add origin "$2"; }
+git init -q "$ok"; echo 'the coordinator' > "$ok/README.md"; git -C "$ok" add README.md
+git -C "$ok" remote add origin git@github.com:me/acme.git; repo "$HOME/work/table" https://github.com/other/table.git
+mkdir -p "$HOME/work/zorblax/.git" "$HOME/work/unopened" "$ok/src" "$ok/web" "$ok/.git/worktrees/fix" "$HOME/work/acme-fix" "$c/umbrella/site/.git"
+tree() { mkdir -p "$ok/.git/worktrees/$1" "$2"; echo "$2/.git" > "$ok/.git/worktrees/$1/gitdir"; echo "gitdir: $ok/.git/worktrees/$1" > "$2/.git"; }
+tree fix "$HOME/work/acme-fix"; tree vendored "$HOME/clients/hooli/vendor/acme"
+# a worktree removed by hand, another project now in its place; a repo right in the home; a client's folder of two words
+tree gone "$HOME/work/spike"; rm "$HOME/work/spike/.git"; mkdir -p "$HOME/work/spike/.git" "$HOME/zentrovia/.git" "$c/hooli/.git"
+sess spiked "$HOME/work/spike" 2 'not ours'; sess hooli "$c/hooli" 2 x; sess pike "$c/Halvorsen & Pike/site" 2 x; sess docs "$HOME/Documents/foo-table" 2 x
+repo "$HOME/work/api" https://github.com/clientco/api.git; sess nike "$HOME/work/nike-site" 2 x
+sess site "$c/umbrella/site" 2 x; sess crm "$HOME/work/globex-crm" 2 x; sess spike "$HOME/work/coordinator-spike" 2 x; sess claude "$HOME/work/claude-notes" 2 x; sess plain "$HOME/work/table" 2 x
+sess no-cloned "$ok" 2 'as in Zorblax'
+sess no-client "$ok" 2 'Umbrella want this by Friday'
+sess no-short "$ok" 2 'genauso wie bei Globex'
+sess no-slug "$ok" 2 'https://github.com/other/table/pull/8 changed it'
+sess no-slug-flag "$ok" 2 hello 'gh pr view 12 -R other/table'
+sess no-owned "$ok" 2 hello 'gh pr view 12 -R me/secretrepo'
+sess no-owned-url "$ok" 2 hello 'git remote add old git@bitbucket.org:me/acme-old.git'
+sess no-mcp "$ok" 2 hello
+sess no-cd-in "$ok" 2 hello 'cd web && npm link ../../table'
+sess no-cd-sub "$ok/src" 2 hello '(cd ../web/a/b && ls); cat ../../table/x'
+sess no-cd-back "$ok" 2 hello 'cd src && cd ../.. && cat table/x'
+sess no-cp-a "$ok" 2 hello 'cp -a ~/work /tmp/z'
+sess no-usr-bin "$ok" 2 hello '/usr/bin/grep -r foo ~/work'
+sess no-ditto "$ok" 2 hello 'ditto .. /tmp/z'
+sess no-glob "$ok" 2 hello 'cd ~/work && ls unop*'
+sess no-emoji "$ok" 2 hello
+sess no-glob-odd "$ok" 2 hello
+sess no-glob-two "$ok" 2 hello 'cd ~ && cd work && ls unop*'
+# in a subagent, whose commands the excerpt doesn't show
+sess no-subshell "$ok" 2 hello; SUB=1 sess no-subshell "$ok" 2 hello '(set -e; cd web && ls); cat ../table/x'
+sess no-subshell-two "$ok" 2 hello; SUB=1 sess no-subshell-two "$ok" 2 hello '( cd src; cd a; ls ); cat ../table/x'
+sess no-cd-if "$ok" 2 hello; SUB=1 sess no-cd-if "$ok" 2 hello 'cd src && if true; then cd ..; fi; cat ../table/x'
+sess no-popd "$ok" 2 hello; SUB=1 sess no-popd "$ok" 2 hello 'pushd web && ls; popd; cat ../table/x'
+sess no-in-home "$ok" 2 'same as zentrovia'
+sess no-client-first "$ok" 2 'Halvorsen wants dark mode'
+sess pos "$HOME/work/pos-table" 2 x; sess no-short-plural "$ok" 2 'from the POS table project'
+sess no-four "$ok" 2 'same as for Nike'
+sess no-around-worktree "$ok" 2 'as for Hooli'
+sess no-gh-repo "$ok" 2 hello 'gh repo clone me/secretrepo'
+sess no-gh-quoted "$ok" 2 hello 'gh pr list -R "me/secretrepo"'
+sess no-clipped "$ok" 2 'see https://github.com/clientco/ap…'
+sess go-many-cds "$ok" 2 hello "$(for i in $(seq 40); do printf '(cd src/%s && ls)\npushd web/%s; popd\nif x; then cd d%s; fi\n' "$i" "$i" "$i"; done)"
+sess go-words "$ok" 2 'the projects and documents of our clients'
+sess go-subshell "$ok" 2 hello '(cd src && cat ../web/a); cat web/b' 'pushd src; cat ../web/a; popd'
+sess go-odd "$ok" 2 hello; SUB=1 sess go-odd "$ok" 2 hello ls
+sess go-cd-in "$ok" 2 hello 'cd web && cat ../src/a' 'cd src && ls ../../acme/web' 'cd web; cd ..; cat src/a' 'pushd src && cat ../a; popd'
+sess go-dots "$ok" 2 hello 'go test ./... && grep -rn foo .' "echo 'wait ...' && rg foo src"
+sess go-worktree "$ok" 2 hello 'git worktree add ../acme-fix -b fix' 'cd ../acme-fix && ls'
+sess go-in-worktree "$HOME/work/acme-fix" 2 hello
+sess go-mod "$ok" 2 hello 'cat ~/go/pkg/mod/github.com/x/y/z.go'
+sess go-remote "$ok" 2 'https://github.com/me/acme/pull/3, like github.com/some/table and claude, by the coordinator, github.com/me/ac…' 'gh api repos/me/acme/pulls' 'gh pr view 1 -R me/acme' 'git clone git@github.com:me/acme.git'
+python3 -I - "$HOME" <<'PY'
+import glob, json, sys
+def edit(sid, sub, name, i):
+    f = glob.glob(f"{sys.argv[1]}/.claude/projects/*/{sid}{'/subagents/agent-1' if sub else ''}.jsonl")[0]
+    rows = [json.loads(l) for l in open(f)]
+    rows[1]["message"]["content"] = [{"type": "tool_use", "id": "e", "name": name, "input": i}]
+    open(f, "w").write("".join(json.dumps(r) + "\n" for r in rows))
+edit("no-mcp", False, "mcp__github__get_file_contents", {"owner": "other", "repo": "table", "path": "README.md"})
+edit("no-emoji", False, "Bash", {"command": f"cat {sys.argv[1]}/work/other/a\ud83d"})
+edit("no-glob-odd", False, "Bash", {"command": "cd ~/work && ls notes\ud83d/x*"})
+edit("go-odd", True, "Bash", "a plain string")
+PY
+out=$(go); is "names from the disk" 'run 1: report'
+[ "$(jq -c '.batches[0].ids | sort' "$API")" = '["go-cd-in","go-dots","go-in-worktree","go-many-cds","go-mod","go-odd","go-remote","go-subshell","go-words","go-worktree"]' ] || fail "which go: $(ids 0) $(cat "$w/1/held.tsv")"
+is "the first words" "not caught alone (waste-hold can add one that is a client's): coordinator"
+# an allowed subfolder knows its repo's owner; a folder that can't be listed stops the run
+reset; rm -rf "$HOME/work/table"; git init -q "$HOME/mono"; git -C "$HOME/mono" remote add origin git@github.com:me/mono.git; mkdir -p "$HOME/mono/app"
+sess no-sub-owned "$HOME/mono/app" 2 hello 'gh pr view 3 -R me/secretrepo'; sess go-sub "$HOME/mono/app" 2 hello 'gh pr view 3 -R me/mono'
+out=$(wm run "$w" --cap 25 --allow "$HOME/mono/app" 2>&1); [ "$(ids 0)" = '["go-sub"]' ] || fail "a subfolder's remotes: $(ids 0)"
+reset; sess s1 "$ok" 2 hello; sess s2 "$HOME/Documents/x" 2 hello; mkdir -p "$HOME/Documents"; chmod 0 "$HOME/Documents"
+out=$(go) && fail "ran past a folder it can't list"; chmod 700 "$HOME/Documents"; is "unlisted" "Documents can't be listed"; [ "$(posts)" = 0 ] || fail "sent"
 
 # adopt: a hand-made batch folder is the previous run, so its sessions don't go again
 reset; sess s1 "$ok" 2 hello 'gh pr create -t x' 'git rebase main'
