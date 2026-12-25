@@ -284,6 +284,8 @@ Both are excluded from git, the repo file until shared mode commits it. `swarm c
 | `retro.bug_hunt.schedule` | `DAY HH:MM` (`mon`…`sun`, local time): weekly bug hunt schedule (`features/retro.md`) | unset: by hand only; person-only |
 | `retro.bug_hunt.cap` | dollars, 0.01 to 9999.99: per-repo cap for `retro-run --bug-hunt` (`features/retro.md`) | unset: sends nothing; person-only |
 | `retro.bug_hunt.repos` | non-empty JSON list of repo paths (`~` or absolute) to hunt (`features/retro.md`) | unset: sends nothing; person-only |
+| `retro.waste.cap` | dollars, 0.01 to 9999.99: the monthly waste run (`features/retro.md`) sends nothing estimated over it | unset: sends nothing; person-only |
+| `retro.waste.projects` | non-empty JSON list of folder paths that run may read and send from (`features/retro.md`) | unset: sends nothing; person-only |
 | `feedback.send` | `ask` \| `auto`: `auto` lets an apply session open its plugin-feedback PR or issue on the plugin's own repo without a relay once `feedback scrub` passes its title and body (`../orchestrating-sessions/feedback.md`) | `ask`; person-only; setup doesn't write it |
 | `feedback.mode` | `auto` \| `pr` \| `fork-pr` \| `issue` \| `local`: how plugin feedback cases are sent (`../orchestrating-sessions/feedback.md`) | `auto`: `pr` with `feedback.repo_dir` set, else `fork-pr` when `gh` is signed in, else `issue`; setup doesn't write it |
 | `feedback.repo_dir` | a clone of the plugin repo you can push to (`~` expanded); its coordinator is the plugin coordinator, which owns every plugin feedback case (`features/plugin-coordinator.md`) | unset; person key; setup doesn't write it |

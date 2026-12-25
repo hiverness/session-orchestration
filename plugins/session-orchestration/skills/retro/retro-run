@@ -23,6 +23,10 @@
 #                                open run is resumed without re-sending. --bug-hunt also goes with --install (one
 #                                weekly agent of its own; needs retro.bug_hunt.schedule, .cap and .repos, not
 #                                features.retro), --uninstall and --status
+#   retro-run --waste ROOT [--now] [--dry-run]   the monthly waste run (waste-monthly.py, which says what it sends and
+#                                when it stops) with retro.waste.cap and retro.waste.projects, into <R>/waste-monthly/.
+#                                --waste also goes with --install (a daily agent of its own: a no-op until a month
+#                                after the last run; needs both keys, not features.retro), --uninstall and --status
 # The agent calls `retro-run --scheduled ROOT` at its calendar time (launchd starts a time missed in sleep at wake) and
 # at each login (RunAtLoad: catches a time missed while off or logged out); the due check makes the extra calls no-ops.
 # Its first stamp is the newest report's time (retro-<scope>-<N>.md, rnd-run-<N>.md), else now: a missed run starts at
@@ -39,7 +43,7 @@ if [ "$(uname)" = Darwin ]; then logdir=$HOME/Library/Logs utf=UTF-8; else logdi
 [ -n "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ] || export LC_CTYPE=$utf
 LOG=${RETRO_LOG:-$logdir/retro-run.log}
 agents=$HOME/Library/LaunchAgents
-usage="usage: retro-run ROOT [--scope project|plugin|both] [--now] [--dry-run] | --join DIR | --install ROOT | --uninstall ROOT | --status [ROOT] | --bug-hunt [--install|--uninstall|--status] ROOT [--now] [--dry-run]"
+usage="usage: retro-run ROOT [--scope project|plugin|both] [--now] [--dry-run] | --join DIR | --install ROOT | --uninstall ROOT | --status [ROOT] | --bug-hunt|--waste [--install|--uninstall|--status] ROOT [--now] [--dry-run]"
 BUG_BATCH=${BUG_BATCH:-$here/bug-batch.py}
 log() { mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') $*" >> "$LOG"; }
 # say LINE: a start's line on stdout and in the log; under the LaunchAgent stdout is the log, so only once
@@ -50,6 +54,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --install|--uninstall|--status) mode=${1#--} ;;
     --bug-hunt) kind=bug-hunt ;;
+    --waste) kind=waste ;;
     --scheduled) sched=1 ;; --now) now=1 ;; --dry-run) dry=1 ;;
     --scope) scope=${2:?$usage}; shift ;;
     --join) mode=join; jdir=${2:?$usage}; shift ;;
@@ -72,6 +77,7 @@ use_account() {
   if [ -n "$a" ] && [ "$a" != "$HOME/.claude" ]; then export CLAUDE_CONFIG_DIR=$a; else unset CLAUDE_CONFIG_DIR; fi
 }
 label() { printf 'session-orchestration.%s.%s-%06x' "$kind" "$(slug "$(basename "$1")")" $(( $(printf %s "$1" | cksum | cut -d' ' -f1) % 16777216 )); }
+waste_dir() { echo "$(replies)/waste-monthly"; }
 stamp() { echo "$(proj_dir "$root")/retro-$1.stamp"; }
 replies() { local r; r=$(replies_path "$root"); echo "${r:-$(proj_dir "$root")/replies}"; }
 bh_stamp() { echo "$(proj_dir "$1")/bug-hunt.stamp"; }
@@ -293,6 +299,13 @@ run)
     done 3<<<"$repos"
     exit "$rc"
   fi
+  if [ "$kind" = waste ]; then
+    [ -z "$sched" ] || log "waste run, $root"
+    a=(); c=$(cfg retro.waste.cap) || c=; [ -z "$c" ] || a+=(--cap "$c")
+    ps=$(cfg retro.waste.projects) || ps=
+    while IFS= read -r p; do [ -z "$p" ] || a+=(--allow "$p"); done <<<"$ps"
+    exec python3 -I "$here/waste-monthly.py" run "$(waste_dir)" ${a[@]+"${a[@]}"} ${now:+--now} ${dry:+--dry-run}
+  fi
   use_account
   s=$(cfg retro.schedule) || s=
   if [ -n "$sched" ]; then   # the LaunchAgent: only while the feature is on and has a schedule
@@ -366,6 +379,9 @@ install)
     s=$(cfg retro.bug_hunt.schedule); [ -n "$s" ] || { echo "retro.bug_hunt.schedule is unset in $root's .claude/coordination.local.json (e.g. \"mon 07:00\")" >&2; exit 1; }
     cap=$(cfg retro.bug_hunt.cap); [ -n "$cap" ] || { echo "retro.bug_hunt.cap is unset in $root's .claude/coordination.local.json (e.g. 5)" >&2; exit 1; }
     repos=$(cfg retro.bug_hunt.repos); [ -n "$repos" ] || { echo "retro.bug_hunt.repos is unset in $root's .claude/coordination.local.json" >&2; exit 1; }
+  elif [ "$kind" = waste ]; then
+    for k in cap projects; do [ -n "$(cfg retro.waste.$k)" ] || { echo "retro.waste.$k is unset or not valid in $root's .claude/coordination.local.json: a run would send nothing" >&2; exit 1; }; done
+    s="daily 12:00"   # a no-op until a month after the last run, or the pick-up of a sent one
   else
     [ "$(cfg features.retro)" = true ] || { echo "features.retro isn't true in $root's .claude/coordination.local.json" >&2; exit 1; }
     s=$(cfg retro.schedule); [ -n "$s" ] || { echo "retro.schedule is unset in $root's .claude/coordination.local.json (e.g. \"mon 12:00\")" >&2; exit 1; }
@@ -373,7 +389,7 @@ install)
   use_account
   acct=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   read -r day hm <<<"$s"
-  case $day in sun) wd=0 ;; mon) wd=1 ;; tue) wd=2 ;; wed) wd=3 ;; thu) wd=4 ;; fri) wd=5 ;; sat) wd=6 ;; esac   # launchd's Weekday
+  case $day in sun) wd=0 ;; mon) wd=1 ;; tue) wd=2 ;; wed) wd=3 ;; thu) wd=4 ;; fri) wd=5 ;; sat) wd=6 ;; *) wd= ;; esac   # launchd's Weekday
   x() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }
   # From the versioned install cache, resolve the plugin's current installPath at each start: a plist naming the
   # cache path would run that version forever. From a checkout, name it.
@@ -404,7 +420,7 @@ install)
     [ -z "${XDG_CONFIG_HOME:-}" ] || echo "    <key>XDG_CONFIG_HOME</key><string>$(x "$XDG_CONFIG_HOME")</string>"   # the person's config, the API key
     echo "    <key>RETRO_LOG</key><string>$(x "$LOG")</string>"
     echo '  </dict>'
-    echo "  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>$wd</integer><key>Hour</key><integer>$((10#${hm%:*}))</integer><key>Minute</key><integer>$((10#${hm#*:}))</integer></dict>"
+    echo "  <key>StartCalendarInterval</key><dict>${wd:+<key>Weekday</key><integer>$wd</integer>}<key>Hour</key><integer>$((10#${hm%:*}))</integer><key>Minute</key><integer>$((10#${hm#*:}))</integer></dict>"
     echo '  <key>RunAtLoad</key><true/>'
     echo "  <key>StandardOutPath</key><string>$(x "$LOG")</string>"
     echo "  <key>StandardErrorPath</key><string>$(x "$LOG")</string>"
@@ -423,6 +439,7 @@ install)
     exit 0
   fi
   echo "installed $lb: $s under $acct ($pf)"
+  if [ "$kind" = waste ]; then echo "The first run starts now unless one is recorded (waste-monthly.py adopt): it sends what is under \$$(cfg retro.waste.cap). Log: $LOG"; exit 0; fi
   crontab -l 2>/dev/null | awk -v r="$root" '/(rnd|retro)-weekly/ { for (i = 1; i <= NF; i++) if ($i == r) { print; next } }' |
   while IFS= read -r l; do
     echo "A cron line still starts the old launcher for this root; the agent replaces it. Remove it with:"
@@ -475,6 +492,11 @@ status)
           fi
         done <<<"$repos"
         exit 0
+      fi
+      if [ "$kind" = waste ]; then
+        c=$(cfg retro.waste.cap) || c=; ps=$(cfg retro.waste.projects) || ps=
+        echo "$lb · $root · $ld · cap ${c:+\$}${c:-unset, sends nothing} · projects $(paste -sd' ' - <<<"${ps:-unset, sends nothing}")"
+        python3 -I "$here/waste-monthly.py" status "$(waste_dir)"; exit 0
       fi
       s=$(cfg retro.schedule) || s=
       echo "$lb · $root · $ld · schedule ${s:-unset} · account ${CLAUDE_CONFIG_DIR:-$HOME/.claude}"

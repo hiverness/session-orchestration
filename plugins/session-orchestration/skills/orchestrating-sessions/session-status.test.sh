@@ -4017,11 +4017,23 @@ for v in '"monday 07:00" 0 ["x"]' '"mon 25:00" -5 ["/x","y"]' '"" "all" "/x"'; d
     [ -z "$(cfg "$a" "retro.bug_hunt.$k" 2>/dev/null)" ] || { echo "retro.bug_hunt.$k bad value in $v"; exit 1; }
   done
 done
+# retro.waste.*: unset both are empty (nothing is sent); ~ expands; a bad cap or one bad folder drops the value
+[ "$(cfg "$a" retro.waste.cap):$(cfg "$a" retro.waste.projects)" = : ] || { echo "retro.waste defaults"; exit 1; }
+echo '{"retro":{"waste":{"cap":12.5,"projects":["~/one two","/x/y"]}}}' > "$a/.claude/coordination.local.json"
+[ "$(cfg "$a" retro.waste.cap):$(cfg "$a" retro.waste.projects)" = "12.5:$(printf '%s\n' "$HOME/one two" /x/y)" ] ||
+  { echo "retro.waste: $(cfg "$a" retro.waste.cap) $(cfg "$a" retro.waste.projects)"; exit 1; }
+for v in '0 ["x"]' '-5 ["/x","y"]' '"all" "/x"'; do
+  echo "{\"retro\":{\"waste\":{\"cap\":${v%% *},\"projects\":${v#* }}}}" > "$a/.claude/coordination.local.json"
+  for k in cap projects; do
+    [ -z "$(cfg "$a" "retro.waste.$k" 2>/dev/null)" ] && [[ $(cfg "$a" "retro.waste.$k" 2>&1) == "warning: config retro.waste.$k="*" is not valid"* ]] ||
+      { echo "retro.waste.$k bad value in $v: $(cfg "$a" "retro.waste.$k" 2>&1)"; exit 1; }
+  done
+done
 echo '{"retro":{"account":".","sections":[]}}' > "$a/.claude/coordination.local.json"
 [[ $(cfg "$a" retro.account 2>&1) == "warning: config retro.account=. is not valid"* && $(cfg "$a" retro.sections 2>&1) == "warning: config retro.sections=[] is not valid"* ]] ||
   { echo "retro relative account, empty sections: $(cfg "$a" retro.account 2>&1) $(cfg "$a" retro.sections 2>&1)"; exit 1; }
-echo '{"features":{"retro":true},"retro":{"scope":"both","schedule":"mon 12:00","bug_hunt":{"schedule":"mon 07:00","cap":5,"repos":["/x"]}}}' > "$b/.claude/coordination/coordination.json"
-[ "$(cfg "$b" features.retro):$(cfg "$b" retro.scope):$(cfg "$b" retro.schedule):$(cfg "$b" retro.bug_hunt.schedule):$(cfg "$b" retro.bug_hunt.cap):$(cfg "$b" retro.bug_hunt.repos)" = 'false:project::::' ] || { echo "config: the repo file set retro"; exit 1; }
+echo '{"features":{"retro":true},"retro":{"scope":"both","schedule":"mon 12:00","bug_hunt":{"schedule":"mon 07:00","cap":5,"repos":["/x"]},"waste":{"cap":5,"projects":["/x"]}}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$b" features.retro):$(cfg "$b" retro.scope):$(cfg "$b" retro.schedule):$(cfg "$b" retro.bug_hunt.schedule):$(cfg "$b" retro.bug_hunt.cap):$(cfg "$b" retro.bug_hunt.repos):$(cfg "$b" retro.waste.cap):$(cfg "$b" retro.waste.projects)" = 'false:project::::::' ] || { echo "config: the repo file set retro"; exit 1; }
 # pane.sections: from the project's person file only, bad entries dropped with a warning, hidden read as line for what
 # needs you; --pane-section writes it there (made when missing), refuses hidden for those and a committed file; the
 # repo file and the person-wide file can't set it.
