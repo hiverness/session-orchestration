@@ -114,16 +114,22 @@ if ! grep -qv -e '^### job: ' -e '^(log unavailable)$' "$t/logs"; then
 elif ! authorize; then
   verdict=unknown
 else
+  # Without `thinking: disabled` this model thinks first, and can spend all of max_tokens before any text.
   jq -n --arg system "$system" --rawfile user "$t/user" \
-    '{model: "claude-haiku-5-5", max_tokens: 300, system: $system, messages: [{role: "user", content: $user}]}' > "$t/body"
+    '{model: "claude-haiku-5-5", max_tokens: 300, thinking: {type: "disabled"}, system: $system, messages: [{role: "user", content: $user}]}' > "$t/body"
   resp=$(curl -sS --max-time 60 https://api.anthropic.com/v1/messages -H @"$t/auth" \
     -H 'content-type: application/json' --data-binary @"$t/body")
-  line=$(jq -r '.content[0].text // empty' <<<"$resp" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}')
+  line=$(jq -r 'first(.content[]? | select(.type == "text") | .text) // empty' <<<"$resp" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}')
   # Tolerates markdown around the label (`flake:`, **Real**:).
   verdict=$(printf '%s' "${line%%:*}" | tr -d '`* ' | tr '[:upper:]' '[:lower:]')
   case $line:$verdict in
     *:*:flake|*:*:real) reason=$(printf '%s' "${line#*:}" | sed -E 's/^[`* ]+//') ;;
-    *) verdict=unknown; reason="no verdict: $(jq -r '.error.message // empty' <<<"$resp" 2>/dev/null)${line:+ (answer: $line)}" ;;
+    *) verdict=unknown
+      if [ -n "$line" ]; then reason="no verdict: the answer has no label: $line"
+      else
+        reason=$(jq -r '.error.message // "the answer has no text (stop_reason: \(.stop_reason // "none"))"' <<<"$resp" 2>/dev/null)
+        reason="no verdict: ${reason:-the API gave no readable answer}"
+      fi ;;
   esac
 fi
 {

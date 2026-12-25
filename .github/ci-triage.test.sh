@@ -63,7 +63,9 @@ unset ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_A
   ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 run() { PATH="$t/bin:$PATH" STUB_DIR=$t GITHUB_REPOSITORY=o/r RUN_ID=42 PR=5 GITHUB_STEP_SUMMARY=$t/summary \
   "$here/ci-triage.sh" > "$t/out" 2> "$t/err"; }
-reply() { jq -n --arg s "$1" '{content: [{type: "text", text: $s}]}' > "$t/reply"; }
+# As the API answers when the model thinks: a thinking block, its text left out, before the text.
+reply() { jq -n --arg s "$1" '{type: "message", role: "assistant", stop_reason: "end_turn",
+  content: [{type: "thinking", thinking: "", signature: "sig"}, {type: "text", text: $s}]}' > "$t/reply"; }
 
 job() { jq -nc --argjson id "$1" --arg name "$2" --arg c "$3" --argjson steps "$4" '{id: $id, name: $name, conclusion: $c, steps: $steps}'; }
 jobs() { jq -s '{jobs: .}' > "$t/jobs"; }
@@ -81,6 +83,7 @@ grep -q '^::notice title=ci-triage::skipped: no ANTHROPIC_API_KEY' "$t/out" || f
 ANTHROPIC_API_KEY=sk-test-123 run || fail "a flake run exited non-zero"
 b=$t/curl.body
 [ "$(jq -r .model "$b")" = claude-haiku-5-5 ] && [ "$(jq -r .max_tokens "$b")" = 300 ] || fail "model or max_tokens" "$(cat "$b")"
+[ "$(jq -r .thinking.type "$b")" = disabled ] || fail "thinking is not off" "$(jq -c .thinking "$b")"
 [ "$(jq -r '.messages | length' "$b")" = 1 ] && [ "$(jq -r '.messages[0].role' "$b")" = user ] || fail "messages"
 u=$(jq -r '.messages[0].content' "$b")
 grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the FAIL line, colour codes and timestamp stripped" "$u"
@@ -130,6 +133,17 @@ grep -qxF '::notice title=ci-triage::real: foo.test.sh fails 100%25 on the line 
 : > "$t/summary"; echo '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' > "$t/reply"
 ANTHROPIC_API_KEY=sk-bad run || fail "an API error exited non-zero"
 grep -q '^## CI triage: unknown$' "$t/summary" && grep -q 'invalid x-api-key' "$t/summary" || fail "error summary" "$(cat "$t/summary")"
+
+# no verdict to read: unknown, and the notice says why
+why() { ANTHROPIC_API_KEY=sk-test-123 run || fail "$1: exited non-zero"
+  grep -qxF "::notice title=ci-triage::unknown: no verdict: $2" "$t/out" || fail "$1" "$(cat "$t/out")"; }
+echo '{"type":"message","stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"sig"}]}' > "$t/reply"
+why "an answer with only a thinking block" 'the answer has no text (stop_reason: max_tokens)'
+echo '{"type":"message","stop_reason":"refusal","content":[]}' > "$t/reply"
+why "an empty answer" 'the answer has no text (stop_reason: refusal)'
+: > "$t/reply"; why "no response" 'the API gave no readable answer'
+echo '<html>' > "$t/reply"; why "a response that is no JSON" 'the API gave no readable answer'
+reply 'I cannot tell'; why "an answer with no label" 'the answer has no label: I cannot tell'
 
 # markdown around the label still parses, with no doubled label
 : > "$t/summary"; reply '**Real**:foo.test.sh broke'
