@@ -2325,9 +2325,11 @@ idle_check() {
 }
 # cold_check (the coordinator's own watcher): its caller, idle COLD_S since its last reply (cold_read) with a context
 # of COLD_CTX or more (its last reply's usage), is woken while its prompt cache (1h TTL) is still warm, to re-arm and
-# end the turn: that turn reads the cache (refreshing its TTL) for a few cents, where its next turn past the TTL would
-# write the whole context again ($0.5-1 at 60-130K). The turn it wakes writes a reply, so it fires once per
-# COLD_S of quiet; one jq per transcript change. Each wake keeps the idle start in ~/.cache/session-status/ID.cold (a
+# end the turn: that turn reads the cache (refreshing its TTL) for about $0.08 when it arrives in time, where a late
+# turn past the TTL writes the whole context again (about $0.82 at 60-130K). Skipped while the account is at its 5-hour
+# limit (five_hour_out): a wake printed then would only land after the reset, with the cache already
+# expired. The turn it wakes writes a reply, so it fires once per COLD_S of quiet; one jq per transcript change. Each
+# wake keeps the idle start in ~/.cache/session-status/ID.cold (a
 # last reply within 5 minutes after the last wake is that wake's turn), and past COLD_MAX_S idle
 # it stops: overnight the cache may go cold. COLD_CTX 0 (handoff.at.coordinator 0): off. Only on the 1h cache (a 1h
 # cache write in the tail: on the 5m one the cache is long cold by then), and only while the caller's live session file
@@ -2378,8 +2380,9 @@ cold_check() {
   # a prompt since with no reply (its turn was cut off): past the reply's hour, its request is what wrote the cache last
   [ $(( now - at )) -lt 3600 ] || [ "$cold_prompt" -le "$at" ] || at=$cold_prompt
   age=$(( now - at ))
-  # past the TTL (a late tick: the Mac slept) the cache is cold already and a wake would pay the write it exists to avoid
-  [ "$age" -ge "$COLD_S" ] && [ "$age" -lt 3600 ] && [ "$ctx" -ge "$COLD_CTX" ] && cold_idle || return 0
+  # past the TTL (a late tick: the Mac slept) or at the account's 5-hour limit (the wake would only land after reset)
+  # the cache is cold by the time it arrives and a wake would pay the write it exists to avoid
+  [ "$age" -ge "$COLD_S" ] && [ "$age" -lt 3600 ] && [ "$ctx" -ge "$COLD_CTX" ] && ! five_hour_out && cold_idle || return 0
   local f=~/.cache/session-status/$CLAUDE_CODE_SESSION_ID.cold ping= since=
   [ ! -f "$f" ] || read -r ping since < "$f" || :
   [[ $ping =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && [ "$at" -ge "$ping" ] && [ $(( at - ping )) -le 300 ] || since=$at
