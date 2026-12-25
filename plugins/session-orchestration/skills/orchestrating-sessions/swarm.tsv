@@ -1,6 +1,7 @@
 status	
 status changes	--changes
 status watch	--watch
+status prs	--pr-poll
 status stale	--stale
 status owner	--owner
 status activity	--activity

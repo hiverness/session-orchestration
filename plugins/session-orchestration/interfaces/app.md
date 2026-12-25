@@ -111,6 +111,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | Before a browser tool call | `live-app-guard.sh` refuses one naming the live app's address (its port is `SO_APP_PORT`, which the app sets in each session). Test on the fake: `node dev/fake.ts` in a hivemind checkout, http://127.0.0.1:4478/ or `HIVEMIND_FAKE_PORT`. To look at the live app where you have the tool `mcp__app__app_login`: open its one-time read-only URL, unchanged, with Playwright, the one live address that passes. Not caught: a click in a tab already on the live app, an address inside a script file |
 | A permission prompt, a notice, a denial | Fired as in the CLI; `blocked.sh` records the call but never waits for a pane grant (it waits only where `CLAUDE_CODE_ENTRYPOINT` is `cli`; SDK sessions are `sdk-cli`, *inferred* from their transcripts' `entrypoint`). The prompt itself is the app's |
 | After an edit or a Bash command | As claude-cli.md |
+| A red check, a conflict, the merge or the close of your PR | The app runs no status watcher, so nothing wakes you for it: end the turn once the PR is open, and look once with `gh pr checks N` when next prompted. A terminal coordinator's watcher hands an app session's event to its coordinator, who passes it on with the app's `send` (orchestrating-sessions' `sessions.md`, PR events) |
 | Turn end | As claude-cli.md: `history-git commit` |
 | A resumed or compacted session's start | As claude-cli.md |
 

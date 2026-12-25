@@ -1316,6 +1316,119 @@ push; git -C "$root" remote set-url origin "$tmp/lib.git"; fwd >/dev/null; git -
 rm "$root/.claude/coordination.local.json"; git -C "$root/wt" remote remove origin
 fi
 
+if section pr-watch; then
+# The shared PR poll (--pr-poll, the watcher's pr_watch): one `gh pr list` covers every session's PR, its owner hears of a
+# red check (named), a conflict, the merge and a close once each, of pending and green never. The stubs: claude lists "fix
+# it" (no process: a send resumes it, logged in $tmp/woke) and feat-b (live: a send goes to the outbox), and fails while
+# $tmp/lsfail exists; gh runs --jq over $tmp/open.json, $tmp/closed.json and $tmp/view.N, logs its calls, and fails while $tmp/ghfail exists.
+notices_adapter; echo '{"features":{"pr_triage":false}}' > "$root/.claude/coordination.local.json"
+git -C "$root" remote add origin git@github.com:acme/app.git
+sid2=22222222-3333-4444-5555-666666666666; echo '{"type":"user","message":{"content":"hello"}}' > "$proj/$sid2.jsonl"
+live=$(lproc A=1) appp=; trap 'kill $live $appp 2>/dev/null || :; rm -rf "$tmp"' EXIT   # lproc lives 300 s: each part starts its own
+cat > "$tmp/bin/claude" <<EOF
+#!/bin/sh
+case "\$1" in
+  agents) [ ! -e "$tmp/lsfail" ] || exit 1; cat "$tmp/agents.json" ;;
+  --bg) echo "\$*" >> "$tmp/woke"; echo "backgrounded · \$(echo "\$3" | cut -c1-8)" ;;
+esac
+EOF
+cat > "$tmp/bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$tmp/ghcalls"; [ ! -e "$tmp/ghfail" ] || exit 1
+case "\$1 \$2 \$*" in "pr list "*" --state closed "*) f=$tmp/closed.json ;; "pr list "*) f=$tmp/open.json ;; "pr view "*) f=$tmp/view.\$3 ;; *) exit 1 ;; esac
+while [ \$# -gt 0 ] && [ "\$1" != --jq ]; do shift; done
+jq -r "\$2" "\$f"
+EOF
+chmod +x "$tmp/bin/claude" "$tmp/bin/gh"; : > "$tmp/woke"; : > "$tmp/ghcalls"; echo '[]' > "$tmp/closed.json"
+echo "[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"blocked\"},$(sess $sid2 feat-b idle "$live")]" > "$tmp/agents.json"
+# pr N BRANCH SHA MERGEABLE [WORKFLOW:NAME:RESULT[:HOUR[:RUN]]…]: an open PR as gh gives it; RESULT a conclusion, or run (in progress)
+pr() { local c w n r s u; for c in "${@:5}"; do IFS=: read -r w n r s u <<<"$c"
+    jq -nc --arg w "$w" --arg n "$n" --arg r "$r" --arg s "2026-12-25T0${s:-1}:00:00Z" --arg u "https://github.com/acme/app/actions/runs/${u:-7}/job/$RANDOM" '{workflowName: $w, name: $n, startedAt: $s, detailsUrl: $u} +
+      if $r == "run" then {status: "IN_PROGRESS", conclusion: ""} else {status: "COMPLETED", conclusion: $r} end'; done |
+  jq -sc --argjson n "$1" --arg b "$2" --arg s "${3}0000" --arg m "$4" '{number: $n, headRefName: $b, headRefOid: $s, mergeable: $m, statusCheckRollup: .}'; }
+opened() { jq -s . > "$tmp/open.json"; }
+poll() { o=$(run --pr-poll 2>"$tmp/poll.err") || { echo "pr-watch, $1: exit $?: $o $(cat "$tmp/poll.err")"; exit 1; }; }
+nw() { grep -c . "$tmp/woke" || :; }
+nob() { cat "$e.outbox" 2>/dev/null | grep -c . || :; }
+trk() { awk -F'\t' '$2 != 0' "$e.pr-open" | grep -c . || :; }   # the PRs tracked, without the newest number's line
+bad() { echo "pr-watch, $1: out=$o woke=$(cat "$tmp/woke") outbox=$(cat "$e.outbox" 2>/dev/null) open=$(cat "$e.pr-open" 2>/dev/null) sent=$(cat "$e.pr-sent" 2>/dev/null) err=$(cat "$tmp/poll.err")"; exit 1; }
+A=feature/ABC-12-fix a1=aaaaaaaa1111 a2=aaaaaaaa2222 b1=bbbbbbbb1111
+run >/dev/null; e=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")   # the full sweep: $e.owners
+grep -q "^ABC-12[[:space:]]*$sid" "$e.owners" || { echo "pr-watch, the sweep's owners: $(cat "$e.owners")"; exit 1; }
+# pending and green: no one, and one list call for both sessions' PRs
+{ pr 1 $A $a1 MERGEABLE 'test:mac (1):run' 'test:lint:SUCCESS'; pr 2 feat-b $b1 MERGEABLE 'test:lint:SUCCESS' 'test:mac (1):SKIPPED'; } | opened
+: > "$tmp/ghcalls"; poll 'pending and green'
+[ -z "$o" ] && [ "$(nw)" = 0 ] && [ "$(nob)" = 0 ] && [ "$(grep -c "^pr .*--state open" "$tmp/ghcalls")" = 1 ] && [ "$(grep -c "^pr " "$tmp/ghcalls")" = 2 ] && [ "$(trk)" = 2 ] || bad 'pending and green'
+# red with another check still running: its owner, once, the check named; the other session's conflict in the same call
+{ pr 1 $A $a1 MERGEABLE 'test:mac (1):FAILURE' 'test:lint:run'; pr 2 feat-b $b1 CONFLICTING 'test:lint:SUCCESS'; } | opened
+poll red; [ -z "$o" ] && [ "$(nw)" = 1 ] && grep -qF -- "--bg --resume $sid" "$tmp/woke" && grep -qF "PR app#1 (ABC-12): ci-failed (mac (1)) on $a1. Fix it and push" "$tmp/woke" &&
+  [ "$(nob)" = 1 ] && grep -qF "PR app#2 (feat-b): conflict on $b1." "$e.outbox" && cut -f2 "$e.outbox" | grep -qx $sid2 || bad red
+poll 'the same red'; [ "$(nw)" = 1 ] && [ "$(nob)" = 1 ] || bad 'the same red, sent twice'
+# a new head: a check's rerun that is running or passed hides its older failure, another workflow's job of that name doesn't
+pr 1 $A $a2 MERGEABLE 'test:lint:FAILURE:1' 'test:lint:run:0' | opened; poll 'a rerun running'; [ "$(nw)" = 1 ] || bad 'a rerun running'
+pr 1 $A $a2 MERGEABLE 'test:lint:FAILURE:1' 'test:lint:SUCCESS:2' | opened; poll 'a rerun passed'; [ "$(nw)" = 1 ] || bad 'a rerun passed'
+pr 1 $A $a2 MERGEABLE 'docs:lint:FAILURE:1' 'test:lint:SUCCESS:2' | opened; poll 'two workflows'
+[ "$(nw)" = 2 ] && grep -qF "ci-failed (lint) on $a2." "$tmp/woke" || bad 'two workflows with one job name'
+# rerun on the same head, then red again: news
+pr 1 $A $a2 MERGEABLE 'docs:lint:run:3' | opened; poll 'rerun of a sent red'; [ "$(nw)" = 2 ] || bad 'rerun of a sent red'
+pr 1 $A $a2 MERGEABLE 'docs:lint:FAILURE:3' | opened; poll 'red again'; [ "$(nw)" = 3 ] || bad 'red again after a rerun'
+# gh failing: nothing lost, nothing sent
+rm "$e.outbox"; { pr 1 $A $a2 MERGEABLE; pr 2 feat-b $b1 MERGEABLE; } | opened; poll 'both open'; touch "$tmp/ghfail"; poll 'gh failing'; rm "$tmp/ghfail"
+[ "$(nw)" = 3 ] && [ "$(trk)" = 2 ] || bad 'gh failing'
+# merged and closed, while the sessions can't be listed: kept for the next poll, then sent once each
+opened </dev/null; echo '{"state":"MERGED","mergeCommit":{"oid":"cafecafe12349999"}}' > "$tmp/view.1"; echo '{"state":"CLOSED","mergeCommit":null}' > "$tmp/view.2"
+touch "$tmp/lsfail"; poll 'no session list'; rm "$tmp/lsfail"; [ "$(nw)" = 3 ] && [ "$(nob)" = 0 ] && [ "$(trk)" = 2 ] || bad 'no session list'
+poll 'merged and closed'; [ "$(nw)" = 4 ] && grep -qF 'PR app#1 (ABC-12): merged as cafecafe1234.' "$tmp/woke" &&
+  [ "$(nob)" = 1 ] && grep -qF 'PR app#2 (feat-b): closed without merging.' "$e.outbox" && [ "$(trk)" = 0 ] || bad 'merged and closed'
+: > "$tmp/ghcalls"; poll 'after the merge'; [ "$(nw)" = 4 ] && [ "$(nob)" = 1 ] && ! grep -q '^pr view' "$tmp/ghcalls" || bad 'merged and closed, sent twice'
+# --changes sends none of it again: the merge, nor a red the poll sent
+echo 'app#1 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; echo 'app#1 MERGED | ' > "$tmp/prs"; o=$(SESSION_STATUS_FORWARD=1 run --changes)
+[ "$(nw)" = 4 ] && [[ $o != *all-merged* ]] || bad '--changes after a merge'
+git init -q --bare "$tmp/app.git"; git -C "$root" remote set-url origin "$tmp/app.git"; git -C "$root/wt" push -q -u origin $A; git -C "$root" remote set-url origin git@github.com:acme/app.git
+sha=$(git -C "$root/wt" rev-parse --short=12 '@{u}'); pr 4 $A "$sha" MERGEABLE 'test:lint:FAILURE' | opened; poll 'red at the upstream'; [ "$(nw)" = 5 ] || bad 'red at the upstream'
+echo 'app#4 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; echo 'app#4 OPEN CI-FAILED | ' > "$tmp/prs"; o=$(SESSION_STATUS_FORWARD=1 run --changes)
+[ "$(nw)" = 5 ] && [[ $o != *"app#4 ci-failed"* ]] || bad '--changes after a red'
+# nor the poll what --changes sent
+rm "$e.pr-sent" "$e.last.pr-events"; echo 'app#4 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; echo 'app#4 OPEN CI-FAILED | ' > "$tmp/prs"
+SESSION_STATUS_FORWARD=1 run --changes >/dev/null; [ "$(nw)" = 6 ] && poll 'after --changes' && [ "$(nw)" = 6 ] || bad 'after --changes'
+# events.closed is a setting; off sends nothing
+[ "$(run --config events.closed)" = wake ] || { echo 'pr-watch: events.closed'; exit 1; }
+echo '{"features":{"pr_triage":false},"events":{"closed":"off"}}' > "$root/.claude/coordination.local.json"
+echo '{"state":"CLOSED","mergeCommit":null}' > "$tmp/view.4"; opened </dev/null; poll 'closed, off'; [ "$(nw)" = 6 ] && [ -z "$o" ] && [ "$(trk)" = 0 ] || bad 'closed, off'
+# a sub's watcher never polls; the project's does at its start. An app session isn't resumed: the poll wakes the
+# coordinator with the nudge
+appp=$(lproc SO_HOST=app); echo "[$(sess $sid 'fix it' idle "$appp" interactive)]" > "$tmp/agents.json"
+pr 5 $A $a1 MERGEABLE 'test:lint:FAILURE' | opened; run --changes >/dev/null; run --changes ABC-12 >/dev/null; : > "$tmp/ghcalls"
+echo 'app#9 OPEN | ' > "$tmp/prs"; o=$(SESSION_STATUS_CONFIRM_S=1 run --watch --every 1 ABC-12 2>/dev/null); ! grep -q '^pr list' "$tmp/ghcalls" || bad "a sub's watcher"
+o=$(run --watch --every 1 2>/dev/null); grep -qF "app#5 ci-failed @$a1 (ABC-12): lint → \"fix it\" 11111111 (not forwarded: an app session" <<<"$o" &&
+  grep -qF "    nudge: PR app#5 (ABC-12): ci-failed (lint) on $a1." <<<"$o" && [ "$(nw)" = 6 ] || bad 'an app session, under --watch'
+# the checks of one head, on a fresh one each: sent N TEXT: the poll woke N more, the last with TEXT
+echo '{"features":{"pr_triage":false}}' > "$root/.claude/coordination.local.json"; : > "$tmp/woke"; rm -f "$e.outbox"; kill $live 2>/dev/null || :; live=$(lproc A=1)
+echo "[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"blocked\"},$(sess $sid2 ABC-12-review-docs idle "$live")]" > "$tmp/agents.json"
+sent() { : > "$tmp/woke"; poll "$3"; [ "$(nw)" = "$1" ] && grep -qF -- "$2" "$tmp/woke" || { [ "$1$(nw)" = 00 ] || bad "$3"; }; }
+c1=cccccccc1111 c2=cccccccc2222 c3=cccccccc3333
+pr 6 $A $c1 MERGEABLE 'test:lint:FAILURE:1:10' 'test:lint:SUCCESS:2:11' | opened; sent 1 "ci-failed (lint) on $c1." "a push run's pass over a pull_request run's failure"
+pr 6 $A $c2 MERGEABLE 'test:lint:CANCELLED:1:10' 'test:lint:SUCCESS:2:11' | opened; sent 0 '' 'a cancelled run a later one replaced'
+pr 6 $A $c3 MERGEABLE 'test:lint:FAILURE' 'test:mac:run' 'test:win:run' | opened; sent 1 "ci-failed (lint) on $c3." 'the first of three red'
+pr 6 $A $c3 MERGEABLE 'test:lint:FAILURE' 'test:mac:FAILURE' 'test:win:run' | opened; sent 0 '' 'a second red while one runs'
+pr 6 $A $c3 MERGEABLE 'test:lint:SUCCESS:2' 'test:mac:FAILURE' 'test:win:FAILURE' | opened; sent 1 "ci-failed (mac, win) on $c3." 'the other reds, all run'
+sent 0 '' 'the other reds, twice'
+pr 6 $A $c3 MERGEABLE 'test:lint:SUCCESS:2' 'test:mac:FAILURE:3' 'test:win:FAILURE' | opened; sent 1 "ci-failed (mac, win) on $c3." 'a rerun that failed between two polls'
+# a fork's PR on a session's branch name is a stranger's
+pr 7 $A $c1 CONFLICTING 'test:lint:FAILURE' | jq -c '. + {isCrossRepository: true}' | opened; echo '{"state":"OPEN"}' > "$tmp/view.6"; sent 0 '' "a fork's PR"
+# opened and merged between two polls; a repo not polled this time keeps its line
+printf 'acme/lib\t3\tx\ty\n' >> "$e.pr-open"; echo '{"state":"MERGED","mergeCommit":{"oid":"beefbeef12349999"}}' | tee "$tmp/view.6" > "$tmp/view.8"
+opened </dev/null; jq -n --arg b $A '[{number: 8, headRefName: $b, headRefOid: "dddddddd1111"}, {number: 2, headRefName: $b, headRefOid: "eeeeeeee1111"}]' > "$tmp/closed.json"
+sent 2 'PR app#8 (ABC-12): merged as beefbeef1234.' 'merged between two polls'; sent 0 '' 'merged between two polls, twice'
+grep -q '^acme/lib' "$e.pr-open" || bad 'a repo not polled'
+# the session named as the branch, though named -review- and not the owner of its key; ABC-12's owner didn't get that
+# merge, so --changes still tells it that all are merged
+pr 9 ABC-12-review-docs $c1 MERGEABLE | opened; poll 'its own PR'; opened </dev/null; echo '{"state":"MERGED","mergeCommit":null}' > "$tmp/view.9"
+sent 0 '' "a branch's own session"; [ "$(nob)" = 1 ] && grep -qF 'PR app#9 (ABC-12): merged.' "$e.outbox" && cut -f2 "$e.outbox" | grep -qx $sid2 || bad "a branch's own session"
+echo 'app#9 OPEN | ' > "$tmp/prs"; run --changes >/dev/null; echo 'app#9 MERGED | ' > "$tmp/prs"; SESSION_STATUS_FORWARD=1 run --changes >/dev/null
+[ "$(nw)" = 1 ] && grep -qF 'all merged, and the task is still' "$tmp/woke" || bad 'all-merged after another session got the merge'
+fi
+
 if section owners; then
 # Owners: a review session (newest, `Session task: ABC-12 review`) doesn't take ABC-12 from its worker; a brief sent
 # through a tool (`Session task: ABC-77` in a SendMessage) names no owner, nor does the ~ guess count a session whose
@@ -4052,8 +4165,8 @@ fns() { grep -oE '^[a-z_][a-z0-9_]*\(\)' "$1" | sort -u; }
 have=$(comm -12 <(fns "$here/swarm") <(fns "$here/../../lib.sh") | tr '\n' ' ')
 [ -z "$have" ] || { echo "session-status redefines lib.sh's $have"; exit 1; }
 # --help finds every top-level flag (a column-0 `[ "${1:-}" = --X ]` test, under `if` too, or an arm of the mode case)
-# in status-reference.md's Commands, but the coordinator pane's own (internal).
-internal=' --outbox --outbox-done '
+# in status-reference.md's Commands, but the coordinator pane's and the watcher's own (internal).
+internal=' --outbox --outbox-done --pr-poll '
 flags=$( { grep -E '^(if |[A-Z]+=; )?\[ "\$\{1:-\}" = --' "$here/swarm" | grep -oE '"\$\{1:-\}" = --[a-z-]+' | grep -oE -- '--[a-z-]+'
   awk '/^case "?\$\{1:-\}"? in --/,/esac/' "$here/swarm" | grep -oE -- '--[a-z-]+[|)]' | tr -d '|)'; } | sort -u)
 for f in --relay --pending-done --coordinator --owner; do grep -qx -- "$f" <<<"$flags" || { echo "the flag scan misses $f"; exit 1; }; done
