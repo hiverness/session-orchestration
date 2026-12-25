@@ -49,21 +49,21 @@ Read this before your first commit on a plugin change, and before you install or
    the relay; none comes: ask for it as worker.md's "Posting and merging" says.
    `main` takes only rebase merges of a branch green in CI; nothing pushes `main` by hand. A branch need not be up to
    date with `main`: each landing adds a release commit, so `BEHIND` is normal and GitHub rebases the branch as it
-   merges. Until yours shows merged, after each `gh pr checks <N> -R OWNER/REPO --watch` check
-   `gh pr view <N> -R OWNER/REPO --json state,mergeStateStatus` (each `gh` call alone in its own call: the approval
-   hook refuses a loop, `$(…)` or a variable around it); `BEHIND` needs nothing, only a conflict (`DIRTY`) does:
+   merges. Once it is open, or its auto-merge is on, end the turn: the project's watcher wakes you on a red check, a
+   conflict or the merge (worker.md; no coordinator: look once with `gh pr checks <N> -R OWNER/REPO` and
+   `gh pr view <N> -R OWNER/REPO --json state,mergeStateStatus` when next prompted, each `gh` call alone in its own
+   call). `BEHIND` needs nothing, only a conflict (`DIRTY`) does:
    `git fetch origin && git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone (the approval
    hook lets a session force-push its own open PR's branch in that one form; worker.md, "A PR event on your PR"). Auto-merge stays on and merges once CI
    is green. No merge queue, though this public organization repo could have one: `main` moves on every landing
    anyway (release.yml's release commit), and a queue would add a pre-merge CI run per PR to the run on `main` below.
-   Since no PR is tested on top of the others, `test.yml` runs again on each push to `main`. Once yours is merged, watch
-   the run on its landing commit (`gh pr view <N> -R OWNER/REPO --json mergeCommit` names it;
+   Since no PR is tested on top of the others, `test.yml` runs again on each push to `main`. `swarm land` waits for the
+   run on your landing commit; landed by hand, look at it once when the merge wakes you (`gh pr view <N> -R OWNER/REPO --json mergeCommit` names it;
    `gh run list -R OWNER/REPO -w test -c <sha>` finds the run, listed a few seconds after the merge;
-   `gh run watch <id> -R OWNER/REPO --exit-status --interval 60` waits; the default 3 s polls spend the account's API
-   limit, and the watch then exits 1 on HTTP 403, which reads as red; on a rerun run it can exit 0 with a job still
-   running, so trust only `gh run view <id> -R OWNER/REPO --json status,conclusion` saying `completed`). A job cancelled for want of a runner ("not
+   `gh run view <id> -R OWNER/REPO --json status,conclusion` says how it stands). Still running: say so in your report
+   and end the turn, since a `main` that stays red wakes the coordinator (`Red main:`). A job cancelled for want of a runner ("not
    acquired by Runner of type hosted") is rerun by itself on `main` (`rerun-runnerless.yml`, up to 3 times: wait for it, also when `swarm land` called the run red); still red after that, it is re-run with `gh run rerun <id> --failed` (denied in a background session: hand the user the command), not reported as a red main.
-   A run cancelled with a later run of its workflow on `main` (the next push's release run took over): watch that
+   A run cancelled with a later run of its workflow on `main` (the next push's release run took over): read that
    later run instead, since it covers your commit too. Red, with the run on the commit before yours green: your
    change broke `main` together with one that landed before it. Tell the coordinator, then fix it forward in a new PR
    through these same steps (`Release: patch`), or revert your commit that way when the fix isn't quick. Red before
@@ -85,7 +85,7 @@ A machine with `~/bin/plugin-release` is the maintainer's; elsewhere skip this s
 installed plugin only changes once that checkout has the release commit.
 
 - Step 3 runs each `gh` command alone in its own call: no wait loop or `$(…)` around it, which the approval hook
-  refuses here; repeat `gh pr checks <N> -R OWNER/REPO --watch --interval 60` and the `gh pr view` instead.
+  refuses here.
 - Step 4's install is `~/bin/plugin-release` (no argument), on this machine only: it fast-forwards the main checkout to
   the newest landing on origin/main whose macOS jobs on `main` are green and prints each newer one it holds back and why
   (red, unfinished, no run, or not numbered yet; a commit of only docs or manifests, a release commit too, that has no run waits

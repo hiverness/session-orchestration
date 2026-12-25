@@ -997,14 +997,14 @@ config() {
     handoff.at.chunk|handoff.at.task|handoff.at.coordinator|handoff.hard_after|handoff.stop_room|compact.window) ;;
     handoff.models.*.task|handoff.models.*.chunk|handoff.models.*.coordinator|handoff.models.*.hard_after|handoff.models.*.window) ;;
     policy.models|policy.max_effort|policy.modes) ;;
-    events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
+    events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.closed|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
     pane.sections) pane_sections; return 0 ;;
     plan.providers) plan_providers; return 0 ;;
     plan.metered) plan_metered; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,closed,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -1066,7 +1066,7 @@ config() {
     feedback.repo_dir) [[ $v == '~'/* ]] && v=$HOME/${v#'~/'}; [ -d "$v" ] && ok=1 ;;
     feedback.project_dir) [[ $v == '~'/* ]] && v=$HOME/${v#'~/'}; [[ $v != *$'\n'* ]] && ok=1 ;;
     # the watcher's reaction per event type; forward (its owner only) is a PR event's
-    events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged) case $v in wake|batch|off|forward) ok=1 ;; esac ;;
+    events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.closed) case $v in wake|batch|off|forward) ok=1 ;; esac ;;
     events.batch_s) [[ $v =~ ^[1-9][0-9]{0,5}$ ]] && ok=1 ;;
     events.*) case $v in wake|batch|off) ok=1 ;; esac ;;
   esac

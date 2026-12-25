@@ -149,7 +149,7 @@ for i in "${!words[@]}"; do
   { h=$(bash "$here/swarm" help $w 2>&1); rc=$?
     [ "$rc" = 0 ] && ! grep -qvF "swarm $w" <<<"$h" || echo "help $w: exit $rc, ${h:0:200}" > "$tmp/out/h.$i"
     h=$(bash "$here/session-status" --help ${olds[i]%% *} 2>&1); rc=$?
-    [[ ${olds[i]} == --outbox* || $rc = 0 ]] && ! grep -q 'swarm ' <<<"${h%% | *}" || echo "--help ${olds[i]%% *}: exit $rc, ${h:0:200}" > "$tmp/out/o.$i"; } &
+    [[ ${olds[i]} == --outbox* || ${olds[i]} == --pr-poll || $rc = 0 ]] && ! grep -q 'swarm ' <<<"${h%% | *}" || echo "--help ${olds[i]%% *}: exit $rc, ${h:0:200}" > "$tmp/out/o.$i"; } &
   batch "$i"
 done; wait
 
@@ -231,6 +231,7 @@ init moved|'
 # These have no usage line: they take no arguments, or answer whatever they are given (as their old forms did).
 none='status changes
 status watch
+status prs
 status agents
 status urls
 session queue due

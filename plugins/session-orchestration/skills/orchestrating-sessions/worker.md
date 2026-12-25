@@ -23,6 +23,11 @@ report); when the next step needs an approval you don't have or input only the u
 says); when you're waiting on a background task or an outside event (a watcher, CI, a review: end it with no report
 and continue when it wakes you); or when you're blocked (report `blocked`).
 
+Once your PR is open, end the turn (with your done report, if that is due) and never watch its CI (`gh pr checks
+--watch`, `gh run watch`, a loop): the coordinator's watcher wakes you once when a check goes red, naming it, on a
+conflict, and when the PR is merged or closed; pending and green wake no one. With no watcher running, the next one
+started sends you what it finds; prompted before that, look once with `gh pr checks N`.
+
 Status report, at most 5 lines:
 
 ```
@@ -215,8 +220,8 @@ The gated commands, edits included, and the action the hook names for each (ask 
   key>)`, within 24h of that yes.
   Started on the user's Yes in the coordinator pane (your brief says so): that Yes granted you the landing
   ([relaying.md](relaying.md#grants)), so ask for no relay: run `gh pr merge ID -R OWNER/REPO --auto --rebase`
-  alone (gh refusing `--auto` on a clean PR: the same with `--rebase` only), then watch it land with `gh pr view` and
-  `gh run watch` (it can exit 0 early on a rerun run: landed is `gh run view` saying `completed`). Denied: report `blocked`, and the coordinator relays as above.
+  alone (gh refusing `--auto` on a clean PR: the same with `--rebase` only), then end your turn: the watcher
+  wakes you when it merged or went red. Denied: report `blocked`, and the coordinator relays as above.
   Started under a feature approval (your brief names its KEY): the same command lands your own PR, once, until the approval ends
   ([relaying.md](relaying.md#feature-approvals)). Name your branch as your session (or as the project's `tasks.branch`
   gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `swarm approval feature KEY --covers release <your
@@ -228,7 +233,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `Base branch was modified`), waits until merged, watches every CI run on its merge commit (one cancelled with a later run of its
   workflow on the branch: that run instead, named in the line) and ends with one line:
   `merged and green: SHA`, or what failed (a conflict: rebase and push; auto-merge stays on). Its run lost, or given
-  up, after the merge queued: finish with the read-only `gh pr view`, `gh run watch` and `gh run view` calls its line names; don't
+  up, after the merge queued: finish with the read-only `gh pr view` and `gh run view` calls its line names; don't
   ask for a new relay. A run (`swarm land` or a `gh pr merge` by hand) that left the PR open with no auto-merge queued
   didn't use the relay at that head or a rebase of it with the same diff: `swarm land` again on it once the PR can merge.
   A project that lands by fast-forwarding the branch its main checkout has out, not by a PR: from your worktree,
@@ -282,8 +287,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   session list and the coordinator pane list it by ticket. The rename lands when the turn ends. Once per task, plus the
   `-prev-K` rename a handoff asks for (the name `swarm session prev-name` prints); subagents never call it. Tool
   missing: call `reload_plugins`, then load it next turn.
-- **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed | conflict | changes-requested on SHA`): it's your task, so
-  start on it without asking. A new comment (`PR REPO#ID (KEY): a new comment by NAME …`, or `Issue #N …`): read it
+- **A PR event on your PR** (`PR REPO#ID (KEY): ci-failed (CHECKS) | conflict | changes-requested on SHA`): it's your task, so
+  start on it without asking. `merged`: do what your task has left after the merge, then report done. `closed without
+  merging`, and not by you: ask your coordinator. A new comment (`PR REPO#ID (KEY): a new comment by NAME …`, or `Issue #N …`): read it
   with the `gh … view N --comments` it names; act on it if it is within your task, ask the user about anything else,
   or answer it; posting the answer takes Posting and merging's approval as usual. A triage's reading appended to it (`A read-only triage copy of you read it …`) is a
   small model's guess: check it. Read the failed build's log, merge the base branch in, or read the review comments,

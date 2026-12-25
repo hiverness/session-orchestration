@@ -134,7 +134,18 @@ A key a live sub-coordinator runs gets no per-PR events in yours: its own watche
 …)`, and the sub sends each to the session whose PR it is. Its all-merged still shows in yours, owned by the sub, so a
 sub whose watcher has stopped is woken to move KEY on.
 The script lists each PR, event and head SHA once.
-Config `events.<type>` (`ci_failed`, `conflict`, `changes_requested`, `comment`, `merged`) changes that: `off` neither
+
+**Open PRs are polled every 2 minutes, by one watcher for all sessions.** The project's own `swarm status watch` (never a
+sub's `swarm status watch KEY`) asks GitHub for the project's open PRs, a sub's workers' included, and sends the PR's
+own session a red check (`ci-failed @SHA (KEY): CHECKS`), a conflict, its merge (`merged`) or its close without one
+(`closed`), once each; pending and green wake no one. A check that fails again after a rerun is sent again; other checks
+that turn red on the same head are sent once more, together, when no check runs any longer. A PR from a fork is left out.
+So a worker ends its turn once its PR is open and never watches CI itself. What it sent isn't sent again by the slower check above,
+which still covers the other hosts, changes requested, comments and all-merged. An app session's event is `not
+forwarded: an app session`: send its nudge with the app's `send`. With no watcher running nothing is sent; the next one
+started sends each PR still red or in conflict, and each merged or closed meanwhile.
+
+Config `events.<type>` (`ci_failed`, `conflict`, `changes_requested`, `comment`, `merged`, `closed`) changes that: `off` neither
 sends nor lists it, `batch` holds an unsent one for a later wake (`Batched events`), `forward` sends it, drops an
 unsent one and leaves its rows out of `Forwarded` (status-reference.md, `swarm status changes`).
 

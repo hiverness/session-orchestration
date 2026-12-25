@@ -310,7 +310,7 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
   deadline=$((SECONDS + ${SESSION_STATUS_LAND_MAX:-10800}))
   trap - EXIT   # every outcome here (refused, a conflict, red, gave up) is an answer on the last line, not a fault
   say() { local t; t=$(one_line "${1:0:200}"); echo "${t:-$1}"; }
-  on() { echo "continue read-only: gh pr view $n -R $repo --json state,mergeCommit, gh run list -R $repo -c SHA, gh run watch ID -R $repo --exit-status --interval 60, then gh run view ID -R $repo --json status,conclusion (completed?)"; }
+  on() { echo "continue read-only: gh pr view $n -R $repo --json state,mergeCommit, gh run list -R $repo -c SHA, gh run view ID -R $repo --json status,conclusion (completed?)"; }
   plain= superseded=
   for try in 1 2 3 4; do
     out=$(gh pr merge "$n" -R "$repo" --auto --rebase 2>&1) && break
@@ -708,7 +708,7 @@ inbox_lock() {
 # TAB LINE`), off drops it, forward drops a PR event no owner was sent (one the caller owns stays). An item's `    nudge:`
 # line goes with it, a section header (PR events, Stopped, Logins restored) only with a line. Other lines always wake.
 # RX, when set, is reactions' output already computed.
-EVENT_TYPES='ci_failed conflict changes_requested comment merged blocked idle stalled report'
+EVENT_TYPES='ci_failed conflict changes_requested comment merged closed blocked idle stalled report'
 reactions() { local t r; for t in $EVENT_TYPES; do r=$(config "events.$t" 2>/dev/null); [ "$r" = wake ] || printf '%s=%s ' "$t" "$r"; done; }
 react() {
   local r; r=${RX-$(reactions)}; [ -n "$r" ]|| { cat; return 0; }
@@ -2408,6 +2408,13 @@ cold_check() {
 # inbox and ends the nap, so the next poll reports it. A fetch that fails is tried at the next one, never a failed poll.
 # shortcut: a fixed 120 s poll (SESSION_STATUS_LINK_POLL_S in tests); make it a config key if someone needs another.
 LINK_POLL_S=${SESSION_STATUS_LINK_POLL_S:-120} link_next=0
+# pr_watch (the project's own watcher, at its start and each PR_POLL_S; 0: never): --pr-poll, whose lines are the wake
+PR_POLL_S=${SESSION_STATUS_PR_POLL_S:-120} pr_next=0
+pr_watch() {
+  [ -z "${IDLE_SCOPE:-}" ] && [ "$PR_POLL_S" != 0 ] && [ "$(date +%s)" -ge "$pr_next" ] || return 0
+  local out; pr_next=$(( $(date +%s) + PR_POLL_S )); out=$("$SELF" ${o_pr_poll:-status prs} | react); [ -n "$out" ] || return 0
+  usage wake wake "$(grep -c '^  \* ' <<<"$out")"; echo "$out"; wake_extras; exit 0
+}
 nap() {
   local left=$1 tick=${SESSION_STATUS_TICK_S:-60} s out b
   while [ "$left" -gt 0 ]; do s=$((left < tick ? left : tick)); sleep "$s"; left=$((left - s)); idle_check
@@ -2428,6 +2435,7 @@ nap() {
     if [ -z "${IDLE_SCOPE:-}" ] && [ "$(date +%s)" -ge "$link_next" ] && compgen -G "$LINKS/*.json" >/dev/null; then
       link_next=$(( $(date +%s) + LINK_POLL_S )); [ -z "$("$SELF" ${o_link__fetch:-link fetch} 2>/dev/null)" ] || return 0
     fi
+    pr_watch
   done
 }
 # red_main (the project's own watcher, before each unconfirmed poll): a `Red main:` line per workflow job that failed in
@@ -2570,6 +2578,7 @@ fi
 # rides along with the next wake (Batched events) or wakes it once the oldest is events.batch_s old. A change that is
 # all batched or dropped still costs the peek and its confirming run. The project's own watcher also checks the default
 # branch's CI before each unconfirmed poll (red_main): its line is a wake at once, two finished runs being its confirmation.
+# It polls the project's open PRs too, every PR_POLL_S (pr_watch).
 if [ "${1:-}" = --watch ]; then
   shift; every=1800; [ "${1:-}" = --every ] && { every=${2:-}; shift; shift; }
   case $every in ''|*[!0-9]*|0) echo "--every needs a positive number of seconds"; exit 2 ;; esac
@@ -2592,6 +2601,7 @@ if [ "${1:-}" = --watch ]; then
     [ -f "$HOLD_WAKE" ] || ! grep -q '^## [0-9]* · unread · .* · held$' "$(inbox_file)" 2>/dev/null || held_due=$(date +%s)
   fi
   while :; do
+    pr_watch
     if [ -z "$seen" ] && [ -z "$IDLE_SCOPE" ]; then
       out=$(red_main); [ -z "$out" ] || { usage wake wake "$(grep -c '^Red main:' <<<"$out")"; echo "$out"
         b=$(fwd_file red-main); cat "$b.new" >> "$b"; rm -f "$b.new"; wake_extras; exit 0; }
@@ -2630,7 +2640,7 @@ locked_take_old() {   # FILE SECS: prints the entries older than SECS and drops 
 }
 # pr_triage LINE ID TEXT (the forward loop below, features.pr_triage; sessions.md, PR events): before a ci-failed or
 # changes-requested event reaches its owner, a read-only fork of it on haiku reads it; its last line's first word is
-# the verdict. Sets tri_do (send, or drop/hold: nothing sent) and tri_text (the nudge). real: sent with its reason;
+# the verdict. Sets tri_do (send, or nothing sent: drop for good, hold may still come) and tri_text (the nudge). real: sent with its reason;
 # noise: not sent, a Forwarded row says why; flake on CI: its failed runs rerun once and nothing sent, the event key
 # dropped from $last.pr-events so a failure on that head again fires (held while the rerun runs or once it passed,
 # then sent saying it failed again). No verdict (timeout, error, any other word, flake on a changes request): the
@@ -2692,13 +2702,143 @@ pr_triage() {
       for r in $runs; do (cd "$cwd" && capped 30 gh run rerun "$r" --failed </dev/null >/dev/null 2>&1) && ran+=" $r"; done
       ran=${ran# }
       if [ -n "$ran" ]; then
-        tri_do=drop; tri_log rerun "$why" "$ran"; locked_drop "$last.pr-events" "$pr ci-failed $sha"
+        tri_do=hold; tri_log rerun "$why" "$ran"; locked_drop "$last.pr-events" "$pr ci-failed $sha"
         printf 'ok\t%s\t%s\n' "$l" "triage: flake, reran run(s) $ran once, not sent: $why" | locked_append "$fw"
       else tri_text+=" A read-only triage copy of you read it as a flake ($why) but couldn't rerun it: rerun it once if you agree."; tri_log flake "$why"; fi ;;
     real/*) tri_text+=" A read-only triage copy of you read it first: real: $why."; tri_log real "$why" ;;
     *) tri_log none "${v:0:200}" ;;
   esac
 }
+# pr_sent PR[,PR…] EVENT SHA ID: whether --pr-poll or --changes sent this already ($ENC.pr-sent: `PR EVENT[ SHA]` lines,
+# written by both once sent; the poll adds `PR red SHA CHECK` per red check and `PR merged to ID`). SHA `-` (head
+# unknown): any head's. all-merged: each PR's own merged went to ID.
+# shortcut: the ledger only grows (a line per event); prune it if it ever gets long.
+pr_sent() {
+  local f p; f=$(fwd_file pr-sent); [ -f "$f" ] || return 1
+  case $2 in
+    all-merged) for p in ${1//,/ }; do grep -qxF -- "$p merged to $4" "$f" || return 1; done ;;
+    ci-failed|conflict) awk -v k="$1 $2 " -v s="$3" 'index($0, k) == 1 && (s == "-" || $0 == k s) { f = 1 } END { exit !f }' "$f" ;;
+    *) return 1 ;;
+  esac
+}
+# forward_event LINE ID NAME TEXT [HOST]: sends a PR event's nudge to its owner: pr_triage, then --send-when-idle
+# without waiting, and a live session (`send:`, or busy; under another account by its `uds:` address) through the outbox,
+# which the coordinator pane's timer sends (--outbox). Exit 1: not sent, $unsent says why and $nudge is the text to
+# send. Never to the caller itself (a sub-coordinator's own KEY: it passes it to the session whose PR it is), nor to an
+# app session, or from one: a resume would run it outside the app.
+forward_event() {
+  local r rc; nudge=$4 unsent= tri_do=send
+  [ "$2" != "${CLAUDE_CODE_SESSION_ID:-}" ] || { unsent="yours: send it to the session whose PR it is"; return 1; }
+  [ "${5:-}" != app ] && ! app_hosted || { unsent="an app session: send it with the app's send"; return 1; }
+  pr_triage "$1" "$2" "$4" </dev/null; [ "$tri_do" = send ] || return 0; nudge=$tri_text
+  r=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} "$2" "$nudge" </dev/null 2>/dev/null); rc=$?
+  r=$(tail -1 <<<"$r"); r=${r:-exit $rc}
+  if [ "$rc" = 0 ] && [[ $r != send:* ]]; then printf 'ok\t%s\t%s\n' "$1" "$r" | locked_append "$fw"; return 0; fi
+  if [ "$rc" = 0 ] || [[ $r == *"still busy"* ]]; then
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$3" "$1" "$nudge" | locked_append "$ob"; return 0; fi
+  unsent=$r; return 1
+}
+
+# --pr-poll (internal: the project's own watcher runs it, pr_watch): one `gh pr list` per GitHub repo of the project
+# covers every session's open PR, a sub-coordinator's workers' too. A red check (named), a conflict, a merge or a close
+# without one goes to the PR's owner, once (pr_sent); pending and green go to no one. Prints only the events it couldn't
+# send, as --changes' PR events. $ENC.pr-open: the open PRs seen last (SLUG NUMBER BRANCH SHA, tabs) and, as SLUG 0 - N, the
+# newest PR number: one that left the list, or came and went since (a second list, of closed ones), is asked about by
+# itself. Both files outlive a watcher, so the next one sends what happened while none ran. A fork's PR is left out: its
+# branch name and check names are a stranger's text.
+# shortcut: 30 closed PRs a poll; raise it if a project closes more while no watcher runs.
+# PR_ROWS: a check is its workflow, name and run (one workflow runs twice on a head for push and pull_request; a rerun
+# keeps its run), its newest attempt counts (one still running first); a cancelled one only when no later run replaced it.
+# \037-separated, the last field an id per red check.
+PR_ROWS='.[] | select(.isCrossRepository | not) | [.statusCheckRollup[]?
+    | {wf: (.workflowName // ""), nm: (.name // .context), run: ([.detailsUrl // "" | scan("/runs/([0-9]+)")[0]][0] // ""),
+       on: ((.status // "COMPLETED") != "COMPLETED"), at: (.startedAt // ""),
+       r: ((.conclusion // "" | if . == "" then null else . end) // .state // "")}] as $all
+  | [$all | group_by([.wf, .nm])[] | max_by([.on, .at]) as $new | group_by(.run)[] | max_by([.on, .at])
+     | select((.r | IN("FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) or (.r == "CANCELLED" and . == $new))] as $red
+  | [(.number | tostring), .headRefName, .headRefOid[:12], .mergeable, ($all | length | tostring), ([$all[] | select(.on)] | length | tostring),
+     ([$red[].nm] | unique | join(", ") | gsub("[\t\n\r]"; " ")),
+     ([$red[] | [.wf, .nm, .run, .at] | join("/") | gsub("\\s"; "_")] | join(" "))] | join("\u001f")'
+if [ "${1:-}" = --pr-poll ]; then
+  command -v gh >/dev/null || exit 0
+  TMP=$(mktemp -d) || exit 1; trap 'rm -rf "$TMP"' EXIT
+  last=~/.cache/session-status/$ENC.last fw=$(fwd_file forwarded) ob=$(fwd_file outbox) open=$(fwd_file pr-open) sent=$(fwd_file pr-sent)
+  rx=" $(reactions)" evl= new= polled=' ' KEYRE=$(key_re "$(adapter_path "$ROOT")"); mkdir -p "${open%/*}"
+  # pr_owner_of: ID, NAME, HOST of the session whose PR $br ($key) is: the one named as the branch, else the last sweep's
+  # owner of the key ($ENC.owners), else one in the branch's worktree; a live one first. Never a coordinator, a
+  # predecessor, or (but for the first two) a review.
+  pr_owner_of() {
+    local wt own; wt=$(git -C "$dir" worktree list --porcelain | B="branch refs/heads/$br" awk '/^worktree /{p = substr($0, 10)} $0 == ENVIRON["B"] {print p}')
+    own=$(awk -v k="$key" '$1 == k { print $2 }' "$(fwd_file owners)" 2>/dev/null | tail -1)
+    B=$br O=$own W=$wt R=$ROOT awk -F'\t' '
+      $2 ~ /-coordinator(-next)?$|-prev-[0-9]+$/ || index($6 "/", ENVIRON["R"] "/") != 1 { next }
+      { s = $2 == ENVIRON["B"] ? 6 : $1 == ENVIRON["O"] ? 4 : $2 ~ /-review(-|$)/ ? 0 : (ENVIRON["W"] != "" && ENVIRON["W"] != ENVIRON["R"] && index($6 "/", ENVIRON["W"] "/") == 1) ? 1 : 0
+        if (s && $9 != "") s++; if (s > b) { b = s; o = $1 "\037" $2 "\037" $11 } }
+      END { if (o == "") exit 1; print o }' "$TMP/sess"
+  }
+  # pr_event TYPE LEDGER-LINE EVENT[ @SHA] NUDGE [CHECKS [MORE-LEDGER-LINES]]. Exit 1: the sessions couldn't be listed, so the next poll retries
+  pr_event() {
+    local id nm host key line; ! grep -qxF -- "$2" "$sent" 2>/dev/null && [[ $rx != *" $1=off "* ]] || return 0
+    [ -f "$TMP/sess" ] || list_sessions --all </dev/null > "$TMP/sess" 2>/dev/null
+    key=$(grep -oE -m1 -- "$KEYRE" <<<"$br" | head -1); key=${key:-$br}
+    # none found: no session of this project owns it, unless an account's listing failed
+    IFS=$'\037' read -r id nm host < <(pr_owner_of) || { [ ! -e "$TMP/ask.failed" ]; return; }
+    line="$pr $3 ($key)${5:+: $5} → \"$nm\" ${id:0:8}"
+    forward_event "$line" "$id" "$nm" "PR $pr ($key): $4" "$host" || evl+="  * $line (not forwarded: $unsent)"$'\n'"    nudge: $nudge"$'\n'
+    # after it: a watcher stopped while it sends (a triage takes minutes) leaves the event to the next one
+    [ "$tri_do" = hold ] || printf '%s\n' "$2" "${6:-}" "$([ "$1" != merged ] || echo "$2 to $id")" | locked_append "$sent"
+    return 0
+  }
+  rps=$(a=$(adapter_path "$ROOT" 2>/dev/null) && [ -n "$a" ] && capped "${SESSION_STATUS_ADAPTER_S:-120}" "$a" repos 2>/dev/null) ||
+    rps=$(git rev-parse --git-dir >/dev/null 2>&1 && echo . || find . -mindepth 2 -maxdepth 2 -name .git | sed 's#/\.git$##')
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && dir=$(cd "$dir" 2>/dev/null && pwd -P) || continue
+    slug=$(git -C "$dir" remote get-url origin 2>/dev/null) && [[ $slug =~ github\.com(:[0-9]+)?[:/]([^/]+/[^/]+)/?$ ]] || continue
+    slug=${BASH_REMATCH[2]%.git} seen=' '; [[ $polled != *" $slug "* ]] || continue; polled+="$slug "; old=$(awk -F'\t' -v s="$slug" '$1 == s' "$open" 2>/dev/null)
+    # gh failed: its PRs stay tracked
+    rows=$(capped 30 gh pr list -R "$slug" --state open --limit 200 --json number,headRefName,headRefOid,mergeable,isCrossRepository,statusCheckRollup \
+      --jq "$PR_ROWS" </dev/null 2>/dev/null) || { new+=${old:+$old$'\n'}; continue; }
+    while IFS=$'\037' read -r n br sha mrg cks run red ids; do
+      [ -n "$n" ] || continue
+      pr=${slug##*/}#$n seen+="$n " new+="$slug"$'\t'"$n"$'\t'"$br"$'\t'"$sha"$'\n'
+      if [ -n "$red" ]; then
+        ids=$(tr ' ' '\n' <<<"$ids" | awk -v p="$pr red $sha " '{ print p $0 }')
+        # a head already sent: a red check not recorded (another one, or one that failed again between two polls) is news
+        # once no check runs, so a run whose jobs fail one by one wakes twice at most. --changes records none: take them
+        if grep -qxF -- "$pr ci-failed $sha" "$sent" 2>/dev/null; then
+          if ! grep -qF -- "$pr red $sha " "$sent"; then echo "$ids" | locked_append "$sent"
+          elif [ "$run" = 0 ] && grep -qvxF -f "$sent" <<<"$ids"; then locked_drop "$sent" "$pr ci-failed $sha"; fi
+        fi
+        pr_event ci_failed "$pr ci-failed $sha" "ci-failed @$sha" "ci-failed ($red) on $sha. Fix it and push (force-push only the branch of your own open PR, as worker.md says); post or merge only with the usual approval. Reply when pushed, or blocked." "$red" "$ids"
+      # a rerun runs or passed: failing again on this head is news
+      elif [ "$cks" != 0 ] && grep -qxF -- "$pr ci-failed $sha" "$sent" 2>/dev/null; then locked_drop "$sent" "$pr ci-failed $sha"; fi
+      [ "$mrg" != CONFLICTING ] || pr_event conflict "$pr conflict $sha" "conflict @$sha" "conflict on $sha. Rebase on the base branch and push (force-push only the branch of your own open PR, as worker.md says). Reply when pushed, or blocked."
+    done <<<"$rows"
+    top=$(awk -F'\t' '$2 == 0 { print $4 }' <<<"$old")
+    if cl=$(capped 30 gh pr list -R "$slug" --state closed --limit 30 --json number,headRefName,headRefOid,isCrossRepository \
+        --jq '.[] | [.number, .headRefName, .headRefOid[:12], .isCrossRepository // false | tostring] | join("\t")' </dev/null 2>/dev/null); then
+      # the first poll only records the newest number
+      [ -z "$top" ] || old=$({ echo "$old"; awk -F'\t' -v OFS='\t' -v s="$slug" -v t="$top" '$1 > t + 0 && $4 != "true" { print s, $1, $2, $3 }' <<<"$cl"; } | awk -F'\t' '!d[$2]++')
+      top=$({ tr ' ' '\n' <<<"$seen"; cut -f1 <<<"$cl"; echo "${top:-0}"; } | sort -n | tail -1)
+    fi
+    [ -z "$top" ] || new+="$slug"$'\t0\t-\t'"$top"$'\n'
+    while IFS=$'\t' read -r _ n br sha; do
+      [ "${n:-0}" != 0 ] && [[ $seen != *" $n "* ]] || continue
+      pr=${slug##*/}#$n; st=$(capped 10 gh pr view "$n" -R "$slug" --json state,mergeCommit --jq '.state + " " + (.mergeCommit.oid // "")[:12]' </dev/null 2>/dev/null)
+      m=${st#* }
+      case $st in
+        MERGED*) pr_event merged "$pr merged" "merged @${m:--}" "merged${m:+ as $m}. Do what your task still has after the merge (the project doc; a deploy only with the usual approval), then report done, or blocked." ;;
+        CLOSED*) pr_event closed "$pr closed $sha" "closed @$sha" "closed without merging. Unless you closed it yourself, stop and ask your coordinator what next. Reply." ;;
+        *) false ;;   # still open (past the list's limit), or gh failed
+      esac || new+="$slug"$'\t'"$n"$'\t'"$br"$'\t'"$sha"$'\n'
+    done <<<"$old"
+  done <<<"$rps"
+  # a repo not reached this time (the adapter's repos failed) keeps its lines
+  { printf '%s' "$new"; awk -F'\t' -v p="$polled" 'index(p, " " $1 " ") == 0' "$open" 2>/dev/null || :; } > "$open.$$" && mv "$open.$$" "$open"
+  [ -z "$evl" ] || printf 'PR events (send each owner the nudge under it, sessions.md):\n%s' "$evl"
+  exit 0
+fi
+
 # --outbox: the outbox's entries (the coordinator pane sends each). --outbox-done < `ok|failed<TAB>LINE<TAB>NOTE` lines:
 # what came of them, for the watcher's next report; their entries leave the outbox only then, so none is lost between.
 # A session under another account goes as its socket's `uds:` address, looked up now, not when queued: by then its
@@ -3110,29 +3250,31 @@ if [ "${1:-}" = --changes ]; then
       printf "" > out; for (k in cur) print k > out }' "$last.prs.$$")
   [ -n "${SESSION_STATUS_PEEK:-}" ] && [ "$first" = 0 ] || ! [ -f "$last.pr-events.$$" ] || mv "$last.pr-events.$$" "$last.pr-events"
   rm -f "$last.pr-events.$$" "$last.prs.$$"
-  # Under --watch (SESSION_STATUS_FORWARD) a committing run sends each owned event's nudge itself: --send-when-idle
-  # without waiting, and a live session (`send:`, or busy; under another account by its `uds:` address) through the outbox, which the coordinator
-  # pane's timer sends (--outbox). What was sent shows under Forwarded beside the next change that wakes the
-  # coordinator, not as one; what wasn't stays a PR event, with why. An outbox entry no pane took in OUTBOX_S (600)
-  # comes back as a PR event too.
+  # Under --watch (SESSION_STATUS_FORWARD) a committing run sends each owned event's nudge itself (forward_event). What
+  # was sent shows under Forwarded beside the next change that wakes the coordinator, not as one; what wasn't stays a PR
+  # event, with why. An outbox entry no pane took in OUTBOX_S (600) comes back as a PR event too. One --pr-poll sent
+  # is skipped, and what is sent here is recorded for it (pr_sent).
   # An event whose type is events.<type> off is neither sent nor shown there (react drops its line); a forward one's
   # rows (sent, or not sent by triage) aren't listed under Forwarded. rx: the reactions, once per committing --watch run.
   fw=$(fwd_file forwarded) ob=$(fwd_file outbox) evl= rx=
   [ -z "${SESSION_STATUS_FORWARD:-}" ] || [ -n "${SESSION_STATUS_PEEK:-}" ] || rx=" $(reactions)"
   if [ -n "$ev" ]; then
     while IFS=$'\037' read -r line id name text; do
-      read -r _ e _ <<<"${line#  \* }"; e=${e//-/_}; [ "$e" != all_merged ] || e=merged
+      read -r pr ev_n at _ <<<"${line#  \* }"; e=${ev_n//-/_}; [ "$e" != all_merged ] || e=merged
       [[ $rx != *" $e=off "* ]] || continue
-      # the caller owns it (a sub-coordinator's own KEY): never a send to itself; it passes it to the session whose PR it is
-      if [ -n "$id" ] && [ "$id" = "${CLAUDE_CODE_SESSION_ID:-}" ]; then line+=" (not forwarded: yours: send it to the session whose PR it is)"
-      elif [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ] && [ -n "$id" ]; then
-        pr_triage "${line#  \* }" "$id" "$text" </dev/null; [ "$tri_do" = send ] || continue; text=$tri_text
-        r=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} "$id" "$text" </dev/null 2>/dev/null); rc=$?
-        r=$(tail -1 <<<"$r"); r=${r:-exit $rc}
-        if [ "$rc" = 0 ] && [[ $r != send:* ]]; then printf 'ok\t%s\t%s\n' "${line#  \* }" "$r" | locked_append "$fw"; continue; fi
-        if [ "$rc" = 0 ] || [[ $r == *"still busy"* ]]; then
-          printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$id" "$name" "${line#  \* }" "$text" | locked_append "$ob"; continue; fi
-        line+=" (not forwarded: $r)"
+      # a sub-coordinator's all-merged still goes: its workers got the merged ones
+      { [ "$e" = merged ] && [[ $name == *-coordinator ]]; } || ! pr_sent "$pr" "$ev_n" "${at#@}" "$id" || continue
+      # the caller's own (forward_event says so, sending nothing) shows on any run
+      if [ -n "$id" ] && { [ "$id" = "${CLAUDE_CODE_SESSION_ID:-}" ] || { [ -n "${SESSION_STATUS_FORWARD:-}" ] && [ -z "${SESSION_STATUS_PEEK:-}" ]; }; }; then
+        forward_event "${line#  \* }" "$id" "$name" "$text"; rc=$?
+        if [ "$id" != "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "$tri_do" != hold ]; then
+          case $ev_n in
+            ci-failed|conflict) echo "$pr $ev_n ${at#@}" ;;
+            all-merged) [[ $name == *-coordinator ]] || tr ',' '\n' <<<"$pr" | sed 's/$/ merged/' ;;
+          esac | locked_append "$(fwd_file pr-sent)"
+        fi
+        [ "$rc" != 0 ] || continue
+        line+=" (not forwarded: $unsent)" text=$nudge
       fi
       # the nudge to send, on the line under its event
       evl+="$line"$'\n'"    nudge: $text"$'\n'
@@ -4764,7 +4906,8 @@ done | tee "$TMP/rows"
 [ -z "${SESSION_STATUS_PRS_OUT:-}" ] || cp "$TMP/prs" "$SESSION_STATUS_PRS_OUT"
 # The full sweep's rows, for the next sweep's messages module (it runs alongside this one, so it reads the last).
 [ $# != 0 ] || { mkdir -p ~/.cache/session-status && cp "$TMP/rows" ~/.cache/session-status/$ENC.rows.tmp &&
-  mv ~/.cache/session-status/$ENC.rows.tmp ~/.cache/session-status/$ENC.rows; }
+  mv ~/.cache/session-status/$ENC.rows.tmp ~/.cache/session-status/$ENC.rows
+  cp "$TMP/owners.exact" ~/.cache/session-status/$ENC.owners.tmp && mv ~/.cache/session-status/$ENC.owners.tmp ~/.cache/session-status/$ENC.owners; }   # --pr-poll's
 printf '%s\n' "${tasks:-}" "${looked:-}" | grep '^fix:' | awk '!seen[$0]++'
 
 mkdir -p ~/.cache/session-status && cp "$TMP/agents.all" ~/.cache/session-status/$ENC.agents.tmp &&
