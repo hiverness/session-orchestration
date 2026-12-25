@@ -1488,7 +1488,8 @@ def splits(days=90):
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not out_of(ts) \
                     and re.search(r"^split: yes ", text_of(b.get("content")), re.M):
                 key = calls[b["tool_use_id"]]
-                yes[key] = min(yes.get(key, (ts, "")), (ts, os.path.basename(f)[:8]))
+                hit = (ts, os.path.basename(f)[:8])
+                yes[key] = min(yes.get(key, hit), hit)
     ss = stats() if yes else {}
     epoch = lambda ts: P(ts).timestamp()
     rows, done, gemini = [], set(), 0
@@ -1902,6 +1903,8 @@ BUCKETS = [("user decision", r"\b(your call|decid|decision|approv|on you|asks? (
            ("cleanup ask", r"\b(clean ?up|delete|prune|remove|archive)"), ("fault", r"\b(fail|broken|bug|error|crash|stuck)"),
            ("outside person", r"\b(waits? (on|for)|waiting (on|for)|asked|reply from|answer from|ping)")]
 slug_of = lambda x: re.sub(r"^-+|-+$", "", re.sub(r"[^A-Za-z0-9._-]+", "-", x))[:60]  # pending's SLUG
+# `pending`'s `ends`: a heading that ends the entries even with none above it
+LOG_HEAD = re.compile(r"##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$")
 HLINE = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) \(([^)]*)\) (.*)$")
 
 
@@ -1972,10 +1975,11 @@ def handoff(days=28):
             body = []
         ents, on = [], False
         for x in body:
+            x = x.replace("\t", " ")
             if x.startswith("- "):
                 on = True
                 ents.append(x[2:])
-            elif on and x.startswith("#"):   # a plain line between entries is skipped, as parsePending does
+            elif x.startswith("#") and (on or LOG_HEAD.match(x)):   # a plain line between entries is skipped, as parsePending does
                 break
         for e in ents:
             m = re.match(r"(\d{4}-\d\d-\d\d) (.*)", e)

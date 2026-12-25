@@ -2338,6 +2338,9 @@ printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "- 2026-12-01 ABC-63 (abc
 out=$(run --start)
 [ "$(sed -n '/^Handoff entries past one short line/,/^$/p' <<<"$out" | grep '^  \* ')" = "$(printf '  * "ABC-63": says done\n  * "ABC-68": says done\n  * "ABC-65": 2 lines\n  * "ABC-66": 320 bytes')" ] &&
   grep -q '^Handoff entries past one short line (delete a finished one; ' <<<"$out" || { echo "--start, long handoff entries: $out"; exit 1; }
+# (The log is under a heading with no entry above it: no entries, so nothing is flagged.)
+keep=$out; printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "## Log" "- ABC-1: Done." ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
+out=$(run --start); grep -q 'no entry, under "Log"' <<<"$out" && ! grep -q '^Handoff entries past one short line' <<<"$out" || { echo "--start flagged a log line: $out"; exit 1; }; out=$keep
 # Each entry prints once, cut at 300 bytes; past 10 flagged ones, a count.
 [ "$(grep -c '^- ABC-64: waits on you' <<<"$out")" = 1 ] && [ "$(grep -c 'x\{200\}' <<<"$out")" = 1 ] && [[ $out != *"${long:0:301}"* ]] || { echo "--start, an entry twice or whole: $out"; exit 1; }
 printf '#!/bin/sh\ncase $1 in pending) for i in $(seq 12); do echo "- 2026-12-01 E-$i: x. Done."; done ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
@@ -6890,6 +6893,11 @@ rc=0; out=$(run --launch ABC-79-low --kind design -- a b c 2>&1) || rc=$?
 rm "$tmp/.cache/session-status/usage/agy-models"; touch "$tmp/agy-list-slow"; t0=$SECONDS
 out=$(HOME=$tmp AGY=$tmp/bin/agy bash "$here/agy-run" usage 2>&1) && [ $(( SECONDS - t0 )) -lt 4 ] && [[ $out == *weekly* ]] || { echo "agy-run usage waits for the listing: $(( SECONDS - t0 ))s $out"; exit 1; }
 rm -f "$tmp/agy-list" "$tmp/agy-list-slow" "$tmp/.cache/session-status/usage/agy-models"
+# a listing that hangs and ignores SIGALRM, as a Go program does, is killed after 20 s and the start goes on
+printf '#!/bin/bash\n[ "$1" != models ] || { trap "" ALRM; for _ in $(seq 40); do sleep 1; done; : > %s; exit 0; }\nexec %s "$@"\n' "$tmp/agy-outlived" "$tmp/bin/agy" > "$tmp/bin/agy-hung"; chmod +x "$tmp/bin/agy-hung"
+out=$(cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg AGY=$tmp/bin/agy-hung PATH=$tmp/bin:$PATH bash "$here/agy-run" start ABC-80-hung build agy-gpt-6 high "$pd" "Work on a task." 2>&1) && [[ $out == 'started "ABC-80-hung"'* ]] && [ ! -e "$tmp/agy-outlived" ] && wait_end ABC-80-hung ||
+  { echo "agy-run start with a hung listing: $(ls "$tmp/agy-outlived" 2>&1) $out"; exit 1; }
+rm -f "$tmp/bin/agy-hung" "$tmp/.cache/session-status/usage/agy-models"
 # --plan with agy-claude rows: build emits agy-run start, release and xhigh fail --check
 printf '# PROJ-10\n\n## Plan\n\n| # | Chunk | Kind | Deps | Touches | Est | Model/effort | Done when |\n|---|---|---|---|---|---|---|---|\n| 1 | a | build | – | `a.sh` | 30K | agy-claude-opus-5-5/high | ok |\n| 2 | b | release | 1 | `b.sh` | 10K | agy-claude-sonnet-5-5/low | ok |\n| 3 | c | build | 1 | `c.sh` | 10K | agy-claude-opus-5-5/xhigh | ok |\n' > "$pd/PROJ-10.md"
 [[ $(run --plan "$pd/PROJ-10.md" --next) == *"cd $root && AGY_ROOT=$root bash $here/agy-run start PROJ-10-c1 build agy-claude-opus-5-5 high $pd 'Session task: PROJ-10"* ]] &&
@@ -7083,6 +7091,12 @@ mv "$u/cfg" "$u/cfg.x"; mv "$u/cfg.five" "$u/cfg.fx"; pk build >/dev/null && gre
 mv "$u/cfg.x" "$u/cfg"; mv "$u/cfg.fx" "$u/cfg.five"; printf '5\t%s\n' "$RW" > "$uw"
 out=$(run --launch ABC-7-acct --kind build -- 'do x.' 'it breaks y' 'the test passes') && [[ $out == 'started "ABC-7-acct" (abcdef12) · build opus/medium · under ~/.claude-work · pick: '* ]] &&
   [ "$(calls | grep -v ' agents ' | cut -d' ' -f1-6)" = '.claude-work --bg --model opus --effort medium' ] || { echo "accounts, --launch: $out"; calls; exit 1; }
+# in Desktop with start.sidebar that start is a real one too, so the overlap lines follow it
+cfg "{$A, \"start\": {\"sidebar\": true}, \"plan\": {\"models\": {\"build\": [\"gemini-4-neon/high\", \"opus/medium\"]}}}"
+printf '#!/bin/bash\n[ "$1 $2" = "pr list" ] || exit 1\nwhile [ $# -gt 0 ]; do [ "$1" != --jq ] || q=$2; shift; done\necho %s | jq -r "$q"\n' "'[{\"number\":7,\"headRefName\":\"ABC-5-other\",\"files\":[{\"path\":\"src/app.ts\"}]}]'" > "$tmp/bin/gh"
+out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop run --launch ABC-8-acct --kind build -- 'change src/app.ts' 'w' 'd') && [[ $out == 'started "ABC-8-acct" '*' · under ~/.claude-work · pick: '*$'\nalso changed by #7 (session ABC-5-other): src/app.ts' ]] ||
+  { echo "accounts, --launch in Desktop, overlap lines: $out"; exit 1; }
+gh_offline; calls >/dev/null
 # every account used up: exit 4's --at is this account's reset even when the other's comes sooner, since once the
 # other's has passed it has no live reading and the pick at that --at would refuse again
 cfg "{$A, \"plan\": {\"models\": {\"build\": [\"gemini-4-neon/high\", \"opus/medium\"]}}}"; gm 100 0 $(( RW + 86400 )); cl 100 0; printf '100\t%s\n' $(( now + 3600 )) > "$uw"

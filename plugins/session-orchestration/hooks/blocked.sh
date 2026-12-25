@@ -41,8 +41,12 @@ case "${1:-}" in
     printf '%s\n' "$rec" > "$d/blocked/$sid.call"
     jq -e 'has("hash")' <<<"$rec" >/dev/null 2>&1 || exit 0
     c=$(jq -c '.call' <<<"$rec") t=$(jq -r '.tool_name' <<<"$in")
-    g=$d/grants f=$d/grants/$sid.$h; mkdir -p "$g" 2>/dev/null; find "$g" -type f ! -name 'act-*' ! -name 'land-*' -mmin +60 -delete 2>/dev/null
-    find "$g" -type f \( -name 'act-*' -o -name 'land-*' \) -mmin +1500 -delete 2>/dev/null   # an ask's action or land grant holds a day (approved-action.sh)
+    g=$d/grants f=$d/grants/$sid.$h; mkdir -p "$g" 2>/dev/null
+    find "$g" -maxdepth 1 -type f ! -name 'act-*' ! -name 'land-*' ! -name 'feat-*' -mmin +60 -delete 2>/dev/null
+    find "$g" -maxdepth 1 -type f \( -name 'act-*' -o -name 'land-*' \) -mmin +1500 -delete 2>/dev/null   # an ask's action or land grant holds a day (approved-action.sh)
+    for ff in "$g"/feat-*.json; do
+      [ -f "$ff" ] && jq -e --argjson now "$t0" '(.until | type == "number") and .until <= $now' "$ff" >/dev/null 2>&1 && rm -f "$ff"
+    done
     tp=$(jq -r '.transcript_path // empty' <<<"$in") n0=; [ ! -f "$tp" ] || n0=$(wc -c < "$tp")
     # This session and call, as the card showed it (a record rewritten to show another call gets nothing), written
     # during this wait (a grant left from an earlier prompt never counts), fresh.

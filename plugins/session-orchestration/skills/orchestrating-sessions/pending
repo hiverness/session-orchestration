@@ -47,7 +47,7 @@ if [ "${1:-}" = brief ]; then
     # at most n bytes, back to a character start (no UTF-8 continuation byte after the cut)
     function clip(s, n) { if (length(s) <= n) return s
       while (n > 0 && substr(s, n + 1, 1) ~ /^[\200-\277]/) n--; cuts++; return substr(s, 1, n) "…" }
-    { all = all $0 "\n" }
+    { all = all $0 "\n"; gsub(/\t/, " ") }   # a tab reads as a space, as in entries()
     # h: in a log, by its heading level; a deeper heading is still that log
     /^#/ { c = 0; match($0, /^#+/); v = RLENGTH; if (h && v > h) next
       h = ($0 ~ ends || (n && tolower($0) ~ /^#+ *handoff log[ :]*$/)) ? v : 0; if (h) logs = 1
@@ -114,7 +114,7 @@ who=${sid:-${CLAUDE_CODE_SESSION_ID:-}}; who=${who:0:8}; who=${who:-user}
 # only: a line below, up to the next entry or heading, may say what is still to do, or the mark may be that line's alone.
 entries() {
   awk -v ends="$ends" -v whole="${2:-}" 'function flush() { if (c && !(o && whole != "")) print (l == "" ? "entry" : l) "\t" (s == "" ? "entry" : substr(s, 1, 60)) "\t" line; c = b = o = 0 }
-    { gsub(/\t/, " ") }   # a tab separates the output
+    { gsub(/\t/, " ") }   # a tab separates the output; so `-<TAB>` starts an entry too, in every reader of FILE
     /^- / { flush(); c = e = 1; line = substr($0, 3); l = line; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
       i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1)
       s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); next }
@@ -130,7 +130,11 @@ lock() {
   until mkdir "$s.lock" 2>/dev/null; do n=$((n + 1)); [ "$n" -lt "${1:-50}" ] || return 1; sleep 0.2; done
   trap 'rmdir "$s.lock" 2>/dev/null' EXIT
 }
-snapshot() { cp "$P" "$s.snap.$$" && mv "$s.snap.$$" "$s.snap"; stamp "$P" > "$s.stamp"; }
+# look: a copy of FILE, which the caller reads in FILE's place; snapshot: that copy as the last snapshot, so what someone
+# (an Edit takes no lock) writes to FILE meanwhile still differs from it. The stamp first: a write between the two
+# leaves an old stamp, and the next hook looks again.
+look() { stamp "$P" > "$s.stamp.$$" && cp "$P" "$s.snap.$$" || { rm -f "$s.stamp.$$" "$s.snap.$$"; return 1; }; }
+snapshot() { mv "$s.snap.$$" "$s.snap" && mv "$s.stamp.$$" "$s.stamp"; }
 # wordings FILE: the texts of a history's lines since its last `resolved:` (this round's wordings).
 wordings() { grep '^- ' "$1" 2>/dev/null | awk '/\) resolved: / { n = 0; next } { w[n++] = $0 } END { for (i = 0; i < n; i++) print w[i] }' |
   sed -E 's/^- [0-9-]+ [0-9:]+ \([^)]*\) //'; }
@@ -191,9 +195,10 @@ drop_lines() {
   local m; m=$(stamp "$1"); cp -p "$1" "$1.$$" || return 1
   DROP=$2 NEW=${3:-} awk -v ends="$ends" 'function flush() { if (c) { if (!x && t == ENVIRON["DROP"]) { x = 1; if (ENVIRON["NEW"] != "") print "- " ENVIRON["NEW"] }
       else printf "%s", raw }; c = 0 }
-    !h && /^- / { flush(); c = e = 1; t = substr($0, 3); gsub(/\t/, " ", t); raw = $0 "\n"; next }
-    c && /^[[:space:]]+[^[:space:]]/ { l = $0; sub(/^[[:space:]]+/, "", l); gsub(/\t/, " ", l); t = t " " l; raw = raw $0 "\n"; next }
-    { flush() } /^#/ && (e || $0 ~ ends) { h = 1 } { print }
+    { r = $0; gsub(/\t/, " ") }   # matched as entries() reads it, printed as it was
+    !h && /^- / { flush(); c = e = 1; t = substr($0, 3); raw = r "\n"; next }
+    c && /^[[:space:]]+[^[:space:]]/ { l = $0; sub(/^[[:space:]]+/, "", l); t = t " " l; raw = raw r "\n"; next }
+    { flush() } /^#/ && (e || $0 ~ ends) { h = 1 } { print r }
     END { flush(); exit !x }' "$1" > "$1.$$" && [ "$(stamp "$1")" = "$m" ] && swap "$1" || { rm -f "$1.$$"; return 1; }
 }
 # retire LABEL SLUG LINE REASON [NEW]: an entry out of FILE (NEW in its place), only once the archive holds its text. Out of
@@ -275,7 +280,8 @@ foreign() {
 # changed costs a process, and a first look (all new) next to none, so a long file stays inside the hook's timeout.
 update() {
   local k l sl line f t; t=$(now)
-  entries "$P" > "$s.cur"; entries "$s.snap" > "$s.old"
+  look || return 0   # FILE gone for a moment (an editor's save): nothing left it
+  entries "$s.snap.$$" > "$s.cur"; entries "$s.snap" > "$s.old"
   # A SLUG with one entry before and one now, of the same LABEL, was reworded (its history has both). Under one several entries share, which
   # one left can't be told from a rewording, so every gone line is archived, before the new ones start the next history.
   awk -F'\t' -v cur="$s.cur" -v old="$s.old" 'BEGIN {
@@ -328,7 +334,7 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
     hits=$(entries "$P" | L=$l awk -F'\t' '$1 == ENVIRON["L"]'); n=$(grep -c . <<<"$hits")
     if [ "$n" = 0 ]; then
       m=$(stamp "$P"); cp -p "$P" "$P.$$"
-      NEW="- $new" awk -v ends="$ends" '{ L[NR] = $0 } !h && /^- / { c = e = 1; last = NR; next } c && /^[[:space:]]+[^[:space:]]/ { last = NR; next }
+      NEW="- $new" awk -v ends="$ends" '{ L[NR] = $0; gsub(/\t/, " ") } !h && /^- / { c = e = 1; last = NR; next } c && /^[[:space:]]+[^[:space:]]/ { last = NR; next }
         { c = 0 } !h && /^#/ && (e || $0 ~ ends) { h = NR }
         END { if (!last) last = h ? h - 1 : NR; if (h == 1) print ENVIRON["NEW"]; for (i = 1; i <= NR; i++) { print L[i]; if (i == last) print ENVIRON["NEW"] } if (!NR) print ENVIRON["NEW"] }' "$P" > "$P.$$" &&
         [ "$(stamp "$P")" = "$m" ] && swap "$P" || { rm -f "$P.$$"; echo "couldn't write $rel, or someone else just did: try again"; exit 1; }
@@ -392,7 +398,8 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
         jq -rs -f "$here/pending-diff.jq" "$s.scan.$$" > "$s.events.$$"; rm -f "$s.scan.$$"
         if [ "$1" = --scan ]; then cat "$s.events.$$"; rm -f "$s.events.$$"; exit 0; fi
         lock || { echo "$rel is locked by another writer; try again"; exit 1; }
-        entries "$P" > "$s.cur"; idx=(); opened=0 closed=0
+        look || { echo "can't read $rel; try again"; exit 1; }
+        entries "$s.snap.$$" > "$s.cur"; idx=(); opened=0 closed=0
         # per slug, in the order first seen
         for sl in $(cut -f4 "$s.events.$$" | awk '!s[$0]++'); do
           awk -F'\t' -v s="$sl" '$4 == s' "$s.events.$$" > "$s.one"

@@ -245,7 +245,7 @@ export function parsePending(text: string) {
   for (const line of text.split('\n')) {
     // a log's heading (never the `# ` title) ends them even with none above it (`pending`, ends)
     if (line.startsWith('#') && (items.length > 0 || /^##+ *(log|archived?|done|resolved|history) *([(0-9].*|:? *)$/i.test(line))) break
-    const m = /^- (?:(\d{4}-\d\d-\d\d) )?(.*)$/.exec(line)
+    const m = /^-[ \t](?:(\d{4}-\d\d-\d\d) )?(.*)$/.exec(line)
     // label: from the first line only, as `pending entries` reads it.
     if (m) items.push(last = { date: m[1], text: m[2] ?? '', label: pendingLabel(m[2] ?? '') })
     else if (last && /^\s+\S/.test(line)) last.text += ` ${line.trim()}`
@@ -1960,13 +1960,16 @@ export function parseFeatureGrant(file: string, text: string): FeatureGrant | un
   } catch { return undefined }
 }
 const featureRows = new Map<string, string>() // a grant file's backing row, once found (it never changes)
+export const featureRowArgs = (pluginRoot: string, g: Pick<FeatureGrant, 'root' | 'by' | 'key' | 'quote' | 'at'>) => ['-c',
+  `. "$0"
+GRANT_DIRS=$(cd "$2" 2>/dev/null && . "$1" >/dev/null 2>&1 && list_accounts --separate 2>/dev/null | cut -f1)
+bt=$(grant_transcript "$3") || exit 1
+grep -F "Approval pane answer for $4: " "$bt" | jq -nr --arg q "$5" --argjson since "$6" "$pane_def"'[pane_texts($since) | select(.t == $q)] | first | .id // empty'`,
+  `${pluginRoot}/hooks/grants.sh`, `${pluginRoot}/lib.sh`, g.root, g.by, g.key, g.quote, String(g.at)]
 async function featureRow($: EngineInterface, g: FeatureGrant) {
   const had = featureRows.get(g.file)
   if (had) return had
-  const r = await runBash($, ['-c', `. "$0"; for bt in "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do [ -f "$bt" ] && break; done
-[ -f "$bt" ] || exit 1
-grep -F "Approval pane answer for $2: " "$bt" | jq -nr --arg q "$3" --argjson since "$4" "$pane_def"'[pane_texts($since) | select(.t == $q)] | first | .id // empty'`,
-  `${$.plugin.root}/hooks/grants.sh`, g.by, g.key, g.quote, String(g.at)], { timeoutMs: 30_000 }).catch(() => undefined)
+  const r = await runBash($, featureRowArgs($.plugin.root, g), { timeoutMs: 30_000 }).catch(() => undefined)
   const row = r?.exitCode === 0 ? r.stdout.trim() : ''
   if (row && !row.includes('\n')) featureRows.set(g.file, row)
   return featureRows.get(g.file)
@@ -2255,24 +2258,26 @@ async function loadHanded($: EngineInterface) {
     }
     return h && f.name === `${h.id}.json` ? h : undefined
   }))
-  const found = orderHanded(read_.filter((h): h is Handed => !!h && mine(h) && h.at > (droppedHanded.get(h.id) ?? -1)))
+  const allLive = read_.filter((h): h is Handed => !!h)
+  const found = orderHanded(allLive.filter(h => mine(h) && h.at > (droppedHanded.get(h.id) ?? -1)))
   // Ours by this sweep's sessions, kept; ids whose file is gone, dropped.
-  const ids = new Set(read_.flatMap(h => (h ? [h.id] : [])))
+  const ids = new Set(allLive.map(h => h.id))
   const keep = [...new Set([...claimed, ...(b ? found.filter(h => here.has(h.session)).map(h => h.id) : [])])].filter(id => ids.has(id))
   if (claimsFile && claimsRead !== null && keep.join('\n') !== [...claimed].join('\n')) await $.fs.write(claimsFile, keep.join('\n')).catch(() => undefined)
   const doneDir = await handedDoneDir($)
   const doneExists = await $.fs.exists(doneDir).catch(() => false)
   const doneListed = doneExists ? await $.fs.list(doneDir).then(l => l.filter(f => f.kind === 'file' && f.name.endsWith('.json')), () => null) : null
+  const needed = (d: HandedDone) => allLive.some(h => h.after !== undefined && h.key === d.key && matchesAfter(d, h.after))
   const doneDisk = doneListed ? (await Promise.all(doneListed.map(async f => {
     const d = parseHandedDone(String(await $.fs.read(`${doneDir}/${f.name}`).catch(() => '')))
-    if (d && now - d.at > HANDED_TTL) {
+    if (d && now - d.at > HANDED_TTL && !needed(d)) {
       await runBash($, ['-c', 'rm -f "$@"', '_', `${doneDir}/${f.name}`]).catch(() => undefined)
       return
     }
     return d && f.name === `${d.id}.json` ? d : undefined
   }))).filter((d): d is HandedDone => !!d) : null
   const liveIds = new Set(found.map(h => h.id))
-  await update($, handedDone, cur => (doneDisk ?? cur.filter(d => now - d.at <= HANDED_TTL)).filter(d => !liveIds.has(d.id)))
+  await update($, handedDone, cur => (doneDisk ?? cur.filter(d => now - d.at <= HANDED_TTL || needed(d))).filter(d => !liveIds.has(d.id)))
   await update($, handed, cur => found.map(h => {
     const was = cur.find(c => c.id === h.id && c.command === h.command)
     return { ...h, ...(was?.running ? { running: true as const } : {}), ...(was?.outcome ? { outcome: was.outcome } : {}) }

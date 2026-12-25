@@ -665,6 +665,9 @@ grep -q $'^sroot\topen\tSR-1\t2026-10-11\t\t2.5\tuser decision\t-\t1\t\t8\t0\t1\
   fail "handoff: pending.file unset reads the state folder's pending.md" "$out"
 grep -q "'entries': 4," "$tmp/handoff.err" && grep -q $'^history read\t2 entries' "$tmp/handoff.err" && grep -q $'^history unread\t1 entries' "$tmp/handoff.err" ||
   fail "handoff: totals with the state folder's entry, outside the read/unread split" "$(cat "$tmp/handoff.err")"
+# a log's heading with no entry above it: its lines are no open entries
+printf '# Pending\n\n## Log\n\n- 2026-10-11 LOG-1: done\n' > "$sp/pending.md"
+out=$(TZ=UTC retro handoff 7 2> "$tmp/handoff.err"); grep -q $'^hroot\topen\tOPEN-1\t' <<<"$out" && ! grep -q LOG-1 <<<"$out" || fail "handoff: a log with no entry above it was read as open" "$out"
 rm -r "$sr" "$sp" "$home/.claude/projects/-x-sroot"
 
 # start and loads: a coordinator's Start (the skill: 6000; the --start digest and approvals.md, 4 and 12 chars: 3900
@@ -1599,5 +1602,11 @@ grep -q $'^SPLIT-1\t2026-10-12T10:00\t30.0\t5.00\t36.0\t17%\t2\t51111111\t522222
 grep -q $'^SPLIT-7\t2026-10-12T10:01\t-\t-\t-\t-\t-\t51111117\tgemini$' <<<"$out" && grep -q '^trial: 1 of 5 .*; 1 more with a part on Gemini, not measured$' <<<"$out" ||
   fail "splits: a part on Gemini is named" "$out"
 rm "$agyd/SPLIT-7-c2.meta"
+# The session that ran the check hands over at 10:20 to one that opens the PR: both are part 1, which starts with the first.
+rm "$sp"/*; split 1 2; s1=$sp/51111111-1.jsonl
+{ printf '{"type":"user","timestamp":"2026-10-12T10:20:00.000Z","message":{"content":"Session task: SPLIT-1\\nSupersedes: 51111111"}}\n'; sed 1,5d "$s1"; } > "$sp/54444441-1.jsonl"
+sed -i.bak '6,$d' "$s1"; rm "$sp"/*.bak
+out=$(retro splits)
+grep -q $'^SPLIT-1\t2026-10-12T10:00\t30.0\t10.00\t.*\t[^\t]*51111111[^\t]*\t52222221$' <<<"$out" && grep -q 54444441 <<<"$out" || fail "splits: the session that ran the check handed over, and is part 1 still" "$out"
 rm -r "$sp"
 echo ok

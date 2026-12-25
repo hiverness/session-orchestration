@@ -326,6 +326,12 @@ run add 'after: one' >/dev/null; [ "$(grep '^[-#]' "$P" | cut -c1-6 | tr '\n' ' 
 # a tab inside an entry: archived once, however often the file changes, and its line leaves
 printf -- '- 2026-10-01 tab\there: x\tyes. Drop after 2026-01-02\n- 2026-10-01 tab-2: open\n' > "$P"; hook; echo >> "$P"; hook
 [ "$(grep -c 'tab here: x yes' "$AR.md")" = 1 ] && ! grep -q here "$P" && grep -q 'tab-2: open' "$P" || fail "an entry with a tab: $(cat "$P" "$AR.md")"
+# a tab right after the dash (-<TAB>...): entries, done, tidy and brief all agree, archived once and removed
+printf -- '-\t2026-10-01 tabdash-1: open\n-\t2026-10-01 tabdash-2: done\n' > "$P"; hook
+gone_ok 'tabdash-2: done' && [ "$(grep -c 'tabdash-2: done' "$AR.md")" = 1 ] && ! grep -q tabdash-2 "$P" &&
+  grep -q 'tabdash-1: open' "$P" && grep -q 'tabdash-1: open' <<<"$(run brief < "$P")" || fail "tab after dash (tidy): $(cat "$P" "$AR.md")"
+run done tabdash-1 -- fixed >/dev/null && gone_ok 'tabdash-1: open' && [ "$(grep -c 'tabdash-1: open' "$AR.md")" = 1 ] &&
+  ! grep -q tabdash-1 "$P" || fail "tab after dash (done): $(cat "$P" "$AR.md")"
 # a byte that isn't UTF-8 hides no entry below it; FILE keeps its mode
 printf -- '- 2026-10-01 byte-1: bad \xff byte\n- 2026-10-01 byte-2: open\n- 2026-10-01 byte-3: done\n' > "$P"; chmod 600 "$P"; LC_ALL=en_US.UTF-8 hook
 gone_ok 'byte-3: done' && ! grep -q 'byte-[12]:' "$AR.md" && [ "$(LC_ALL=C grep -c 'byte-[12]:' "$P")" = 2 ] && [ "$(ls -l "$P" | cut -c1-10)" = -rw------- ] || fail "a bad byte: $(cat "$P" "$AR.md"; ls -l "$P")"
@@ -355,6 +361,13 @@ run done twin -- x >/dev/null; gone_ok 'twin: one' && grep -q Detail "$AR/twin.m
 printf -- '- 2026-10-01 r-1: done\n- 2026-10-01 r-2: open\n' > "$P"; mkdir -p "$tmp/race"
 printf '#!/bin/sh\n/bin/mv "$@"\n[ "$2" != "%s" ] || [ -f "%s" ] || { : > "%s"; sed -i.bak /r-2/d "$2"; rm "$2.bak"; }\n' "$P" "$tmp/raced" "$tmp/raced" > "$tmp/race/mv"; chmod +x "$tmp/race/mv"
 PATH=$tmp/race:$PATH hook; [ -f "$tmp/raced" ] && gone_ok 'r-1: done' && gone_ok 'r-2: open' && [ "$(grep -c 'r-1: done' "$AR.md")" = 1 ] || fail "an entry removed meanwhile: $(cat "$AR.md")"
+# a write to FILE while update() runs (after reading FILE, before snapshot) is not swallowed into the snapshot: the
+# retry sees the diff, archives the removed entry and records the rewording
+printf -- '- 2026-10-01 u-1: first\n- 2026-10-01 u-2: open\n' > "$P"; hook
+printf -- '- 2026-10-01 u-1: second\n- 2026-10-01 u-2: open\n' > "$P"; mkdir -p "$tmp/urace"
+printf '#!/bin/sh\n%s "$@"; r=$?\ncase " $* " in *" cur="*) if [ ! -f "%s" ]; then : > "%s"; printf -- "- 2026-10-01 u-1: third\\n" > "%s"; fi ;; esac\nexit $r\n' "$aw" "$tmp/uraced" "$tmp/uraced" "$P" > "$tmp/urace/awk"; chmod +x "$tmp/urace/awk"
+PATH=$tmp/urace:$PATH hook
+[ -f "$tmp/uraced" ] && gone_ok 'u-2: open' && grep -q 'u-1: third' "$S/pending/u-1.history.md" || fail "a write during update() was lost: $(cat "$S/pending/u-1.history.md" "$AR.md" 2>&1)"
 # an archive that can't be written removes nothing
 printf -- '- 2026-10-01 keep-1: DONE\n' > "$P"; mv "$AR" "$AR.was"; : > "$AR"; hook 2>/dev/null
 [ "$(cat "$P")" = '- 2026-10-01 keep-1: DONE' ] || fail "removed with no archive"
