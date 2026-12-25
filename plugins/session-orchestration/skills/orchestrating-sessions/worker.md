@@ -219,7 +219,9 @@ The gated commands, edits included, and the action the hook names for each (ask 
   `gh run watch` (it can exit 0 early on a rerun run: landed is `gh run view` saying `completed`). Denied: report `blocked`, and the coordinator relays as above.
   Started under a feature approval (your brief names its KEY): the same command lands your own PR, once, until the approval ends
   ([relaying.md](relaying.md#feature-approvals)). Name your branch as your session (or as the project's `tasks.branch`
-  gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. Run a release step only after `swarm approval feature KEY --covers release <your
+  gives it), open the PR into the default branch, and don't rename the session: a renamed one takes nothing. In the
+  coordinator app, land a covered PR pinned to its head (`gh pr merge ID -R OWNER/REPO --rebase --match-head-commit SHA`,
+  keeping the repo's merge method, no `--auto`; [app.md](../../interfaces/app.md#queued-asks)). Run a release step only after `swarm approval feature KEY --covers release <your
   session's name>` exits 0; else ask for it. A step that is a gated `gh release`, `gh workflow` or `gh run rerun` call
   (below) goes to the user with `hand_command` either way.
   `gh pr merge ID -R OWNER/REPO --disable-auto` needs no approval: run it at once when told the approval was withdrawn.
