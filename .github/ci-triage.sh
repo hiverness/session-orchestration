@@ -26,16 +26,25 @@ pat=${TRIAGE_PATTERN:-$pat}
 case $(gh api --help 2>&1) in *--allow-escape-sequences*) raw=--allow-escape-sequences ;; *) raw='' ;; esac
 esc=$'\033'
 
-# Each failed job's log, colour codes and timestamps stripped, the lines around each failure (or its tail), at most 12 KB a job.
-gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)"' |
+# A job that hit its time limit is `cancelled` with steps; one that never got a runner has none, and no log.
+# Each such job's log, colour codes and timestamps stripped, the lines around each failure (or its tail), at most 12 KB a job;
+# then a cancelled job's last lines before the cancel, 12 KB more, timestamps kept: a hang shows only there, as a gap.
+gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[]
+  | select(.conclusion == "failure" or (.conclusion == "cancelled" and (.steps | length) > 0))
+  | "\(.id)\t\(.name)\(if .conclusion == "cancelled" then " (cancelled: it hit its time limit or was stopped)" else "" end)"' |
   while IFS=$'\t' read -r id name; do
     echo "### job: $name"
     gh api ${raw:+"$raw"} "repos/$repo/actions/jobs/$id/logs" |
-      sed -E -e "s/$esc\\[[0-9;?]*[A-Za-z]//g" -e 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > "$t/job.log"
+      sed -E "s/$esc\\[[0-9;?]*[A-Za-z]//g" > "$t/job.raw"
+    sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' "$t/job.raw" > "$t/job.log"
     # The head: the first failure is usually the cause, later ones its fallout.
     if [ ! -s "$t/job.log" ]; then echo "(log unavailable)"
     elif grep -qE -e "$pat" "$t/job.log"; then grep -B30 -A5 -E -e "$pat" "$t/job.log" | head -c 12000
     else tail -n 150 "$t/job.log" | head -c 12000; fi
+    if [ -s "$t/job.raw" ] && [[ $name == *' (cancelled: '* ]]; then
+      echo "--- the end of this log, with timestamps:"
+      sed '/##\[error\]The operation was canceled/q' "$t/job.raw" | tail -n 150 | tail -c 12000
+    fi
   done > "$t/logs"
 {
   echo "## Failed jobs (trimmed logs)"
@@ -56,7 +65,7 @@ gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusio
 # The criteria live in the skill (one doc owns them): its step 3, verbatim.
 criteria=$(awk '/^3\. \*\*Is it yours/ {on=1} /^4\. / {on=0} on' "$here/../.claude/skills/diagnosing-a-red-ci-run/SKILL.md")
 system="You triage a failed CI run of $kind.
-Label it flake (a timeout, a runner or network problem, a race, a failure unrelated to the change that a rerun would likely pass) or real (a break a rerun won't fix: in the PR's change, or already red on main).
+Label it flake (a timeout or hang the change can't have caused, a runner or network problem, a race, a failure unrelated to the change that a rerun would likely pass) or real (a break a rerun won't fix: in the PR's change, a hang in a suite it touches or that tests what it touches included, or already red on main).
 You can't run commands: judge from the trimmed logs, the PR's changed files and main's recent runs below, by these criteria from the repo's diagnosing-a-red-ci-run skill:
 $criteria
 Answer with one plain line only, no markdown: flake: <reason>, or real: <reason>, the reason naming the failing suite or section and the line that shows it, under 300 characters."
