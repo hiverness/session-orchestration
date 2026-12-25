@@ -1525,6 +1525,13 @@ limits_line() {
   [[ ${1:-} =~ ^[1-9][0-9]*$ ]] && out+="${out:+; }handoff mark: ${1} tokens of context (the context watch tells you when you reach it)"
   [ -z "$out" ] || printf -- '- Limits: %s.\n' "$out"
 }
+# five_hour_out: true when this account's last 5-hour reading is at 100% and hasn't reset
+# (register.tsx's session.measure writes usage/<dir>.five). Missing, malformed or past its reset: false.
+five_hour_out() {
+  local d=${CLAUDE_CONFIG_DIR:-$HOME/.claude} p= r=; d=${d%/}
+  IFS=$'\t' read -r p r 2>/dev/null < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/usage/${d##*/}.five" || return 1
+  [[ $p =~ ^[0-9]+(\.[0-9]+)?$ && $r =~ ^[0-9]+$ ]] && [ "$r" -gt "$(date +%s)" ] && [ "${p%.*}" -ge 100 ]
+}
 # weekly_warn [WEEKLY_USE]: one line when this account is ahead of pace on its weekly limit (lib.sh pace under 90) and
 # another has room (90 or more: the first listed, not the most room, which would flip between polls), naming both;
 # nothing otherwise. Stable while it holds, so --changes reports it once.

@@ -6298,6 +6298,13 @@ quiet 'a failed prompt, a slash command, an interrupt and a compact summary past
 say '"message":{"content":"go on"}'; row 0 '{"type":"cost-state"}'; warm 'a turn cut off before its reply'
 reply 1h 65; say '"isMeta":true,"origin":{"kind":"peer"},"message":{"content":"a report"}'; warm "a peer's turn cut off, under an hour after the reply"
 reply 1h 0; quiet 'idle less than COLD_S'
+# at the account's 5-hour limit: no Cache: wake (it would only land after the reset, with the cache cold); below the
+# limit or with a stale (past reset) reading it still wakes
+u5=$tmp/.cache/session-status/usage/cfg.five; mkdir -p "${u5%/*}"; now=$(date +%s)
+reply 1h; printf '100\t%s\n' $(( now + 3600 )) > "$u5"; quiet 'at the 5-hour limit'
+printf '99.7\t%s\n' $(( now + 3600 )) > "$u5"; rm -f "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K'* ]] || { echo "cold cache, below 5-hour limit: $out"; exit 1; }
+printf '100\t%s\n' $(( now - 60 )) > "$u5"; rm -f "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K'* ]] || { echo "cold cache, stale 5-hour reading: $out"; exit 1; }
+rm -f "$u5"
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi
