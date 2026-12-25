@@ -2,15 +2,26 @@
 # Labels a red CI run flake or real: one Messages API call (Haiku, on the API credit, not Claude Code) on the
 # failed jobs' logs trimmed to the failing part, judged by diagnosing-a-red-ci-run's step 3. The verdict goes to the
 # job summary and a notice annotation (`gh run view <RUN>` lists it). Never fails the job: a skip or an API error
-# only says so. Env: GITHUB_REPOSITORY, RUN_ID, PR (empty on main), ANTHROPIC_API_KEY, GITHUB_STEP_SUMMARY.
+# only says so. Env: GITHUB_REPOSITORY, RUN_ID, PR (empty on main), GITHUB_STEP_SUMMARY, and one way into the API:
+# - ANTHROPIC_API_KEY, which wins when both are set, as in Anthropic's SDKs (here an empty one counts as unset);
+# - no stored key, Workload Identity Federation: ANTHROPIC_FEDERATION_RULE_ID and ANTHROPIC_ORGANIZATION_ID, optionally
+#   ANTHROPIC_SERVICE_ACCOUNT_ID and ANTHROPIC_WORKSPACE_ID, in a job with `permissions: id-token: write`. Audience:
+#   https://api.anthropic.com. https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions
 # Another repo can run it from a checkout of this one (it reads that skill from there), with these optional settings:
 # TRIAGE_WORKFLOW (the workflow's file name), TRIAGE_REPO_KIND (completes "a failed CI run of …"), TRIAGE_PATTERN (the
 # grep -E pattern of a failing line).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+skip=
 if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  skip="skipped: no ANTHROPIC_API_KEY secret (unset, or a fork's PR)"
+  if [ -z "${ANTHROPIC_FEDERATION_RULE_ID:-}" ] || [ -z "${ANTHROPIC_ORGANIZATION_ID:-}" ]; then
+    skip="skipped: no ANTHROPIC_API_KEY secret or federation settings (unset, or a fork's PR)"
+  elif [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+    skip="skipped: GitHub offers this job no OIDC token (a fork's PR, or no id-token: write permission)"
+  fi
+fi
+if [ -n "$skip" ]; then
   echo "ci-triage $skip" >> "$summary"
   echo "::notice title=ci-triage::$skip"   # gh can't read the job summary
   exit 0
@@ -62,6 +73,34 @@ gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[]
     --jq '.workflow_runs[] | "\(.conclusion // .status) \(.head_sha[0:7]) \(.display_title)"'
 } > "$t/user"
 
+# Writes the API call's credential headers to $t/auth, or says in $reason why it can't. Tokens and the key go only
+# through files in $t: never in an argument (any process can read those) and never printed.
+authorize() {
+  local code
+  if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$ANTHROPIC_API_KEY" > "$t/auth"
+    return
+  fi
+  printf 'authorization: Bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" > "$t/oidc-auth"
+  code=$(curl -sS --max-time 30 -o "$t/oidc" -w '%{http_code}' -H @"$t/oidc-auth" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com")
+  # An empty optional setting is left out: the exchange refuses a malformed id.
+  if ! jq -e '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: (.value | strings | select(. != "")),
+      federation_rule_id: env.ANTHROPIC_FEDERATION_RULE_ID, organization_id: env.ANTHROPIC_ORGANIZATION_ID,
+      service_account_id: env.ANTHROPIC_SERVICE_ACCOUNT_ID, workspace_id: env.ANTHROPIC_WORKSPACE_ID}
+      | with_entries(select((.value // "") != ""))' "$t/oidc" > "$t/exchange" 2>/dev/null; then
+    reason="no verdict: GitHub gave no OIDC token (HTTP $code)"
+    return 1
+  fi
+  code=$(curl -sS --max-time 30 -o "$t/token" -w '%{http_code}' -H 'content-type: application/json' \
+    --data-binary @"$t/exchange" https://api.anthropic.com/v1/oauth/token)
+  if ! jq -er '.access_token | strings | select(. != "") | "authorization: Bearer \(.)\nanthropic-version: 2026-10-21"' \
+      "$t/token" > "$t/auth" 2>/dev/null; then
+    reason="no verdict: the token exchange failed (HTTP $code): $(jq -r '.error.message // empty' "$t/token" 2>/dev/null) (a 401's cause is in the Claude Console, Workload identity, History)"
+    return 1
+  fi
+}
+
 # The criteria live in the skill (one doc owns them): its step 3, verbatim.
 criteria=$(awk '/^3\. \*\*Is it yours/ {on=1} /^4\. / {on=0} on' "$here/../.claude/skills/diagnosing-a-red-ci-run/SKILL.md")
 system="You triage a failed CI run of $kind.
@@ -72,11 +111,13 @@ Answer with one plain line only, no markdown: flake: <reason>, or real: <reason>
 
 if ! grep -qv -e '^### job: ' -e '^(log unavailable)$' "$t/logs"; then
   verdict=unknown; reason="no verdict: no failed job's log could be read"   # a guess on nothing would read as a label
+elif ! authorize; then
+  verdict=unknown
 else
   jq -n --arg system "$system" --rawfile user "$t/user" \
     '{model: "claude-haiku-5-5", max_tokens: 300, system: $system, messages: [{role: "user", content: $user}]}' > "$t/body"
-  resp=$(curl -sS --max-time 60 https://api.anthropic.com/v1/messages -H "x-api-key: $ANTHROPIC_API_KEY" \
-    -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' --data-binary @"$t/body")
+  resp=$(curl -sS --max-time 60 https://api.anthropic.com/v1/messages -H @"$t/auth" \
+    -H 'content-type: application/json' --data-binary @"$t/body")
   line=$(jq -r '.content[0].text // empty' <<<"$resp" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}')
   # Tolerates markdown around the label (`flake:`, **Real**:).
   verdict=$(printf '%s' "${line%%:*}" | tr -d '`* ' | tr '[:upper:]' '[:lower:]')

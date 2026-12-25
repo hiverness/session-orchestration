@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-triage.sh with gh and curl stubbed: a skip with no key, the request it sends, and a flake, a real and a failed
 # verdict, a log with colour codes on a new and an old gh, and the TRIAGE_* settings, and which
-# cancelled jobs it reads. No network, no real key.
+# cancelled jobs it reads, and the way in without a key (federation). No network, no real key.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
@@ -36,13 +36,33 @@ esac
 EOF
 cat > "$t/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$STUB_DIR/curl.args"
-for a; do case $a in @*) cp "${a#@}" "$STUB_DIR/curl.body" ;; esac; done
-cat "$STUB_DIR/reply"
+# Headers from -H @FILE are recorded as if given inline; each endpoint has its own name, reply and HTTP code.
+case "$*" in *v1/messages*) n=curl ;; *v1/oauth/token*) n=exchange ;; *oidc.example*) n=oidc ;; esac
+printf '%s\n' "$@" > "$STUB_DIR/$n.args"; printf '%s\n' "$@" >> "$STUB_DIR/all.args"
+: > "$STUB_DIR/$n.headers"; out=/dev/stdout; code=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -H) case $2 in @*) cat "${2#@}" ;; *) printf '%s\n' "$2" ;; esac >> "$STUB_DIR/$n.headers"; shift ;;
+    --data-binary) cp "${2#@}" "$STUB_DIR/$n.body"; shift ;;
+    -o) out=$2; shift ;;
+    -w) code=1; shift ;;
+  esac
+  shift
+done
+case $n in curl) cat "$STUB_DIR/reply" ;; *) cat "$STUB_DIR/$n.reply" > "$out" ;; esac
+[ -z "$code" ] || cat "$STUB_DIR/$n.code"
 EOF
-chmod +x "$t/bin/gh" "$t/bin/curl"
+cat > "$t/bin/jq" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >> "$STUB_DIR/all.args"
+exec "$REAL_JQ" "$@"
+EOF
+chmod +x "$t/bin/gh" "$t/bin/curl" "$t/bin/jq"
+REAL_JQ=$(command -v jq); export REAL_JQ
+unset ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID \
+  ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 run() { PATH="$t/bin:$PATH" STUB_DIR=$t GITHUB_REPOSITORY=o/r RUN_ID=42 PR=5 GITHUB_STEP_SUMMARY=$t/summary \
-  "$here/ci-triage.sh" > "$t/out"; }
+  "$here/ci-triage.sh" > "$t/out" 2> "$t/err"; }
 reply() { jq -n --arg s "$1" '{content: [{type: "text", text: $s}]}' > "$t/reply"; }
 
 job() { jq -nc --argjson id "$1" --arg name "$2" --arg c "$3" --argjson steps "$4" '{id: $id, name: $name, conclusion: $c, steps: $steps}'; }
@@ -67,8 +87,9 @@ grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the FAIL line, colour codes and
 grep -q '### job: shell (ubuntu-latest)' <<<"$u" && grep -qx plugins/x/foo.sh <<<"$u" && grep -q 'success abc1234' <<<"$u" ||
   fail "job name, changed files or main's runs missing" "$u"
 jq -r .system "$b" | grep -q 'Is it yours' || fail "the skill's step 3 isn't in the system prompt"
-grep -qx 'https://api.anthropic.com/v1/messages' "$t/curl.args" && grep -qx 'x-api-key: sk-test-123' "$t/curl.args" &&
-  grep -qx 'anthropic-version: 2023-06-01' "$t/curl.args" || fail "url or headers" "$(cat "$t/curl.args")"
+grep -qx 'https://api.anthropic.com/v1/messages' "$t/curl.args" && grep -qx 'x-api-key: sk-test-123' "$t/curl.headers" &&
+  grep -qx 'anthropic-version: 2023-06-01' "$t/curl.headers" || fail "url or headers" "$(cat "$t/curl.args" "$t/curl.headers")"
+! grep -q sk-test-123 "$t/all.args" || fail "the key is in a process's arguments"
 grep -q '^## CI triage: flake$' "$t/summary" || fail "flake summary" "$(cat "$t/summary")"
 grep -qx '::notice title=ci-triage::flake: foo.test.sh timed out on the runner' "$t/out" || fail "flake notice" "$(cat "$t/out")"
 ! grep -q sk-test-123 "$t/out" "$t/summary" || fail "the key was printed"
@@ -136,4 +157,55 @@ ANTHROPIC_API_KEY=sk-test-123 run || fail "a runner-less run exited non-zero"
 job 7 'shell (ubuntu-latest)' failure '[{"name": "suites"}]' | jobs
 STUB_NO_LOG=1 ANTHROPIC_API_KEY=sk-test-123 run || fail "a no-log run exited non-zero"
 grep -q '^## CI triage: unknown$' "$t/summary" && [ ! -e "$t/curl.args" ] || fail "no-log run" "$(cat "$t/summary")"
+
+# no key, the federation settings: GitHub's token is exchanged, and the call carries the exchanged one
+fed() { (export ANTHROPIC_API_KEY='' ANTHROPIC_FEDERATION_RULE_ID=fdrl_1 ANTHROPIC_ORGANIZATION_ID=org-uuid \
+  ACTIONS_ID_TOKEN_REQUEST_URL='https://oidc.example/token?api-version=2' ACTIONS_ID_TOKEN_REQUEST_TOKEN=SECRET-request
+  [ $# = 0 ] || export "$@"; run); }
+fresh() { : > "$t/summary"; : > "$t/all.args"; rm -f "$t"/{curl,oidc,exchange}.{args,headers,body}
+  echo '{"value": "SECRET-oidc"}' > "$t/oidc.reply"; echo 200 > "$t/oidc.code"
+  echo '{"access_token": "SECRET-access", "token_type": "Bearer", "expires_in": 600}' > "$t/exchange.reply"; echo 200 > "$t/exchange.code"; }
+quiet() { ! grep -q SECRET "$t/out" "$t/err" "$t/summary" "$t/all.args" || fail "$1: a token in the log or in arguments"; }
+reply 'flake: runner lost'
+fresh; fed || fail "a federated run exited non-zero"
+grep -qxF 'https://oidc.example/token?api-version=2&audience=https://api.anthropic.com' "$t/oidc.args" &&
+  grep -qx 'authorization: Bearer SECRET-request' "$t/oidc.headers" || fail "the OIDC request" "$(cat "$t/oidc.args")"
+grep -qx 'https://api.anthropic.com/v1/oauth/token' "$t/exchange.args" && grep -qx 'content-type: application/json' "$t/exchange.headers" ||
+  fail "the exchange request" "$(cat "$t/exchange.args")"
+want='{"grant_type":"urn:ietf:params:oauth:grant-type:jwt-bearer","assertion":"SECRET-oidc","federation_rule_id":"fdrl_1","organization_id":"org-uuid"}'
+[ "$(jq -c . "$t/exchange.body")" = "$want" ] || fail "the exchange body" "$(cat "$t/exchange.body")"
+[ "$(sort "$t/curl.headers")" = "$(printf '%s\n' 'anthropic-version: 2026-10-21' 'authorization: Bearer SECRET-access' 'content-type: application/json')" ] ||
+  fail "the federated call's headers" "$(cat "$t/curl.headers")"
+grep -q '^## CI triage: flake$' "$t/summary" || fail "a federated verdict" "$(cat "$t/summary")"
+quiet "a federated run"
+
+# the optional ids are sent when set, and left out when empty
+fresh; fed ANTHROPIC_SERVICE_ACCOUNT_ID=svac_1 ANTHROPIC_WORKSPACE_ID= || fail "a run with an account exited non-zero"
+[ "$(jq -c '[.service_account_id, has("workspace_id")]' "$t/exchange.body")" = '["svac_1",false]' ] || fail "optional ids" "$(cat "$t/exchange.body")"
+fresh; fed ANTHROPIC_WORKSPACE_ID=wrkspc_1 || fail "a run with a workspace exited non-zero"
+[ "$(jq -r .workspace_id "$t/exchange.body")" = wrkspc_1 ] || fail "workspace id" "$(cat "$t/exchange.body")"
+
+# both ways in: the key wins, nothing is exchanged
+fresh; fed ANTHROPIC_API_KEY=sk-test-123 || fail "a run with both exited non-zero"
+grep -qx 'x-api-key: sk-test-123' "$t/curl.headers" && [ ! -e "$t/oidc.args" ] && [ ! -e "$t/exchange.args" ] || fail "the key doesn't win"
+
+# a fork's PR (no OIDC token offered), and half the settings: a clean skip, no call
+fresh; fed ACTIONS_ID_TOKEN_REQUEST_URL= ACTIONS_ID_TOKEN_REQUEST_TOKEN= || fail "a fork's run exited non-zero"
+grep -q '^::notice title=ci-triage::skipped: GitHub offers this job no OIDC token' "$t/out" && [ ! -s "$t/all.args" ] || fail "a fork's skip" "$(cat "$t/out")"
+fresh; fed ANTHROPIC_ORGANIZATION_ID= || fail "a run with half the settings exited non-zero"
+grep -q '^::notice title=ci-triage::skipped: no ANTHROPIC_API_KEY' "$t/out" && [ ! -s "$t/all.args" ] || fail "half the settings" "$(cat "$t/out")"
+
+# GitHub gives no token, the exchange is refused, or it answers no JSON: unknown with the reason, exit 0, no API call
+fresh; echo '{"message": "nope"}' > "$t/oidc.reply"; echo 403 > "$t/oidc.code"
+fed || fail "a refused OIDC request exited non-zero"
+grep -q '^::notice title=ci-triage::unknown: .*no OIDC token (HTTP 403)' "$t/out" && [ ! -e "$t/exchange.args" ] || fail "a refused OIDC request" "$(cat "$t/out")"
+quiet "a refused OIDC request"
+fresh; echo '{"type":"error","error":{"type":"authentication_error","message":"Authentication failed"}}' > "$t/exchange.reply"; echo 401 > "$t/exchange.code"
+fed || fail "a refused exchange exited non-zero"
+grep -q '^::notice title=ci-triage::unknown: .*exchange failed (HTTP 401): Authentication failed' "$t/out" && [ ! -e "$t/curl.args" ] ||
+  fail "a refused exchange" "$(cat "$t/out")"
+quiet "a refused exchange"
+fresh; echo '<html>' > "$t/exchange.reply"; echo 502 > "$t/exchange.code"
+fed || fail "a broken exchange exited non-zero"
+grep -q '^::notice title=ci-triage::unknown: .*exchange failed (HTTP 502)' "$t/out" && [ ! -e "$t/curl.args" ] || fail "a broken exchange" "$(cat "$t/out")"
 echo "ci-triage.test: ok"
