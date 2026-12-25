@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureUntil, isFeature, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureTail, featureUntil, isFeature, parseFeatureTail, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -960,6 +960,26 @@ test('feature asks: the answer line\'s Feature tail, the until cut to the minute
   const g = { kind: 'feature', key: 'K', root: '/w/p', slices: ['K-c1'], covers: ['land'], until: 9, quote, at: 1, by }
   expect(parseFeatureGrant('/f', JSON.stringify(g))).toEqual({ file: '/f', key: 'K', root: '/w/p', slices: ['K-c1'], covers: ['land'], until: 9, quote, at: 1, by, landed: [] })
   for (const bad of [{ ...g, kind: 'land' }, { ...g, by: 'x' }, { ...g, root: 'rel' }, { ...g, covers: ['x'] }, { ...g, until: '9' }]) expect(parseFeatureGrant('/f', JSON.stringify(bad))).toBeUndefined()
+  // The shared sample tail (fixtures/app-feature-answer.txt): exact grammar, covers in order, UTC cut to whole minutes.
+  const sample = 'Answer to your ask proj-shop (id 7), clicked in the app: Yes, approve proj-shop. Asked: Approve the proj-shop feature? Feature: start, land of proj-shop-c1, proj-shop-c2 in /home/u/proj until 2026-10-20T12:00Z'
+  const u = featureUntil(Date.parse('2026-10-13T12:00:45Z'), 7)
+  const tail = featureTail({ covers: ['start', 'land'], slices: ['proj-shop-c1', 'proj-shop-c2'] }, '/home/u/proj', u)
+  expect(sample.endsWith(tail)).toBe(true)
+  expect(parseFeatureTail(sample)).toEqual({ raw: tail, covers: ['start', 'land'], slices: ['proj-shop-c1', 'proj-shop-c2'], root: '/home/u/proj', until: u })
+  // An earlier ` Feature: ...` quoted in the question doesn't swallow the real trailing tail, and roots with spaces parse.
+  expect(parseFeatureTail(`Asked: Replace Feature: start of old-c1 in /home/u/old?${tail}`)).toEqual({ raw: tail, covers: ['start', 'land'], slices: ['proj-shop-c1', 'proj-shop-c2'], root: '/home/u/proj', until: u })
+  expect(parseFeatureTail('Q? Feature: land of a-1 in /home/u/my proj until 2026-10-20T12:00Z')?.root).toBe('/home/u/my proj')
+  for (const bad of [
+    'Q? Feature: land, start of a in /r until 2026-10-20T12:00Z',
+    'Q? Feature: start, start of a in /r until 2026-10-20T12:00Z',
+    'Q? Feature: start of a, a in /r until 2026-10-20T12:00Z',
+    `Q? Feature: start of ${Array.from({ length: 13 }, (_, i) => `s${i}`).join(', ')} in /r until 2026-10-20T12:00Z`,
+    'Q? Feature: start of a in rel/path until 2026-10-20T12:00Z',
+    'Q? Feature: start of a in /r/\x1b[31m until 2026-10-20T12:00Z',
+    'Q? Feature: start of a in /r/\u202ex until 2026-10-20T12:00Z',
+    'Q? Feature: start of a in /r until 2026-10-20T12:00:00Z',
+    'Q? Feature: start of a in /r until 2026-02-30T12:00Z',
+  ]) expect(parseFeatureTail(bad)).toBeUndefined()
 })
 
 test('a feature ask: the card draws its scope from the fields; its Yes writes feat-*.json with the Feature tail, the pane line shows it with Withdraw; Withdraw stamps, deletes and submits; a No voids', async ($, on) => {
@@ -2567,7 +2587,7 @@ test('ask_approval refuses a key that starts with another registered project\'s 
   await ui.unmount()
 })
 
-test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, never a feature ask, and hand_command refuses', async ($, on) => {
+test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, feature asks only with SO_APP_FEATURES=1 and no release, and hand_command refuses', async ($, on) => {
   mock.clock(on)
   const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }
   on('env.get', async (_, e) => ({ value: env[e.name] })) // live: the test changes env
@@ -2602,6 +2622,14 @@ test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, n
   expect((await ask()).deny).toContain('AskUserQuestion')
   env.SO_APP_ASKS = '1'
   expect((await ask({ feature: { slices: ['a'], covers: ['start'], days: 7 } })).deny).toContain('AskUserQuestion')
+  env.SO_APP_FEATURES = '0'
+  expect((await ask({ feature: { slices: ['a'], covers: ['start'], days: 7 } })).deny).toContain('AskUserQuestion')
+  env.SO_APP_FEATURES = '1'
+  env.SO_APP_ASKS = '0'
+  expect((await ask({ feature: { slices: ['a'], covers: ['start'], days: 7 } })).deny).toContain('AskUserQuestion')
+  env.SO_APP_ASKS = '1'
+  expect((await ask({ feature: { slices: ['proj-shop-c1'], covers: ['start', 'land', 'release'], days: 7 } })).deny).toMatch(/doesn't cover release/)
+  expect((await ask({ feature: { slices: ['proj-shop-c1'], covers: ['release'] } })).deny).toMatch(/doesn't cover release/)
   expect((await ask({ key: 'settings-12345678' })).deny).toContain('start_session') // --set needs a pane click's grant
   const hand = () => $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'plugin-release x', what: 'Releases it' })
   expect((await hand()).deny).toContain('`! <command>` line')
@@ -2612,6 +2640,17 @@ test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, n
   expect((await ask()).result).toStartWith('Queued PROJ-1 (id 1): the app shows it as a card; the answer arrives as a message.')
   expect((await ask()).result).toStartWith('Re-queued PROJ-1 (id 1)')
   expect(parseAsks(store ?? '')?.map(a => [a.id, a.key, a.question])).toEqual([['1', 'PROJ-1', 'Merge?']])
+  // With SO_APP_FEATURES=1, a feature ask without release is queued with covers ordered and default days filled in.
+  const feat = await ask({ key: 'proj-shop', question: 'Approve the proj-shop feature?', options: ['Yes, approve proj-shop', 'No'], details: '- c1\n- c2', feature: { slices: ['proj-shop-c1', 'proj-shop-c2'], covers: ['land', 'start'] } })
+  expect(feat.result).toStartWith('Queued proj-shop (id 2): the app shows it as a card; the answer arrives as a message.')
+  expect(parseAsks(store ?? '')?.find(a => a.key === 'proj-shop')).toMatchObject({
+    id: '2', key: 'proj-shop', question: 'Approve the proj-shop feature?', options: ['Yes, approve proj-shop', 'No'],
+    details: '- c1\n- c2', feature: { slices: ['proj-shop-c1', 'proj-shop-c2'], covers: ['start', 'land'], days: 7 },
+  })
+  // Outside the app, release in covers is still allowed.
+  hosted = false
+  expect((await ask({ key: 'PROJ-2', question: 'Ship PROJ-2?', feature: { slices: ['proj-2-c1'], covers: ['release'], days: 7 } })).result).toStartWith('Queued PROJ-2 (id 3)')
+  hosted = true
   full = true
   expect((await ask({ question: 'Another?' })).deny).toContain("couldn't be saved (")
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS }) // lets the pane's first refresh finish in this test
@@ -2663,6 +2702,70 @@ test('the app\'s answer line voids the grants of earlier answers for its key and
   hosted = true
   delete env.SO_HOST
   expect(await send(line('No'))).toEqual(kept)
+  expect(wrote.filter(p => p.includes('/grants/'))).toEqual([])
+})
+
+test('the app\'s feature answer line (with Feature tail) voids the pane feature grant under its key and root', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }
+  on('env.get', async (_, e) => ({ value: env[e.name] }))
+  on('session.id', async () => ({ value: 'sess-c' }))
+  const dir = '/h/.cache/session-status/grants'
+  const grants = new Map<string, string>()
+  const wrote: string[] = []
+  let asksJson: string | undefined = JSON.stringify([{
+    id: '7', key: 'proj-shop', question: 'Approve the proj-shop feature?', options: ['Yes, approve proj-shop', 'No'], at: 1,
+    feature: { slices: ['proj-shop-c1', 'proj-shop-c2'], covers: ['start', 'land'], days: 7 },
+  }])
+  on('prompt.submit', async (_, e) => ({ text: e.text }))
+  on('process.run', async (_, e) => {
+    if (e.argv.includes('rm -f "$@"')) e.argv.slice(e.argv.indexOf('_') + 1).forEach(p => grants.delete(p))
+    return { value: { exitCode: 0, stdout: e.argv.includes('root') ? '/home/u/proj' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.write', async (_, e) => { wrote.push(e.path); return { value: undefined } })
+  on('fs.exists', async (_, e) => ({ value: e.path === dir }))
+  on('fs.list', async (_, e) => ({ value: e.path !== dir ? [] : [...grants.keys()].map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }))
+  on('fs.read', async (_, e) => {
+    const t = e.path.includes('/asks/') ? asksJson : grants.get(e.path)
+    if (t === undefined) throw new Error('ENOENT')
+    return { value: t }
+  })
+  const seed = () => {
+    grants.clear()
+    grants.set(`${dir}/feat-1-1.json`, JSON.stringify({ kind: 'feature', key: 'proj-shop', root: '/home/u/proj' }))
+    grants.set(`${dir}/feat-2-1.json`, JSON.stringify({ kind: 'feature', key: 'shop', root: '/home/u/proj' }))
+    grants.set(`${dir}/feat-3-1.json`, JSON.stringify({ kind: 'feature', key: 'proj-other', root: '/home/u/proj' }))
+    grants.set(`${dir}/feat-4-1.json`, JSON.stringify({ kind: 'feature', key: 'proj-shop', root: '/home/u/other' }))
+    grants.set(`${dir}/act-5-1.json`, JSON.stringify({ kind: 'action', key: 'proj-shop', action: 'merge a#1' }))
+    grants.set(`${dir}/land-6-1.json`, JSON.stringify({ kind: 'land', key: 'proj-shop' }))
+  }
+  const send = async (text: string, kind: 'sdk' | 'peer' = 'sdk') => {
+    seed()
+    await $.prompt.submit({ text, origin: { kind }, wait: false })
+    return [...grants.keys()].map(p => p.slice(dir.length + 1, -'-1.json'.length)).sort()
+  }
+  const sample = 'Answer to your ask proj-shop (id 7), clicked in the app: Yes, approve proj-shop. Asked: Approve the proj-shop feature? Feature: start, land of proj-shop-c1, proj-shop-c2 in /home/u/proj until 2026-10-20T12:00Z'
+  const noLine = sample.replace('Yes, approve proj-shop.', 'No.')
+  const withdrawLine = sample.replace('Yes, approve proj-shop.', 'Withdraw.')
+  const kept = ['act-5', 'feat-1', 'feat-2', 'feat-3', 'feat-4', 'land-6']
+  // With the ask still in the store: Yes, No, Withdraw, typed words without a tail, and a trailing digest all void this project's pane feature grant under the key.
+  expect(await send(sample)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(noLine)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(withdrawLine)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send('Answer to your ask proj-shop (id 7), clicked in the app: only c1. Asked: Approve the proj-shop feature?')).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(`${noLine}\n\n[digest] w1 done`)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  // Once the app has already removed the ask from the store (e.g. after a handover): the tail alone still voids them (short key voids its prefixed full key too).
+  asksJson = '[]'
+  expect(await send(sample)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(noLine)).toEqual(['feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(noLine.replace('ask proj-shop ', 'ask shop '))).toEqual(['feat-3', 'feat-4', 'land-6'])
+  // A non-feature app answer for the key, a tail for another root, or a malformed tail leaves pane feature grants intact.
+  expect(await send('Answer to your ask proj-shop (id 8), clicked in the app: No. Asked: Merge it?')).toEqual(['feat-1', 'feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(noLine.replace('/home/u/proj', '/home/u/other'))).toEqual(['feat-1', 'feat-2', 'feat-3', 'feat-4', 'land-6'])
+  expect(await send(noLine.replace('start, land', 'land, start'))).toEqual(['feat-1', 'feat-2', 'feat-3', 'feat-4', 'land-6'])
+  // Not an app prompt or not the first line: leaves everything intact.
+  expect(await send(sample, 'peer')).toEqual(kept)
+  expect(await send(`[digest] w1 done\n${sample}`)).toEqual(kept)
   expect(wrote.filter(p => p.includes('/grants/'))).toEqual([])
 })
 

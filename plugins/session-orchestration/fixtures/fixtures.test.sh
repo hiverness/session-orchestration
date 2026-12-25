@@ -173,4 +173,14 @@ assert one(r"per Claude-merged PR .*: ([\d.]+) \(\$([\d.]+), rates (\w+), n=(\d+
 assert one(r"^Gemini, apart: merged (\d+), runs (\d+), weekly pool used (\d+)%") == (str(g["merged"]), str(g["runs"]), str(g["pool_pct"]))
 assert len(re.findall(r"^quality\t", text, re.M)) == len(o["quality"]) and len(re.findall(r"^quality \w+ n=", text, re.M)) == len(o["kinds"])
 EOF
+# Shared sample line for an app feature ask's answer (interfaces/app.md, Queued asks): built with grants.sh's
+# feature_def tail, refused by verify-approval.sh, and tested in hooks/register.test.ts.
+until=$(( (now + 7 * 86400) / 60 * 60 ))
+jq -rn --arg r "$root" --argjson u "$until" "$feature_def"'
+  {covers: ["start", "land"], slices: ["proj-shop-c1", "proj-shop-c2"], root: $r, until: $u}
+  | "Answer to your ask proj-shop (id 7), clicked in the app: Yes, approve proj-shop. Asked: Approve the proj-shop feature?\(tail)"' > "$tmp/out"
+same app-feature-answer.txt "$tmp/out"
+va_out=$(cd "$root" && bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$co" "$root" proj-coordinator proj-shop < "$here/app-feature-answer.txt") || :
+[[ $va_out == "rejected: an answer clicked on a card in the app approves no action"* ]] || { echo "app-feature-answer.txt not refused by verify-approval.sh: $va_out"; fail=1; }
+grep -qF -- "$(cat "$here/app-feature-answer.txt")" "$here/../hooks/register.test.ts" || { echo "app-feature-answer.txt not tested in hooks/register.test.ts"; fail=1; }
 [ "$fail" = 0 ] && echo ok || exit 1

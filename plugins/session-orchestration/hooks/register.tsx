@@ -157,6 +157,21 @@ export const featureUntil = (atMs: number, days: number) => Math.floor((atMs + d
 // puts covers in FEATURE_COVERS' order).
 export const featureTail = (f: Pick<AskFeature, 'slices' | 'covers'>, root: string, until: number) =>
   ` Feature: ${f.covers.join(', ')} of ${f.slices.join(', ')} in ${root} until ${new Date(until * 1000).toISOString().slice(0, 16)}Z`
+const FEATURE_TAIL = /^ Feature: ((?:start|land|release)(?:, (?:start|land|release))*) of ([A-Za-z0-9._-]+(?:, [A-Za-z0-9._-]+)*) in (\/[^\n]+) until (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)$/
+export function parseFeatureTail(text: string): { raw: string; covers: FeatureCover[]; slices: string[]; root: string; until: number } | undefined {
+  const at = text.lastIndexOf(' Feature: ')
+  if (at < 0) return undefined
+  const m = FEATURE_TAIL.exec(text.slice(at))
+  if (!m) return undefined
+  const [raw, rawCovers = '', rawSlices = '', root = '', rawUntil = ''] = m
+  const covers = rawCovers.split(', ').filter(isCover)
+  const slices = rawSlices.split(', ')
+  const ms = Date.parse(rawUntil)
+  if (clean(root) !== root || FEATURE_COVERS.filter(c => covers.includes(c)).join(', ') !== rawCovers) return undefined
+  if (!isFeature({ slices, covers, days: 1 })) return undefined
+  if (!Number.isFinite(ms) || `${new Date(ms).toISOString().slice(0, 16)}Z` !== rawUntil) return undefined
+  return { raw, covers, slices, root, until: ms / 1000 }
+}
 // The asks an "Approve all merges" press answers (this project's, and each nested project's on its own list), each with its yes: the whole question is the hook's merge action
 // (`merge app#271`, a `(KEY)` and `?` allowed), exactly one option starts "Yes", and nothing more needs reading
 // (no details), nor rechecking (OLD, stale). Anything else waits for its own click.
@@ -1486,7 +1501,7 @@ const ASK_SCHEMA = {
     session: { type: 'string', description: 'Optional: the session that runs the action, by its name as its messages show it (from-name), or its id. The pane shows "Runs in: <it>", and a click on one of the options starting "Yes" grants that session this action (relaying.md, Grants): its approval hook takes the grant once, within 24h, so swarm approval relay KEY prints a go note to send it instead of the relay block. Without action (a start ask, starting.md): the name the session will be started under; the Yes grants it the landing of its own PR (gh pr merge N --auto --rebase on its branch, once, within 24h), so its merge needs no relay. A typed answer grants nothing.' },
     feature: {
       type: 'object',
-      description: `Optional, a feature ask (asking.md, Feature asks), with no action, session or body_file: one Yes covers each listed slice for \`covers\`: start (started with no start ask), land (it lands its own PR with gh pr merge N --auto --rebase), release (the release its landing triggers). The pane draws the scope from these fields; the Yes writes a feature grant that lasts until every slice lands, \`days\` pass, or the user withdraws it. A changed or new slice is a new feature ask under the same key (its Yes replaces the grant). Put one line per slice in details (what it does, its done-when).`,
+      description: `Optional, a feature ask (asking.md, Feature asks), with no action, session or body_file: one Yes covers each listed slice for \`covers\`: start (started with no start ask), land (it lands its own PR with gh pr merge N --auto --rebase, or pinned in the app), release (the release its landing triggers; refused in the app). The pane draws the scope from these fields; the Yes writes a feature grant that lasts until every slice lands, \`days\` pass, or the user withdraws it. A changed or new slice is a new feature ask under the same key (its Yes replaces the grant). Put one line per slice in details (what it does, its done-when).`,
       properties: {
         slices: { type: 'array', minItems: 1, maxItems: FEATURE_MAX_SLICES, items: { type: 'string' }, description: 'The session names the slices run under (KEY-c1, KEY-c2…): letters, digits, ".", "_" and "-"' },
         covers: { type: 'array', minItems: 1, items: { type: 'string', enum: FEATURE_COVERS }, description: 'What the Yes covers of each slice, usually all three' },
@@ -1929,12 +1944,27 @@ async function voidAppAnswer($: EngineInterface, text: string) {
   // The app removes the ask once the line is sent: this session's list may still hold it.
   const file = root ? `${await homePath($, ASKS_DIR)}/${await hex16(root)}.json` : ''
   const known = [...(file ? parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [] : []), ...(await read($, asks))]
+  const tail = parseFeatureTail(rest)
+  const base = tail ? rest.slice(0, -tail.raw.length) : rest
+  const sameFeature = (a: Ask) => !!a.feature && !!tail && tail.root === root &&
+    a.feature.covers.join(', ') === tail.covers.join(', ') && a.feature.slices.join(', ') === tail.slices.join(', ')
   // The ask and the option clicked; none matches (typed words, or the ask is gone): it voids all the key's action
-  // grants, as typed words on the pane do, which costs at most one more approval.
+  // grants, as typed words on the pane do, which costs at most one more approval. A Feature tail for this root also
+  // voids the pane feature grant under the key, even once the app has removed the ask from the store.
   const hit = known.filter(a => a.id === id && a.key === key)
     .flatMap(a => a.options.map(option => ({ a, option })))
-    .find(({ a, option }) => rest === `${oneLine(option)}. Asked: ${oneLine(a.question)}`)
-  await voidGrants($, hit?.a ?? { id, key, question: '', options: [], at: 0 }, hit?.option ?? rest, root ? [nestedKey(coordinatorName(root), key)] : [], root)
+    .find(({ a, option }) => {
+      const want = `${oneLine(option)}. Asked: ${oneLine(a.question)}`
+      return a.feature ? sameFeature(a) && base === want : rest === want
+    })
+  const typedFeature = !hit && !tail
+    ? known.find(a => a.id === id && a.key === key && !!a.feature && rest.length > `. Asked: ${oneLine(a.question)}`.length && rest.endsWith(`. Asked: ${oneLine(a.question)}`))
+    : undefined
+  const fallback: Ask = {
+    id, key, question: '', options: [], at: 0,
+    ...(tail && tail.root === root && /^.+\. Asked: .+$/.test(base) ? { feature: { slices: tail.slices, covers: tail.covers, days: 1 } } : {}),
+  }
+  await voidGrants($, hit?.a ?? typedFeature ?? fallback, hit?.option ?? rest, root ? [nestedKey(coordinatorName(root), key)] : [], root)
   // As a pane click does: a phone answer signed before this one is refused.
   const now = await $.clock.now()
   if (phoneOn) await noteAnswered($, key, now, now)
@@ -3145,7 +3175,7 @@ export const register: Register = on => {
     if (app && (await $.env.get('SO_APP_ASKS').catch(() => undefined)) !== '1') {
       return { deny: 'ask_approval: this version of the hivemind app doesn\'t show queued asks, so nothing was queued. Ask with AskUserQuestion.' }
     }
-    if (app && e.feature !== undefined) {
+    if (app && e.feature !== undefined && (await $.env.get('SO_APP_FEATURES').catch(() => undefined)) !== '1') {
       return { deny: 'ask_approval: the hivemind app can\'t answer a feature ask (its Yes also writes a grant, which a card\'s click doesn\'t), so nothing was queued. Ask with AskUserQuestion; each reserved action still asks on its own card.' }
     }
     const { key, question, options } = e
@@ -3177,6 +3207,9 @@ export const register: Register = on => {
       : raw
     if (feature !== undefined && !isFeature(feature)) {
       return { deny: `ask_approval: feature is {slices: 1-${FEATURE_MAX_SLICES} distinct session names (letters, digits, ".", "_", "-"), covers: distinct of ${FEATURE_COVERS.join(', ')}, days: 1-${FEATURE_MAX_DAYS} (default ${FEATURE_DAYS})}.` }
+    }
+    if (app && feature !== undefined && feature.covers.includes('release')) {
+      return { deny: 'ask_approval: in the hivemind app, a feature ask doesn\'t cover release (releases still ask on their own), so nothing was queued. Leave release out of covers.' }
     }
     if (feature !== undefined && (action !== undefined || session !== undefined || body_file !== undefined)) {
       return { deny: 'ask_approval: a feature ask has no action, session or body_file: its Yes covers the listed slices (asking.md, Feature asks).' }

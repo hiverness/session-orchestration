@@ -96,6 +96,11 @@ project; then run the command it prints on each slice's PR still open). `swarm a
 `FEATURE KEY · covers · slice ✓ slice · Nd left`. A new or changed slice is a new feature ask under the key: its Yes
 replaces the grant. It covers nothing else: posts, sends, creates, deletions and other PRs' merges keep their own asks.
 
+In the coordinator app, the app holds feature grants itself (not `feat-*.json`), so `swarm approval feature`,
+`swarm approval list` and `swarm coord start` don't list them: read live app grants from `app_status`. `release` is
+refused in `covers`, and covered workers merge with a pinned head rather than `--auto`
+([app.md](../../interfaces/app.md#queued-asks)).
+
 ## The relay block
 
 To pass on an approval the user gave, send the session this block, one action per block, the Quote verbatim:

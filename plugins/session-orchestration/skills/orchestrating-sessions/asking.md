@@ -96,8 +96,9 @@ projects' asks).
   decision with `ask_approval` anyway, not as plain text: one click each, where plain text costs a keyed standalone
   reply per decision. A yes the user types anyway still counts as Without the pane says.
 - **In the coordinator app** an ask shows as a card, not on a pane. Queue it with `ask_approval` as above, and use the
-  question box only where that refuses; ask once, by card or by question box, never both. The click arrives as a message starting
-  `Answer to your ask KEY (id N), clicked in the app: …`: the user's choice, which approves no reserved action and
+  question box only where that refuses; ask once, by card or by question box, never both. Feature asks queue through
+  `ask_approval` too (without `release` in `covers`), and the app holds those grants itself. The click arrives as a message starting
+  `Answer to your ask KEY (id N), clicked in the app: …`: the user's choice, which approves no reserved action in the plugin and
   can't be relayed. The whole line and what to do after a Yes: [app.md](../../interfaces/app.md#queued-asks), Queued asks.
 - **Without the pane** (no pane shows here: the agent view, a background session, another app that draws no panes): each
   decision is
