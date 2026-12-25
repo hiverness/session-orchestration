@@ -31,6 +31,11 @@ session open	--open
 session prev-name	--prev-name
 session resume-limit	--resume-limit
 model pick	--kind
+credit status	--credit-status
+credit reserve	--credit-reserve
+credit settle	--credit-settle
+credit record	--credit-record
+credit mark	--credit-mark
 land	--land
 approval list	--approvals
 approval relay	--relay

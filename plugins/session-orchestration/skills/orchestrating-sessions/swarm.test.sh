@@ -180,6 +180,11 @@ session open|
 session prev-name|
 session resume-limit|x
 model pick|
+credit status|--nope
+credit reserve|
+credit settle|
+credit record|
+credit mark|
 land|
 approval relay|
 approval feature|

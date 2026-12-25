@@ -226,6 +226,7 @@ exit_fault() {
   [ "$SS_FLAG:$1" != --answers:1 ] || return   # features.answers off, the pane's every sweep
   [ "$SS_FLAG:$1" != --set:5 ] && [ "$SS_FLAG:$1" != --set:6 ] || return   # needs the user's approval, or the caller may not: an answer, not a fault
   [ "$SS_FLAG:$1" != --send-when-idle:5 ] || return   # superseded: nothing sent, and its line names the successor to send to
+  [ "$SS_FLAG:$1" != --credit-settle:1 ] || return   # unknown or already-settled reservation id: an answer, not a fault
   local at=${SS_FLAG:-skills/orchestrating-sessions/${SELF##*/}}
   [ -n "$OLD_SELF" ] || at=swarm/${sw_at// //}
   [ "${SS_AT%:*}" != "$0" ] || at+=:${SS_AT##*:}   # an exit in set.sh or lib.sh, or a set -u abort: the flag alone
@@ -240,6 +241,10 @@ MAX_RESUME=${SESSION_STATUS_MAX_RESUME:-200000}
 # --resume-limit: the tokens of context over which a session isn't resumed for a follow-up, for the app
 [ "${1:-}" = --resume-limit ] && { [ $# = 1 ] || { echo "usage: ${O_resume_limit:-swarm session resume-limit}" >&2; exit 2; }; echo "$MAX_RESUME"; exit; }
 [ "${1:-}" = --section ] && { section_text "$(find_root)"; exit 0; }
+case ${1:-} in
+  --credit-status|--credit-reserve|--credit-settle|--credit-record|--credit-mark)
+    SWARM_OLD=$OLD_SELF CREDIT_LIB=$SS_LIB python3 -I "$(dirname "$0")/credit.py" "$@"; exit ;;
+esac
 # --remote add NAME --purpose 'LINE' | --remote remove NAME: the person's remote.tsv row (lib.sh remote_registry) for
 # one of their coordinators on another computer, same claude.ai account (features/remote.md): added once ListAgents lists
 # it as a Remote Control session and it said what it is for. --coordinators lists it under Remote.

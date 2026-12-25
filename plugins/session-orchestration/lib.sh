@@ -15,7 +15,7 @@
 #                                            terminal, messages, keep_awake
 #                                            (and its module's block, e.g. msgraph), trusted, team, feedback.mode,
 #                                            feedback.send, feedback.repo_dir, feedback.project_dir, telemetry, handoff.*, compact.window,
-#                                            pending.file, history.dirs, policy.*, plan.providers, coordinator.* (always excluded;
+#                                            pending.file, history.dirs, policy.*, plan.providers, plan.metered, coordinator.* (always excluded;
 #                                            the repo file can't set them)
 # No file means every default. `config KEY` prints the key's value; an unknown value prints the default and one
 # warning line on stderr.
@@ -85,7 +85,7 @@ user_config() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/co
 # person_keys_drop [MODULE]: the jq filter that drops the person keys (and MODULE's messages block) from a repo file;
 # coord_json reads the repo file through it, and --shared refuses a team file it would change.
 person_keys_drop() {
-  echo "del(.approvals, .keep_awake, .terminal, .ui, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.mail, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end | if .plan | type == \"object\" then del(.plan.providers) else . end"
+  echo "del(.approvals, .keep_awake, .terminal, .ui, .messages, .msgraph, .trusted, .team, .feedback, .telemetry, .handoff, .compact, .pending, .history, .fable, .start, .handover, .retro, .docs_watch, .pane, .coordinator, .report_artifacts, .policy$( [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] && echo ", .[\"$1\"]")) | if .features | type == \"object\" then del(.features.accounts, .features.accounts_weekly_switch, .features.notify, .features.answers, .features.retro, .features.remote, .features.mail, .features.docs_watch, .features.review_watch, .features.pr_triage, .features.report_artifacts, .features.phone_inbox) else . end | if .plan | type == \"object\" then del(.plan.providers, .plan.metered) else . end"
 }
 
 coord_memo= coord_memo_pwd=   # never inherited: valid only for the cwd its caller built it in
@@ -613,6 +613,10 @@ detect_host() {
 #                       to (both agy pools are google). Without google the pick skips agy models and agy-run refuses
 #                       (google_cant). Person only; a mistyped value or an unreadable person file: claude only
 #                       (plan_providers)                                                   default both
+#   plan.metered        JSON object keyed by limit name, read from user_config only (never coord_json or a project
+#                       file; dropped by person_keys_drop): metered API accounts with monthly/task caps and renewal
+#                       day, counted in $XDG_STATE_HOME/session-orchestration/metered/LIMIT.jsonl (swarm credit).
+#                       Mistyped entries turn off with a warning (plan_metered)            default {}
 #   plan.advisor.KIND   fable | opus | sonnet: swarm model pick KIND adds `--advisor A` for that kind's task
 #                       starts, only where advisor_ok holds (the advisor trial; KIND as plan.models)   default unset: off
 #   handoff.at.KIND     integer tokens, 0 = off: context where hooks/context-watch.sh asks a session to hand off,
@@ -717,6 +721,12 @@ plan_providers() {
     elif type == "array" and any(.[]; . == "claude") and all(.[]; IN("claude", "google")) then unique else error end | .[]' <<<"$v" 2>/dev/null ||
     bad="=$(jq -c '.[0]' <<<"$v") (a JSON list of claude and google, claude always in it)"
   [ -z "$bad" ] || { echo "warning: config plan.providers$bad is not valid: claude only" >&2; echo claude; }
+}
+# plan_metered: config plan.metered as compact JSON of its valid entries ({} when none), from the person-wide
+# user_config alone (never coord_json or a project's file). A mistyped entry or unreadable file turns off with a
+# warning on stderr (credit.py --config).
+plan_metered() {
+  CREDIT_LIB=$LIB_DIR/lib.sh python3 -I "$LIB_DIR/skills/orchestrating-sessions/credit.py" --config
 }
 # google_cant: why nothing of this project may go to Google (exit 0), else exit 1
 google_cant() {
@@ -986,10 +996,11 @@ config() {
     events.ci_failed|events.conflict|events.changes_requested|events.comment|events.merged|events.blocked|events.idle|events.stalled|events.report|events.batch_s) ;;
     pane.sections) pane_sections; return 0 ;;
     plan.providers) plan_providers; return 0 ;;
+    plan.metered) plan_metered; return 0 ;;
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
