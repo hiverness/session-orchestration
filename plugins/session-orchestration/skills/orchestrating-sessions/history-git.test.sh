@@ -107,6 +107,10 @@ stop "$root"
 GS=$H/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$S").git
 [ "$(git --git-dir="$GS" ls-files 2>&1 | paste -sd' ' -)" = "memory.md pending.md replies/S-1.md" ] && [ ! -d "$H/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$S/replies").git" ] ||
   fail "state folder: $(git --git-dir="$GS" ls-files 2>&1)"
+# run handoff finds the default state-folder pending.md when pending.file is unset (a set-up project has an adapter)
+printf '#!/bin/sh\nexit 0\n' > "$root/.claude/session-status-adapter"; chmod +x "$root/.claude/session-status-adapter"
+[ "$(cd "$root" && bash "$here/history-git" run handoff log --format=%s -- pending.md)" = "$(log "$GS")" ] ||
+  fail "run handoff on default state-folder pending.md"
 # a folder the project's git tracks (team files, a committed docs folder) is skipped; an untracked one beside it kept;
 # the repo file's pending.file and history.dirs are dropped (personal paths)
 root=$(mkroot tracked r); git -C "$root" init -q; mkdir -p "$root/docs" "$root/.claude/coordination" "$root/mine"

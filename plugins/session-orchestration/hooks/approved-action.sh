@@ -493,7 +493,10 @@ if [[ $joined =~ $mpre ]]; then
   esac
 fi
 [ -z "$mailin" ] || [ -n "$bare" ] || pass
-coordinated || pass
+# unco: outside coordination only a link is gated: a command with a link send or renew is read on for one spelled as
+# lany and lvar say (below), and the force-push and landing gates skip it.
+unco=
+coordinated || { [[ $joined =~ link[[:space:]]+(send|renew) ]] && named && unco=1; } || pass
 # A force-push (worker.md, "A PR event on your PR"): a task session may force-push its own PR's branch after a rebase,
 # without an ask: the branch named after the session (its agent name), while a PR from it that the gh user opened is
 # open, as one plain command, `[cd DIR && ]git [-C DIR ]push [-q ]--force-with-lease [--force-if-includes] [-q ]origin
@@ -559,7 +562,7 @@ if [[ $cmd =~ $fpre ]] && [[ $raw =~ $fork ]]; then
   [ "${BASH_REMATCH[2]}" = "$flease" ] ||
     attended "Blocked: the lease's commit $flease isn't the head of $fbase#${BASH_REMATCH[1]} (${BASH_REMATCH[2]}): fetch it and rebase on it first. $fask"
   fpush=${BASH_REMATCH[1]}
-elif [[ $cmd =~ $fpre || $alld =~ $fpre ]]; then
+elif [ -z "$unco" ] && [[ $cmd =~ $fpre || $alld =~ $fpre ]]; then
   # (no relay or grant is read on this path: only the user in this session, or the user running it, passes it)
   fask="No relay covers it: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."
   [[ $raw =~ $fone ]] || attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone (or after cd DIR &&, with git -C DIR, -q, or a trailing 2>&1 | tail), while that branch's PR is open. $fask"
@@ -583,7 +586,7 @@ fi
 # words (env, then, bash -c …); it must run alone. (No quote before it: uq below reads bash -c '…' with quotes dropped.)
 lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?session-status[[:space:]]+--land([[:space:]]|$)'
 # vend: what ends a verb or option where a shell reads the text: a blank or an operator glued to it (create>log).
-# lany, lvar: a landing behind eval or source, or whose command is a variable or $(…) ($X --land main, $X land main; counted only when
+# lany, lvar: a landing or a link send|renew behind eval or source, or whose command is a variable or $(…) ($X --land main, $X land main; counted only when
 # the command names session-status or a wrapper). Both are matched only on text a shell reads (live, inner, below).
 # shortcut: session-status lands only on --land as its first word (--land=X and --verbose --land X exit 2,
 # unknown option), so only that is matched.
@@ -598,18 +601,19 @@ lpre='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'([^[:space:]]*/)?session-status[[:
 # alias (alias s=swarm; s land main runs no alias, but eval 's land main' after it does in zsh). Gate in swarm land
 # itself if one is ever seen.
 vend='([[:space:];&|<>)]|$)'
+lverb='(land|link[[:space:]]+(send|renew))'$vend; [ -z "$unco" ] || lverb='link[[:space:]]+(send|renew)'$vend
 lany='(^|[;&|({`]|'$'\n'')[[:space:]]*'$fwrap'((builtin[[:space:]]+)?(eval|source|\.)[[:space:]]+'$fwrap')?'
-lvar=$lany'([^[:space:]]*[$`][^[:space:]]*|\$\([^)]*\)[^[:space:]]*|`[^`]*`[^[:space:]]*)[[:space:]]+(--)?land'$vend
+lvar=$lany'([^[:space:]]*[$`][^[:space:]]*|\$\([^)]*\)[^[:space:]]*|`[^`]*`[^[:space:]]*)[[:space:]]+(--)?'$lverb
 lcli=$lany'([^[:space:]]*/)?session-status[[:space:]]+' lwe='(--)?land([^A-Za-z0-9-]|$)'
 lopt=$lcli'(-*`|[^[:space:];&|<>`]*[$])' larg=$lcli'[^[:space:];&|<>`]*[$][{_]?[@*0-9]'
 lself=$lcli'([^[:space:];&|<>`]*[$][^[:space:];&|<>]*[^A-Za-z0-9_]|-*([$][(]|`)[^)`;&|<>]*[^A-Za-z0-9_`])'$lwe
 lset='[A-Za-z0-9_]=([(]|[$][{_][^}[:space:];&|<>]*[-=])?'$lwe'|(^|[[:space:];])for[[:space:]]+[A-Za-z0-9_]+[[:space:]]+in[[:space:]]+([^;&|<>]*[[:space:]])?'$lwe
 lfirst='(^|[;&|({`]|'$'\n'')[[:space:]]*([^[:space:];&|<>]+|set[[:space:]]+--|[^;&|<>]*[[:space:]]-[a-z]*c[[:space:]]+[^[:space:]]+([[:space:]]+[^[:space:];&|<>]+)?)[[:space:]]+'$lwe
-lany+='([^[:space:]]*/)?session-status[[:space:]]+--land'$vend
+lany+='([^[:space:]]*/)?session-status[[:space:]]+--'$lverb
 # (lone takes [[:blank:]], as fone does: a newline between its words makes two commands.)
 lone='^[[:blank:]]*(bash[[:blank:]]+)?([^[:space:];&|<>`$]*/)?session-status[[:blank:]]+--land[[:blank:]]+([A-Za-z0-9._/#-]+)[[:blank:]]*$'
 landing=
-if [[ $(sa "$cmd") =~ $lpre || $(sa "$alld") =~ $lpre ]]; then
+if [ -z "$unco" ] && [[ $(sa "$cmd") =~ $lpre || $(sa "$alld") =~ $lpre ]]; then
   [[ $sraw =~ $lone ]] || decide deny "Blocked: run swarm land BRANCH (or OWNER/REPO#N) alone, as its own command, so the approval hook can name it."
   landing=${BASH_REMATCH[3]}
 fi
@@ -876,12 +880,12 @@ fi
 bbops=; { grep -qE "$ops" <<<"$uq"$'\n'"$uqa" || grep -qE "$opsg" <<<"$rerun"; } && bbops=1
 ghop=; { grep -qE "$ghops" <<<"$uq"$'\n'"$uqa" || grep -qE "$ghopsg" <<<"$rerun"; } && ghop=1
 # A --land the shell joins from quotes or backslashes (--l\and, '--land'), or spelled as lany and lvar say: the
-# landing check above didn't see it.
+# landing check above didn't see it. A link send or renew spelled so, too: the link gate above didn't.
 lsa=$(sa "$rerun") || exit 1
-{ [[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre || $lsa =~ $lany ]] ||
-  [[ $lsa =~ $lself || $lsa =~ $lopt && $lsa =~ $lset || $lsa =~ $larg && $lsa =~ $lfirst ]] || { [[ $lsa =~ $lvar ]] && named; }; } &&
-  decide deny "Blocked: run swarm land BRANCH (or OWNER/REPO#N) alone, as its own plain command, so the approval hook can name it."
-[ -z "$bare" ] || pass   # its land was text: nothing else in it is gated
+{ { [ -z "$unco" ] && [[ $(sa "$uq") =~ $lpre || $(sa "$uqa") =~ $lpre || $lsa =~ $lself || $lsa =~ $lopt && $lsa =~ $lset || $lsa =~ $larg && $lsa =~ $lfirst ]]; } ||
+  [[ $lsa =~ $lany ]] || { [[ $lsa =~ $lvar ]] && named; }; } &&
+  decide deny "Blocked: run swarm land BRANCH (or OWNER/REPO#N), or swarm link send|renew …, alone, as its own plain command, so the approval hook can name it."
+[ -z "$bare$unco" ] || pass   # its land was text, or it is outside coordination: nothing else in it is gated
 # The same for a force flag ('-f', \-f, $'\x2df', '+main', -\<newline>f); one written plainly was decided above.
 ! [[ $uq =~ $fpre || $uqa =~ $fpre ]] ||
   attended "Blocked: a force-push runs without the user only as \`git push --force-with-lease --force-if-includes origin <this session's name>\`, alone and written plainly, while that branch's PR is open. No relay covers another: only the user approves it in this session, or runs it themselves. Hand them the exact command with hand_command, say so in your blocked status report to the coordinator, and end your turn."

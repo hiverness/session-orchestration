@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureUntil, isFeature, withdrawText, parseFeatureGrant, sha32 } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureUntil, isFeature, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -26,6 +26,7 @@ test('status rows parse whatever the columns hold', async () => {
   expect(parsePending('# Pending\n\n## Handoff log\n- one')?.map(p => p.text)).toEqual(['one'])
   expect(parsePending('# Log in and history work\n\n- one')?.map(p => p.text)).toEqual(['one'])
   expect(parsePending('# Pending\n\n## Done when ops confirm\n- one')?.map(p => p.text)).toEqual(['one'])
+  expect(parsePending('-\t2026-01-01 tab: item')?.map(p => p.text)).toEqual(['tab: item'])
 })
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
@@ -970,12 +971,16 @@ test('a feature ask: the card draws its scope from the fields; its Yes writes fe
   const files = new Map<string, string>()
   const submits: string[] = []
   on('prompt.submit', async (_, e) => { submits.push(e.text); return { text: e.text } })
+  const rowCalls: string[][] = []
   on('process.run', async (_, e) => {
     const out = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv.includes('rm -f "$@"')) e.argv.slice(e.argv.indexOf('_') + 1).forEach(p => files.delete(p))
     if (e.argv.includes('mkdir -p "${1%/*}" && : > "$1"')) files.set(e.argv.at(-1) ?? '', '')
     // grants.sh's row lookup: the Yes row once it was submitted
-    if (e.argv.some(x => x.endsWith('/hooks/grants.sh'))) return out(submits.includes(e.argv.at(-2) ?? '') ? 'row-1\n' : '')
+    if (e.argv.some(x => x.endsWith('/hooks/grants.sh'))) {
+      rowCalls.push(e.argv.map(String))
+      return out(submits.includes(e.argv.at(-2) ?? '') ? 'row-1\n' : '')
+    }
     return out(e.argv.includes('root') ? '/w/proj' : e.argv.includes('name-check') ? 'free other' : '')
   })
   on('fs.write', async (_, e) => { files.set(e.path, e.text); return { value: undefined } })
@@ -1010,6 +1015,12 @@ test('a feature ask: the card draws its scope from the fields; its Yes writes fe
   await clock.settle()
   ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   expect((await ui.find({ type: 'Text', text: /✓ FEATURE/ }))?.text).toBe('✓ FEATURE proj-feat · start, land, release · c1 ✓ c2 · 6d left')
+  // featureRow searches every account via lib.sh list_accounts --separate and grants.sh grant_transcript, not only CLAUDE_CONFIG_DIR.
+  expect(rowCalls.length).toBeGreaterThan(0)
+  expect(rowCalls[0]?.[2]).toContain('list_accounts --separate')
+  expect(rowCalls[0]?.[2]).toContain('grant_transcript')
+  expect(rowCalls[0]).toContain('/w/proj')
+  expect(featureRowArgs('/p', { root: '/w/proj', by, key: 'proj-feat', quote, at: 1000 })[3]).toBe('/p/lib.sh')
   await ui.press({ key: 'feat-feat-1-1000.json-withdraw' })
   await clock.settle()
   expect(files.has(file)).toBe(false)

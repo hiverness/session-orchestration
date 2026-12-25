@@ -191,7 +191,7 @@ case ${1:-} in
     . "$here/../../lib.sh" || exit 1; ROOT=$(find_root)
     case ${2:-} in
       replies) d=$(replies_path "$ROOT") ;;
-      handoff) d=$(pending_path "$ROOT") ;;
+      handoff) d=$(archive_file "$ROOT") ;;   # the default pending.md in the state folder too
       *) echo "usage: ${O_git_history:-swarm pending git} replies|handoff [GIT ARGS…]"; exit 2 ;;
     esac
     [ -n "${d:-}" ] || { echo "no $2 folder configured for $ROOT"; exit 2; }

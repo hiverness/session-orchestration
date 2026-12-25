@@ -6,7 +6,9 @@
 # version shows it.
 # LABEL and SLUG follow `pending`'s awk (entries): keep the two in step.
 # Each {l: its first line, t: its text, the indented continuation lines joined on by a newline (a space once printed)}.
-def entries: reduce (split("\n")[1:][]) as $x ({started: false, stop: false, on: false, e: []};
+# a tab reads as a space, as there
+def untab: split("\t") | join(" ");
+def entries: reduce (untab | split("\n")[1:][]) as $x ({started: false, stop: false, on: false, e: []};
     if .stop then .
     elif $x | startswith("- ") then .started = true | .on = true | .e += [{l: $x[2:], t: $x[2:]}]
     elif .on and ($x | test("^\\s+\\S")) then .e[-1].t += "\n" + ($x | sub("^\\s+"; ""))
@@ -49,7 +51,7 @@ map(select(.k != "x")) | sort_by(.t, .i) | reduce .[] as $r ({cur: null, m: {}, 
         # entry all of whose known lines it removed is gone. ponytail: before any entry is known no hunk counts, as one
         # below the entries can't be told apart; the next whole version shows them
         .stale = true | [.m[].lines[]] as $k
-        | [$h[] | select(any(.pre[]; startswith("- ") and (.[2:] as $x | any($k[]; . == $x or startswith($x + "\n")))))] as $u
+        | [$h[] | select(any(.pre[] | untab; startswith("- ") and (.[2:] as $x | any($k[]; . == $x or startswith($x + "\n")))))] as $u
         | ("\n" + ([$u[].pre[]] | join("\n"))) as $pre | ("\n" + ([$u[].post[]] | join("\n"))) as $post
         | .m as $m | ($pre | bylabel | whole($m)) as $a | ($post | bylabel | whole($m)) as $b
         | seen($r; $pre; true) | seen($r; $post; true)

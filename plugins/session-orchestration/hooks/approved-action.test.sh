@@ -1037,6 +1037,12 @@ deny|S/session-status --l\ink send ann --kind ask BODY|S/swarm l\ink send ann --
 deny|env X=1 S/session-status --link send ann --kind ask BODY|env X=1 S/swarm link send ann --kind ask BODY
 deny|eval "S/session-status --link send ann --kind ask BODY"|eval "S/swarm link send ann --kind ask BODY"
 deny|S/session-status --link renew ann 30|S/swarm link renew ann 30
+deny|X=S/session-status; "$X" --link send ann --kind ask BODY|X=S/swarm; "$X" link send ann --kind ask BODY
+deny|X=S/session-status; $X --link renew ann 30|X=S/swarm; $X link renew ann 30
+deny|eval "session-status --link send ann --kind ask BODY"|eval "swarm link send ann --kind ask BODY"
+deny|eval 'session-status --link renew ann'|eval 'swarm link renew ann'
+deny|$(command -v session-status) --link renew ann|$(command -v swarm) link renew ann
+pass|X=S/session-status; $X --link list|X=S/swarm; $X link list
 deny|S/session-status --link renew ann 30|S/session-status link renew ann 30
 deny|"S/session-status" --link send ann --kind ask BODY|"S/session-status" link send ann --kind ask BODY
 pass|S/session-status --link send ann --kind ask BODY --check|S/swarm link send ann --kind ask BODY --check
@@ -1087,7 +1093,7 @@ for c in 'docker swarm join --token t h:1' 'docker swarm land main' 'sudo docker
   "grep -rn 'swarm link send' ." 'grep -rn swarm land .' 'grep land f' 'echo land x' 'git link send' "git commit -m 'swarm link send, swarm land main'" \
   "grep -n 'session-status land main' f" 'cat session-status land' \
   "git commit -m 'land the PR, then link renew it'" "git log --grep 'land main'" "claude -p 'run swarm land main'" "rg 'swarm land' | sort" 'ip link renew' \
-  '$EDITOR land main' "grep -n '\$X land main' swarm.md" "git commit -m 'x; eval swarm land main'" 'swarm status >log; echo land main'; do
+  '$EDITOR land main' "grep -n '\$X land main' swarm.md" "git commit -m 'x; eval swarm land main'" "git commit -m 'x; eval swarm link send ann'" "grep -n '\$SW link send' swarm.md" '$EDITOR link send' 'swarm status >log; echo land main'; do
   check "$c" pass "no swarm call: $c"
 done
 fi
@@ -1125,7 +1131,15 @@ gh pr merge 5 -R acme/app
 EOF" deny "a heredoc into swarm without inbox add"
 # Outside coordination a land isn't gated, a link is, and another project's wrapper still is.
 (root=$tmp/plain w=$tmp/none; mkdir -p "$root"; check "$S/swarm land main" pass "swarm land, uncoordinated"
-  check "$S/swarm link renew ann" deny "swarm link renew, uncoordinated"; check "sdm-status land main" deny "a wrapper's land from there")
+  check "$S/swarm link renew ann" deny "swarm link renew, uncoordinated"
+  check 'eval "swarm link renew ann"' deny "a link renew behind eval, uncoordinated"
+  check "X=$S/swarm; \$X link send ann --kind ask /x" deny "a link send behind a variable, uncoordinated"
+  check "X=$S/session-status; \"\$X\" --link send ann --kind ask /x" deny "the old form behind a variable, uncoordinated"
+  for c in "git commit -m 'swarm link send, swarm land main'" "git commit -m 'swarm link send' && git push -f origin x" \
+    "eval \"$S/swarm land main\"; echo swarm link send" "$S/session-status --land main; echo swarm link send"; do
+    check "$c" pass "uncoordinated, only a mention of a link send: $c"
+  done
+  check "sdm-status land main" deny "a wrapper's land from there")
 # Unreadable status-names: with the bare words only a NAME-status counts as that project's wrapper.
 adapter "$tmp/other" 'echo "sdm-status("'
 check "sdm-status land main" deny "a status-names that is no regex"
@@ -2503,6 +2517,12 @@ b=$home/.claude-b/projects/${proj##*/}; mkdir -p "$b"
 feat; sleep 1; pane_row "$(answer No "$root" "$un" "start, land")" "$b/dddddddd-0000-4000-8000-000000000000.jsonl"
 check "$(m 16)" deny "a later No in another account's transcript"
 rm "$b"/*; check "$(m 16)" allow "the same grant without that No"
+# The pane's own lookup of the answer behind a grant (register.tsx featureRowArgs) finds it under another account too.
+feat; row=$(jq -r .uuid "$ct"); q=$(jq -r .quote "$gd"/feat-*.json); mv "$ct" "$b/"
+lookup=$(awk '/^export const featureRowArgs/ { on = 1; next } on { x = $0; sub(/^  `/, "", x); e = sub(/`,$/, "", x); print x; if (e) exit }' "$here/register.tsx")
+got=$(HOME=$home CLAUDE_CONFIG_DIR=$home/.claude bash -c "$lookup" "$here/grants.sh" "$here/../lib.sh" "$root" "$cby" F "$q" "$(jq .at "$gd"/feat-*.json)" 2>&1) || :
+[ -n "$row" ] && [ "$got" = "$row" ] || { echo "FAIL (the pane's lookup, the answer under another account): ${got:-nothing}, not $row"; exit 1; }
+rm "$b"/*
 
 # Turning auto-merge off needs no approval, in that exact form only.
 rm -f "$gd"/feat-*

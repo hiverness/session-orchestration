@@ -74,7 +74,7 @@ usage_read() {
 # models_read: the ids `agy models` lists (MODEL-EFFORT, or MODEL alone where it takes no --effort), one a line, into
 # usage/agy-models. A failed, empty or hung (20 s) listing leaves the last one and fails.
 models_read() {
-  local l; l=$(perl -e 'alarm 20; exec @ARGV' "$AGY" models 2>/dev/null </dev/null | sed -nE 's/^([a-z][a-z0-9.-]*)	.*/\1/p') && [ -n "$l" ] || return 1
+  local l; l=$(bash -c '. "$0" && capped 20 "$@"' "${GATE%/hooks/*}/lib.sh" "$AGY" models 2>/dev/null </dev/null | sed -nE 's/^([a-z][a-z0-9.-]*)	.*/\1/p') && [ -n "$l" ] || return 1
   printf '%s\n' "$l" > "$U/agy-models.$$" && mv "$U/agy-models.$$" "$U/agy-models"
 }
 # efforts_of MODEL: the efforts agy lists MODEL with, lowest first, each with a space after it; empty for none
