@@ -167,6 +167,135 @@ script=$(sed -n 's/^    <string>\(d=.*\)<\/string>$/\1/p' <<<"$p" | sed 's/&lt;/
 echo "{\"plugins\":{\"session-orchestration@mk\":[{\"installPath\":\"$c\"}]}}" > "$tmp/.claude-work/plugins/installed_plugins.json"
 out=$(CLAUDE_CONFIG_DIR=$tmp/.claude-work bash -c "$script" retro-run --dry-run --now "$root")
 grep -q '^due: project' <<<"$out" || fail "the plist's resolve runs the installed launcher" "$out"
+# --bug-hunt: one weekly agent over multiple repos with per-repo cap, refusal report, coordinator inbox,
+# fault isolation across repos, missed-week catch-up once, and restart without double-sending (no real API call).
+out=$(run --install --bug-hunt "$root" 2>&1) && fail "--install --bug-hunt without settings" "$out"
+grep -q 'retro.bug_hunt.schedule is unset' <<<"$out" || fail "--install --bug-hunt names missing schedule" "$out"
+r1=$tmp/bh-repo1; r2=$tmp/bh-repo2
+# real dates, not RETRO_NOW's: a first hunt reads the last 7 days by the real clock
+ago() { python3 -I -c 'import sys, time; print(int(time.time()) - int(sys.argv[1]) * 86400, "+0000")' "$1"; }
+for r in "$r1" "$r2"; do
+  git init -q -b main "$r"; mkdir -p "$r/src" "$r/.claude"; echo .claude >> "$r/.git/info/exclude"   # a committed adapter would need trust
+  printf '#!/bin/sh\n' > "$r/.claude/session-status-adapter"; chmod +x "$r/.claude/session-status-adapter"
+  echo 'export function f(x) { return x }' > "$r/src/a.ts"
+  git -C "$r" -c user.name=t -c user.email=t@example.invalid add -A
+  GIT_AUTHOR_DATE=$(ago 30) GIT_COMMITTER_DATE=$(ago 30) git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -qm init
+  echo 'export function f(x) { if (!x) throw x; return x }' > "$r/src/a.ts"
+  GIT_AUTHOR_DATE=$(ago 2) GIT_COMMITTER_DATE=$(ago 2) git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -qam "change"
+  git -C "$r" update-ref refs/remotes/origin/main HEAD
+done
+r1=$(cd "$r1" && pwd -P); r2=$(cd "$r2" && pwd -P)
+# r2 overrides cap to $0.01 so it is refused while r1 runs under the schedule's $5 cap.
+echo '{"retro":{"bug_hunt":{"cap":0.01}}}' > "$r2/.claude/coordination.local.json"
+echo "{\"features\":{\"retro\":true},\"retro\":{\"scope\":\"project\",\"schedule\":\"sun 07:05\",\"account\":\"~/.claude-work\",\"bug_hunt\":{\"schedule\":\"mon 07:00\",\"cap\":5,\"repos\":[\"$r1\",\"$r2\"]}}}" > "$root/.claude/coordination.local.json"
+out=$(XDG_CONFIG_HOME=$tmp/.config run --install --bug-hunt "$root")
+bpf=$(ls "$tmp"/Library/LaunchAgents/session-orchestration.bug-hunt.proj-*.plist); blb=$(basename "$bpf" .plist); p=$(cat "$bpf")
+grep -q 'installed .*mon 07:00 · cap \$5 · 2 repos' <<<"$out" && ! grep -q crontab <<<"$out" || fail "--install --bug-hunt output" "$out"
+grep -q '<key>Weekday</key><integer>1</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer>' <<<"$p" &&
+  [ "$(grep -A2 -- '<string>--bug-hunt</string>' <<<"$p" | tr -d ' \n')" = "<string>--bug-hunt</string><string>--scheduled</string><string>$root</string>" ] &&
+  grep -qF "<key>XDG_CONFIG_HOME</key><string>$tmp/.config</string>" <<<"$p" || fail "bug-hunt plist" "$p"
+grep -q "^bootstrap gui/$(id -u) $bpf$" "$tmp/launchctl.calls" && [ -f "$pf" ] || fail "--install --bug-hunt loads its own agent" ""
+for out in "$(RETRO_NOW=$(at '2026-12-01 10:00') run --status --bug-hunt "$root")" "$(RETRO_NOW=$(at '2026-12-01 10:00') run --status --bug-hunt)"; do
+  grep -qF "$blb · $root · loaded · schedule mon 07:00 · cap \$5" <<<"$out" &&
+    grep -qF "$r1 (cap \$5):" <<<"$out" && grep -qF "$r2 (cap \$0.01):" <<<"$out" || fail "--status --bug-hunt" "$out"
+done
+! grep -qF "$blb" <<<"$(run --status)" || fail "--status lists weekly retro agents alone" ""
+# Offline stub around the real bug-batch.py: no network, no API key; FAKE_MODE=stop kills during wait to test resume.
+mkdir -p "$tmp/bh-box"
+cat > "$tmp/fake-bb.py" <<'Y'
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location("bb", os.environ["REAL_BB"])
+bb = importlib.util.module_from_spec(spec); spec.loader.exec_module(bb)
+box, mode, bb.POLL = os.environ["FAKE_BOX"], os.environ.get("FAKE_MODE", "go"), 0
+def api(url, body=None):
+    if body is not None:
+        n = len(os.listdir(box)); json.dump(body, open(f"{box}/b{n}", "w"))
+        return json.dumps(dict(id=f"b{n}", processing_status="in_progress"))
+    b = url.split("/")[-1]
+    if b != "results":
+        if mode == "stop":
+            raise KeyboardInterrupt
+        return json.dumps(dict(processing_status="ended", results_url=f"{url}/results"))
+    reqs = json.load(open(f"{box}/{url.split('/')[-2]}"))["requests"]
+    lines = []
+    for q in reqs:
+        ans = {"findings": [dict(title="throws on falsy", file="src/a.ts", line=1, input="0", result="throws", why="src/a.ts:1",
+               severity="medium", confidence=0.8, changes=["abc"], related=[], unseen="")]} if q["custom_id"].startswith("area") \
+              else {"verdict": "real", "proof": "src/a.ts:1 throws", "same_as": ""}
+        lines.append(json.dumps(dict(custom_id=q["custom_id"], result=dict(type="succeeded", message=dict(
+            usage=dict(input_tokens=10000, output_tokens=500), content=[dict(type="text", text=json.dumps(ans))])))))
+    return "\n".join(lines)
+bb.wb.api = api
+bb.main(sys.argv[1:])
+Y
+# Seed an old stamp on both repos to simulate a missed week (Mac asleep on Monday 2026-11-30 07:00).
+p1=$XDG_STATE_HOME/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$r1")
+p2=$XDG_STATE_HOME/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$r2")
+mkdir -p "$p1" "$p2"
+at '2026-11-23 07:05' > "$p1/bug-hunt.stamp"; at '2026-11-23 07:05' > "$p2/bug-hunt.stamp"
+# First scheduled call is killed during r1's wait (r2 is still refused over cap and writes its refusal report).
+rc=0
+RETRO_NOW=$(at '2026-12-01 10:00') SCRUB_DENY=acmecorp REAL_BB=$here/bug-batch.py FAKE_BOX=$tmp/bh-box FAKE_MODE=stop \
+  BUG_BATCH=$tmp/fake-bb.py run --bug-hunt --scheduled "$root" || rc=$?
+[ "$rc" = 1 ] || fail "killed r1 should exit 1" "$rc"
+[ "$(ls "$tmp/bh-box" | wc -l)" -eq 1 ] || fail "r1 sent one batch, r2 sent none"
+ls "$p2/replies"/bug-hunt-*.md >/dev/null && grep -q 'Refused: the estimate .* is over the cap \$0\.01' "$p2/replies"/bug-hunt-*.md &&
+  grep -q 'Bug hunt: refused: .* over the cap \$0\.01' "$p2/replies/coordinator-inbox.md" || fail "r2 refusal report and inbox despite r1 failure"
+touch -t 202612011000 "$p1"/bug-hunt/runs/*/run.json   # RETRO_NOW's clock: a resumed run is stamped with its start
+# Second scheduled call (restart after wake): resumes r1 without re-sending its hunt batch, skips already-stamped r2.
+RETRO_NOW=$(at '2026-12-01 10:05') SCRUB_DENY=acmecorp REAL_BB=$here/bug-batch.py FAKE_BOX=$tmp/bh-box FAKE_MODE=go \
+  BUG_BATCH=$tmp/fake-bb.py run --bug-hunt --scheduled "$root"
+[ "$(ls "$tmp/bh-box" | wc -l)" -eq 2 ] || fail "restart sent check batch only, never hunt batch twice"
+ls "$p1/replies"/bug-hunt-*.md >/dev/null && grep -q 'throws on falsy' "$p1/replies"/bug-hunt-*.md &&
+  grep -q 'Bug hunt: 1 likely bugs' "$p1/replies/coordinator-inbox.md" || fail "r1 report and inbox after resume"
+# Third scheduled call in the same week: missed week ran once, now a no-op for both repos.
+RETRO_NOW=$(at '2026-12-02 09:00') SCRUB_DENY=acmecorp REAL_BB=$here/bug-batch.py FAKE_BOX=$tmp/bh-box FAKE_MODE=go \
+  BUG_BATCH=$tmp/fake-bb.py run --bug-hunt --scheduled "$root"
+[ "$(ls "$tmp/bh-box" | wc -l)" -eq 2 ] || fail "same week is a no-op"
+# One repo missing, or one whose fetch keeps failing (retried, then told), does not stop the other repo from running.
+printf '#!/bin/sh\necho >> %q\n' "$tmp/sleeps" > "$bin/sleep"; chmod +x "$bin/sleep"
+git -C "$r2" remote add origin "$tmp/no-such-origin"
+echo 'export const z = 2' >> "$r1/src/a.ts"
+GIT_AUTHOR_DATE=$(ago 1) GIT_COMMITTER_DATE=$(ago 1) git -C "$r1" -c user.name=t -c user.email=t@example.invalid commit -qam "more"
+git -C "$r1" update-ref refs/remotes/origin/main HEAD
+echo "{\"retro\":{\"bug_hunt\":{\"schedule\":\"mon 07:00\",\"cap\":5,\"repos\":[\"$tmp/no-such-repo\",\"$r2\",\"$r1\"]}}}" > "$root/.claude/coordination.local.json"
+rc=0
+RETRO_NOW=$(at '2026-12-07 08:00') SCRUB_DENY=acmecorp REAL_BB=$here/bug-batch.py FAKE_BOX=$tmp/bh-box FAKE_MODE=go \
+  BUG_BATCH=$tmp/fake-bb.py run --bug-hunt --scheduled "$root" || rc=$?
+[ "$rc" = 1 ] && [ "$(ls "$tmp/bh-box" | wc -l)" -eq 4 ] || fail "a missing and an unreachable repo stopped the last one"
+rm "$bin/sleep"
+git -C "$r2" remote remove origin
+[ "$(wc -l < "$tmp/sleeps")" -eq 19 ] && grep -q 'Bug hunt: failed, nothing sent: git fetch' "$p2/replies/coordinator-inbox.md" || fail "an unreachable origin is retried, then told"
+# the cap: a repo's own invalid one never falls back to ROOT's; ROOT's beats the person-wide file's; settings.json's lower one wins
+bh() { RETRO_NOW=$(at "$1") SCRUB_DENY=acmecorp REAL_BB=$here/bug-batch.py FAKE_BOX=$tmp/bh-box FAKE_MODE=go BUG_BATCH=$tmp/fake-bb.py run --bug-hunt "${@:2}" "$root"; }
+bhcfg() { echo "{\"retro\":{\"bug_hunt\":{\"schedule\":\"mon 07:00\",\"cap\":5,\"repos\":[$1]}}}" > "$root/.claude/coordination.local.json"; }
+bhcfg "\"$r1\",\"$r2\""; n=$(ls "$tmp/bh-box" | wc -l)
+echo '{"retro":{"bug_hunt":{"cap":0}}}' > "$r2/.claude/coordination.local.json"
+out=$(bhcfg "\"$r2\""; bh '2026-12-14 08:00' --now 2>&1) && fail "a cap of 0 sent" "$out"
+grep -q "its own retro.bug_hunt.cap isn't one" <<<"$out" && [ "$(ls "$tmp/bh-box" | wc -l)" -eq "$n" ] || fail "a cap of 0" "$out"
+echo '{}' > "$r2/.claude/coordination.local.json"; mkdir -p "$tmp/pw/session-orchestration" "$p1/bug-hunt"
+echo '{"retro":{"bug_hunt":{"cap":20}}}' > "$tmp/pw/session-orchestration/config.json"; echo '{"cap":2}' > "$p1/bug-hunt/settings.json"
+bhcfg "\"$r1\",\"$r2\""; out=$(XDG_CONFIG_HOME=$tmp/pw bh '2026-12-14 08:00' --status)
+grep -qF "$r1 (cap \$2):" <<<"$out" && grep -qF "$r2 (cap \$5):" <<<"$out" || fail "which cap holds" "$out"
+rm "$p1/bug-hunt/settings.json"
+# an old open run finished late isn't this week's hunt: both are done in one call
+bhcfg "\"$r1\""; echo 'export const y = 3' >> "$r1/src/a.ts"; git -C "$r1" -c user.name=t -c user.email=t@example.invalid commit -qam "late"
+git -C "$r1" update-ref refs/remotes/origin/main HEAD
+d=$(ls -d "$p1"/bug-hunt/runs/* | head -1); rm "$d/done"; touch -t 202611230700 "$d/run.json"
+bh '2026-12-01 09:00' --scheduled
+[ -e "$d/done" ] && [ "$(ls "$tmp/bh-box" | wc -l)" -eq $((n + 2)) ] || fail "the due hunt after a resumed one" "$(tail -5 "$RETRO_LOG")"
+# a repo listed after the install is hunted at its first due time; one there at the install waits for the next
+r3=$tmp/bh-repo3; git clone -q "$r1" "$r3" 2>/dev/null; r3=$(cd "$r3" && pwd -P); p3=$XDG_STATE_HOME/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$r3")
+bhcfg "\"$r3\""; touch -t 202612091200 "$root/.claude/coordination.local.json"
+out=$(bh '2026-12-14 07:01' --status); grep -q 'next due now' <<<"$out" || fail "a repo listed since the last due time" "$out"
+RETRO_NOW=$(at '2026-12-14 07:01') run --install --bug-hunt "$root" >/dev/null
+[ "$(cat "$p3/bug-hunt.stamp")" = "$(at '2026-12-14 07:01')" ] || fail "the install stamps a new repo"
+# a repo with no coordinator inbox: the paid hunt counts as done
+out=$(bh '2026-12-14 07:01' --now --scheduled 2>&1) || fail "no inbox made the hunt fail" "$out"
+grep -q 'not told: Bug hunt: 1 likely' <<<"$out" || fail "a hunt with no inbox says so" "$out"
+# --uninstall --bug-hunt removes only the bug-hunt agent, leaving the weekly retro agent intact.
+run --uninstall --bug-hunt "$root" >/dev/null
+[ ! -e "$bpf" ] && [ -f "$pf" ] && grep -q "^bootout gui/$(id -u)/$blb$" "$tmp/launchctl.calls" || fail "--uninstall --bug-hunt" ""
 # --uninstall
 run --uninstall "$root" >/dev/null
 [ ! -e "$pf" ] && grep -q "^bootout gui/$(id -u)/$lb$" "$tmp/launchctl.calls" || fail "--uninstall" ""

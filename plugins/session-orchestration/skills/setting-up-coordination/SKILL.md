@@ -281,6 +281,9 @@ Both are excluded from git, the repo file until shared mode commits it. `swarm c
 | `retro.account` | the Claude config dir a scheduled run starts under (absolute or `~`; must exist) | the current account; person-only |
 | `retro.sections` | non-empty JSON list of section names (`units`, `context`, `waste`, `spend`, `feedback`, `coordinator`, `memory`, `protocol`, `features`, `sizing`, `app`); one the scope lacks is skipped | unset: every section of the scope but `app`; person-only |
 | `retro.groups` | JSON object of each scope's section groups, `{"project": {"units": ["units", "context"], …}}` (`features/retro.md`) | unset: `retro.py`'s defaults; person-only |
+| `retro.bug_hunt.schedule` | `DAY HH:MM` (`mon`…`sun`, local time): weekly bug hunt schedule (`features/retro.md`) | unset: by hand only; person-only |
+| `retro.bug_hunt.cap` | dollars, 0.01 to 9999.99: per-repo cap for `retro-run --bug-hunt` (`features/retro.md`) | unset: sends nothing; person-only |
+| `retro.bug_hunt.repos` | non-empty JSON list of repo paths (`~` or absolute) to hunt (`features/retro.md`) | unset: sends nothing; person-only |
 | `feedback.send` | `ask` \| `auto`: `auto` lets an apply session open its plugin-feedback PR or issue on the plugin's own repo without a relay once `feedback scrub` passes its title and body (`../orchestrating-sessions/feedback.md`) | `ask`; person-only; setup doesn't write it |
 | `feedback.mode` | `auto` \| `pr` \| `fork-pr` \| `issue` \| `local`: how plugin feedback cases are sent (`../orchestrating-sessions/feedback.md`) | `auto`: `pr` with `feedback.repo_dir` set, else `fork-pr` when `gh` is signed in, else `issue`; setup doesn't write it |
 | `feedback.repo_dir` | a clone of the plugin repo you can push to (`~` expanded); its coordinator is the plugin coordinator, which owns every plugin feedback case (`features/plugin-coordinator.md`) | unset; person key; setup doesn't write it |

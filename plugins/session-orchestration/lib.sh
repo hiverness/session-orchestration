@@ -542,6 +542,12 @@ detect_host() {
 #                       sizing app), printed one per line (person only) default empty: every section of the scope but app
 #   retro.groups        JSON {"project"|"plugin": {GROUP: [section names]}}: a retro run's section groups, printed as
 #                       compact JSON (person only)          default empty: retro.py's GROUPS (retro.py sections --groups)
+#   retro.bug_hunt.schedule  DAY HH:MM, local time, DAY mon…sun (e.g. mon 07:00): when the weekly bug hunt runs (person
+#                       only)                                           default empty: by hand only
+#   retro.bug_hunt.cap  dollars, 0.01 to 9999.99: per-repo per-run cap for retro-run --bug-hunt (person only)
+#                                                                       default empty: sends nothing
+#   retro.bug_hunt.repos  JSON list of repo folders (absolute or ~) that retro-run --bug-hunt hunts, printed one per
+#                       line (person only)                              default empty: sends nothing
 #   terminal            plain | ghostty | your own module's name (find_module terminals NAME): where the pane's
 #                       Open opens                                       default plain
 #   ui.language         en | uk: the coordinator pane's labels (person only; what it submits stays English)
@@ -969,7 +975,7 @@ config() {
   local key=${1:-} v ok=
   case $key in
     tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
-    features.retro|features.remote|features.mail|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups) ;;
+    features.retro|features.remote|features.mail|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups|retro.bug_hunt.schedule|retro.bug_hunt.cap|retro.bug_hunt.repos) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.split.sessions|plan.split.start|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
     plan.advisor.design|plan.advisor.build|plan.advisor.mechanical|plan.advisor.review|plan.advisor.release|plan.advisor.scan|plan.advisor.coordinator|plan.advisor.retro|plan.advisor.research) ;;
@@ -983,7 +989,7 @@ config() {
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -999,13 +1005,16 @@ config() {
       # plugin scope has one home: feedback.repo_dir's root when that is set, so all-project numbers are measured once
       pr=$(plugin_root) && [ "$pr" != "$(find_root)" ] &&
         { echo "warning: retro.scope=$v runs only from feedback.repo_dir's root ($pr): project" >&2; echo project; return 0; } ;; esac ;;
-    retro.schedule) [[ $v =~ ^(mon|tue|wed|thu|fri|sat|sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && ok=1 ;;
+    retro.schedule|retro.bug_hunt.schedule) [[ $v =~ ^(mon|tue|wed|thu|fri|sat|sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && ok=1 ;;
     retro.account) [[ $v == '~'/* ]] && v=$HOME/${v#'~/'}; [[ $v == /* ]] && [ -d "$v" ] && ok=1 ;;   # absolute: the launcher runs from elsewhere
     retro.sections) local l; l=$(jq -r 'if type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing", "app")) then .[] else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     retro.groups) local l; l=$(jq -c 'if type == "object" and length > 0 and all(to_entries[]; (.key | IN("project", "plugin"))
         and (.value | type == "object" and length > 0 and all(to_entries[]; (.key | test("^[a-z0-9_-]+$")) and .key != "writer"
           and (.value | type == "array" and length > 0 and all(.[]; IN("units", "context", "waste", "spend", "feedback", "coordinator", "memory", "protocol", "features", "sizing", "app"))))))
       then . else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
+    retro.bug_hunt.cap) [[ $v =~ ^[0-9]{1,4}(\.[0-9]{1,2})?$ && $v =~ [1-9] ]] && ok=1 ;;
+    # a JSON list of folders, printed one per line, ~ expanded; one bad entry drops the list: nothing is sent
+    retro.bug_hunt.repos) local l; l=$(jq -r --arg h "$HOME" 'if type == "array" and length > 0 and all(.[]; type == "string" and test("^(/|~/)[^\n]*$")) then .[] | sub("^~/"; $h + "/") else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     features.review_inbox) case $v in false) ok=1 ;;
       true) case $(config host 2>/dev/null) in github|bitbucket|forgejo) ok=1 ;; esac; [ -n "$ok" ] ||
               { echo "warning: features.review_inbox needs host=github, bitbucket or forgejo: off" >&2; echo false; return 0; } ;;
@@ -1062,7 +1071,7 @@ config() {
     approvals.delegate) [ -n "$v" ] && echo false || echo true ;;   # a mistyped value fails closed
     features.pr_triage) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; ui.language) echo en ;; messages) echo none ;;
     start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;;
-    feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|plan.advisor.*) ;;
+    feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|retro.bug_hunt.*|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
     policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
     plan.enabled) echo true ;; plan.max_parallel|plan.split.sessions) echo 3 ;; plan.split.start) echo 40000 ;; plan.pick.*) echo order ;;

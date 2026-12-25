@@ -11,7 +11,7 @@ usage: python3 -I bug-batch.py CMD ROOT [--days N] [--cap USD] [--out FILE.md] [
   --days N    read the last N days (default: since the last hunt's commit; a first hunt, 7 days)
   --cap USD   this run's cap (default: the settings', else 5)
   --out FILE  the report (default: bug-hunt-DATE-SHA.md in ROOT's replies folder), an .html beside it
-  --tell      with findings, one message to ROOT's coordinator's inbox
+  --tell      one message to ROOT's coordinator's inbox at the end: done, nothing to read, refused over the cap or failed
 Reads origin/main's objects only (fetch first), never the working tree. State, never in the repo: P/bug-hunt/, P
 being ROOT's folder in ${XDG_STATE_HOME:-~/.local/state}/session-orchestration/projects/: `last` (the last hunt's
 commit), known.jsonl (every finding reported or rejected, so none comes twice), runs/, and settings.json, all optional:
@@ -282,25 +282,29 @@ class Hunt:
     """One run: ROOT's state folder, settings, and the run folder it writes or goes on with."""
 
     def __init__(self, root, opts):
-        self.root, self.opts = os.path.realpath(root), opts
-        if not os.path.samefile(git(self.root, "rev-parse", "--show-toplevel").strip(), self.root):
-            sys.exit(f"{self.root} isn't its repo's top folder")
-        git(self.root, "rev-parse", "-q", "--verify", HEAD)
+        self.root, self.opts, self.meta = os.path.realpath(root), opts, {}
         if "out" in opts:
             opts["out"] = os.path.abspath(opts["out"])
-        os.chdir(self.root)   # waste-batch's private() reads the git name to scrub from the folder it runs in
         enc = re.sub(r"[^A-Za-z0-9]", "-", self.root)   # lib.sh's enc_path
         base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
         self.state = os.path.join(base, "session-orchestration", "projects", enc, "bug-hunt")
+
+    def setup(self):
+        """Its checks, lock and settings: apart from __init__, so that main can report what stops it here."""
+        if not os.path.samefile(git(self.root, "rev-parse", "--show-toplevel").strip(), self.root):
+            sys.exit(f"{self.root} isn't its repo's top folder")
+        git(self.root, "rev-parse", "-q", "--verify", HEAD)
+        os.chdir(self.root)   # waste-batch's private() reads the git name to scrub from the folder it runs in
         os.makedirs(os.path.join(self.state, "runs"), exist_ok=True)
         self.lock = open(os.path.join(self.state, "lock"), "w")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            sys.exit(f"another hunt of {self.root} is running")
+            print(f"another hunt of {self.root} is running", file=sys.stderr)   # it reports itself: no message from here
+            sys.exit(1)
         self.conf = load(os.path.join(self.state, "settings.json"), {})
         self.model = self.conf.get("model", MODEL)
-        self.cap = float(opts.get("cap", self.conf.get("cap", 5)))
+        self.cap = float(self.opts.get("cap", self.conf.get("cap", 5)))
         self.spec = [".", *(f":(exclude){p}" for p in IGNORE + self.conf.get("ignore", []))]
         wb.PRIVATE = wb.private()
 
@@ -310,12 +314,12 @@ class Hunt:
         head = git(r, "rev-parse", HEAD).strip()
         lastf = os.path.join(self.state, "last")
         base = open(lastf).read().strip() if days is None and os.path.isfile(lastf) else ""
-        if base and not ancestor(r, base, head):
+        tree = git(r, "hash-object", "-t", "tree", "/dev/null").strip()   # the base of a repo younger than the days read
+        if base and base != tree and not ancestor(r, base, head):
             print(f"the last hunt's commit {base[:8]} isn't on {HEAD} any more: reading 7 days")
             base = ""
-        base = base or git(r, "rev-list", "-1", "--first-parent", f"--before={days or 7} days ago", head).strip() \
-            or git(r, "hash-object", "-t", "tree", "/dev/null").strip()   # a repo younger than that: all of it
-        span = [head] if git(r, "cat-file", "-t", base).strip() == "tree" else [f"{base}..{head}"]
+        base = base or git(r, "rev-list", "-1", "--first-parent", f"--before={days or 7} days ago", head).strip() or tree
+        span = [head] if base == tree else [f"{base}..{head}"]
         log = [c.split("\x1f") for c in git(r, "log", "--first-parent", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", *span, "--", *self.spec).split("\x1e")]
         log = [[x.strip() for x in c] for c in log if len(c) == 3]
         (whole, was), (part, _) = (diffs(r, base, head, self.spec, u) for u in (10 ** 7, 15))
@@ -369,6 +373,8 @@ class Hunt:
         print(f"tokens in ~{chars / wb.CHARS_PER_TOKEN / 1e6:.2f}M · {self.model} at batch rates: hunt ~${hunt:.2f} "
               f"+ second check ~${check:.2f} (~{PER_AREA * len(reqs)} findings) = ~${hunt + check:.2f} · cap ${self.cap:.2f}")
         print(f"wrote {self.run_dir}/requests.jsonl")
+        if not dry and days is None and not os.path.isfile(lastf):   # a first hunt refused or failed: the next starts here too
+            save(lastf, base + "\n")
         return True
 
     def ask(self, d):
@@ -382,12 +388,14 @@ class Hunt:
                          f"{d}/batches.tsv and delete {mark}; none, delete {mark}. Then run this again")
             if not sent or (self.done(d) and self.retry(d, want)):
                 save(mark, "")
+                os.sync()   # on disk before the POST: a power cut must not lose it
                 try:
                     wb.send(d, "--model", self.model)
                 except SystemExit as e:
                     if "may exist" not in str(e):
                         os.remove(mark)
                     raise
+                os.sync()   # the batch's id too, before the mark goes
                 os.remove(mark)
             misses = 0
             while not self.done(d):
@@ -484,14 +492,43 @@ class Hunt:
             self.model = self.meta["model"]
             print(f"going on with {self.run_dir}")
         elif not self.build():
-            return
+            return self.short(f"nothing new to read on {HEAD}, nothing sent.")
         elif os.path.isfile(os.path.join(self.run_dir, "done")):
             sys.exit(f"{self.run_dir} is done: this commit was hunted today")
         elif self.meta["est"] > self.cap:
-            sys.exit(f"refused: the estimate ${self.meta['est']:.2f} is over the cap ${self.cap:.2f}; nothing sent")
+            why = f"refused: the estimate ${self.meta['est']:.2f} is over the cap ${self.cap:.2f}; nothing sent"
+            self.short(f"{why}. The next run reads these changes again and what lands until then: raise the cap to read them.")
+            print(why, file=sys.stderr)
+            sys.exit(3)
         got, failed, spent = self.ask(self.run_dir)
         fs, checks = self.second(got, spent)
         self.report(fs, got, failed, spent, checks)
+
+    def report_path(self):
+        try:
+            head = self.meta["head"] if self.meta else git(self.root, "rev-parse", "-q", "--verify", HEAD)
+        except SystemExit:   # the failure being reported may be that there is none
+            head = "no-main"
+        return self.opts.get("out") or os.path.join(self.replies(), f"bug-hunt-{datetime.date.today()}-{head[:8]}.md")
+
+    def write_report(self, path, text):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        save(path, text)
+        subprocess.run([sys.executable, "-I", os.path.join(HERE, "retro.py"), "html", path, re.sub(r"\.md$", "", path) + ".html"], check=True)
+
+    def tell(self, msg):
+        if self.opts.get("tell"):
+            r = subprocess.run(["bash", os.path.join(HERE, "../orchestrating-sessions/swarm"), "inbox", "add", "--from", "bug-hunt"], cwd=self.root,
+                               input=msg + "\n", text=True)
+            if r.returncode:   # the hunt is paid and its report written: not a failed run
+                print(f"no coordinator inbox for {self.root}, not told: {msg}", file=sys.stderr)
+
+    def short(self, why):
+        """A run without findings: WHY as its report (never over one written today for the same commit) and its message."""
+        path = self.report_path()
+        if not os.path.exists(path):
+            self.write_report(path, f"# Bug hunt: {os.path.basename(self.root)}, {datetime.date.today()}\n\n{why[:1].upper()}{why[1:]}\n")
+        self.tell(f"Bug hunt: {why} Report: {path}")
 
     def report(self, fs, got, failed, spent, checks):
         old = {k["id"] for k in known(self.state)}
@@ -526,24 +563,20 @@ class Hunt:
         if n["unchecked"]:
             out.append("## Not checked\n")
             out += [f"- `{f['file']}:{f['line']}` {f['title']}" for f in fs if f["verdict"] == "unchecked"]
-        path = self.opts.get("out") or os.path.join(self.replies(), f"bug-hunt-{datetime.date.today()}-{m['head'][:8]}.md")
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        save(path, "\n".join(out))
-        subprocess.run([sys.executable, "-I", os.path.join(HERE, "retro.py"), "html", path, re.sub(r"\.md$", "", path) + ".html"], check=True)
+        path = self.report_path()
+        self.write_report(path, "\n".join(out))
         save(os.path.join(self.run_dir, "findings-checked.json"), fs)
         with open(os.path.join(self.state, "known.jsonl"), "a") as k:   # unchecked ones stay out: a later hunt may find them
             k.writelines(json.dumps({x: f[x] for x in ("id", "file", "line", "title", "verdict")}) + "\n"
                          for f in fs if f not in dup and f["verdict"] != "unchecked" and f["id"] not in old)
         lastf = os.path.join(self.state, "last")
         # Kept back when nothing was read, or when a short --days left a gap after the last hunt.
-        if got and (not os.path.isfile(lastf) or ancestor(self.root, m["base"], open(lastf).read().strip())):
+        if got and (not os.path.isfile(lastf) or open(lastf).read().strip() == m["base"] or ancestor(self.root, m["base"], open(lastf).read().strip())):
             save(lastf, m["head"] + "\n")
         save(os.path.join(self.run_dir, "done"), "")
         print(f"{len(keep)} findings, ${spent + checks:.2f} spent: {path}")
-        if keep and self.opts.get("tell"):
-            subprocess.run(["bash", os.path.join(HERE, "../orchestrating-sessions/swarm"), "inbox", "add", "--from", "bug-hunt"], cwd=self.root,
-                           input=f"Bug hunt: {len(keep)} likely bugs in what merged up to {m['head'][:8]}, ${spent + checks:.2f} spent. Report: {path}\n",
-                           text=True, check=True)
+        left = (f"; {len(missing)} of {m['files']} files NOT read" if missing else "") + (f"; {n['unchecked']} findings not checked" if n["unchecked"] else "")
+        self.tell(f"Bug hunt: {len(keep)} likely bugs in what merged up to {m['head'][:8]}, ${spent + checks:.2f} spent{left}. Report: {path}")
 
     def replies(self):
         r = subprocess.run(["bash", "-c", '. "$1"; replies_path "$2"', "_", os.path.join(HERE, "../../lib.sh"), self.root],
@@ -564,7 +597,17 @@ def main(a):
     if len(rest) != 2 or rest[0] not in ("dry", "run"):
         sys.exit(__doc__)
     h = Hunt(rest[1], opts)
-    h.build(dry=True) if rest[0] == "dry" else h.run()
+    if rest[0] == "dry":
+        h.setup()
+        h.build(dry=True)
+        return
+    try:
+        h.setup()
+        h.run()
+    except (SystemExit, Exception) as e:
+        if isinstance(e, Exception) or isinstance(e.code, str):   # a refusal (3) has said so itself
+            h.short(f"failed: {e}")
+        raise
 
 
 if __name__ == "__main__":

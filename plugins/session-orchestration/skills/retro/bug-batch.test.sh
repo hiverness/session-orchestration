@@ -43,14 +43,30 @@ for x in 'state: strict load (#7)' '|export function loadState(p, strict) {' '-|
 done
 for x in skipme 'test(' acmecorp Zq9xVb7Rt2 uncommitted '20|// filler'; do ! grep -qF -- "$x" <<<"$q" || fail "sent: $x"; done
 out=$(SCRUB_DENY='' bb dry "$r" 2>&1) && fail "dry with no deny pattern"
-# the cap refuses before anything is sent
-out=$(bb run "$r" --cap 0.01 2>&1) && fail "over the cap"
+# the cap refuses before anything is sent, writes a refusal report and tells the coordinator when --tell is given
+mkdir -p "$r/.claude"; echo .claude >> "$r/.git/info/exclude"; printf '#!/bin/sh\n' > "$r/.claude/session-status-adapter"; chmod +x "$r/.claude/session-status-adapter"
+rc=0; out=$(bb run "$r" --cap 0.01 --out "$tmp/refused.md" --tell 2>&1) || rc=$?
+[ "$rc" -eq 3 ] || fail "over the cap should exit 3 (got $rc)"
 grep -q 'refused: the estimate .* nothing sent' <<<"$out" || fail "the cap's words"
 [ ! -e "$(echo "$P"/runs/*)/batches.tsv" ] || fail "sent over the cap"
+grep -q 'Refused: the estimate .* is over the cap \$0\.01; nothing sent\.' "$tmp/refused.md" || fail "refusal report"
+[ -s "$tmp/refused.html" ] || fail "refusal html"
+inbox=${P%/bug-hunt}/replies/coordinator-inbox.md
+grep -q 'Bug hunt: refused: .* over the cap \$0\.01' "$inbox" || fail "refusal inbox message"
+[ "$(cat "$P/last")" = "$(git -C "$r" rev-parse HEAD~1)" ] || fail "a refused first hunt keeps where it started"
+# what stops a run before it reads anything is told too
+out=$(SCRUB_DENY='' bb run "$r" --out "$tmp/setup.md" --tell 2>&1) && fail "run with no deny pattern"
+grep -q '^Failed: no deny pattern' "$tmp/setup.md" && grep -q 'Bug hunt: failed: no deny pattern' "$inbox" || fail "a failed setup's report and message"
+# a repo younger than the days read starts at the empty tree: refused, the next run reads all of it again
+y=$tmp/young; git init -q -b main "$y"; echo 'a()' > "$y/a.ts"; git -C "$y" add -A
+git -C "$y" -c user.name=t -c user.email=t@example.invalid commit -qm one; git -C "$y" update-ref refs/remotes/origin/main HEAD
+for i in 1 2; do bb run "$y" --cap 0.01 --out "$tmp/y$i.md" 2> "$tmp/y.err" && fail "young repo over the cap"
+  out=$(cat "$tmp/y$i.md" "$tmp/y.err"); grep -q '^Refused: ' "$tmp/y$i.md" || fail "young repo, run $i"; done
 
-# run, the API canned: FAKE is `stop` (the wait is killed), or how the second check answers.
+# run, the API canned: FAKE is `stop` or `stop-check` (the hunt's or the check's wait is killed), `lost` or `busy` (the send gets no
+# answer, or a 500), or how the second check answers.
 cat > "$tmp/fake.py" <<'Y'
-import importlib.util, json, os, sys
+import importlib.util, io, json, os, sys, urllib.error, urllib.request
 s = importlib.util.spec_from_file_location("bb", sys.argv[1]); bb = importlib.util.module_from_spec(s); s.loader.exec_module(bb)
 box, mode, bb.POLL = sys.argv[2], sys.argv[3], 0
 def finding(title, conf, line=2):
@@ -75,20 +91,28 @@ def api(url, body=None):
         return json.dumps(dict(id=f"b{n}", processing_status="in_progress"))
     b = url.split("/")[-1]
     if b != "results":
-        if mode == "stop":
+        if mode == "stop" or mode == "stop-check" and not json.load(open(f"{box}/{b}"))["requests"][0]["custom_id"].startswith("area"):
             raise KeyboardInterrupt
         return json.dumps(dict(processing_status="ended", results_url=f"{url}/results"))
     return "\n".join(json.dumps(dict(custom_id=q["custom_id"], result=dict(type="succeeded", message=dict(usage=dict(input_tokens=200000, output_tokens=1000),
         content=[dict(type="text", text=json.dumps(answer(q)))])))) for q in json.load(open(f"{box}/{url.split('/')[-2]}"))["requests"])
-bb.wb.api = api
+def busy(req, timeout):
+    raise urllib.error.HTTPError(req.full_url, 500, "", {}, io.BytesIO(b"down"))
+if mode == "busy":
+    os.environ["ANTHROPIC_API_KEY"], urllib.request.urlopen = "x", busy
+else:
+    bb.wb.api = api
 bb.main(["run", *sys.argv[4:]])
 Y
 mkdir "$tmp/box"
 fake() { local m=$1; shift; python3 -I "$tmp/fake.py" "$here/bug-batch.py" "$tmp/box" "$m" "$@"; }
-out=$(fake stop "$r" --out "$tmp/r.md" 2>&1) && fail "the wait should have been killed"
-out=$(fake go "$r" --out "$tmp/r.md" 2>&1) || fail "run"
+out=$(fake stop "$r" --out "$tmp/r.md" --tell 2>&1) && fail "the wait should have been killed"
+out=$(fake stop-check "$r" --out "$tmp/r.md" --tell 2>&1) && fail "the check's wait should have been killed"
+[ "$(ls "$tmp/box" | wc -l)" -eq 2 ] || fail "a restart sends the check alone"
+out=$(fake go "$r" --out "$tmp/r.md" --tell 2>&1) || fail "run"
 grep -q 'going on with' <<<"$out" || fail "a killed run goes on"
 [ "$(ls "$tmp/box" | wc -l)" -eq 2 ] || fail "one batch per step, none sent twice"
+grep -q 'Bug hunt: 1 likely bugs in what merged up to .*, \$1\.64 spent\. Report: '"$tmp/r.md" "$inbox" || fail "normal run inbox message"
 out=$(cat "$tmp/r.md")
 for x in '1 likely bugs in 1 changes' '1 real, 0 unsure, 2 refuted, 1 already known' '## 1. strict throws' '`src/state.ts:2` · high · second check: real · **check against #9**' \
          'Hunt tokens: 200,000 in, 1,000 out' 'Second check tokens: 600,000 in, 3,000 out' 'Spent $1.64 (hunt $0.41, second check $1.23)'; do
@@ -100,11 +124,16 @@ done
 [ "$(wc -l < "$P/known.jsonl")" -eq 3 ] || fail "known findings"
 out=$(fake go "$r") || fail "a run with nothing new"
 grep -q 'nothing to read' <<<"$out" || fail "nothing new"
+grep -q '^Nothing new to read' "${P%/bug-hunt}"/replies/bug-hunt-*.md || fail "a quiet week's report"
+cp "$tmp/r.md" "$tmp/kept.md"; fake go "$r" --out "$tmp/r.md" --tell >/dev/null || fail "nothing new, again"
+cmp -s "$tmp/r.md" "$tmp/kept.md" || fail "a quiet run wrote over the day's findings"
+grep -q 'Bug hunt: nothing new to read' "$inbox" || fail "a quiet week's message"
 # the next hunt: only what landed since, told what is known; the cap leaves out the checks it can't pay
 echo 'loadState("b", true)' >> "$r/src/boot.ts"; g checkout -q src/state.ts; at "$(ago 0)" "boot: strict"
 out=$(bb dry "$r")
 grep -q ' 1 changes, 1 files' <<<"$out" || fail "since the last hunt"
-out=$(fake go "$r" --out "$tmp/r2.md" --cap 0.43 2>&1) || fail "second run"
+out=$(fake go "$r" --out "$tmp/r2.md" --cap 0.43 --tell 2>&1) || fail "second run"
+grep -q '3 findings not checked. Report: '"$tmp/r2.md" "$inbox" || fail "the message says what was not checked"
 grep -q '3 not checked' "$tmp/r2.md" || { out=$(cat "$tmp/r2.md"); fail "the cap on the checks"; }
 
 # a move without edits, a deleted file, a big file changed far below its function's name, a key header with no END
@@ -120,11 +149,13 @@ done
 ! grep -qF '1000|  // padding' <<<"$q" || fail "the big file is sent whole"
 # a send whose answer was lost may have made a batch: nothing is sent again until the user has looked
 sent=$(ls "$tmp/box" | wc -l)
-for m in lost go; do
-  out=$(fake $m "$r" --days 1 --out "$tmp/r3.md" 2>&1) && fail "went on after a lost send ($m)"
+for m in busy go lost go; do
+  [ "$m" != lost ] || rm "$P"/runs/*/sending
+  out=$(fake $m "$r" --days 1 --out "$tmp/r3.md" --tell 2>&1) && fail "went on after a lost send ($m)"
   grep -q 'may exist' <<<"$out" || fail "a lost send's words ($m)"
 done
 [ "$(ls "$tmp/box" | wc -l)" -eq "$sent" ] || fail "sent again after a lost send"
+grep -q '^Failed: ' "$tmp/r3.md" && grep -q 'Bug hunt: failed: .*may exist' "$inbox" || fail "a failed run's report and message"
 rm "$P"/runs/*/sending
 # a short --days leaves a gap after the last hunt, so \`last\` stays; the same bug as a refuted finding is still reported
 g rev-list --max-parents=0 HEAD > "$P/last"; cp "$P/last" "$tmp/last"
