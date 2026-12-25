@@ -3797,6 +3797,15 @@ for v in '{"plan":null}' '{"plan":{"providers":["claude","google"]}}'; do
 done
 jq '.plan.providers = ["claude","google"]' "$tmp/person.json" > "$a/.claude/coordination.local.json"
 [ "$(pvs)" = "$both" ] || { echo "plan.providers: the project's person file over the person-wide one: $(pvs)"; exit 1; }
+# plan.metered (person-wide user_config only): dropped from the repo file, ignored in the project's person file
+rm -f "$tmp/pvc/session-orchestration/config.json"
+echo '{"plan":{"metered":{"api-credit":{"provider":"claude","cap_month":50,"cap_task":4,"balance":60,"renews":1,"key":"keychain:api-credit","projects":"all"}}}}' > "$a/.claude/coordination/coordination.json"
+[ "$(XDG_CONFIG_HOME=$tmp/pvc cfg "$a" plan.metered)" = '{}' ] && [ "$(cd "$a" && . "$here/../../lib.sh" && coord_json | jq -c '.plan.metered // null')" = null ] ||
+  { echo "plan.metered: the repo file set it"; exit 1; }
+cp "$a/.claude/coordination/coordination.json" "$a/.claude/coordination.local.json"
+[ "$(XDG_CONFIG_HOME=$tmp/pvc cfg "$a" plan.metered)" = '{}' ] || { echo "plan.metered: the project person file set it"; exit 1; }
+cp "$a/.claude/coordination/coordination.json" "$tmp/pvc/session-orchestration/config.json"
+[ "$(XDG_CONFIG_HOME=$tmp/pvc cfg "$a" plan.metered | jq -r '."api-credit".cap_month')" = 50 ] || { echo "plan.metered: user_config not read"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; mv "$tmp/person.json" "$a/.claude/coordination.local.json"
 # ui.language (person only): en by default, uk when set, a language it has no labels for falls back with a warning
 cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; cp "$a/.claude/coordination.local.json" "$tmp/person.json"
