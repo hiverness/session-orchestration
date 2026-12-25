@@ -12,7 +12,7 @@ It sends nothing with no --allow or no --cap, or when the estimate is over the c
 go; one stays back when a folder it ran in, a tool call or its excerpt points at another project (Guard), or its
 excerpt matches a line of ${XDG_CONFIG_HOME:-~/.config}/waste-hold (one regex per line). DIR/<N>/held.tsv says why.
 """
-import collections, contextlib, datetime as dt, fcntl, glob, importlib.util, io, json, os, re, shutil, sys, time
+import collections, contextlib, datetime as dt, fcntl, glob, importlib.util, io, json, os, re, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import retro  # noqa: E402
@@ -51,7 +51,8 @@ def calls(f, subagents=False):
         c = (o.get("message") or {}).get("content") if o.get("type") == "assistant" else None
         for b in c if isinstance(c, list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_use":
-                yield o, b.get("input") or {}
+                i = b.get("input") or {}
+                yield o, i if isinstance(i, dict) else {"input": i}
 
 
 def count(f):
@@ -74,17 +75,24 @@ def strings(v):
 class Guard:
     """Which sessions may go. A path under the home and outside ALLOW is another project's, except a dot folder's
     (unless it is a repo Claude Code ran in, as ~/.dotfiles), ~/Library's and a parent folder of ALLOW named by itself, unless the call searches through it. A name is another
-    project's when Claude Code ran in it on this machine (transcripts and .claude.json) outside ALLOW; a name that is an
-    ordinary word (WORDS, COMMON) counts only in a path."""
+    project's when Claude Code ran in it on this machine (transcripts and .claude.json) outside ALLOW, when it is a repo
+    beside one of those (cloned), or a folder above one; a name that is an ordinary word (WORDS, COMMON) counts only in
+    a path or as OWNER/REPO."""
     # shortcut: the usual tools; another way to read a whole parent folder (a script's own walk) isn't seen, only its command would go
     ARGS = r"""\s(?:(?:'[^']*'|"[^"]*"|\\.|[^\n;&|'"\\])*\s)?"""
-    DEEP = re.compile(rf"(?<![\w./-])(?:(?:find|rg|ag|ack|fd|tree|rsync|tar|zip)\s|(?:[ef]?grep|cp|scp){ARGS}(?:-[a-zA-Z]*[rR]|--recursive)|ls{ARGS}-[a-zA-Z]*R)"
+    DEEP = re.compile(rf"(?<![\w./-])(?:/[\w./-]*/)?(?:(?:find|rg|ag|ack|fd|tree|rsync|tar|zip|ditto|du)\s|(?:[ef]?grep|cp|scp){ARGS}(?:-[a-zA-Z]*[rR]|--recursive)"
+                      rf"|cp{ARGS}(?:-[a-zA-Z]*a|--archive)|ls{ARGS}-[a-zA-Z]*R)"
                       r"|(?<![^\s/\"'])\*")   # or `cat *`, `cat ~/work/*`
     WORDS = "/usr/share/dict/words"   # missing (many Linuxes): every name counts anywhere, so more stays back
-    COMMON = set(""".github admin api app apps assets auth backend bin build cli client cmd common config configs core data db demo deploy
-        dev dist docker docs dotfiles e2e env examples frontend github gitlab infra internal lib libs login main misc mobile node
-        ops packages plugin plugins proto python repo repos sandbox scripts sdk server shared site sql src test tests tmp
-        tools ui utils vendor web website workspace www""".split())   # technical words a dictionary lacks
+    COMMON = set(""".github admin api app applications apps assets auth backend bin build cli client cmd coding common config configs core data db demo deploy
+        desktop dev dist documents downloads docker docs dotfiles e2e env examples frontend github gitlab infra internal lib libs login main misc mobile node
+        ops packages plugin plugins proto python repo repos repositories sandbox scripts sdk server shared site sql src test tests tmp
+        tools types ui utils vendor web website workspace workspaces worktrees www""".split())   # technical words a dictionary lacks
+    TOOLS = set("""android angular ansible chatgpt chrome claude codex crypto cursor django docker eslint fastapi flask gemini golang gradle grafana
+        graphql homebrew ios java javascript jenkins jest kafka kotlin kubernetes langchain laravel linux macos mongo mongodb
+        mysql nestjs nextjs nginx numpy openai pandas playwright postgres prometheus pytest python pytorch rails react redis
+        ruby rust slack spring sqlite svelte swift tailwind telegram terraform typescript ubuntu vite vscode webpack windows
+        wordpress xcode""".split())   # what a project's name often starts with: claude-notes isn't "claude"
 
     def __init__(self, allow):
         self.roots = sorted({q for a in allow for q in (os.path.abspath(a), os.path.realpath(a))} |
@@ -93,15 +101,37 @@ class Guard:
         if bad := [r for r in self.roots if any(h == r or h.startswith(r.rstrip("/") + "/") for h in homes)]:
             sys.exit(f"nothing sent: {bad[0]} holds the whole home folder: name the projects' own folders")
         self.homes = sorted(homes, key=len, reverse=True)
+        own = {part.lower() for r in self.roots for part in r.split("/")}
+        self.tops = list(self.roots)
+        self.roots += self.worktrees()
         self.filters = [retro.project_filter(r) for r in self.roots]
         self.others = self.known()
-        own = {part.lower() for r in self.roots for part in r.split("/")}
+        self.others |= self.cloned()
+        slugs, mine = self.slugs(self.others), self.slugs(self.roots)
+        slugs -= mine
+        self.repos = own | {x.split("/")[1] for x in mine}
+        self.cut = lambda x: any(y.startswith(x) for y in slugs) and not any(y.startswith(x) for y in mine)
+        self.slug = re.compile(r"(?<![\w.-])(?:" + "|".join(map(re.escape, sorted(slugs))) + r")(?![\w-])", re.I) if slugs else None
+        owners = "|".join(re.escape(x) for x in sorted({x.split("/")[0] for x in mine}))
+        self.owned = re.compile(rf"(?:\b(?:github|gitlab|bitbucket)\.\w+[:/]|\brepos/|(?<!\S)(?:-R|--repo)[ =]?[\"']?|\bgh repo [\w-]+ (?:-\S+ )*[\"']?)(?:{owners})/([\w.-]+)", re.I) if owners else None
         # shortcut: a one- or two-letter project name is only caught by its path, as text it would match everything
         names = {n for p in self.others if len(n := os.path.basename(p)) > 2 and n.lower() not in own}
         words = {w.strip().lower() for w in open(self.WORDS, errors="replace")} if os.path.isfile(self.WORDS) else set()
         plain = words | self.COMMON
+        plain |= {w + "s" for w in plain if len(w) > 3}   # a dictionary has "client" alone; POS is no plural of "po"
+        # a client's folder above its repos (~/clients/globex/site); a host's (~/go/src/github.com) is no name
+        above = {n for p in self.others for h in self.homes if p.startswith(h + "/") for n in p[len(h) + 1:].split("/")[:-1]}
+        # its first word alone, "as in globex" for globex-crm, unless it is a word, a tool's name or in an allowed repo's own files
+        ours = {x for n in own for x in re.split(r"[-_. ]+", n)}
+        above = {n for n in above if len(n) > 2 and "." not in n and n.lower() not in own}
+        firsts = {q[0] for n in names | above if len(q := re.split(r"[-_. ]+", n.strip("-_. "))) > 1 and q[0].lower() not in ours | self.COMMON | self.TOOLS}
+        weak = {w for w in firsts if len(w) < 4 or w.lower() in plain or any(
+            subprocess.run(["git", "-C", r, "grep", "-qiwF", "-e", w], capture_output=True).returncode == 0 for r in self.roots if os.path.isdir(r))}
+        names |= firsts - weak | above
         self.plain = sorted(n for n in names if n.strip("-_. ").lower() in plain)
         names -= set(self.plain)
+        self.plain = [n for n in self.plain if n not in above or n.lower() not in self.COMMON]
+        self.weak = sorted(weak - names - set(self.plain))
         # acme-crm is acme_crm, acmeCrm and "acme crm" too, but side-project isn't "side project"; globex is in globexApi and globex2
         parts = [re.split(r"[-_. ]+", n.strip("-_. ")) for n in sorted(names, key=len, reverse=True)]
         self.spaced = [" ".join(q) for q in parts if len(q) > 1 and all(x.lower() in plain for x in q)]
@@ -128,8 +158,22 @@ class Guard:
         return any(p == r or p.startswith(r.rstrip("/") + "/") for r in (self.roots if roots is None else roots))
 
     def holds(self, p):
-        """Whether folder P is an allowed folder or a parent of one."""
-        return any(self.inside(r, [p]) for r in self.roots)
+        """Whether folder P is an allowed folder or a parent of one. A worktree's parent isn't: it may lie in another project."""
+        return any(self.inside(r, [p]) for r in self.tops)
+
+    def worktrees(self):
+        """The allowed repos' worktrees elsewhere: the same project. One removed by hand stays listed until a prune, so a
+        folder there now counts only when it points back."""
+        out = []
+        for g in (g for r in self.roots for g in glob.glob(f"{glob.escape(r)}/.git/worktrees/*/gitdir")):
+            dot = open(g, errors="replace").read().strip()
+            back = ""
+            with contextlib.suppress(OSError):
+                back = open(dot, errors="replace").read().strip().removeprefix("gitdir: ")
+            w = os.path.dirname(dot)
+            if w.startswith("/") and not self.inside(w) and (not os.path.exists(w) or back and os.path.realpath(back) == os.path.realpath(os.path.dirname(g))):
+                out.append(w)
+        return out
 
     def known(self):
         """The folders of every other project Claude Code has run in here: a git root (in a repo that also holds an
@@ -150,23 +194,74 @@ class Guard:
                 while top != c and self.holds(top):
                     top = os.path.join(top, c[len(top) + 1:].split("/")[0])
                 c = top
-            if c and not self.inside(c) and not any(self.inside(x, [c]) for x in self.roots + self.homes) \
+            if c and not self.inside(c) and not any(self.inside(x, [c]) for x in self.tops + self.homes) \
                     and (c.startswith(tuple(h + "/" for h in self.homes)) or not re.match(r"(?:/private)?/(?:tmp|var/folders)(?:/|$)", c)) \
                     and (not any(c.startswith(h + "/.") for h in self.homes)   # a tool's own folder, a scratch one
                          or os.path.dirname(c) in self.homes and not os.path.basename(c).startswith(".claude") and os.path.exists(os.path.join(c, ".git"))):
                 out.add(c)
         return out
 
+    def cloned(self):
+        """The repos no session ran in: those right in the home, and up to five folders down in its folders that hold a
+        known project."""
+        out = {p for h in self.homes for g in glob.glob(f"{glob.escape(h)}/*/.git") if not self.inside(p := os.path.dirname(g)) and not self.holds(p)}
+
+        def unread(e):
+            if e.filename == top and isinstance(e, PermissionError):   # launchd's, where a terminal may read it
+                sys.exit(f"nothing sent: {top} can't be listed, so its projects' names aren't known (macOS: Files and Folders access)")
+        for top in {f"{h}/{p[len(h) + 1:].split('/')[0]}" for p in self.others | set(self.roots) for h in self.homes if p.startswith(h + "/")}:
+            for d, subs, files in os.walk(top, onerror=unread):
+                git = ".git" in subs or ".git" in files   # a file in a worktree and a submodule
+                if self.inside(d) or d.count("/") - top.count("/") > 4 or git and not self.holds(d):
+                    if git and not self.inside(d) and not self.holds(d):
+                        out.add(d)
+                    subs[:] = []
+                subs[:] = [x for x in subs if not x.startswith(".") and x not in ("node_modules", "Library") and not (x == "pkg" and d.endswith("/go"))]
+        return out
+
+    def slugs(self, folders):
+        """The OWNER/REPO, in lower case, of every remote of the repos FOLDERS."""
+        out = set()
+        for f in filter(os.path.isdir, folders):   # git finds it from a subfolder or a worktree too
+            urls = subprocess.run(["git", "-C", f, "config", "--local", "--get-regexp", r"^remote\..*\.url$"], capture_output=True, text=True, errors="replace").stdout
+            out |= {m.lower() for m in re.findall(r"[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", urls, re.M)}
+        return out
+
+    def ups(self, s, cwd):
+        """The ../ paths of command S, each from the folder the command's own cd has reached by then."""
+        at, seen, shells, dirs = [cwd], [cwd], [], []
+        for m in re.finditer(r"(?P<open>\()|(?P<close>\))|(?P<pop>(?:^|(?<=[;&|(\n]))[ \t]*popd\b)"
+                             r"|(?:^|(?<=[;&|(\n{])|\b(?:then|do|else)\b)[ \t]*(?P<cd>cd|pushd)[ \t]+[\"']?(?P<to>[^\s\"'`;|&<>()\\,]*)"
+                             r"|(?<![\w./-])(?P<up>(?:[\w.-]+/)*\.\.(?!\.)(?:/[^\s\"'`;|&<>()\\,]*)?)", s):
+            if m["up"]:
+                yield from (os.path.join(b, m["up"]) for b in at)
+            elif m["open"]:
+                shells.append(at)
+            elif m["close"]:   # a subshell's cd ends with it
+                at = shells.pop() if shells else at
+            elif m["pop"]:
+                at = dirs.pop() if dirs else seen
+            else:
+                to = re.sub(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)", lambda _: HOME, m["to"] or "$")
+                new = [] if to[0] in "$~-" or "$" in to else [os.path.normpath(os.path.join(b, to)) for b in at]
+                if ".." in to.split("/"):
+                    yield from new
+                if m["cd"] == "pushd":
+                    dirs.append(at)
+                # shortcut: 99 folders, the likeliest first; more only after a long row of cds that may not have run
+                seen = list(dict.fromkeys(seen + new))[:99]
+                at = list(dict.fromkeys((at if s[:m.start("cd")].rstrip().endswith(("||", "{", "then", "do", "else")) else []) + new))[:99] if new else seen
+
     def outside(self, p):
         """Whether absolute path P is another project's."""
         cut = p.endswith("…")   # clipped: another project's unless it can still lead to an allowed folder
         p = os.path.normpath(p.rstrip("….:*]}"))
-        if self.inside(p) or any(r == p or r.startswith(p if cut else p + "/") for r in self.roots):
+        if self.inside(p) or any(r == p or r.startswith(p if cut else p + "/") for r in self.tops):
             return False
         if self.inside(p, self.others) or re.match(r"/(?:Volumes|mnt|media/[^/]+)/", p):
             return True
         rel = next((p[len(h) + 1:] for h in self.homes if p.startswith(h + "/")), "")
-        return bool(rel) and not rel.startswith(".") and rel.split("/")[0] != "Library" and not (cut and "Library".startswith(rel))
+        return bool(rel) and not rel.startswith((".", "go/pkg/")) and rel.split("/")[0] != "Library" and not (cut and "Library".startswith(rel))
 
     def near(self, p):
         """Whether P, a path whose start is a guess, is another project's: one known, or in a folder that is there."""
@@ -176,6 +271,12 @@ class Guard:
         while not self.holds(os.path.dirname(p)):
             p = os.path.dirname(p)
         return os.path.exists(p)
+
+    def matches(self, p):
+        try:
+            return glob.glob(p)
+        except ValueError:   # half an emoji, a null byte: can't be looked up, so judged as it is
+            return [p]
 
     def points(self, s, cwd=None, shell=False, prose=False):
         """What in text S points at another project: ("path" or "name", the match), None for nothing. CWD resolves its
@@ -189,7 +290,7 @@ class Guard:
         found = [os.path.join(HOME, m) for m in self.path.findall(t)]
         found += re.findall(r"(?<![\w.~$}/*-])/[^\s\"'`;|&<>()\\,]+", t)
         if cwd:
-            up = [os.path.join(cwd, m) for m in re.findall(r"(?<![\w./-])(?:[\w.-]+/)*\.\.(?:/[^\s\"'`;|&<>()\\,]*)?", t)]
+            up = self.ups(s if shell else re.sub(r"\b(?:cd|pushd|popd)\b", "", t), cwd)
             found += [p for p in up if self.near(p)] if prose else up
         maybe = []
         if cwd and shell:   # $ROOT/../table, $(dirname $ROOT)/table: the start is most likely here, the project's root or its parent
@@ -218,12 +319,21 @@ class Guard:
                         return "path", q
                     if q not in at and self.holds(q) and not self.inside(q):
                         at.append(q)
+            globs = [re.sub(r"^\$\w+/|^\$\{\w+\}/", "", w) for w in re.findall(r"[^\s\"'`;|&<>()\\,=]*[*?\[][^\s\"'`;|&<>()\\,=]*", t)
+                     if "://" not in w and w[0] not in "/~"] if at or maybe else ()
+            if p := next((p for b in at + maybe for w in globs for p in self.matches(os.path.join(b, w)) if self.outside(p)), None):
+                return "path", p
         mine = [enc(r)[len(enc(h)) + 1:] for r in self.roots for h in self.homes if r.startswith(h + "/")]
         for m in self.coded.findall(t):
             c = m.rstrip("…")
             if not (c.startswith("-") or c.startswith("Library") or any(c == e or c.startswith(e + "-") or e.startswith(c if m != c else c + "-") for e in mine)):
                 return "path", m
         m = self.names.search(s) if self.names else None
+        m = m or (self.slug.search(s) if self.slug else None)
+        m = m or next((m for m in re.finditer(r"(?<![\w.-])([\w.-]+/[\w.-]*)…", s) if self.cut(m[1].lower())), None)   # clipped
+        m = m or next((m for m in (self.owned.finditer(s) if self.owned else ())
+                       if (n := re.sub(r"\.git$", "", m[1].rstrip(".")).lower()) and n not in self.repos
+                       and not (s[m.end():m.end() + 1] in ("…", "$") and any(x.startswith(n) for x in self.repos))), None)
         return ("name", m[0]) if m else None
 
     def why(self, f, text):
@@ -236,6 +346,8 @@ class Guard:
             where = "\n".join(str(i[k]) for k in ("command", "path", "file_path", "notebook_path", "pattern", "glob") if i.get(k))
             if "pattern" in i:   # Grep and Glob go through every folder below
                 where = "rg " + where
+            if i.get("owner") and i.get("repo"):   # a GitHub tool's
+                where += f"\n-R {i['owner']}/{i['repo']}"
             w = self.points(where, cwd, True)
             # an edited file's ../ links start from its own folder
             base = os.path.dirname(os.path.join(cwd, str(i.get("file_path") or i.get("notebook_path") or "x")))
@@ -302,7 +414,7 @@ def build(p, since, until, guard):
     with contextlib.redirect_stdout(out):
         n, usd = wb.build(p, str((until - since) / 86400))
     print(out.getvalue().split("\n--- first excerpt")[0])   # an excerpt has no place in the schedule's log
-    with open(os.path.join(p, "held.tsv"), "w") as f:
+    with open(os.path.join(p, "held.tsv"), "w", errors="replace") as f:   # a match may be cut inside an emoji
         f.writelines("\t".join(h) + "\n" for h in held)
     save(os.path.join(p, "counts.json"), counts)
     return n, usd, len(held)
@@ -310,18 +422,25 @@ def build(p, since, until, guard):
 
 def find_lost(d, p):
     """The batch a cut-off send may have made: adopts the one made just after P/sending with as many requests."""
-    t, *answered = open(os.path.join(p, "sending")).read().split()
+    mark = os.path.join(p, "sending")
+    t, *answered = open(mark).read().split() or [os.path.getmtime(mark)]   # empty: the power went as it was written
     t = float(t)
     n = sum(1 for _ in open(os.path.join(p, "requests.jsonl")))
-    new = [b for b in json.loads(wb.api(f"{wb.API}?limit=1000")).get("data", [])
-           if t - 60 <= epoch(b["created_at"]) <= t + 900 and sum((b.get("request_counts") or {}).values()) == n]
-    if not new and answered:   # an overloaded API: an hour on, a batch it did make would be listed
-        if time.time() < t + 3600:
-            sys.exit(f"the send got a {answered[0]} and no batch is listed yet: the next call after {iso(t + 3600)} looks again")
-        os.remove(os.path.join(p, "sending"))
-        sys.exit(f"the send got a {answered[0]} and made no batch: the next call builds and sends again")
+    others = {b for _, q, _ in runs(d) for b in batches(q)}   # an earlier run's own
+    alike = [b for b in json.loads(wb.api(f"{wb.API}?limit=1000")).get("data", [])
+             if b["id"] not in others and sum((b.get("request_counts") or {}).values()) == n]
+    new = [b for b in alike if t - 60 <= epoch(b["created_at"]) <= t + 900]
+    # an overloaded API: an hour on, a batch it did make would be listed; one of this size within a day may be it, this clock being off
+    early = time.time() < t + 3600
+    if answered and not new and (early or not any(abs(epoch(b["created_at"]) - t) < 86400 for b in alike)):
+        why = f"the send got a {answered[0]} and " + (f"no batch made then is listed yet: the next call after {iso(t + 3600)} looks again" if early else
+                                                      "made no batch: the next call builds and sends again")
+        save(os.path.join(d, "stopped.json"), {"at": time.time(), "why": why})
+        if not early:
+            os.remove(mark)
+        sys.exit(why)
     if len(new) != 1:
-        why = (f"a send was cut off at {iso(t)} and {len(new)} batches of {n} requests match it: not sent again. Look in "
+        why = (f"a send was cut off at {iso(t)} and {len(new)} batches of {n} requests match its time: not sent again. Look in "
                  f"the Console's batches: none there, delete {p} and run again; one there, write its id, a tab, "
                  f"claude-sonnet-5-5, a tab and {n} as {p}/batches.tsv")
         save(os.path.join(d, "stopped.json"), {"at": time.time(), "why": why})
@@ -476,6 +595,8 @@ def run(d, *opts):
     count_, usd, held = build(p, since, now, guard)
     if guard.plain:
         print(f"projects whose name is an ordinary word, caught by their path only (waste-hold can add the name): {', '.join(guard.plain)}")
+    if guard.weak:
+        print(f"first words of projects' names, not caught alone (waste-hold can add one that is a client's): {', '.join(guard.weak)}")
     if guard.spaced:
         print(f"projects whose name is ordinary words, not caught when written with a space (waste-hold can add it): {', '.join(guard.spaced)}")
     why = f"nothing sent: no session to send ({held} kept back, see {p}/held.tsv)" if not count_ else \
@@ -501,7 +622,7 @@ def status(d):
     for n, p, r in rs:
         if r.get("state") not in ("done", "failed") and was_sent(p):
             print(f"  run {n}: " + ("sent, results not picked up yet" if batches(p) else
-                                    "its send was cut off: the next call looks for its batch, and stops if there is none"))
+                                    "its send was cut off: the next call looks for its batch"))
     if s := load(os.path.join(d, "stopped.json")):
         print(f"  stopped {iso(s['at'])}: {s['why']}")
     for what, x in (("API key", os.path.join(CONFIG, "anthropic", "batch-api-key")), ("deny pattern", os.path.join(CONFIG, "scrub-deny")),
