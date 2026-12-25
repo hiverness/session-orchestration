@@ -30,6 +30,9 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
 | `retro.account` | the Claude config dir a scheduled run starts under (`~` expanded) | the current account |
 | `retro.sections` | JSON list of section names: `units`, `context`, `waste`, `spend`, `feedback`, `coordinator`, `memory`, `protocol`, `features`, `sizing`, `app` (project scope: how the user uses the hivemind app; list it only in the app's own project, beside the other sections to keep) | unset: every section of the scope but `app` |
 | `retro.groups` | JSON object, `{"project"\|"plugin": {GROUP: [section names]}}`: a scope's section groups (`retro.py sections --groups SCOPE`); a section no group lists is the writer's; the group name `writer` is taken | unset: the default groups in `retro.py`'s `GROUPS` |
+| `retro.bug_hunt.schedule` | `<day> HH:MM`, local time, day `mon`…`sun` (e.g. `mon 07:00`): when the weekly bug hunt runs | unset: by hand only |
+| `retro.bug_hunt.cap` | dollars, 0.01 to 9999.99: per-repo per-run cap for the weekly bug hunt; a repo's own `.claude/coordination.local.json` can override it (an invalid value there sends nothing), and a lower `cap` in its `bug-hunt/settings.json` wins | unset: sends nothing |
+| `retro.bug_hunt.repos` | JSON list of repo folders (absolute or `~/…`) the weekly bug hunt runs on | unset: sends nothing |
 | `plan.models.retro` | `model/effort` a retro run starts on (`swarm model pick retro NAME`) | `fable/xhigh` under an account `fable.accounts` lists, else `opus/xhigh` |
 | `plan.models.research` | `model/effort` for a research task (`swarm model pick research`): a question answered from sources outside the project | `opus/high` |
 | `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`: the advisor trial's arm for that kind (`swarm model pick` adds `--advisor A` where it pairs); `kinds` reports it as its own row (`build+fable`) | unset: off |
@@ -51,3 +54,20 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
   days old`. Tell the user once, with `retro-run --status ROOT`'s lines (an agent not loaded is the usual cause), and
   on their yes start it with `retro-run ROOT --now` from the plugin's `skills/retro/`. Its `started "NAME" (ID8)` line is the
   start (one per group): don't start it again while the session listing doesn't show it yet. Rerun only a scope whose line says `didn't start` (`--scope S`).
+
+## The weekly bug hunt
+
+`skills/retro/retro-run --bug-hunt ROOT` runs `bug-batch.py run --tell` once a week over every repo in
+`retro.bug_hunt.repos`, with the cap per repo per run from `retro.bug_hunt.cap`. Each run writes its report
+(`bug-hunt-DATE-SHA.md` and `.html`) to that repo's replies folder and adds one message to that repo's coordinator
+inbox; it fixes, files and posts nothing. So does a run that sends nothing: the estimate is over the cap, nothing new
+merged, or it failed (a failed `git fetch` leaves only the message).
+
+- **Schedule**: `retro-run --install --bug-hunt ROOT` (macOS) loads one weekly agent of its own (needs
+  `retro.bug_hunt.schedule`, `retro.bug_hunt.cap` and `retro.bug_hunt.repos`, not `features.retro`);
+  `--uninstall --bug-hunt ROOT` turns it off and `--status --bug-hunt [ROOT]` shows its state and each repo's next due
+  time. Linux: a weekly cron line plus `@reboot` line, both `retro-run --bug-hunt --scheduled ROOT`
+  (`--scheduled` retries the fetch while the network comes up).
+- **Fault isolation and resume**: one repo's failure doesn't stop the others. A missed week runs once (per-repo stamp);
+  a run interrupted midway goes on at the next login or due time and never sends a batch twice. A send that got no
+  clear answer may have made one: the run stops, and its message says what to look up in the Console.

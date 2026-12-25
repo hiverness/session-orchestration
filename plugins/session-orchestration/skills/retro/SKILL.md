@@ -119,8 +119,9 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   Its flow: `sections/waste.md`.
 - `bug-batch.py`, beside it: not a retro section but the same batch code, over a repo's merged code: a model reads what
   landed on origin/main since the last hunt together and a second batch checks each bug it names (`python3 -I
-  bug-batch.py` prints its usage and settings). It spends the user's money and sends code off the machine, so a run
-  never starts it: propose it with `bug-batch.py dry ROOT`'s estimate, and the user runs it.
+  bug-batch.py` prints its usage and settings). It spends the user's money and sends code off the machine, so a retro
+  run never starts it on its own; `retro-run --bug-hunt` schedules it weekly once the user sets `retro.bug_hunt.*` and
+  installs it (`features/retro.md`, The weekly bug hunt).
 - Replies folder: the one your session-start context names (its "Replies folder" line). None named: stop and
   say so. Below, `<R>` is that folder.
 - Reports, one series per scope, each with its own number, baselines and "Next run" section:
@@ -257,6 +258,7 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
 | `retro-run --install ROOT` | writes `~/Library/LaunchAgents/session-orchestration.retro.<slug>-<6 hex>.plist` (needs `features.retro` true and `retro.schedule`) and loads it; again after changing `retro.schedule` or `retro.account`. Prints the command that removes an old cron line; it never edits the crontab |
 | `retro-run --uninstall ROOT` | unloads and deletes it |
 | `retro-run --status [ROOT]` | label, loaded or not, schedule, account, last start and next due per scope, and `SCOPE: retro overdue: …` when its newest report is over 8 days old; then each open run (no report yet): `run S-N: GROUP STATE · … · writer not started (retro-run --join DIR)` or `writer started (ID8), no report yet`, a group's state its status line, `running (ID8)` or `missing (session ended)` (no ROOT: every agent) |
+| `retro-run --bug-hunt [--install\|--uninstall\|--status] ROOT [--now] [--dry-run]` | weekly bug hunt (`bug-batch.py run --tell`) over `retro.bug_hunt.repos` under `retro.bug_hunt.cap` (`features/retro.md`, The weekly bug hunt) |
 
 - **Missed runs**: launchd starts a calendar time missed in sleep at wake; `RunAtLoad` calls the launcher at each
   login, for a time missed while off or logged out. The due check (a stamp per root and scope in the project's state

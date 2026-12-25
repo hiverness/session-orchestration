@@ -17,6 +17,12 @@
 #   retro-run --status [ROOT]    label, loaded, schedule, account, last start and next due, an overdue line when the
 #                                newest report is over 8 days old, and each open run (no report yet) with its groups'
 #                                and writer's state (no ROOT: every agent)
+#   retro-run --bug-hunt ROOT [--now] [--dry-run]
+#                                the weekly bug hunt (bug-batch.py run --tell) over each repo in retro.bug_hunt.repos,
+#                                with per-repo cap (retro.bug_hunt.cap). One repo's failure doesn't stop the others; an
+#                                open run is resumed without re-sending. --bug-hunt also goes with --install (one
+#                                weekly agent of its own; needs retro.bug_hunt.schedule, .cap and .repos, not
+#                                features.retro), --uninstall and --status
 # The agent calls `retro-run --scheduled ROOT` at its calendar time (launchd starts a time missed in sleep at wake) and
 # at each login (RunAtLoad: catches a time missed while off or logged out); the due check makes the extra calls no-ops.
 # Its first stamp is the newest report's time (retro-<scope>-<N>.md, rnd-run-<N>.md), else now: a missed run starts at
@@ -28,18 +34,22 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/us
 here=$(cd "$(dirname "$0")" && pwd)
 ss=$here/../orchestrating-sessions/swarm
 . "$here/../../lib.sh"
-if [ "$(uname)" = Darwin ]; then logdir=$HOME/Library/Logs; else logdir=${XDG_STATE_HOME:-$HOME/.local/state}; fi
+if [ "$(uname)" = Darwin ]; then logdir=$HOME/Library/Logs utf=UTF-8; else logdir=${XDG_STATE_HOME:-$HOME/.local/state} utf=C.UTF-8; fi
+# launchd and cron set no locale: enc_path would then name a non-ASCII path's state folder by bytes, not as a shell does
+[ -n "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ] || export LC_CTYPE=$utf
 LOG=${RETRO_LOG:-$logdir/retro-run.log}
 agents=$HOME/Library/LaunchAgents
-usage="usage: retro-run ROOT [--scope project|plugin|both] [--now] [--dry-run] | --join DIR | --install ROOT | --uninstall ROOT | --status [ROOT]"
+usage="usage: retro-run ROOT [--scope project|plugin|both] [--now] [--dry-run] | --join DIR | --install ROOT | --uninstall ROOT | --status [ROOT] | --bug-hunt [--install|--uninstall|--status] ROOT [--now] [--dry-run]"
+BUG_BATCH=${BUG_BATCH:-$here/bug-batch.py}
 log() { mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') $*" >> "$LOG"; }
 # say LINE: a start's line on stdout and in the log; under the LaunchAgent stdout is the log, so only once
 say() { log "$1"; [ -n "$sched" ] || echo "$1"; }
 
-mode=run root= scope= now= dry= sched= jdir=
+mode=run root= scope= now= dry= sched= jdir= kind=retro
 while [ $# -gt 0 ]; do
   case $1 in
     --install|--uninstall|--status) mode=${1#--} ;;
+    --bug-hunt) kind=bug-hunt ;;
     --scheduled) sched=1 ;; --now) now=1 ;; --dry-run) dry=1 ;;
     --scope) scope=${2:?$usage}; shift ;;
     --join) mode=join; jdir=${2:?$usage}; shift ;;
@@ -61,9 +71,86 @@ use_account() {
   local a; a=$(cfg retro.account) || a=
   if [ -n "$a" ] && [ "$a" != "$HOME/.claude" ]; then export CLAUDE_CONFIG_DIR=$a; else unset CLAUDE_CONFIG_DIR; fi
 }
-label() { printf 'session-orchestration.retro.%s-%06x' "$(slug "$(basename "$1")")" $(( $(printf %s "$1" | cksum | cut -d' ' -f1) % 16777216 )); }
+label() { printf 'session-orchestration.%s.%s-%06x' "$kind" "$(slug "$(basename "$1")")" $(( $(printf %s "$1" | cksum | cut -d' ' -f1) % 16777216 )); }
 stamp() { echo "$(proj_dir "$root")/retro-$1.stamp"; }
 replies() { local r; r=$(replies_path "$root"); echo "${r:-$(proj_dir "$root")/replies}"; }
+bh_stamp() { echo "$(proj_dir "$1")/bug-hunt.stamp"; }
+bh_state() { echo "$(proj_dir "$1")/bug-hunt"; }
+bh_open() {
+  local d st; st=$(bh_state "$1")
+  for d in "$st"/runs/*; do
+    [ -f "$d/run.json" ] && { [ -f "$d/batches.tsv" ] || [ -f "$d/sending" ]; } && [ ! -f "$d/done" ] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+# bh_cap REPO: its cap: what its own person file sets, else ROOT's (never the person-wide file's over ROOT's), and never
+# more than its bug-hunt/settings.json's. `invalid` when its own is no valid cap (a 0 meant as off never falls back to more)
+bh_cap() {
+  local c f=$1/.claude/coordination.local.json m
+  if [ -f "$f" ] && ! tracked "$f" && [ "$(jq -r 'try (.retro.bug_hunt | has("cap")) catch false' "$f" 2>/dev/null || echo true)" = true ]; then
+    m=$(jq -c . "$f" 2>/dev/null) && c=$(cd "$1" && coord_memo=$m coord_memo_pwd=$PWD config retro.bug_hunt.cap) && [ -n "$c" ] || { echo invalid; return 0; }
+  else c=$(cfg retro.bug_hunt.cap) || c=; fi
+  [ -n "$c" ] && m=$(jq -r --argjson c "$c" '[$c, (.cap | numbers)] | min' "$(bh_state "$1")/settings.json" 2>/dev/null) && c=${m:-$c}
+  echo "$c"
+}
+# bh_due REPO SCHEDULE [FIRST]: as due; a repo with no stamp and no hunt yet counts from FIRST, else from the last change
+# of ROOT's config (when it was listed): the first call that sees it may be the due time's own
+bh_due() {
+  local f r x st_dir fs=(); f=$(bh_stamp "$1"); r=$(replies_path "$1"); r=${r:-$(proj_dir "$1")/replies}; st_dir=$(bh_state "$1")
+  for x in "$r"/bug-hunt-*.md "$st_dir/last"; do [ -e "$x" ] && fs+=("$x"); done
+  read -r last next newest < <(times "$2" ${fs[@]+"${fs[@]}"})
+  if [ ! -s "$f" ]; then
+    st=$newest
+    [ "$st" -gt 0 ] || st=${3:-0}
+    [ "$st" -gt 0 ] || { x=$(cd "$root" && person_file) && read -r _ _ st < <(times "$2" "$x"); } || :
+    [ "$st" -gt 0 ] || st=$(clock)
+    [ -n "$dry" ] || { mkdir -p "$(dirname "$f")"; echo "$st" > "$f"; }
+  else st=$(cat "$f"); fi
+  [ "$st" -lt "$last" ]
+}
+# bh_hunt: $repo's hunt when it is due, or its open run's rest (sets resumed when that ended well); 1: it failed
+bh_hunt() {
+  local cap open_dir msg k fout brc=0 t0 f; resumed=
+  cap=$(bh_cap "$repo")
+  case $cap in
+    '') say "bug-hunt $repo: nothing sent: retro.bug_hunt.cap is unset"; return 1 ;;
+    invalid) say "bug-hunt $repo: nothing sent: its own retro.bug_hunt.cap isn't one (0.01 to 9999.99; to stop its hunt, take it off retro.bug_hunt.repos)"; return 1 ;;
+  esac
+  open_dir=$(bh_open "$repo") || open_dir=
+  if [ -z "$now" ] && [ -z "$open_dir" ] && [ -n "$s" ] && ! bh_due "$repo" "$s"; then
+    msg="not due: bug-hunt in $repo, last start $(fmt "$st"), next $(fmt "$next")"
+    if [ -n "$dry" ]; then echo "$msg"; else log "$msg"; fi
+    return 0
+  fi
+  if [ -n "$dry" ]; then
+    echo "due: bug-hunt in $repo (cap \$$cap${open_dir:+, resuming ${open_dir##*/}})"
+    python3 -I "$BUG_BATCH" dry "$repo" --cap "$cap"; return
+  fi
+  t0=$(clock)
+  if [ -n "$open_dir" ]; then t0=$(python3 -I -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' "$open_dir/run.json")
+  elif git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+    # a Mac that just woke has no network yet: a scheduled run tries for 10 minutes
+    k=0; until fout=$(git -C "$repo" fetch --quiet origin 2>&1); do
+      k=$((k + 1)); [ -n "$sched" ] && [ "$k" -lt 20 ] || { k=failed; break; }; sleep 30; done
+    if [ "$k" = failed ]; then
+      say "bug-hunt $repo: git fetch failed: $fout"
+      (cd "$repo" && bash "$ss" inbox add --from bug-hunt <<<"Bug hunt: failed, nothing sent: git fetch: $fout") >> "$LOG" 2>&1 || true
+      return 1
+    fi
+  fi
+  log "bug-hunt start $repo (cap \$$cap${open_dir:+, resuming ${open_dir##*/}})"
+  if [ -n "$sched" ]; then
+    python3 -I "$BUG_BATCH" run "$repo" --cap "$cap" --tell || brc=$?
+  else
+    python3 -I "$BUG_BATCH" run "$repo" --cap "$cap" --tell 2>&1 | tee -a "$LOG" || brc=$?
+  fi
+  case $brc in
+    0) log "bug-hunt $repo: done"; resumed=$open_dir ;;
+    3) log "bug-hunt $repo: refused over cap \$$cap" ;;
+    *) log "bug-hunt $repo: failed (exit $brc)"; return 1 ;;
+  esac
+  f=$(bh_stamp "$repo"); mkdir -p "$(dirname "$f")"; echo "$t0" > "$f"
+}
 # times SCHEDULE [FILE…]: "LAST_DUE NEXT_DUE NEWEST_MTIME" in epoch seconds, local time (DST included); no FILE: 0.
 times() {
   python3 -I - "$@" <<'EOF'
@@ -183,6 +270,29 @@ open() { local x; for x in "$R"/retro/"$1"-[0-9]*/run.json; do [[ ${x#"$R"/retro
 
 case $mode in
 run)
+  if [ "$kind" = bug-hunt ]; then
+    s=$(cfg retro.bug_hunt.schedule) || s=
+    repos=$(cfg retro.bug_hunt.repos) || repos=
+    if [ -z "$repos" ]; then
+      if [ -n "$sched" ]; then log "skip $root: retro.bug_hunt.repos unset (retro-run --uninstall --bug-hunt $root)"; exit 0; fi
+      echo "nothing sent: retro.bug_hunt.repos is unset" >&2; exit 1
+    fi
+    if [ -n "$sched" ] && [ -z "$s" ]; then
+      log "skip $root: retro.bug_hunt.schedule unset (retro-run --uninstall --bug-hunt $root)"; exit 0
+    fi
+    rc=0
+    while IFS= read -r repo <&3; do   # fd 3: nothing a hunt starts eats the list
+      [ -n "$repo" ] || continue
+      if ! rpath=$(cd "$repo" 2>/dev/null && pwd -P); then
+        say "bug-hunt $repo: missing folder"; rc=1; continue
+      fi
+      repo=$rpath
+      bh_hunt || rc=1
+      # an old run finished late isn't this week's hunt: its stamp is its start, so the repo may be due still
+      if [ -n "$resumed" ] && [ -z "$now" ] && [ -n "$s" ]; then bh_hunt || rc=1; fi
+    done 3<<<"$repos"
+    exit "$rc"
+  fi
   use_account
   s=$(cfg retro.schedule) || s=
   if [ -n "$sched" ]; then   # the LaunchAgent: only while the feature is on and has a schedule
@@ -252,8 +362,14 @@ join)
 
 install)
   command -v launchctl >/dev/null || { echo "no launchctl: --install is macOS only; on Linux use a cron line (the retro skill's Scheduling)" >&2; exit 1; }
-  [ "$(cfg features.retro)" = true ] || { echo "features.retro isn't true in $root's .claude/coordination.local.json" >&2; exit 1; }
-  s=$(cfg retro.schedule); [ -n "$s" ] || { echo "retro.schedule is unset in $root's .claude/coordination.local.json (e.g. \"mon 12:00\")" >&2; exit 1; }
+  if [ "$kind" = bug-hunt ]; then
+    s=$(cfg retro.bug_hunt.schedule); [ -n "$s" ] || { echo "retro.bug_hunt.schedule is unset in $root's .claude/coordination.local.json (e.g. \"mon 07:00\")" >&2; exit 1; }
+    cap=$(cfg retro.bug_hunt.cap); [ -n "$cap" ] || { echo "retro.bug_hunt.cap is unset in $root's .claude/coordination.local.json (e.g. 5)" >&2; exit 1; }
+    repos=$(cfg retro.bug_hunt.repos); [ -n "$repos" ] || { echo "retro.bug_hunt.repos is unset in $root's .claude/coordination.local.json" >&2; exit 1; }
+  else
+    [ "$(cfg features.retro)" = true ] || { echo "features.retro isn't true in $root's .claude/coordination.local.json" >&2; exit 1; }
+    s=$(cfg retro.schedule); [ -n "$s" ] || { echo "retro.schedule is unset in $root's .claude/coordination.local.json (e.g. \"mon 12:00\")" >&2; exit 1; }
+  fi
   use_account
   acct=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   read -r day hm <<<"$s"
@@ -277,13 +393,15 @@ install)
     echo "  <key>Label</key><string>$lb</string>"
     echo '  <key>ProgramArguments</key>'
     echo '  <array>'
-    for a in "${prog[@]}" --scheduled "$root"; do echo "    <string>$(x "$a")</string>"; done
+    kf=; [ "$kind" = retro ] || kf=--$kind
+    for a in "${prog[@]}" ${kf:+"$kf"} --scheduled "$root"; do echo "    <string>$(x "$a")</string>"; done
     echo '  </array>'
     echo '  <key>EnvironmentVariables</key>'
     echo '  <dict>'
     echo "    <key>PATH</key><string>$(x "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")</string>"
     [ "$acct" = "$HOME/.claude" ] || echo "    <key>CLAUDE_CONFIG_DIR</key><string>$(x "$acct")</string>"
     [ -z "${XDG_STATE_HOME:-}" ] || echo "    <key>XDG_STATE_HOME</key><string>$(x "$XDG_STATE_HOME")</string>"   # stamps, replies
+    [ -z "${XDG_CONFIG_HOME:-}" ] || echo "    <key>XDG_CONFIG_HOME</key><string>$(x "$XDG_CONFIG_HOME")</string>"   # the person's config, the API key
     echo "    <key>RETRO_LOG</key><string>$(x "$LOG")</string>"
     echo '  </dict>'
     echo "  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>$wd</integer><key>Hour</key><integer>$((10#${hm%:*}))</integer><key>Minute</key><integer>$((10#${hm#*:}))</integer></dict>"
@@ -293,10 +411,17 @@ install)
     echo '</dict>'
     echo '</plist>'
   } > "$pf"
+  # a repo never hunted waits for its first due time from now: the agent's own first call (RunAtLoad) isn't one
+  [ "$kind" != bug-hunt ] || while IFS= read -r repo; do
+    ! rpath=$(cd "$repo" 2>/dev/null && pwd -P) || bh_due "$rpath" "$s" "$(clock)" || :; done <<<"$repos"
   launchctl bootout "gui/$(id -u)/$lb" 2>/dev/null || true
   # bootout returns before the old agent is gone; bootstrap then fails with error 5 for a moment
   for i in 1 2 3 4 5; do launchctl bootstrap "gui/$(id -u)" "$pf" && break
     [ "$i" -lt 5 ] || { echo "launchctl bootstrap failed: $pf is written, not loaded" >&2; exit 1; }; sleep 1; done
+  if [ "$kind" = bug-hunt ]; then
+    echo "installed $lb: $s · cap \$$cap · $(wc -l <<<"$repos" | tr -d ' ') repos ($pf)"
+    exit 0
+  fi
   echo "installed $lb: $s under $acct ($pf)"
   crontab -l 2>/dev/null | awk -v r="$root" '/(rnd|retro)-weekly/ { for (i = 1; i <= NF; i++) if ($i == r) { print; next } }' |
   while IFS= read -r l; do
@@ -314,12 +439,12 @@ status)
   if [ -n "$root" ]; then roots=("$root")
   else   # every agent's root: the line after --scheduled in its ProgramArguments
     roots=()
-    for pf in "$agents"/session-orchestration.retro.*.plist; do
+    for pf in "$agents/session-orchestration.$kind."*.plist; do
       [ -f "$pf" ] || continue
       r=$(grep -A1 '<string>--scheduled</string>' "$pf" | tail -1 | sed -E 's/.*<string>(.*)<\/string>.*/\1/; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
       roots+=("$r")
     done
-    [ ${#roots[@]} -gt 0 ] || { echo "no retro agents in $agents"; exit 0; }
+    [ ${#roots[@]} -gt 0 ] || { echo "no $kind agents in $agents"; exit 0; }
   fi
   for root in "${roots[@]}"; do
     lb=$(label "$root")
@@ -328,6 +453,29 @@ status)
     [ -d "$root" ] || { echo "$lb · $root · $ld · root missing"; continue; }
     (
       use_account
+      if [ "$kind" = bug-hunt ]; then
+        s=$(cfg retro.bug_hunt.schedule) || s=
+        c=$(cfg retro.bug_hunt.cap) || c=
+        repos=$(cfg retro.bug_hunt.repos) || repos=
+        echo "$lb · $root · $ld · schedule ${s:-unset} · cap ${c:+\$}${c:-unset}"
+        if [ -z "$repos" ]; then echo "  repos: unset (sends nothing)"; exit 0; fi
+        while IFS= read -r repo; do
+          [ -n "$repo" ] || continue
+          if ! rpath=$(cd "$repo" 2>/dev/null && pwd -P); then
+            echo "  $repo: root missing"; continue
+          fi
+          repo=$rpath; rcap=$(bh_cap "$repo"); [[ $rcap != [0-9]* ]] || rcap=\$$rcap; open_dir=$(bh_open "$repo") || open_dir=
+          if [ -z "$s" ]; then
+            echo "  $repo (cap ${rcap:-unset}): no schedule${open_dir:+ · open run ${open_dir##*/}}"
+          else
+            dry=1
+            if bh_due "$repo" "$s"; then nd="now (missed $(fmt "$last"))"; else nd=$(fmt "$next"); fi
+            [ -s "$(bh_stamp "$repo")" ] && ls="$(fmt "$st")" || ls="none (counts from $(fmt "$st"))"
+            echo "  $repo (cap ${rcap:-unset}): last run $ls · next due $nd${open_dir:+ · open run ${open_dir##*/}}"
+          fi
+        done <<<"$repos"
+        exit 0
+      fi
       s=$(cfg retro.schedule) || s=
       echo "$lb · $root · $ld · schedule ${s:-unset} · account ${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
       for sc in $(scopes); do

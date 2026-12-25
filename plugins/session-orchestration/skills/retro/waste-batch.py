@@ -309,6 +309,9 @@ def build(d, days="30", *opts):
         print("\n--- first excerpt, as sent (first 40 rows) ---\n" + "\n".join(items[0][4].splitlines()[:42]))
 
 
+LOST = "\nThe batch may exist: check the Console's batches before sending again."
+
+
 def api(url, body=None):
     # A key file first: ANTHROPIC_API_KEY in a shell profile would move Claude Code itself onto API billing.
     p = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "anthropic", "batch-api-key")
@@ -320,10 +323,9 @@ def api(url, body=None):
         with urllib.request.urlopen(req, timeout=300) as r:
             return r.read().decode()
     except urllib.error.HTTPError as e:
-        sys.exit(f"{e.code} from {url}: {e.read().decode(errors='replace')[:500]}")
+        sys.exit(f"{e.code} from {url}: {e.read().decode(errors='replace')[:500]}" + (LOST if body is not None and e.code >= 500 else ""))
     except OSError as e:   # a lost answer can follow a batch the API made: a second send would bill it twice
-        sys.exit(f"{url}: {e}" + ("\nThe batch may exist: check the Console's batches before sending again."
-                                  if body is not None else ""))
+        sys.exit(f"{url}: {e}" + (LOST if body is not None else ""))
 
 
 def results(d):
