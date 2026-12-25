@@ -19,7 +19,7 @@ repo=$GITHUB_REPOSITORY
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 workflow=${TRIAGE_WORKFLOW:-test.yml}
-kind=${TRIAGE_REPO_KIND:-"a shell-script repository ($workflow: shell suites on Ubuntu and macOS, and a plugin job)"}
+kind=${TRIAGE_REPO_KIND:-"a shell-script repository ($workflow: shell suites on Ubuntu, on main on macOS too, and a plugin job)"}
 pat='section .* failed|FAIL|not ok|##\[error\]'
 pat=${TRIAGE_PATTERN:-$pat}
 # gh 2.97.0+ refuses a log with colour codes without this flag, even into a pipe; an older gh doesn't know the flag.

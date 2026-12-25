@@ -1,8 +1,9 @@
 name: test
 # A branch is tested by its pull_request run only; push runs are main's, and catch two landings that pass apart and fail
 # together (a branch need not be up to date with main to merge). A new push to a PR cancels its older
-# run; a run on main never is (each gets its own group via run_id). The ruleset requires `shell (ubuntu-latest)`,
-# `shell (macos-latest)` and `plugin`.
+# run; a run on main never is (each gets its own group via run_id). The ruleset requires `shell (ubuntu-latest)`
+# and `plugin`. macOS runs on main only: a free Mac can take an hour, so a merge doesn't wait for one; an install does
+# (LANDING.md step 4).
 # A release commit (release.yml: version numbers only) gets no run: the landing it numbers had its own.
 on:
   push:
@@ -13,22 +14,6 @@ concurrency:
   group: test-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # `docs` for a PR that changes only .md files (suites.sh scope): its macOS shards are skipped, and every suite still
-  # runs on Ubuntu. A push to main is always `full`, so a skip never stands between two red macOS runs as a green one.
-  plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      scope: ${{ steps.scope.outputs.scope }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: scope
-        run: |   # HEAD^1: the PR's merge commit's first parent, main
-          scope=full
-          [ "$GITHUB_EVENT_NAME" != pull_request ] || scope=$(.github/suites.sh scope HEAD^1)
-          echo "scope=$scope" | tee -a "$GITHUB_OUTPUT"
   # Every *.test.sh, split over the shards by suites.sh. More or fewer shards: change the list, nothing else.
   ubuntu:
     strategy:
@@ -58,12 +43,11 @@ jobs:
   # macOS runs on Intel: GitHub's arm64 macOS pool (macos-latest) is capacity-constrained, and a job it doesn't
   # pick up in about 15 minutes is cancelled with 0 steps ("not acquired by Runner of type hosted"). The suites
   # need macOS's BSD tools, not arm64. Five shards: the account runs 5 macOS jobs at once, the rest wait. An Intel
-  # job can be left without a runner too: rerun-runnerless.yml reruns a PR's.
+  # job can be left without a runner too: rerun-runnerless.yml reruns it.
   # shortcut: this pins macOS 15 (macos-15-intel is GitHub's last Intel image, retired August 2027); back to
   # arm64 once its queue holds, or before then.
   macos:
-    needs: plan
-    if: needs.plan.outputs.scope == 'full'
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -86,25 +70,10 @@ jobs:
       - run: |
           echo "ubuntu shards: ${{ needs.ubuntu.result }}"
           [ "${{ needs.ubuntu.result }}" = success ]
-  shell-macos:
-    name: shell (macos-latest)
-    needs: [plan, macos]
-    if: always() && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          got="plan ${{ needs.plan.result }}, scope ${{ needs.plan.outputs.scope }}, macos shards ${{ needs.macos.result }}"
-          echo "$got"
-          case $got in
-            'plan success, scope full, macos shards success') ;;
-            'plan success, scope docs, macos shards skipped') echo 'docs only: the suites ran on Ubuntu, none on macOS' ;;
-            *) exit 1 ;;
-          esac
   # A red run's flake-or-real label (.github/ci-triage.sh): one Haiku Messages API call on the API credit. With no
   # ANTHROPIC_API_KEY (unset, or a fork's PR) it only says it skipped; it never fails the run itself.
   triage:
-    needs: [plan, ubuntu, macos, plugin]
+    needs: [ubuntu, macos, plugin]
     # failure() misses a job that hit its time limit, which GitHub calls cancelled. A run cancelled by hand or by a newer
     # push stays out (cancelled() is the run's), and so does a job with no runner (`abandoned`): it has no log.
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}

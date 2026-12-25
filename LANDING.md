@@ -26,7 +26,7 @@ Read this before your first commit on a plugin change, and before you install or
    in the folder of each file you changed, every `*.test.sh` there (`session-status.test.sh` and `approved-action.test.sh`: only the
    sections your change touches, `.claude/rules/shell-tests.md`; `agy-run.test.sh` only when `agy-run` or the agy gate
    changed: it starts real workers on the AI Pro quota). The full suite is CI's, not a local step: `test.yml` splits every tracked `*.test.sh` over
-   parallel Ubuntu and macOS jobs (`.github/suites.sh`); a PR that changes only `*.md` files runs them on Ubuntu alone, and macOS follows on `main`.
+   parallel jobs (`.github/suites.sh`), on Ubuntu for a PR and on Ubuntu and macOS for each push to `main`: no merge waits for a Mac, the install does (step 4).
    A release commit gets no `test` run: the landing it numbers had its own.
    Once the change is complete and in one commit, start those suites in the background, then run the `/code-review`
    you owe the PR while they run: the suites take most of a small task's time. Start none a second time for this, and
@@ -62,13 +62,15 @@ Read this before your first commit on a plugin change, and before you install or
    `gh run watch <id> -R OWNER/REPO --exit-status --interval 60` waits; the default 3 s polls spend the account's API
    limit, and the watch then exits 1 on HTTP 403, which reads as red; on a rerun run it can exit 0 with a job still
    running, so trust only `gh run view <id> -R OWNER/REPO --json status,conclusion` saying `completed`). A job cancelled for want of a runner ("not
-   acquired by Runner of type hosted") is rerun by itself on a PR (`rerun-runnerless.yml`, up to 3 times: wait for it) and once by `swarm land` on `main`; still red after that, it is re-run with `gh run rerun <id> --failed` (denied in a background session: hand the user the command), not reported as a red main.
+   acquired by Runner of type hosted") is rerun by itself on `main` (`rerun-runnerless.yml`, up to 3 times: wait for it, also when `swarm land` called the run red); still red after that, it is re-run with `gh run rerun <id> --failed` (denied in a background session: hand the user the command), not reported as a red main.
    A run cancelled with a later run of its workflow on `main` (the next push's release run took over): watch that
    later run instead, since it covers your commit too. Red, with the run on the commit before yours green: your
    change broke `main` together with one that landed before it. Tell the coordinator, then fix it forward in a new PR
    through these same steps (`Release: patch`), or revert your commit that way when the fix isn't quick. Red before
-   yours too: tell the coordinator; the fix is the session's whose landing turned it red first.
-4. Install it: the project's coordinator runs the install once per release commit (until the user says otherwise):
+   yours too: tell the coordinator; the fix is the session's whose landing turned it red first. Red in a `macos (N)` job
+   only: your PR never ran on macOS, so take it as yours until the log says otherwise; no install passes it.
+4. Install it: the project's coordinator runs the install once per release commit whose landing has green
+   `macos (N)` jobs in its `test` run on `main` (until the user says otherwise), or a later landing's are green:
    `claude plugin update <plugin>@session-orchestration` once the marketplace source has the release commit, then it
    checks `installed_plugins.json` lists `<plugin>` at the new version. A worker's done report says "released", with
    no command handed to the user.
@@ -84,8 +86,11 @@ installed plugin only changes once that checkout has the release commit.
 
 - Step 3 runs each `gh` command alone in its own call: no wait loop or `$(…)` around it, which the approval hook
   refuses here; repeat `gh pr checks <N> -R OWNER/REPO --watch --interval 60` and the `gh pr view` instead.
-- Step 4's install is `~/bin/plugin-release` (no argument), on this machine only: it fast-forwards the main checkout once
-  the release commit is on origin/main, updates every changed plugin in both accounts (`~/.claude` and
+- Step 4's install is `~/bin/plugin-release` (no argument), on this machine only: it fast-forwards the main checkout to
+  the newest landing on origin/main whose macOS jobs on `main` are green and prints each newer one it holds back and why
+  (red, unfinished, no run, or not numbered yet; a commit of only docs or manifests, a release commit too, that has no run waits
+  for the landing below it), then updates every changed plugin in both accounts (`~/.claude` and
   `~/.claude-work`) and prints the installed versions. Since 2026-11-18, until the user says otherwise, the coordinator
-  runs it itself, once per release commit on origin/main, checks the versions it prints and reloads. A worker never
+  runs it itself, once per release commit on origin/main, checks the versions it prints and reloads; anything held back as
+  unfinished: again once that run ends; as red: once its fix or rerun is green. A worker never
   hands `! plugin-release`: its done report says "released".

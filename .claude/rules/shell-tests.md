@@ -35,6 +35,7 @@ inert`) plus the gate's own; a review of someone else's PR runs the sections the
 locally (`TEST_ALL=1` forces it, for a change to the fixture at the top or `grants.sh`): the whole suite is CI's.
 
 CI splits the suites over jobs by file and by `if section NAME; then` line (`.github/suites.sh`), so a new suite or section needs no list: `git add` it.
+A PR runs them on Ubuntu only; macOS (bash 3.2, BSD tools) runs after the merge, on `main`, so your local run is the only macOS one before it.
 `.github/suites.test.sh` fails on a section line in any other form, which nothing would run.
 
 To run `session-status.test.sh` on another commit, extract `git archive <sha> plugins/session-orchestration
