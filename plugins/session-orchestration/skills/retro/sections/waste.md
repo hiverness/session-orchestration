@@ -39,6 +39,8 @@ main thread's. Earlier runs' reports left subagents out and counted a fork's cop
 
 ## Deep pass (the user runs it)
 
+Once a month without anyone present: `features/retro.md`, The monthly waste run. By hand:
+
 `waste-batch.py` (`python3 -I waste-batch.py` prints its usage) has a model name each session's re-reviews, stalls,
 rework and wasted turns, and whether the counts above catch them. `build DIR [days] [--project ROOT|RX]` stays local:
 the dry run (sessions, tokens, $ per model, the first excerpt as sent). Once the user agrees to its $: `send DIR

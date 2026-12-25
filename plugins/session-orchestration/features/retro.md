@@ -33,9 +33,42 @@ line (`· merged` or `· done`), `nudges` from sends in the agy transcript, and 
 | `retro.bug_hunt.schedule` | `<day> HH:MM`, local time, day `mon`…`sun` (e.g. `mon 07:00`): when the weekly bug hunt runs | unset: by hand only |
 | `retro.bug_hunt.cap` | dollars, 0.01 to 9999.99: per-repo per-run cap for the weekly bug hunt; a repo's own `.claude/coordination.local.json` can override it (an invalid value there sends nothing), and a lower `cap` in its `bug-hunt/settings.json` wins | unset: sends nothing |
 | `retro.bug_hunt.repos` | JSON list of repo folders (absolute or `~/…`) the weekly bug hunt runs on | unset: sends nothing |
+| `retro.waste.cap` | dollars, 0.01 to 9999.99: the monthly waste run sends nothing when its estimate is over it | unset: sends nothing |
+| `retro.waste.projects` | JSON list of folders (absolute or `~/…`): the only projects whose sessions it may send; list a project's former folder and any script folder its sessions use too | unset: sends nothing |
 | `plan.models.retro` | `model/effort` a retro run starts on (`swarm model pick retro NAME`) | `fable/xhigh` under an account `fable.accounts` lists, else `opus/xhigh` |
 | `plan.models.research` | `model/effort` for a research task (`swarm model pick research`): a question answered from sources outside the project | `opus/high` |
 | `plan.advisor.<kind>` | `fable` \| `opus` \| `sonnet`: the advisor trial's arm for that kind (`swarm model pick` adds `--advisor A` where it pairs); `kinds` reports it as its own row (`build+fable`) | unset: off |
+
+## The monthly waste run
+
+`skills/retro/retro-run --waste ROOT` runs the batch waste pass once a month with nobody present: it builds the excerpts
+of the sessions since the last run (the first: 30 days), sends them to the Message Batches API, and writes
+`waste-monthly-<N>.md` and `.html` into the replies folder, compared with the run before. It spends the user's money and
+sends transcript text off the machine, so it is off until the user sets both `retro.waste.*` keys and installs it.
+
+- **Schedule**: `retro-run --install --waste ROOT` (macOS) loads a daily agent of its own, a no-op until a month after
+  the last run; `--uninstall --waste ROOT` and `--status --waste [ROOT]` go with it. It isn't part of the weekly retro's
+  agent: that one needs `features.retro` and would pick results up a week late. The first run starts at the install.
+  Linux: a daily cron line with `retro-run --waste ROOT`.
+- **Before the first install**, when a batch was sent by hand: `python3 -I waste-monthly.py adopt
+  <replies folder>/waste-monthly DIR` records its folder as the last run, or its sessions are sent and paid for again.
+- **What it sends**: sessions of `retro.waste.projects` only. One stays back when it ran in another project, a tool call
+  (a subagent's too) or the excerpt points at one, or the excerpt matches a line of
+  `${XDG_CONFIG_HOME:-~/.config}/waste-hold` (one regex per line, `#` a comment). The run folder's `held.tsv` says why, with the match.
+  From a folder above an allowed one, a recursive search or copy, or a path that leads elsewhere, holds the session too.
+  Not seen: a script's own walk through such a folder, a path glued to a flag (`-C../x`), and a path outside the home or
+  in a dot folder of it (`/opt/x`, `~/.dotfiles`) no session here ever ran in. A path after a variable (`$ROOT/../x`), or a
+  `../` one in the excerpt's prose, is seen when it leads to a project known here or a folder still there.
+  Add to `waste-hold` what the run can't know: a client's or organisation's name (for `clientco/app` only `app` is taken),
+  a repo no session was started in, a folder named as an allowed one plus a space, and where a symlink in an allowed folder leads.
+  A project named with an ordinary or common technical word (`api`, `docs`) is caught by its path only, and one
+  made of such words (`billing-core`) isn't caught written with a space; the run prints both, to add to `waste-hold`.
+- **When it stops**: no list, no cap, no deny pattern, no API key, or an estimate over the cap: nothing is sent, and
+  `--status --waste` or the log says why. After a stop on the cap it tries again in 7 days, or once the keys change.
+- **Cut off**: the next call picks up the batch already sent and never sends it again. When it can't tell whether a
+  batch was made, it stops and says what to look for in the Console. After a 5xx answer it settles this itself: with no
+  batch listed an hour on, the call after that builds and sends again.
+- `--dry-run` builds and prints the estimate, sending nothing; `--now` skips the month.
 
 ## Your part
 

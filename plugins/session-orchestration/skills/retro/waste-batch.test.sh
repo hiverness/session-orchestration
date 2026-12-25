@@ -59,7 +59,7 @@ for leak in "$key" Zq9xVb7Rt2LmN4pK8sW1yH6dF3gJ0cE5 Wm4kTz8Qp MIIEowIBAAKCAQEA o
   ! grep -qF -- "$leak" <<<"$sent" || fail "leaked: $leak"
 done
 for row in 'U Deploy with ANTHROPIC_API_KEY=<masked>, mail <email>, cwd ~/work' 'D Bash: gh pr merge 7 -> denied' 'A working x2' \
-           "T Edit: /a.txt -\\\"x\\\" +\\\"$(printf 'y%.0s' {1..55}) ~/z\\\"" 'E rate_limit: API Error: 429' 'Session: <private>-task' 'A tail /tmp/claude-501/~-x-proj/t.output' ' ~/notes.t -> no'; do
+           "T Edit: /a.txt -\\\"x\\\" +\\\"$(printf 'y%.0s' {1..55}) ~/z\\\"" 'E rate_limit: API Error: 429' 'Session: <private>-task' 'A tail /tmp/claude-501/~-x-proj/t.output' ' ~/notes.\u2026 -> no'; do
   grep -qF -- "$row" <<<"$sent" || fail "missing row: $row"
 done
 grep -q '"output_config": {"format": {"type": "json_schema", "schema": {' <<<"$sent" || fail "structured output"

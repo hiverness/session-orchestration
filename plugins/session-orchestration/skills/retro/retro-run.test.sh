@@ -296,6 +296,28 @@ grep -q 'not told: Bug hunt: 1 likely' <<<"$out" || fail "a hunt with no inbox s
 # --uninstall --bug-hunt removes only the bug-hunt agent, leaving the weekly retro agent intact.
 run --uninstall --bug-hunt "$root" >/dev/null
 [ ! -e "$bpf" ] && [ -f "$pf" ] && grep -q "^bootout gui/$(id -u)/$blb$" "$tmp/launchctl.calls" || fail "--uninstall --bug-hunt" ""
+# --waste: its own agent, daily, needing both keys and not features.retro; the weekly one stays as it was.
+out=$(run --install --waste "$root" 2>&1) && fail "--install --waste with no cap" "$out"
+grep -q 'retro.waste.cap is unset' <<<"$out" || fail "--install --waste names the missing key" "$out"
+out=$(run --waste "$root" 2>&1) && fail "--waste with no list" "$out"
+grep -q 'nothing sent: no allowed projects' <<<"$out" || fail "--waste with no list says why" "$out"
+echo '{"retro":{"waste":{"projects":["~/proj"]}}}' > "$root/.claude/coordination.local.json"
+out=$(run --waste "$root" 2>&1) && fail "--waste with no cap" "$out"
+grep -q 'nothing sent: no cap' <<<"$out" || fail "--waste with no cap says why" "$out"
+echo '{"retro":{"waste":{"cap":5,"projects":["~/proj"]}}}' > "$root/.claude/coordination.local.json"
+out=$(XDG_CONFIG_HOME=$tmp/.config run --install --waste "$root")
+wpf=$(ls "$tmp"/Library/LaunchAgents/session-orchestration.waste.proj-*.plist); wlb=$(basename "$wpf" .plist); p=$(cat "$wpf")
+grep -q 'The first run starts now unless one is recorded .*under \$5\.' <<<"$out" && ! grep -q crontab <<<"$out" || fail "--install --waste says it sends" "$out"
+grep -q '<dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>' <<<"$p" && ! grep -q Weekday <<<"$p" &&
+  [ "$(grep -A2 -- '<string>--waste</string>' <<<"$p" | tr -d ' \n')" = "<string>--waste</string><string>--scheduled</string><string>$root</string>" ] &&
+  grep -qF "<key>XDG_CONFIG_HOME</key><string>$tmp/.config</string>" <<<"$p" || fail "the waste plist" "$p"
+grep -q "^bootstrap gui/$(id -u) $wpf$" "$tmp/launchctl.calls" && [ -f "$pf" ] || fail "--install --waste loads its own agent" "$(cat "$tmp/launchctl.calls")"
+for out in "$(run --status --waste "$root")" "$(run --status --waste)"; do
+  grep -qF "$wlb · $root · loaded · cap \$5 · projects $HOME/proj" <<<"$out" && grep -q 'last run: none' <<<"$out" || fail "--status --waste" "$out"
+done
+! grep -qF "$wlb" <<<"$(run --status)" || fail "--status lists the weekly agents alone" ""
+run --uninstall --waste "$root" >/dev/null
+[ ! -e "$wpf" ] && [ -f "$pf" ] && grep -q "^bootout gui/$(id -u)/$wlb$" "$tmp/launchctl.calls" || fail "--uninstall --waste removes its own agent alone" ""
 # --uninstall
 run --uninstall "$root" >/dev/null
 [ ! -e "$pf" ] && grep -q "^bootout gui/$(id -u)/$lb$" "$tmp/launchctl.calls" || fail "--uninstall" ""

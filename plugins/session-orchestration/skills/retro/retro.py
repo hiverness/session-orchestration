@@ -259,7 +259,7 @@ def project_filter(arg):
 
 def first_cwd(f):
     """The folder transcript F's session started in, or None."""
-    return next((o["cwd"] for _, o in lines(f) if isinstance(o.get("cwd"), str)), None)
+    return next((o["cwd"] for _, o in lines(f) if isinstance(o, dict) and isinstance(o.get("cwd"), str)), None)
 
 
 def project_root_filter(arg):

@@ -103,8 +103,15 @@ def private(no_deny=False):
 
 
 PRIVATE = None
+HOLD = None   # waste-monthly.py's test: HOLD(transcript, excerpt) says why a session stays back, "" when it may go
 PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)")
 B64 = re.compile(r"(?<![\w+/])(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*[A-Z])[A-Za-z0-9+/]{40,}={0,2}")
+
+
+def cut_at(s, n):
+    """retro.clip with a cut marked: waste-monthly.py must know a path's clipped end from a whole one."""
+    c = retro.clip(s, n + 1)
+    return c if len(c) <= n else c[:n - 1] + "…"
 
 
 def clean(s):
@@ -123,7 +130,7 @@ def scrub(s, n):
     s, cap = str(s), max(4 * n, 2000)
     if len(s) > cap:   # the token the cap splits could be a key's head, too short left for a mask to know it: dropped
         s = re.sub(r"\S+$", "", s[:cap])
-    return retro.clip(clean(s), n)
+    return cut_at(clean(s), n)
 
 
 def call(b):
@@ -143,7 +150,7 @@ def call(b):
     elif "to" in i or "message" in i:
         a = f'to={i.get("to", "")} {i.get("message") or i.get("report") or ""}'
     else:
-        a = json.dumps(i)
+        a = json.dumps(i, ensure_ascii=False)   # escaped, a non-Latin name would pass the private pattern
     return f"{nm}: {a}"
 
 
@@ -202,7 +209,7 @@ def excerpt(f):
                     continue
                 rc = b.get("content")
                 rc = rc if isinstance(rc, str) else " ".join(x.get("text", "") for x in rc or [] if isinstance(x, dict))
-                label = retro.clip(uses.get(b.get("tool_use_id"), "?"), 60)
+                label = cut_at(uses.get(b.get("tool_use_id"), "?"), 60)
                 if pd.get("decision") == "reject":
                     row(ts, "D", f"{label} -> {rc}", 200)
                 elif b.get("is_error"):
@@ -284,6 +291,9 @@ def build(d, days="30", *opts):
             continue
         proj = os.path.basename(os.path.dirname(f)).replace(home_enc, "")
         text, cut = timeline(h, rows, proj)
+        if HOLD and (why := HOLD(f, text)):
+            skip[why] += 1
+            continue
         items.append((h["t0"] or "", os.path.basename(f)[:-6], proj, h, text, cut))
     items.sort(key=lambda x: x[:2])
     with open(os.path.join(d, "requests.jsonl"), "w") as rq, open(os.path.join(d, "sessions.tsv"), "w") as ix:
@@ -307,6 +317,7 @@ def build(d, days="30", *opts):
     print(f"wrote {d}/requests.jsonl and {d}/sessions.tsv")
     if items:
         print("\n--- first excerpt, as sent (first 40 rows) ---\n" + "\n".join(items[0][4].splitlines()[:42]))
+    return len(items), retro.usd(tin, tout, 0, 0, "claude-sonnet-5-5") / 2
 
 
 LOST = "\nThe batch may exist: check the Console's batches before sending again."
@@ -349,8 +360,11 @@ def send(d, *opts):
     for r in reqs:
         r["params"]["model"] = model
     b = json.loads(api(API, {"requests": reqs}))
-    with open(os.path.join(d, "batches.tsv"), "a") as f:
-        f.write(f"{b['id']}\t{model}\t{len(reqs)}\t{b.get('created_at', '')}\n")
+    p = os.path.join(d, "batches.tsv")   # replaced whole: a cut-off write would lose the batch's id
+    old = open(p).read() if os.path.isfile(p) else ""
+    with open(p + ".part", "w") as f:
+        f.write(old + f"{b['id']}\t{model}\t{len(reqs)}\t{b.get('created_at', '')}\n")
+    os.replace(p + ".part", p)
     with open(sent_f, "a") as f:
         f.writelines(f"{b['id']}\t{r['custom_id']}\n" for r in reqs)
     print(f"sent {len(reqs)} requests as batch {b['id']} ({model}): {b.get('processing_status')}")

@@ -115,8 +115,9 @@ report lists the headings in that order too. A `retro-run` start splits them: on
   it shows what a doc split or a path-scoped rule saved, and which doc grew.
 - `waste-batch.py`, beside it: an occasional deep pass for the waste the counts miss, a model reading each session's
   scrubbed timeline by the Message Batches API (about 2¢ a session on Sonnet 5.5). It spends the user's money and
-  sends transcripts off the machine, so a run never sends it, scheduled or not: propose it, and the user runs it.
-  Its flow: `sections/waste.md`.
+  sends transcripts off the machine, so a retro run never sends it: propose it, and the user runs it. Its flow:
+  `sections/waste.md`. `waste-monthly.py` is the same pass once a month on a schedule the user installs
+  (`features/retro.md`, The monthly waste run).
 - `bug-batch.py`, beside it: not a retro section but the same batch code, over a repo's merged code: a model reads what
   landed on origin/main since the last hunt together and a second batch checks each bug it names (`python3 -I
   bug-batch.py` prints its usage and settings). It spends the user's money and sends code off the machine, so a retro
@@ -259,6 +260,7 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
 | `retro-run --uninstall ROOT` | unloads and deletes it |
 | `retro-run --status [ROOT]` | label, loaded or not, schedule, account, last start and next due per scope, and `SCOPE: retro overdue: …` when its newest report is over 8 days old; then each open run (no report yet): `run S-N: GROUP STATE · … · writer not started (retro-run --join DIR)` or `writer started (ID8), no report yet`, a group's state its status line, `running (ID8)` or `missing (session ended)` (no ROOT: every agent) |
 | `retro-run --bug-hunt [--install\|--uninstall\|--status] ROOT [--now] [--dry-run]` | weekly bug hunt (`bug-batch.py run --tell`) over `retro.bug_hunt.repos` under `retro.bug_hunt.cap` (`features/retro.md`, The weekly bug hunt) |
+| `retro-run --waste ROOT [--now] [--dry-run]` | the monthly waste run, with `--install`, `--uninstall` and `--status` of its own (`features/retro.md`, The monthly waste run) |
 
 - **Missed runs**: launchd starts a calendar time missed in sleep at wake; `RunAtLoad` calls the launcher at each
   login, for a time missed while off or logged out. The due check (a stamp per root and scope in the project's state
@@ -274,4 +276,5 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
 - **The old cron line** (`retro-weekly`) still works: both call `retro-run ROOT` and log the install
   command. `--install` prints the command that removes that root's line.
 
-Self-tests: `bash retro.test.sh` and `bash retro-run.test.sh` (each prints `ok`).
+Self-tests: `bash retro.test.sh`, `bash retro-run.test.sh`, `bash waste-batch.test.sh` and `bash waste-monthly.test.sh`
+(each prints `ok`).
