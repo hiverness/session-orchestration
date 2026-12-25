@@ -9,8 +9,8 @@ LANDING.md says what to do once you know whose red it is (rerun a runner-less jo
 coordinator). This is how sessions found out. Run each `gh` command alone in its own call.
 
 1. **Which job and step.** `gh pr checks <N> -R OWNER/REPO` names the failing check; `gh run view <RUN> -R OWNER/REPO`
-   lists its jobs with their ids. `shell (ubuntu-latest)` and `shell (macos-latest)` only sum up the `ubuntu (N)` and
-   `macos (N)` jobs that ran the suites: read the red one of those (its last lines name the failed suites). A job with no failed-step log (cancelled, timed out):
+   lists its jobs with their ids. `shell (ubuntu-latest)` only sums up a PR's `ubuntu (N)` jobs, which ran the
+   suites; `macos (N)` jobs run on `main` only. Read the red one of those (its last lines name the failed suites). A job with no failed-step log (cancelled, timed out):
    `gh api repos/OWNER/REPO/actions/jobs/<JOB> --jq '.steps[] | "\(.name)\t\(.conclusion)"'`. A failed job (not a
    cancelled one) gets a label from the run's `triage` job (`.github/ci-triage.sh`, Haiku on step 3 below): `gh run view <RUN> -R OWNER/REPO` lists its
    `ci-triage` notice, `flake: …` or `real: …`. A hint that tells you where to look first; step 3 still decides.
@@ -26,10 +26,11 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
      locally, and `git log --oneline -3 origin/main -- <that test file>` shows nothing new: a flake candidate. Check it
      failed the same way elsewhere: `gh run list -R OWNER/REPO -w test --status failure -L 10`, then
      `gh run view <OTHER> -R OWNER/REPO --log-failed | grep -m3 FAIL` for each.
-   - Fails on Ubuntu only: a BSD/GNU or bash 3.2/5 difference (the ones already hit: `tail -r`, `sed -i ''`,
+   - `macos (N)` red on `main` after a green PR: the PR never ran on macOS, so suspect the landing itself first.
+   - Fails on one OS only: a BSD/GNU or bash 3.2/5 difference (the ones already hit: `tail -r`, `sed -i ''`,
      `date -v`, main vs master, `VAR=x` before an outer `$(…)`).
 4. **Act.**
-   - A runner-less cancel on a PR: `rerun-runnerless.yml` reruns it by itself, up to 3 times: look again in a minute.
+   - A runner-less cancel on `main`: `rerun-runnerless.yml` reruns it by itself, up to 3 times: look again in a minute.
    - A flake, or a runner-less cancel nothing reran: `gh run rerun <RUN> -R OWNER/REPO --failed` (denied in a background
      session: hand the user the command with `hand_command`), then
      `gh run watch <RUN> -R OWNER/REPO --exit-status --interval 60`; on a rerun it can exit 0 with a job still

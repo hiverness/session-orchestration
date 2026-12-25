@@ -66,7 +66,7 @@ grep -qx '::notice title=ci-triage::flake: foo.test.sh timed out on the runner' 
 grep -qxF 'repos/o/r/actions/workflows/test.yml/runs?branch=main&per_page=6' "$t/runs.args" || fail "default URL" "$(cat "$t/runs.args")"
 grep -qxF '## Recent test.yml runs on main, newest first (conclusion, sha, title)' <<<"$u" || fail "default heading" "$u"
 s=$(jq -r .system "$b")
-grep -qxF 'You triage a failed CI run of a shell-script repository (test.yml: shell suites on Ubuntu and macOS, and a plugin job).' <<<"$s" ||
+grep -qxF 'You triage a failed CI run of a shell-script repository (test.yml: shell suites on Ubuntu, on main on macOS too, and a plugin job).' <<<"$s" ||
   fail "default repo kind" "$s"
 grep -qxF "_One Haiku call on the failed jobs' logs: a hint, check it before a rerun or fix._" "$t/summary" ||
   fail "the summary's last line" "$(cat "$t/summary")"

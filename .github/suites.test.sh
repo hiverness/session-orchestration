@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # suites.sh: in this repo the shards together are every tracked suite and every section it would run itself, each once;
-# in a fixture repo a new suite needs no list, a failing one fails its shard, and scope tells docs from code.
+# in a fixture repo a new suite needs no list, and a failing one fails its shard.
 set -euo pipefail
 export LC_ALL=C
 s=$(cd "$(dirname "$0")" && pwd)/suites.sh
@@ -34,12 +34,4 @@ rc=0; out=$("$s" run 1 1) || rc=$?
 [ "$rc" = 1 ] && grep -qx 'ran new' <<<"$out" && grep -qx 'ran s: .*' <<<"$out" && grep -qx '== failed in shard 1 of 1: new.test.sh' <<<"$out" ||
   fail "a failing new suite (exit $rc): $out"
 
-scope() { local got; got=$("$s" scope "${2:-HEAD^}"); [ "$got" = "$1" ] || fail "$3: $got, not $1"; }
-scope full '' 'a suite'
-echo hi > README.md; commit; scope docs '' 'a .md file'
-scope full HEAD~2 'a suite before the docs'
-mkdir -p p/templates; echo hi > p/templates/x.md; commit; scope full '' 'a template a script copies'
-git mv a.test.sh a.md; commit; scope full '' 'a suite renamed to .md'
-scope full 0000000000000000000000000000000000000000 'an unknown base'
-scope full HEAD 'no change'
 echo ok

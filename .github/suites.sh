@@ -5,8 +5,6 @@
 #   suites.sh shard I N     the units of shard I of N, the same way, longest first
 #   suites.sh run I N       run them: whole suites one after another, since many check their own speed, and a sectioned
 #                           suite once with its sections' names, which it runs a few at a time itself. Exits 1 if any failed.
-#   suites.sh scope BASE    `docs` when BASE..HEAD changes only *.md files, none of them one a script parses or copies;
-#                           else, or in doubt, `full`
 # shortcut: a unit's line count stands in for its time (about 0.2 s a line on both big suites); weigh by measured
 # seconds if one shard keeps finishing long after the others.
 set -euo pipefail
@@ -39,22 +37,9 @@ run() {
   [ ${#bad[@]} -eq 0 ] || { echo "== failed in shard $1 of $2: ${bad[*]}"; exit 1; }
   echo "ok: $(wc -l <<<"$units" | tr -d ' ') units in shard $1 of $2"
 }
-scope() {
-  local files f
-  files=$(git diff --name-only --no-renames "$1" HEAD 2>/dev/null) && [ -n "$files" ] || { echo full; return; }
-  while IFS= read -r f; do
-    case $f in
-      */templates/*.md | */status-reference.md | */worker.md) echo full; return ;;
-      *.md) ;;
-      *) echo full; return ;;
-    esac
-  done <<<"$files"
-  echo docs
-}
 case "${1:-} $#" in
   'list 1') list ;;
   'shard 3') shard "$2" "$3" ;;
   'run 3') run "$2" "$3" ;;
-  'scope 2') scope "$2" ;;
-  *) echo "usage: suites.sh list | shard I N | run I N | scope BASE" >&2; exit 2 ;;
+  *) echo "usage: suites.sh list | shard I N | run I N" >&2; exit 2 ;;
 esac
