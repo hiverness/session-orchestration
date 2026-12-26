@@ -3490,6 +3490,20 @@ printf '%s\n' '{"type":"user","timestamp":"2026-10-18T10:00:00Z","message":{"con
 out=$(run --peek "${pid:0:8}")
 grep -q '^Work on ABC-50$' <<<"$out" && grep -q '^Running them\.$' <<<"$out" && grep -q '^→ Bash: Run the tests' <<<"$out" &&
   ! grep -q 'subagent\|system-reminder' <<<"$out" && grep -q '^_Now: ' <<<"$out" || { echo "peek failed: $out"; exit 1; }
+# --last: its own last text whole (peek cuts each at 600), not a later tool call, over 2000 rows back too, nor an API error after it; none yet: exit 1.
+cp "$proj/$pid.jsonl" "$tmp/peek.bak"
+long=$(printf 'word %.0s' {1..200})END
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$long"'"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}' >> "$proj/$pid.jsonl"
+out=$(run --peek --last "${pid:0:8}")
+grep -q 'END$' <<<"$out" && ! grep -q 'Running them\|→\|_Now' <<<"$out" && ! run --peek "$pid" | grep -q 'END$' || { echo "peek --last: $out"; exit 1; }
+awk 'BEGIN { for (i = 0; i < 2000; i++) print "{}" }' >> "$proj/$pid.jsonl"
+out=$(run --peek --last "$pid"); grep -q 'END$' <<<"$out" || { echo "peek --last, 2000 rows on: $out"; exit 1; }
+echo '{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: limit"}]}}' >> "$proj/$pid.jsonl"
+out=$(run --peek --last "$pid"); grep -q 'END$' <<<"$out" && ! grep -q 'API Error' <<<"$out" || { echo "peek --last, API error: $out"; exit 1; }
+mv "$tmp/peek.bak" "$proj/$pid.jsonl"
+echo '{"type":"user","message":{"content":"Work on ABC-51"}}' > "$proj/dddddddd-2222-3333-4444-555555555555.jsonl"
+rc=0; out=$(run --peek --last dddddddd) || rc=$?; [ "$rc" = 1 ] && [[ $out == 'no text of its own yet'* ]] || { echo "peek --last, no text: $rc $out"; exit 1; }
+rm "$proj/dddddddd-2222-3333-4444-555555555555.jsonl"
 [ "$(run --peek 'x*'; echo $?)" != 0 ] || { echo "peek took a bad id"; exit 1; }
 # --search: retro.py search over this account's transcripts (retro.test.sh covers the rest); TEXT is required.
 [ "$(run --search 'running THEM')" = "cccccccc · - · claude: Running them." ] && ! run --search 2>/dev/null &&

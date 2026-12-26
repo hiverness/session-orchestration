@@ -69,7 +69,8 @@ state is in `replies/<KEY>.md`, and a stopped session can be resumed. Every othe
 except a stale prompt's under `approvals.delegate` ([below](#stale-prompts)).
 
 Only when the old context is really needed: resume it by hand with auto-compaction at 200K (your host doc's resume
-call). A message to a live session is fine: nothing is re-read from cold.
+call). A message to a live session idle under an hour is fine: nothing is re-read from cold. Past an hour its prompt
+cache has expired and its next turn pays for the whole context again: check its size first, as for a resume.
 
 ## After a restart
 
