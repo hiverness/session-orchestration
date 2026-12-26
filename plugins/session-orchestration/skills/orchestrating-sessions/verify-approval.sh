@@ -7,7 +7,7 @@
 #        EOF
 # The quote comes on stdin and is only ever handled as data (jq --arg), never by the shell.
 # Checks:
-#  1. sessionId is a UUID, and cwd is this project (equal to, inside, or containing $PWD).
+#  1. sessionId is a UUID (or the Desktop sender's own `local_<uuid>`), and cwd is this project (equal to, inside, or containing $PWD).
 #  2. The sender (the message's from-name) is that session: its transcript (under this session's account's config
 #     dir, or with features.accounts any account sharing its transcript store) shows no bg turn, the sender's name,
 #     and a SendMessage of this whole relay (Quote, the Action given as <action>, Source), running or stopped since.
@@ -45,7 +45,8 @@ quotes_def='def quotes: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub(
 
 . "$(dirname "$0")/../../lib.sh" || reject "lib.sh not found"
 uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-[[ $id =~ ^$uuid$ ]] || reject "sessionId is not a UUID"
+src=$id   # the Source as the relay wrote it: its transcript proof below looks for these exact words
+[[ $id =~ ^(local_)?$uuid$ ]] || reject "sessionId is not a UUID"
 [ -n "$key" ] && [ -n "$sender" ] && [ -n "$q" ] || reject "missing sender, task key or quote"
 # A card's click in the hivemind app (interfaces/app.md, Queued asks) approves nothing, whosever message it is in.
 ! grep -qE '^[[:space:]]*Answer to your ask [^[:space:]]+ \(id [^)]+\), clicked in the app: ' <<<"$q" || reject "an answer clicked on a card in the app approves no action: run the action, and its own card asks the user"
@@ -54,6 +55,32 @@ case "$PWD/" in "$cwd"/*) ;; *) case "$cwd/" in "$PWD"/*) ;; *) reject "source c
 # The source session's transcript (lib.sh's list_sessions: with features.accounts on, a coordinator under ~/.claude is
 # found by a worker under CLAUDE_CONFIG_DIR=~/.claude-work, both sharing the transcript store).
 CUR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; CUR=${CUR%/}
+# sent_in FILE: when that transcript sent this whole relay (epoch s), else why it doesn't count: bg, name, none.
+desk=
+sent_in() {
+  [ -z "$action" ] || [ ! -f "$1" ] || jq -rn --arg rl "APPROVAL relayed from the user"$'\n'"Quote: $q"$'\n'"Action: $action"$'\n'"Source: $src $cwd" --arg n "$sender" --argjson desk "$([ -n "$desk" ] && echo true || echo false)" "$quotes_def"'($rl | quotes) as $rl |
+    reduce inputs as $e ({bg: false, named: $desk, at: null};
+      if $e.sessionKind == "bg" then .bg = true
+      elif $e.type == "agent-name" and $e.agentName == $n then .named = true
+      elif $e.type == "assistant" and any($e.message.content[]?; .type == "tool_use" and .name == "SendMessage"
+             and (.input.message? | strings | quotes | contains($rl))) then .at = $e.timestamp
+      else . end)
+    | if .bg then "bg" elif .named | not then "name" elif .at == null then "none"
+      else .at | sub("\\.[0-9]+Z$"; "Z") | fromdate end' "$1" || echo unreadable
+}
+# A Desktop coordinator may write its sidebar id as the Source too: only its own (the sender's), read as the CLI
+# session of the app's record that sent this relay last (a /clear or resume moves it), else the first with a transcript.
+if [[ $src == local_* ]]; then
+  [ "$sender" = "$src" ] || reject "a Desktop Source (local_…) isn't the sender's own id"
+  id= desk=$src at=0
+  while IFS= read -r i; do
+    t=$CUR/projects/$(enc_path "$cwd")/$i.jsonl
+    [[ $i =~ ^$uuid$ ]] && [ -f "$t" ] || continue
+    id=${id:-$i} s=$(sent_in "$t")
+    [[ ! $s =~ ^[0-9]+$ ]] || [ "$s" -le "$at" ] || id=$i at=$s
+  done < <(desk_ids "$src")
+  [ -n "$id" ] || reject "no transcript for the Desktop source session in this account's transcript store"
+fi
 f=$CUR/projects/$(enc_path "$cwd")/$id.jsonl
 # A Claude Code Desktop coordinator's from-name is its sidebar id, `local_<uuid>`, mapped to the Source's CLI session
 # id by the app's record (lib.sh desk_ids). Any session may take that name, so it verifies only by its transcript's
@@ -76,16 +103,7 @@ ref=$(date +%s)
 # and sent this whole relay (SendMessage). It holds, running or stopped, so it goes first: the session listing it
 # spares runs `claude agents` once per account, which took past the hook's 60 s on a loaded machine. The quote's age
 # then counts to that send.
-sent=
-[ -z "$action" ] || [ ! -f "$f" ] || sent=$(jq -rn --arg rl "APPROVAL relayed from the user"$'\n'"Quote: $q"$'\n'"Action: $action"$'\n'"Source: $id $cwd" --arg n "$sender" --argjson desk "$([ -n "$desk" ] && echo true || echo false)" "$quotes_def"'($rl | quotes) as $rl |
-    reduce inputs as $e ({bg: false, named: $desk, at: null};
-      if $e.sessionKind == "bg" then .bg = true
-      elif $e.type == "agent-name" and $e.agentName == $n then .named = true
-      elif $e.type == "assistant" and any($e.message.content[]?; .type == "tool_use" and .name == "SendMessage"
-             and (.input.message? | strings | quotes | contains($rl))) then .at = $e.timestamp
-      else . end)
-    | if .bg then "bg" elif .named | not then "name" elif .at == null then "none"
-      else .at | sub("\\.[0-9]+Z$"; "Z") | fromdate end' "$f") || sent=unreadable
+sent=$(sent_in "$f")
 # Only a send within MAX_AGE_H skips the listing: an older one verifies only from a stopped source (a running one counts
 # the quote's age to now), so the listing decides.
 if [[ $sent =~ ^[0-9]+$ ]] && [ "$sent" -ge $(( ref - max_age_h * 3600 )) ]; then ref=$sent

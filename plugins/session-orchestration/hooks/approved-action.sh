@@ -180,18 +180,19 @@ first_prompt() {
 }
 # own_key: this session's task key as context-watch.sh's relay check takes it: a task's or chunk's in its cached .kind,
 # else (a keyless task, one keyed only by its given name (N `named`), or no .kind yet) the one its first prompt starts with (`Work on X`, `Session task: X`,
-# `Task X (KIND)`; a `Task X:` one only as the session's name, which the caller tries anyway); none for another kind (a sub-coordinator's KEY is its big task's).
+# `Task X (KIND)`; a `Task X:` one only as the session's name, which the caller tries anyway), else its `Task key: X` line's (lib.sh brief_key); none for another kind (a sub-coordinator's KEY is its big task's).
 own_key() {
-  local ck=task tk= tn= l
+  local ck=task tk= tn= l fp
   [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] || return 0
   [ ! -f "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" ] ||
     read -r ck tk tn _ < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind" || :
   case $ck in task|chunk) ;; *) return 0 ;; esac
   [ "$tk" != - ] || tk=
   if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tn" = named ]; } && [ -f "$tp" ]; then
-    l=$(first_prompt "$tp" | grep -m1 . || :)
+    fp=$(first_prompt "$tp") || :; l=$(grep -m1 . <<<"$fp" || :)
     [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
-       ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}
+       ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || { tk=${BASH_REMATCH[2]}; fp=; }
+    [ -z "$fp" ] || { l=$( . "$here/../lib.sh" >/dev/null 2>&1; brief_key "$fp") || :; tk=${l:-$tk}; }
   fi
   printf '%s' "$tk"
 }
@@ -1690,7 +1691,7 @@ while [ -f "$f" ] && (( hops++ < 20 )); do
     (if .type == "user" then .origin elif .type == "attachment" and .attachment.type == "queued_command" then .attachment.origin else null end) as $o
     | select($o.kind? == "peer" and (($o.from // "") | startswith("uds:")) and ($o.handback | not))
     | ($o.body // "") as $b
-    | $b | [scan("APPROVAL relayed from the user\\nQuote: ([\\s\\S]*?)\\nAction: ([^\\n]*)\\nSource: ([0-9a-f-]{36}) ([^\\n]+)")]
+    | $b | [scan("APPROVAL relayed from the user\\nQuote: ([\\s\\S]*?)\\nAction: ([^\\n]*)\\nSource: ((?:local_)?[0-9a-f-]{36}) ([^\\n]+)")]
     | .[] | {name: $o.name, quote: .[0], action: .[1], sid: .[2], scwd: .[3], tp: $f}' "$f" 2>/dev/null)${relays:+
 $relays}" || exit 1   # the predecessor's go first: older, and the loop below reads newest first
   first=$(first_prompt "$f")
@@ -1869,10 +1870,16 @@ while IFS= read -r r; do
     # session's name>, approved under <that key>)", verified with that key.
     # (A sentence's closing . after the bracket is allowed: it claims nothing. The name may hold spaces: a title.)
     if [ -z "$key" ] && { [ "$kind" = merge ] || [ "$kind" = create ]; } && [[ $act =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]]; then
-      nm=${BASH_REMATCH[1]} under=${BASH_REMATCH[3]}
+      nm=${BASH_REMATCH[1]} under=${BASH_REMATCH[3]} ownk=
+      # The bracket may hold this session's task key, not its name (a readable title, #734): a merge is then held to the
+      # "approved under" rule below, a create to that key.
+      if [ "$nm" != "$me" ] && [ -z "$under" ]; then
+        [ -n "$otk_done" ] || otk=$(own_key) otk_done=1
+        [ "$nm" != "$otk" ] || { nm=$me; under=$otk; ownk=1; }
+      fi
       [ "$nm" = "$me" ] || hint=" (its Action names the session $nm, but this session is ${me:-unnamed})"
       # Under another key, the yes itself must speak of the landing: a yes to start some task approves no merge.
-      if [ -n "$under" ] && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
+      if [ -n "$under" ] && { [ "$kind" = merge ] || [ -z "$ownk" ]; } && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
         tried=${tried:-"the quote approved under $under doesn't speak of landing or merging"}; fault not-landing relay; continue; fi
       # (a yes asked under the name without its project prefix: verify-approval.sh takes the short key itself)
       [ "$nm" != "$me" ] || key=${under:-$me}
@@ -1930,10 +1937,17 @@ while IFS= read -r r; do
   # action): its stamp is its file's alone, which session-status --relay checks before printing its go note.
   ua=$action uj=$(jq -c "del(.tp)" <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" != 1 ] || ua=grant uj=grant
   [ "$(jq -r '.land // empty' <<<"$r")" != 1 ] || ua=land uj=land
+  # A Desktop sender may write either of its ids as the Source: one stamp for both, or one yes would run twice.
+  ou=; [ "$ua" != "$action" ] || [[ $(jq -r '.name // ""' <<<"$r") != local_* ]] || { ou=$uj; uj=$(jq -c '.sid = .name' <<<"$uj"); }
   ut=$(jq -r .tp <<<"$r"); [ "$(jq -r '.grant // empty' <<<"$r")" = 1 ] || { copy_root "$ut"; ut=$croot; }
   used=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$uj" | sha256_of | cut -c1-32)
   # a feature grant is used once per slice: the stamp the pane and session-status read (grants.sh feature_used_path)
   [ "$(jq -r '.feature // empty' <<<"$r")" != 1 ] || used=$(feature_used_path "$r" "$me") || exit 1
+  # (a relay used before that, stamped with its Source as written, stays used)
+  if [ -n "$ou" ] && [ ! -e "$used" ]; then
+    o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$ua" "$ou" | sha256_of | cut -c1-32)
+    [ ! -e "$o" ] || used=$o
+  fi
   # an action grant used before its stamp was keyed by its file (0.235.0 and older: its action and JSON) stays used
   if [ "$ua" = grant ] && [ ! -e "$used" ]; then
     o=~/.cache/session-status/approved/$(printf '%s|%s|%s' "$ut" "$action" "$(jq -c "del(.tp)" <<<"$r")" | sha256_of | cut -c1-32)

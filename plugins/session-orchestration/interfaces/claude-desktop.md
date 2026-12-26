@@ -125,6 +125,8 @@ questions in the app rather than through the coordinator. There:
   it) with title "NAME", model "M", effort "E", prompt: BRIEF` (exit 0): make that call, for a task the user asks to
   run as a sidebar session. `swarm model pick` prints the same model and effort as `start_session` arguments on stderr; the
   app runs an effort the model doesn't offer at one it does, so `get_session` may show another.
+- Start the prompt with `Work on KEY:`, or give it one line `Task key: KEY`, nothing else on it and above any pasted or fenced text (a plain word or a bare number isn't read as a key): under a readable title that line is how the
+  session's hook knows the key a relayed approval names.
 - `start_session` takes only the model and effort, so the session keeps every tool `swarm model pick`'s `--disallowedTools`
   would drop.
 - It can't run above your own model: it takes the same family or a cheaper one, so a higher `plan.models` kind (opus
@@ -142,6 +144,7 @@ questions in the app rather than through the coordinator. There:
 too: the app's record of it names the session (macOS). A relay from a Desktop coordinator comes from its `local_<uuid>`
 id; `verify-approval.sh` checks it only by the coordinator's transcript send of that relay (the Action line given,
 sent within the last 24 h or from a stopped coordinator), never by the listing, since any session can take that name.
+Its Source line may hold that same `local_<uuid>` or the CLI session id; another session's `local_…` id is refused.
 
 ## Handover
 

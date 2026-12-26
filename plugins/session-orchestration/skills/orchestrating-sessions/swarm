@@ -1931,7 +1931,7 @@ if [ "${1:-}" = --approvals ] || [ "${1:-}" = --relay ]; then
   # here, once the yes speaks of landing (the hook's rule), so the coordinator's command makes no approval claim itself.
   # Stays as is: a yes asked under the session's name without the project prefix, or an Action naming a tracker key
   # (KEY-fix, KEY-cN): the hook verifies those keys itself.
-  if [[ $action =~ ^(merge[[:space:]].*\()([A-Za-z0-9][A-Za-z0-9._-]*)\)[[:space:]]*$ ]] && [ "${BASH_REMATCH[2]}" != "$key" ] &&
+  if [[ $action =~ ^(merge[[:space:]].*\()([A-Za-z0-9][^(),]*)\)[[:space:]]*$ ]] && [ "${BASH_REMATCH[2]}" != "$key" ] &&
      ! grep -qE '[A-Z][A-Z0-9]+-[0-9]+' <<<"$action" &&
      ! { [[ $name == ?*-coordinator* ]] && [ "${BASH_REMATCH[2]}" = "${name%-coordinator*}-$key" ]; }; then
     # the answer itself, not the question it was asked under

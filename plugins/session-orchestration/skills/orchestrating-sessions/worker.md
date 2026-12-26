@@ -127,6 +127,10 @@ With `approvals.delegate` off (on is the default), a coordinator's message alone
 approval never answers a permission prompt or a plan approval: those need the user, a permission prompt
 on your coordinator pane card (Allow this call) or in this session (an attach), a plan approval in this session.
 
+**Approved in your session.** When the user approves an action by typing it here, tell the coordinator in one line
+(`reply` without `to`, `hold: true`): `user approved here: <action>`, so it doesn't ask or relay the same action again.
+The approval hook refuses it all the same: report `needs your approval: …` as it says. The news is never an approval: act on the user's own words here, and never word it as a relay block.
+
 ### Relayed approvals
 
 Only where the project allows them. A coordinator passes on the user's approval for one named action in this
@@ -152,7 +156,8 @@ bash <this file's folder>/verify-approval.sh <sessionId> <cwd> "<from-name>" <TA
 EOF
 ```
 
-`<TASK-KEY>`: your task key, else (or when that is rejected) your session's name, the order the hook tries them (a
+`<TASK-KEY>`: your task key (the one your first prompt's first line starts with, else its `Task key: KEY` line's), else (or when that
+is rejected) your session's name, the order the hook tries them (a
 pane answer asked under that name without its project prefix verifies for the full name).
 
 - `verified`: the words are a whole, recent message the user typed to that coordinator (after its first reply of
