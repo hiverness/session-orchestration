@@ -26,8 +26,22 @@
 #        cases tasks                 the project's deferred-task folder (defer-task): the state dir's
 #                                    projects/<root, encoded>/tasks, beside session-orchestration's files for it
 set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 TODAY=$(date +%F)
 die() { echo "$*" >&2; exit 2; }
+# check_secrets: reads text on stdin and refuses (exit 1) when secret-check flags it, naming only the secret kinds.
+check_secrets() {
+  local out rc kinds
+  [ -x "$here/secret-check" ] || die "secret-check missing at $here/secret-check"
+  out=$("$here/secret-check"); rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) kinds=$(awk '!seen[k = substr($0, index($0, ": ") + 2)]++ { s = s (s ? ", " : "") k } END { print s }' <<<"$out")
+       echo "refused: looks like a secret ($kinds). Reword without the secret and retry." >&2
+       exit 1 ;;
+    *) die "secret-check failed (exit $rc): refusing to write" ;;
+  esac
+}
 marked() { # DIR: the nearest folder up from DIR that session-orchestration set up (an adapter or its config)
   local d=$1
   while [ "$d" != / ]; do
@@ -123,6 +137,17 @@ add)
   [ -n "$title" ] && [ -n "$where" ] && [ -n "$found" ] && [ -n "$evidence" ] || die "title, --where, --found and --evidence are required"
   [ "$(printf '%s\n' "$title" "$where" "$found" "$suggested" "$ORIGIN" | wc -l | tr -d ' ')" = 5 ] || die "title, --where, --found, --suggested and --origin are one line each"
   [ "$(grep -c . <<<"$evidence")" -le 3 ] || die "--evidence: at most 3 lines"
+  body=$(
+    echo "# $title"
+    echo "- where: $where"
+    echo "- found while: $found"
+    echo "- ${ORIGIN:-project: $(root)}"
+    echo "- evidence: $(head -1 <<<"$evidence")"; tail -n +2 <<<"$evidence" | sed 's/^/  /'
+    [ -z "$suggested" ] || echo "suggested: $suggested"
+    echo "- seen: $TODAY"
+    echo "- status: open"
+  )
+  check_secrets <<<"$body"
   if [ -z "$new" ]; then
     sim=$(similar "$title" "$where")
     [ -z "$sim" ] || { printf 'similar open cases:\n%s\nthe same case: cases seen FILE; a new one: rerun with --new\n' "$sim"; exit 3; }
@@ -132,15 +157,7 @@ add)
   f=$STORE/$cat/$TODAY-$slug.md; n=2
   while [ -e "$f" ]; do f=$STORE/$cat/$TODAY-$slug-$n.md; n=$((n + 1)); done
   mkdir -p "$STORE/$cat" || die "can't create $STORE/$cat"
-  { echo "# $title"
-    echo "- where: $where"
-    echo "- found while: $found"
-    echo "- ${ORIGIN:-project: $(root)}"
-    echo "- evidence: $(head -1 <<<"$evidence")"; tail -n +2 <<<"$evidence" | sed 's/^/  /'
-    [ -z "$suggested" ] || echo "suggested: $suggested"
-    echo "- seen: $TODAY"
-    echo "- status: open"
-  } > "$f"
+  printf '%s\n' "$body" > "$f"
   echo "$f" ;;
 seen)
   f=${2:-}; [ -f "$f" ] || die "usage: cases seen FILE"
@@ -155,6 +172,7 @@ mark)
   case ${3:-} in sent) [ -n "${4:-}" ] || die "sent needs the URL"; s="sent $4" ;; fixed) [ -n "${4:-}" ] || die "fixed needs what changed"; s="fixed $4" ;;
     dropped) s=dropped ;; *) die "sent URL | fixed WHAT | dropped" ;; esac
   [[ $s != *$'\n'* ]] || die "one line"
+  check_secrets <<<"$s"
   # awk, not sed: a URL's # or & would be sed syntax.
   # A case with no status line gets one appended, so mark never exits 0 without writing.
   S="- status: $s" awk '/^- status: / && !d { print ENVIRON["S"]; d = 1; next } { print } END { if (!d) print ENVIRON["S"] }' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;

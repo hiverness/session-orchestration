@@ -31,6 +31,23 @@ d=$("$C" add features --new 'Hourly sign-in expiry' --where x --found f --eviden
 "$C" add misc t --where x --found f --evidence e 2>/dev/null; [ $? = 2 ] || fail "bad category"
 "$C" add bugfixes t --where x --found f --evidence $'1\n2\n3\n4' 2>/dev/null; [ $? = 2 ] || fail "4-line evidence"
 "$C" add bugfixes t --where x --found f --evidence e --suggested $'x\n- status: dropped' 2>/dev/null; [ $? = 2 ] || fail "newline in --suggested"
+# Secret refusal: cases add and cases mark refuse secrets before anything reaches disk, naming the kind without repeating the secret.
+s_tok="ghp""_a1b2c3d4e5f6g7h8i9j0k1l2"
+s_pw="hunter2Fake99"
+err=$("$C" --store "$T/sec-store" add bugfixes 'Token leak' --where login.sh:3 --found f --evidence "saw $s_tok in log" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 1 ] && [[ $err == *"GitHub token"* ]] && [[ $err != *"$s_tok"* ]] && [ ! -e "$T/sec-store" ] ||
+  fail "cases add secret refused before disk: rc=$rc err=$err"
+err=$("$C" --store "$T/sec-store" add bugfixes 'Pass leak' --where login.sh:3 --found f --evidence e --suggested "set password=$s_pw" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 1 ] && [[ $err == *"secret assignment"* ]] && [[ $err != *"$s_pw"* ]] && [ ! -e "$T/sec-store" ] ||
+  fail "cases add --suggested secret: rc=$rc err=$err"
+# Ordinary commit sha, session id and paths pass.
+okc=$("$C" --store "$T/sec-store" add bugfixes 'Commit 02bf34f0b3a5818006ef6300d4addf8933417539' --where /home/u/app/login.sh:12 \
+  --found '5cd9d4e1-c126-42c1-b814-84e52498fcec; deploy' --evidence 'Basic authentication failed on /home/u/app') && [ -f "$okc" ] ||
+  fail "cases add ordinary sha/uuid/path: $okc"
+err=$("$C" mark "$okc" fixed "set token=$s_pw" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 1 ] && [[ $err == *"secret assignment"* ]] && [[ $err != *"$s_pw"* ]] && grep -qx -- '- status: open' "$okc" ||
+  fail "cases mark secret refused without modifying file: rc=$rc err=$err"
+rm -rf "$T/sec-store"
 # seen, list, count, mark.
 "$C" seen "$b"; "$C" seen "$b"; sed -i.bak "s/^- seen: .*/- seen: 2026-01-01, $today/" "$b" && rm -f "$b.bak"
 [ "$("$C" list | head -1 | cut -f3)" = "$b" ] || fail "list order: $("$C" list)"

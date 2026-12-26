@@ -13,6 +13,9 @@ What one Claude Code session learns, the next one knows. Works in any project, w
 - **Project cases** (`cases`): friction the project caused a session (a host's sign-in, a misleading doc, a script
   that fails on a case it should handle), filed the moment it happens, deduplicated and counted, kept outside the
   repo in `~/.local/state` until a fix lands.
+- **Secret check** (`secret-check`, `memory-add` and PreToolUse hook): refuses writes to project memory files and
+  friction cases that look like a password, token, API key or private key before anything reaches disk, naming the
+  kind matched without repeating the secret.
 - **Deferred tasks** (`defer-task` skill): an out-of-scope bug, feature, refactor or docs/setup gap (coding task or not) noticed mid-task goes to
   `<bugfixes|features|refactorings>/` in the project's tasks folder (`cases tasks`: under `~/.local/state`, outside the
   repo) instead of derailing the task.

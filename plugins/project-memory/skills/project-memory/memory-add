@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Usage: memory-add [--root ROOT | --dir DIR] [--topic TOPIC]
+
+Reads one memory entry line from stdin, checks it with secret-check, and appends
+it to the project's memory topic file (default: misc.md).
+
+Resolution (--root ROOT, default: project root from cwd):
+  Follows a `Project memory: PATH` line in ROOT's CLAUDE.md, AGENTS.md or
+  CLAUDE.local.md (refusing any path outside ROOT and ROOT's state folder), else
+  ${XDG_STATE_HOME:-~/.local/state}/session-orchestration/projects/<enc_root>/memory.md.
+  --dir DIR uses DIR directly as the memory folder holding memory.md (and memory/).
+
+Refuses symlinks on the index, the memory/ folder and the topic file, refuses
+non-plain topic names, and refuses empty or multi-line input.
+
+Output:
+  Exit 0: prints the written file path to stdout.
+  Exit 1: secret refused; prints one line to stderr naming the matched secret
+          kind(s), never the secret itself. Nothing is written.
+  Exit 2: usage, validation, path/symlink or I/O error on stderr. Nothing written.
+"""
+import errno
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.md$")
+PROJECT_MEM_RE = re.compile(r"^[^`]*[Pp]roject memory[^`]*:\s*`([^`]+)`", re.M)
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def load_checker():
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "secret-check")
+    try:
+        loader = importlib.machinery.SourceFileLoader("secret_check", path)
+        spec = importlib.util.spec_from_loader("secret_check", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    except Exception as exc:
+        die(f"secret-check could not be loaded: {exc}")
+
+
+def expand_vars(p):
+    home = os.environ.get("HOME", os.path.expanduser("~"))
+    xdg = os.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    p = p.replace("$HOME", home).replace("${HOME}", home)
+    p = re.sub(r"\$\{XDG_STATE_HOME:?-([^}]*)\}", lambda _: xdg, p)
+    p = p.replace("$XDG_STATE_HOME", xdg).replace("${XDG_STATE_HOME}", xdg)
+    return os.path.expanduser(p)
+
+
+def enc_path(path):
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def default_root():
+    d = os.path.realpath(os.getcwd())
+    cur = d
+    while cur != os.path.dirname(cur):
+        if (
+            os.access(os.path.join(cur, ".claude", "session-status-adapter"), os.X_OK)
+            or os.path.isfile(os.path.join(cur, ".claude", "coordination.local.json"))
+        ):
+            return cur
+        cur = os.path.dirname(cur)
+    git_top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    top = git_top.stdout.strip() if git_top.returncode == 0 else ""
+    git_common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True,
+    )
+    common = git_common.stdout.strip() if git_common.returncode == 0 else ""
+    if common.endswith("/.git") and common[:-5] != top:
+        main_root = os.path.realpath(common[:-5])
+        cur = main_root
+        while cur != os.path.dirname(cur):
+            if (
+                os.access(os.path.join(cur, ".claude", "session-status-adapter"), os.X_OK)
+                or os.path.isfile(os.path.join(cur, ".claude", "coordination.local.json"))
+            ):
+                return cur
+            cur = os.path.dirname(cur)
+        return main_root
+    return os.path.realpath(top) if top else d
+
+
+def state_proj_dir(root_real):
+    xdg_raw = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(os.path.realpath(xdg_raw), "session-orchestration", "projects", enc_path(root_real))
+
+
+def is_within(path, base):
+    return path == base or path.startswith(base + os.sep)
+
+
+def has_symlink_under(path, base):
+    """True if any path component strictly inside base up to and including path is a symlink."""
+    rel = os.path.relpath(path, base)
+    if rel == "." or rel.startswith(".."):
+        return False
+    cur = base
+    for part in rel.split(os.sep):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return True
+    return False
+
+
+def claude_memory_line(root_real):
+    for name in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"):
+        fp = os.path.join(root_real, name)
+        if not os.path.isfile(fp) or os.path.islink(fp):
+            continue
+        try:
+            with open(fp, encoding="utf-8", errors="replace") as fh:
+                m = PROJECT_MEM_RE.search(fh.read())
+                if m:
+                    return m.group(1).strip().rstrip("/")
+        except OSError:
+            continue
+    return None
+
+
+def remap_allowed_prefix(cand_norm, pairs):
+    """Maps an allowed prefix (including symlinked system prefixes like /var -> /private/var) without resolving
+    in-project symlinks in the suffix."""
+    for alias, real_base in pairs:
+        if is_within(cand_norm, alias):
+            rel = os.path.relpath(cand_norm, alias)
+            mapped = real_base if rel == "." else os.path.normpath(os.path.join(real_base, rel))
+            if is_within(mapped, real_base):
+                return mapped, real_base
+    return None, None
+
+
+def resolve_index_from_root(root_arg):
+    if not os.path.isdir(root_arg):
+        die(f"not a directory: {root_arg}")
+    root_abs = os.path.normpath(os.path.abspath(root_arg))
+    root_real = os.path.realpath(root_arg)
+    xdg_raw = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    xdg_abs = os.path.normpath(os.path.abspath(xdg_raw))
+    proj_state = state_proj_dir(root_real)
+    proj_state_alias = os.path.join(xdg_abs, "session-orchestration", "projects", enc_path(root_real))
+
+    raw = claude_memory_line(root_real)
+    if raw:
+        expanded = expand_vars(raw)
+        cand = expanded if os.path.isabs(expanded) else os.path.join(root_real, expanded)
+        cand_norm = os.path.normpath(cand)
+        pairs = [
+            (root_real, root_real),
+            (root_abs, root_real),
+            (proj_state, proj_state),
+            (proj_state_alias, proj_state),
+        ]
+        mapped, allowed_base = remap_allowed_prefix(cand_norm, pairs)
+        if allowed_base is None:
+            die(f"refused: project memory path is outside {root_real} and its state folder")
+        if has_symlink_under(mapped, allowed_base) or os.path.islink(mapped):
+            die("refused: project memory index is or traverses a symlink")
+        if not is_within(os.path.realpath(mapped), allowed_base):
+            die(f"refused: project memory path escapes {allowed_base}")
+        index = mapped
+    else:
+        index = os.path.join(proj_state, "memory.md")
+        if has_symlink_under(index, proj_state) or os.path.islink(index):
+            die("refused: project memory index is or traverses a symlink")
+
+    if not os.path.isfile(index):
+        die(f"no project memory index found at {index}")
+    return index
+
+
+def resolve_target(index, topic, topic_explicit):
+    if os.path.islink(index):
+        die("refused: project memory index is a symlink")
+    mem_dir = os.path.join(os.path.dirname(index), "memory")
+    if os.path.islink(mem_dir):
+        die("refused: memory folder is a symlink")
+    if os.path.isdir(mem_dir):
+        target = os.path.join(mem_dir, topic)
+        if os.path.islink(target):
+            die(f"refused: topic file {topic} is a symlink")
+        if not os.path.isfile(target):
+            die(f"no topic file {topic} in {mem_dir}")
+        return target
+    # Flat memory.md (no memory/ topic folder)
+    if not topic_explicit or topic == "misc.md":
+        return index
+    die(f"no topic folder beside {index} for topic {topic}")
+
+
+def append_nofollow(target, line):
+    flags = os.O_RDWR | os.O_APPEND
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            die(f"refused: {target} is a symlink")
+        die(f"cannot open {target}: {exc.strerror or exc}")
+    try:
+        with os.fdopen(fd, "r+b") as fh:
+            fh.seek(0, os.SEEK_END)
+            needs_nl = False
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                needs_nl = fh.read(1) != b"\n"
+            fh.seek(0, os.SEEK_END)
+            payload = (("\n" if needs_nl else "") + line + "\n").encode("utf-8")
+            fh.write(payload)
+    except OSError as exc:
+        die(f"cannot write {target}: {exc.strerror or exc}")
+
+
+def main(argv=None):
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    args = list(sys.argv[1:] if argv is None else argv)
+    root_arg = None
+    dir_arg = None
+    topic_arg = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--root", "--dir", "--topic"):
+            if i + 1 >= len(args) or not args[i + 1]:
+                die(f"{a} needs a value")
+            val = args[i + 1]
+            if a == "--root":
+                root_arg = val
+            elif a == "--dir":
+                dir_arg = val
+            else:
+                topic_arg = val
+            i += 2
+        else:
+            die(f"unknown argument: {a}\nusage: memory-add [--root ROOT | --dir DIR] [--topic TOPIC]")
+
+    if root_arg is not None and dir_arg is not None:
+        die("use either --root or --dir, not both")
+
+    topic_explicit = topic_arg is not None
+    topic = topic_arg if topic_explicit else "misc.md"
+    if not topic.endswith(".md"):
+        topic += ".md"
+    if ".." in topic or "/" in topic or "\\" in topic or topic == "memory.md" or not TOPIC_RE.match(topic):
+        die(f"invalid topic name: {topic_arg or topic}")
+
+    if dir_arg is not None:
+        dir_clean = dir_arg.rstrip(os.sep) or os.sep
+        if os.path.islink(dir_clean) or not os.path.isdir(dir_clean):
+            die(f"refused: --dir is missing or a symlink: {dir_arg}")
+        index = os.path.join(os.path.realpath(dir_clean), "memory.md")
+        if os.path.islink(index) or not os.path.isfile(index):
+            die(f"no project memory index at {index}")
+    else:
+        index = resolve_index_from_root(root_arg if root_arg is not None else default_root())
+
+    target = resolve_target(index, topic, topic_explicit)
+
+    raw = sys.stdin.read()
+    if raw.endswith("\r\n"):
+        line = raw[:-2]
+    elif raw.endswith("\n"):
+        line = raw[:-1]
+    else:
+        line = raw
+    if not line.strip():
+        die("empty entry on stdin")
+    if "\n" in line or "\r" in line:
+        die("entry must be a single line")
+
+    sc = load_checker()
+    findings = sc.scan_text(line)
+    if findings:
+        kinds = ", ".join(dict.fromkeys(k for _, _, k in findings))
+        die(f"refused: looks like a secret ({kinds}). Reword without the secret and retry.", code=1)
+
+    append_nofollow(target, line)
+    print(target)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
