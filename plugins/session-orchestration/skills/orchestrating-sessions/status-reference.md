@@ -311,6 +311,9 @@ watcher or opened the pane), `Session task: KEY review` a review (no messages), 
   window, without a message.
 - **Hard** (past `handoff.hard_after` further, never closer than `handoff.stop_room` to the compaction): once, "stop now",
   from what's on disk, and a task or chunk's decided edits as the soft line asks.
+- **A handover already begun**: a coordinator that ran `swarm coord successor` (its `.succ` stamp, which its next
+  `swarm coord start` takes back) or is named `NAME-prev-K` is told at either line to finish that handover, not to start a
+  second successor. After a compaction it is told to run no Start (a begun one: unless the handover was called off).
 - **Window mismatch**: the thresholds assume `handoff.models.<model>.window`, else `compact.window`. The session's
   actual window is the host's compact-window setting, read from the environment, then the project's settings, then the
   user's (SOURCE `env`, `project`, `settings`; your host doc names them); in each settings file the model's
