@@ -8,8 +8,25 @@
 # The index's graduation count greps the transcripts of --root (default: the git main checkout, else the cwd).
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: an & in a replacement would expand to the match
-here=$(cd "$(dirname "$0")" && pwd)
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+here=$(cd "$(dirname "$self")" && pwd)
 die() { echo "$*" >&2; exit 2; }
+check_secrets() {
+  local out rc kinds
+  [ -x "$here/secret-check" ] || die "secret-check missing at $here/secret-check"
+  out=$("$here/secret-check"); rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) kinds=$(awk '!seen[k = substr($0, index($0, ": ") + 2)]++ { s = s (s ? ", " : "") k } END { print s }' <<<"$out")
+       echo "refused: looks like a secret ($kinds). Reword without the secret and retry." >&2
+       exit 1 ;;
+    *) die "secret-check failed (exit $rc): refusing to write" ;;
+  esac
+}
 dir=${1:-}; [ -n "$dir" ] && [[ $dir != -* ]] || die "usage: memory-init DIR [--dry-run] [--topic FILE TITLE TRIGGER]…"
 shift; dir=${dir%/}
 dry= root= topics=()
@@ -20,9 +37,10 @@ while [ $# -gt 0 ]; do
     --topic) [ $# -ge 4 ] && [[ $2 =~ ^[A-Za-z0-9._-]+\.md$ ]] && [ "$2" != misc.md ] && [ -n "$3" ] && [ -n "$4" ] ||
                die "--topic FILE TITLE TRIGGER: FILE a plain name ending .md, not misc.md (always there)"
              topics+=("$2" "$3" "$4"); shift 4 ;;
-    *) die "unknown argument: $1" ;;
+    *) die "unknown argument" ;;
   esac
 done
+[ ${#topics[@]} = 0 ] || check_secrets <<<"$(printf '%s\n' "${topics[@]}")"
 topics+=(misc.md "everything else" "nothing else fits")
 [ -n "$root" ] || { c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "${c##*/}" = .git ] && root=${c%/.git} || root=$(pwd -P); }
 enc_root=$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
