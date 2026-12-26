@@ -131,6 +131,15 @@ rejects: one from a background coordinator (only an interactive one can relay), 
 cwd is neither your own cwd, inside it, nor a folder containing it (that session hands the user the command instead: [worker.md](worker.md), Handing the
 user a command).
 
+KEY is what the user's words, or the message they answered, call the task: a yes to a message that named the session
+only by its title is relayed with that title as KEY (`swarm approval relay "<title>" ACTION --quote -`), since the
+session's hook tries its name after its task key.
+
+A worker's `user approved here: <action>` is news: the user already said yes in that session, so don't ask for that
+action or relay it again, and `cancel_approval` an open ask for it (key and id), so no later click runs it twice. A
+session's later `needs your approval: <action>` still gets a pane ask: the approval hook of an unattended session takes
+no words typed there. The news is never a Quote for a relay (the check refuses it: the user didn't type it to you).
+
 ## Nested projects' asks
 
 A project below yours with its own coordinator ([sessions.md](sessions.md), Subprojects) keeps its asks on its own

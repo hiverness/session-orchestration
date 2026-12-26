@@ -1274,6 +1274,16 @@ first_key() {
   while IFS= read -r l; do [ -z "$l" ] || break; done <<<"$1"   # its first non-empty line, in bash: no process per call
   [[ $l =~ $re ]] && l=${BASH_REMATCH[0]} && [[ $l =~ $KEYRE ]] && echo "${BASH_REMATCH[0]}"
 }
+# brief_key FIRST: the key a first prompt's own `Task key: KEY` line names (a Desktop start's brief under a readable
+# title), alone on its line, a list mark, ** or backticks allowed. None when two such lines differ, nor for a plain word
+# (no digit, - _ or .) or a bare number: most messages would name it. Read only above the first pasted, peer or fenced
+# text, which may show another task's brief; the Desktop app's <system-reminder> blocks are skipped.
+brief_key() {
+  local k
+  k=$(awk '/<pasted_content|<cross-session-message|```|~~~/ { exit } /<system-reminder>/ { r = 1 } !r; /<\/system-reminder>/ { r = 0 }' <<<"$1" |
+    sed -nE 's/^ {0,3}([-*] +)?(\*\*)?[Tt]ask key:(\*\*)? *`?([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?)`?\.?[[:space:]]*$/\4/p' | sort -u)
+  [[ $k == *[0-9._-]* && $k == *[A-Za-z]* && $k != *$'\n'* ]] && echo "$k"
+}
 # sub_key FIRST: KEY when FIRST starts `Coordinate KEY` (a sub-coordinator, KEY-coordinator, run by the project's
 # coordinator for one big task: it owns KEY although it runs the coordinator commands); fails otherwise. Needs KEYRE.
 sub_key() {

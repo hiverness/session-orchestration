@@ -15,7 +15,8 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   Next: <one line>
 - Send a report unasked only when you're done, blocked, a decision waits on the user or a handoff is
   ready, since the coordinator passes on what it gets: reply without `to`. A done passes reply's `done`;
-  a done with no decision passes `hold: true` (the rest go at once). A report page: only
+  a done with no decision passes `hold: true` (the rest go at once). The user approves an action by typing it
+  here: also send `user approved here: <action>`, `hold: true`, so it isn't asked again. A report page: only
   `python3 -I {dir}/../retro/retro.py html IN.md OUT.html`; don't open one you send: the coordinator opens it.
 - Keep working until done or blocked: don't end a turn to announce the next step or offer to go on;
   waiting on CI or a watcher, end it with no report. PR open: end the turn, never watch its CI (`gh pr checks

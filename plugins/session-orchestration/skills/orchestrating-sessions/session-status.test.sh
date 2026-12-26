@@ -6013,6 +6013,8 @@ out=$(ap --relay ABC-11 'merge acme/app#5 (abc-fix)' 2>/dev/null) &&
   [ "$out" = "$(blk 'ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?' 'merge acme/app#5 (abc-fix, approved under ABC-11)' "$cid")" ] &&
   out=$(ap --relay ABC-11 'merge acme/app#5 (ABC-11)' 2>/dev/null) && [[ $out == *$'\nAction: merge acme/app#5 (ABC-11)\n'* ]] ||
   { echo "--relay, approved under: $out"; exit 1; }
+out=$(ap --relay ABC-11 'merge acme/app#5 (Fix the relay hook)' 2>/dev/null) && [[ $out == *$'\nAction: merge acme/app#5 (Fix the relay hook, approved under ABC-11)\n'* ]] ||
+  { echo "--relay, approved under, a title: $out"; exit 1; }
 rc=0; out=$(ap --relay ABC-12 'merge acme/app#6 (abc-fix)' 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-12's answer doesn't speak of landing or merging"* ]] || { echo "--relay, a yes not to landing: $rc $out"; exit 1; }
 # Asked under the session's name without the coordinator's project prefix: relayed as given, the hook verifies the short key.
@@ -6141,6 +6143,13 @@ rc=0; out=$(ap --relay ABC-15 'merge acme/app#9 (ABC-15)' --quote - <<<'Yes, mer
 [ $rc = 1 ] && [[ $out == 'rejected: no recent message typed by the user'* ]] || { echo "--relay --quote -, words not typed: $rc $out"; exit 1; }
 rc=0; out=$(ap --relay ABC-15 --quote - <<<'Yes, merge ABC-15 once CI is green' 2>&1) || rc=$?
 [ $rc = 2 ] && [[ $out == 'usage: '* ]] || { echo "--relay --quote - without ACTION: $rc $out"; exit 1; }
+# KEY may be the session's title, when that is what the message the user answered called it (issue 734).
+{ jq -nc '{type: "assistant", message: {content: [{type: "text", text: "Go on with Fix the relay hook?"}]}}'
+  jq -nc --arg ts "$(at 0.06)" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "yes, go on"}}'; } >> "$proj/$cid.jsonl"
+out=$(ap --relay 'Fix the relay hook' 'approve the plan' --quote - <<<'yes, go on') && [[ $out == *$'\nAction: approve the plan\n'* ]] ||
+  { echo "--relay, a title as KEY: $out"; exit 1; }
+rc=0; out=$(ap --relay 'Fix the other hook' 'approve the plan' --quote - <<<'yes, go on' 2>&1) || rc=$?
+[ $rc = 1 ] && [[ $out == 'rejected: '* ]] || { echo "--relay, another title as KEY: $rc $out"; exit 1; }
 rc=0; out=$(ap --relay ABC-12 2>&1) || rc=$?
 [ $rc = 2 ] && [[ $out == "ABC-12's answer carries no Action"* ]] || { echo "--relay, no Action anywhere: $rc $out"; exit 1; }
 # the ask's own Action is held to the plain landing form too

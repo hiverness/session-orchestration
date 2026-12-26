@@ -70,9 +70,11 @@ if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && 
   tk= tn=; ck=task; [ ! -f "$s.kind" ] || read -r ck tk tn _ < "$s.kind"
   case $ck in task|chunk) ;; *) tk=- ;; esac
   if [ "$ck" = task ] && { [ -z "$tk" ] || [ "$tk" = - ] || [ "$tn" = named ]; }; then
-    l=$(cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh" >/dev/null 2>&1 && first_prompt "$tp" 50 | grep -m1 .)
+    fp=$(cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh" >/dev/null 2>&1 && first_prompt "$tp" 50); l=$(grep -m1 . <<<"$fp")
     [ "$tn" = named ] || tk=; [[ ! $l =~ ^[[:space:]]*([Ww]ork\ on|Session\ task:)\ +([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?) &&
-            ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || tk=${BASH_REMATCH[2]}
+            ! $l =~ ^[[:space:]]*(Task)\ +([A-Za-z0-9][A-Za-z0-9._-]*)\ +\( ]] || { tk=${BASH_REMATCH[2]}; fp=; }
+    # else the one a `Task key: KEY` line of that prompt names (a Desktop start under a readable title, #734)
+    [ -z "$fp" ] || { l=$(. "$here/../lib.sh" >/dev/null 2>&1; brief_key "$fp"); tk=${l:-$tk}; }
   fi
   [ "$tk" != - ] || tk=
   while IFS= read -r b; do
@@ -93,7 +95,7 @@ if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && 
     else v=${v:-verify-approval.sh failed}; out+="relay rejected: ${v#rejected: } ($a)"$'\n'; fi
   done < <(jq -c '.prompt // "" | [scan("<cross-session-message ([^>]*)>([\\s\\S]*?)</cross-session-message>")][]
     | (.[0] | capture("from-name=\"(?<n>[^\"]*)\"").n // "") as $n
-    | .[1] | [scan("APPROVAL relayed from the user\\nQuote: ([\\s\\S]*?)\\nAction: ([^\\n]*)\\nSource: ([0-9a-f-]{36}) ([^\\n]+)")][]
+    | .[1] | [scan("APPROVAL relayed from the user\\nQuote: ([\\s\\S]*?)\\nAction: ([^\\n]*)\\nSource: ((?:local_)?[0-9a-f-]{36}) ([^\\n]+)")][]
     | {from: $n, quote: .[0], action: .[1], sid: .[2], scwd: .[3]}' <<<"$input" 2>/dev/null)
   [ -z "$out" ] || { emit "${out%$'\n'}"; exit 0; }
 fi

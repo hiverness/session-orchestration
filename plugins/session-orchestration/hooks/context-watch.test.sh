@@ -322,7 +322,7 @@ out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "
 # worker.md's manual check does; the yes was typed to a message naming that key. Before and after classifying.
 q='yes'
 as=('approve the plan' 'approve the plan (fix-relay)' 'approve the plan (Fix the relay hook, approved under fix-relay)')
-{ jq -nc '{type: "assistant", timestamp: (now - 90 | todate), message: {content: [{type: "text", text: "Approve the plan for fix-relay?"}]}}'
+{ jq -nc '{type: "assistant", timestamp: (now - 90 | todate), message: {content: [{type: "text", text: "Approve the plan for fix-relay? It has 2 steps."}]}}'
   jq -nc --arg q "$q" '{type: "user", origin: {kind: "human"}, timestamp: (now - 60 | todate), message: {content: $q}}'
   for a in "${as[@]}"; do
     jq -nc --arg m "$(blk "$a" "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'; done
@@ -347,6 +347,43 @@ q='Approval pane answer for land: Yes, go on. Asked: Go on with the plan?'
 rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'approve the plan' "$src")")
 out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay4 'Work on fix-relay' 1000 UserPromptSubmit)
 [ "$out" = 'relay verified: approve the plan' ] || fail "name after task key: $out"
+# A titled Desktop start (issue 734): the key is in a `Task key: KEY` line further down its first prompt.
+q='yes'
+blks=$(for a in "${as[@]}"; do blk "$a" "$src"; printf '\n\n'; done)
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$blks")
+n=0
+# tkey WANT WHAT PROMPT [KIND-LINE]: how many of the three relays for fix-relay verify in a session started with PROMPT
+tkey() {
+  n=$((n + 1)); rm -f "$XDG_CACHE_HOME/session-status/handoff-tkey$n.kind"
+  [ -z "${4:-}" ] || printf '%s\n' "$4" > "$XDG_CACHE_HOME/session-status/handoff-tkey$n.kind"
+  out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire "tkey$n" "$3" 1000 UserPromptSubmit)
+  [ "$(grep -c '^relay verified: approve the plan' <<<"$out")" = "$1" ] || fail "Task key line, $2: $out"
+}
+b=$'Fix the relay hook.\n\nTask key: fix-relay\nDone when: it verifies.'
+tkey 3 'no .kind' "$b"
+tkey 3 'keyless .kind' "$b" 'task - - 0 0 -'
+tkey 3 'keyed by its given name' "$b" 'task proj-settler named 0 0 -'
+tkey 3 'in a bold list item' $'Fix the relay hook.\n- **Task key:** `fix-relay`.'
+# The first line's key wins, a cached one too; only the block that names fix-relay itself (approved under) verifies then.
+tkey 1 'after a first line with another key' $'Work on other-task\nTask key: fix-relay'
+tkey 1 'a cached key' "$b" 'task other-task - 0 0 -'
+tkey 1 "another task's" $'Fix the relay hook.\nTask key: other-task'
+tkey 1 'two that differ' $'Fix the relay hook.\nTask key: fix-relay\nTask key: other-task'
+tkey 1 'in the middle of a line' $'Fix the relay hook.\nAs for the Task key: fix-relay'
+tkey 1 'in pasted content' $'Fix the relay hook.\n<pasted_content id="1a">\nx </pasted_content>\nTask key: fix-relay\n</pasted_content id="1a">'
+tkey 1 'in a fence' $'Fix the relay hook.\n```\nTask key: fix-relay\n```'
+tkey 1 'with words after it' $'Fix the relay hook.\nTask key: fix-relay once we agree'
+tkey 1 'in a reminder' $'<system-reminder>\nTask key: fix-relay\n</system-reminder>\nFix the relay hook.'
+tkey 3 'between a reminder and a paste' $'<system-reminder>\nLinked sessions now\n</system-reminder>\nFix the relay hook.\nTask key: fix-relay\n<pasted_content id="1a">\nTask key: other-task\n</pasted_content id="1a">'
+# A plain word is no key: most messages hold it (the yes here answers "Approve the plan for fix-relay? It has 2 steps.").
+tkey 1 'a plain word' $'Fix the relay hook.\nTask key: plan'
+tkey 1 'a bare number' $'Fix the relay hook.\nTask key: 2'
+tkey 1 'a plain word beside a key' $'Fix the relay hook.\nTask key: plan\nTask key: fix-relay'
+tkey 1 'a sub-coordinator' "$b" 'subcoordinator fix-relay - 0 0 -'
+# A block whose Source is a Desktop sidebar id gets its line too (issue 595), not silence.
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'approve the plan' "local_$src")")
+out=$(LINE=$nm EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay5 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$out" = "relay rejected: a Desktop Source (local_…) isn't the sender's own id (approve the plan)" ] || fail "a local_ Source: $out"
 CARD=1 expect card9 'Fix the bug.' 1000 ''
 # With the soft text in the same firing: both, the card first.
 out=$(CARD=1 fire card8 "$task" 146000); grep -qE "$c" <<<"$out" && grep -q 'at 146K: hand off' <<<"$(sed -n '/^$/,$p' <<<"$out")" ||

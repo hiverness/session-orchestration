@@ -836,6 +836,58 @@ echo 'task claude-plugins-x named 0 0' > "$home/.cache/session-status/handoff-t2
 got=$(SID=t2 run "gh pr create -R acme/app --base main --title 'Fix g' -F $tmp/body.txt")
 [ "$got" = allow ] || { echo "FAIL (the same, its cached key only its given name): got $got"; exit 1; }
 rm "$home/.cache/session-status/handoff-t2.kind"
+# A titled Desktop start: the key is its first prompt's `Task key: KEY` line (upstream #734); another task's isn't it.
+qz="Approval pane answer for claude-plugins-z: Yes. Asked: Start claude-plugins-z? Starts: claude-plugins-z"
+for tk in claude-plugins-z claude-plugins-y; do
+  { typed $'Fix the relay hook.\n\nTask key: '"$tk" "$old"
+    echo '{"type":"agent-name","agentName":"Fix the relay hook"}'
+    relay "$qz" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix k\""
+  } > "$w"
+  want=deny; [ "$tk" != claude-plugins-z ] || want=allow
+  got=$(SID=t3 run "gh pr create -R acme/app --base main --title 'Fix k' -F $tmp/body.txt")
+  [ "$got" = "$want" ] || { echo "FAIL (a keyless create, Task key: $tk): got $got, want $want"; exit 1; }
+done
+# A Desktop coordinator's relay with its sidebar id as the Source (upstream #595) is read, and verified as any other.
+dl=local_aaaaaaaa-1111-2222-3333-444444444444 dd="$home/Library/Application Support/Claude/claude-code-sessions/a/b"
+mkdir -p "$dd"; echo "{\"cliSessionId\":\"$cid\"}" > "$dd/$dl.json"
+a60="merge acme/app#60 (claude-plugins-x, approved under design-z)" a61=${a60/60/61}
+qd="Approval pane answer for design-z: Start stage 1 now as its own PR; landing it is approved with it. Asked: How to go on?"
+relay "$qd" "$a60" $dl | sed "s/Source: $cid/Source: $dl/" | jq -c --arg ts "$now" '{type: "assistant", timestamp: $ts,
+  message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: .origin.body}}]}}' >> "$proj/$cid.jsonl"
+{ typed "Work on it" "$old"; echo '{"type":"agent-name","agentName":"claude-plugins-x"}'
+  for a in "$a60" "$a61"; do relay "$qd" "$a" $dl | sed "s/Source: $cid/Source: $dl/"; done
+} > "$w"
+check "gh pr merge 60 -R acme/app --auto --rebase" allow "a Desktop relay with a local_ Source"
+check "gh pr merge 61 -R acme/app --auto --rebase" deny "a Desktop relay its coordinator never sent"
+# The same relay under both of its ids is one yes: used once.
+ad="create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix d\""
+for s in "$cid" $dl; do
+  relay "$qz" "$ad" $dl | sed "s/Source: $cid/Source: $s/" | tee "$tmp/desk-$s" | jq -c --arg ts "$now" '{type: "assistant", timestamp: $ts,
+    message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: .origin.body}}]}}' >> "$proj/$cid.jsonl"
+done
+{ typed "Work on claude-plugins-z" "$old"; cat "$tmp/desk-$cid" "$tmp/desk-$dl"; } > "$w"
+for want in allow deny; do
+  got=$(SID=t4 run "gh pr create -R acme/app --base main --title 'Fix d' -F $tmp/body.txt")
+  [ "$got" = "$want" ] || { echo "FAIL (a Desktop relay sent under both its ids): got $got, want $want"; exit 1; }
+done
+# A titled session's merge whose bracket holds its task key: the yes must speak of landing, and be for that key.
+ql="Approval pane answer for claude-plugins-z: Yes, merge it. Asked: Land claude-plugins-z?"; typed "$ql" "$now" >> "$proj/$cid.jsonl"
+{ typed $'Fix the relay hook.\nTask key: claude-plugins-z' "$old"; echo '{"type":"agent-name","agentName":"Fix the relay hook"}'
+  relay "$ql" "merge acme/app#62 (claude-plugins-z)"; relay "$qz" "merge acme/app#63 (claude-plugins-z)"
+  relay "$ql" "merge acme/app#64 (claude-plugins-y)"
+  relay "$ql" "create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix m\" (claude-plugins-z)"
+} > "$w"
+for c in '62 allow' '63 deny' '64 deny'; do
+  got=$(SID=t5 run "gh pr merge ${c% *} -R acme/app --auto --rebase")
+  [ "$got" = "${c#* }" ] || { echo "FAIL (a titled session's merge under its task key, #$c): got $got"; exit 1; }
+done
+got=$(SID=t5 run "gh pr create -R acme/app --base main --title 'Fix m' -F $tmp/body.txt")
+[ "$got" = allow ] || { echo "FAIL (a create whose bracket holds the task key): got $got"; exit 1; }
+# "approved under" its own key needs a yes to landing, whatever relay was read before it (the newest is tried first).
+ao="create pr on acme/app from $tmp/body.txt (sha256 $sha) --base main --title \"Fix o\""
+{ relay "$qz" "$ao (Fix the relay hook, approved under claude-plugins-z)"; relay "$qz" "$ao (claude-plugins-y)"; } >> "$w"
+got=$(SID=t5 run "gh pr create -R acme/app --base main --title 'Fix o' -F $tmp/body.txt")
+[ "$got" = deny ] || { echo "FAIL (a create approved under its own key on a start yes, after a failing relay): got $got"; exit 1; }
 w=$w0
 fi
 
