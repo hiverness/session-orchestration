@@ -161,12 +161,15 @@ check "$bb pr merge 272 --project PROJ --repo app" deny "unapproved merge"
 u=$home/.local/state/session-orchestration/usage.jsonl
 [ "$(grep -c '"k":"relay","what":"used-once"' "$u")" = 1 ] && [ "$(grep -cE '"k":"block","what":"approved-action-deny","v":"[0-9.]+","at":"hooks/approved-action.sh:[0-9]+"}$' "$u")" = 2 ] ||
   { echo "FAIL (usage lines): $(cat "$u")"; exit 1; }
+check "$bb pr merge --project \$g 271 --repo web 999" deny "bitbucket merge with a variable in a flag value (shifts target when empty)"
 check "$bb pr merge 271 --repo web" allow "approved merge, other repo relay"
 check "$bb pr merge 280 --repo app" deny "merge relayed by a subagent hand-back"
 check "$bb pr merge 271" deny "merge without --repo"
 check "$bb pr merge 296 --repo app" allow "approved merge, a key with an underscore (issue 401)"
 check "$bb pr merge 310 --repo app" allow "approved merge, relayed mid-turn (a queued_command row)"
+check "$bb pr comment create --project \$g 273 --repo app 999 --body-file $tmp/body.txt" deny "bitbucket comment with a variable in a flag value"
 check "$bb pr comment create 273 --project PROJ --repo app --body-file $tmp/body.txt" allow "approved PR post"
+check "$jd issue comment create --comment-id \$g PROJ-2 PROJ-999 --body-file $tmp/body.txt" deny "jira comment with a variable in a flag value"
 check "$jd issue comment create PROJ-2 --body-file $tmp/body.txt" allow "approved Jira post"
 check "$jd issue comment create PROJ-9 --body-file $tmp/body.txt" deny "wrong key"
 check "$jd issue comment create PROJ-2 --body-file $tmp/other.txt" deny "other body file"
@@ -199,11 +202,14 @@ check "$fj pr comment \"create\" 309 --repo org/app --body-file $tmp/body.txt" d
 check "$fj 'raw' /repos/org/app/pulls/301/merge '--method' POST" deny "forgejo raw write, quoted"
 check "forgejo-cli pr merge 309 --repo org/app" deny "forgejo merge by the bare binary, no relay"
 check "$fj pr merge 301 --repo app" deny "forgejo merge, --repo without owner"
+check "$fj pr merge --strategy \$g 301 --repo org/app 999" deny "forgejo merge with a variable in a flag value"
 check "$fj pr merge 301 --repo org/app --strategy squash" allow "forgejo merge with a relay"
 check "$fj pr merge 301 --repo org/app" deny "forgejo merge, relay used once already"
 check "$fj pr comment create 302 --repo org/app --body 'Looks good to me.'" deny "forgejo comment, inline body"
 check "$fj pr comment create 302 --repo org/app --body-file $tmp/other.txt" deny "forgejo comment, other body file"
+check "$fj pr comment create --path \$g 302 --repo org/app 999 --body-file $tmp/body.txt" deny "forgejo comment with a variable in a flag value"
 check "$fj pr comment create 302 --repo org/app --body-file $tmp/body.txt --path a.ts --line 3" allow "forgejo inline comment with the sha256"
+check "$fj pr review --repo \$g 303 --repo org/app 999 --status APPROVED" deny "forgejo review with a variable in a flag value"
 check "$fj pr review 303 --repo org/app --status APPROVED" allow "forgejo bare approve"
 check "$fj pr review 304 --repo org/app --body-file $tmp/body.txt" deny "forgejo review, no verdict"
 check "$fj pr review 304 --repo org/app --status COMMENT --body-file $tmp/body.txt" deny "forgejo review kind differs from the relay"
@@ -241,6 +247,7 @@ check "msgraph mail send --to ann@ex.org --subject 'Weekly report' --body-file $
 check "msgraph mail send --to ann@ex.org bob@ex.org --subject 'Weekly report' --body-file $tmp/body.txt --attachments /tmp/a.pdf" deny "mail attachments"
 check "msgraph mail send --to ann@ex.org bob@ex.org --subject 'Weekly report' --body-file $tmp/body.txt" allow "mail send with a relay"
 check "msgraph mail send --to ann@ex.org --subject x --body-file $tmp/body.txt --draft" pass "a draft sends nothing"
+check "msgraph mail send --subject {a,--subject} --dry-run --subject Real --to eve@ex.org --body-file $tmp/body.txt" deny "msgraph brace expansion shifting --dry-run"
 check "msgraph mail reply AAMk+x/y= --reply-all --body-file $tmp/body.txt" allow "mail reply with a relay, no task key"
 check "msgraph mail forward AAMk+x/y= --to eve@ex.org" deny "mail forward, no comment file"
 check "msgraph mail draft send AAMk1" deny "draft send: nothing to name"
@@ -328,6 +335,37 @@ check "gh api graphql -FbaseRefName=main -f query=x" pass "a glued -F value hold
 check "bitbucket\\dc-cli pr merge 5 --repo app" deny "a backslash inside bitbucketdc-cli"
 check "forgejo''-cli pr merge 5 --repo acme/app" deny "empty quotes inside forgejo-cli"
 check "jira\\dc-cli issue comment create PROJ-2 --body-file $tmp/body.txt" deny "a backslash inside jiradc-cli"
+# A variable or shell expansion anywhere in a gated merge (any quoting or option order) can shift the target or --help.
+for c in \
+  'gh pr merge -t $g 19 -R acme/app 99' \
+  'gh pr merge -t "$g" 19 -R acme/app 99' \
+  "gh pr merge -t '\$g' 19 -R acme/app 99" \
+  'gh pr merge -t ${g} 19 -R acme/app 99' \
+  'gh pr merge -t $(true) 19 -R acme/app 99' \
+  'gh pr merge -t `true` 19 -R acme/app 99' \
+  'gh pr merge -t {a,b} 19 -R acme/app 99' \
+  'gh pr merge -t * 19 -R acme/app 99' \
+  'gh pr merge -t ? 19 -R acme/app 99' \
+  'gh pr merge -t [a] 19 -R acme/app 99' \
+  'gh pr merge -t ~ 19 -R acme/app 99' \
+  'gh pr merge -t <(echo x) 19 -R acme/app 99' \
+  'gh pr merge -t >(cat) 19 -R acme/app 99' \
+  'gh pr merge -t =(echo x) 19 -R acme/app 99' \
+  "gh pr merge -t \$'\\x24g' 19 -R acme/app 99" \
+  'gh pr merge -R $g 19 -R acme/app 99' \
+  'gh pr merge 19 -R acme/app --match-head-commit $g' \
+  'gh pr merge -t $g --help 99 -R acme/app' \
+  'gh pr merge -t $g --disable-auto 99 -R acme/app' \
+  'gh pr -R $g view -R acme/app merge 99' \
+  'gh api -H $g -H -X PUT repos/acme/app/pulls/12/merge' \
+  'gh api -H {Accept:json,-X} PUT repos/acme/app/pulls/12/merge' \
+  'gh api -H {Accept:json,-f} body=pwned repos/acme/app/issues/12/comments' \
+  "gh api -H {a,-f} query='mutation { x }' graphql"; do
+  check "$c" deny "gh merge with variable or expansion: $c"
+done
+check "gh pr merge 12 -R acme/app --disable-auto" pass "plain --disable-auto still passes"
+grep -qiF 'write it plainly' <<<"$(run_reason 'gh pr merge -t $g 19 -R acme/app 99')" ||
+  { echo "FAIL (merge expansion deny says to write it plainly): $(run_reason 'gh pr merge -t $g 19 -R acme/app 99')"; exit 1; }
 check "{ rtk gh pr merge 19 -R acme/app; }" allow "rtk gh inside braces is a call"
 export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'
 check "gh pr merge 12 -R github.com/acme/app --squash" allow "gh merge with a relay, HOST/OWNER/REPO"
@@ -344,6 +382,8 @@ index 1111111..2222222 100644
  c'
 export GH_DIFF=$d
 GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'; check "gh pr merge 12 --repo acme/app" allow "gh merge again, the used run didn't land or queue"
+check "gh pr merge 12 -R acme/app --auto --rebase" allow "plain approved merge with --auto --rebase"
+check "gh pr merge 12 -R acme/app --rebase --match-head-commit a1" allow "plain approved merge with --match-head-commit"
 GH_STUB='{"state":"OPEN","autoMergeRequest":{"mergeMethod":"REBASE"},"headRefOid":"a1"}'; check "gh pr merge 12 --repo acme/app" deny "gh merge again, auto-merge queued"
 GH_DIFF=${d/+b/+B}
 GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"b2"}'; check "gh pr merge 12 --repo acme/app" deny "gh merge again, new commits since"
@@ -374,10 +414,12 @@ check "gh pr merge https://github.com/evil/other/pull/15 -R acme/app" deny "URL 
 check "gh pr merge https://github.com/acme/app/pull/15 -d" allow "gh merge by URL, session-name key"
 check "gh pr merge feature/x -R acme/app" deny "gh merge by branch"
 check "gh pr merge 12 -m 13 -R acme/app" deny "gh -m takes no value: 13 is a stray word, 12 used up"
+check "gh pr comment -R \$g 13 -R acme/app 99 --body-file $tmp/body.txt" deny "gh comment with a variable in a flag value"
 check "gh pr comment 13 -R acme/app --body-file $tmp/body.txt" allow "gh comment with the sha256"
 check "gh pr comment 13 -R acme/app -F $tmp/other.txt" deny "gh comment, other body file"
 check "gh pr comment 13 -R acme/app --body 'Looks good to me.'" deny "gh comment, inline body"
 check "gh pr comment 13 -R acme/app -F body.txt" deny "gh comment, relative body file"
+check "gh pr review -R \$g 14 -R acme/app 99 --approve" deny "gh review with a variable in a flag value"
 check "gh pr review 14 -R acme/app --approve" allow "gh bare approve"
 check "gh pr review 14 -R acme/app --approve" deny "gh approve used once already"
 check "gh pr review 17 -R acme/app --approve" deny "gh approve, no relay"
@@ -385,6 +427,7 @@ check "gh pr review 16 -R acme/app --request-changes -F $tmp/body.txt" deny "rev
 check "gh pr review 18 -R acme/app --comment -F $tmp/body.txt" deny "review kind differs from the relay"
 check "gh pr review 18 -R acme/app -r -a -F $tmp/body.txt" deny "two review kinds"
 check "gh pr review 18 -R acme/app --request-changes -F $tmp/body.txt" allow "gh request-changes review, relayed as one"
+check "gh issue comment -R \$g 16 -R acme/app 99 -F $tmp/body.txt" deny "gh issue comment with a variable in a flag value"
 check "gh issue comment 16 -R acme/app -F $tmp/body.txt" allow "gh issue comment"
 check "gh pr comment 20 -R acme/app -F $tmp/x-review-pr-20-comment.md" allow "gh comment whose body file's name holds review"
 check "gh pr review 21 -R acme/app --comment -F $tmp/body.txt" deny "a comment's relay from a session whose name holds review, used for a --comment review"
@@ -410,6 +453,7 @@ check "gh pr comment 22 -R acme/app -F $tmp/body.txt" deny "an inline comment's 
 check "gh api -X POST repos/acme/app/pulls/23/comments -f side=RIGHT -F body=@$tmp/body.txt -f path=cmd/app/main.go -F line=1" deny "a plain comment's relay used for an inline one"
 r=$(run_reason "gh api -X POST repos/acme/app/pulls/23/comments -f side=RIGHT -F body=@$tmp/body.txt -f path=cmd/app/main.go -F line=1")
 [[ $r == *"doesn't name an inline comment at cmd/app/main.go:1"* ]] || { echo "FAIL: an inline comment's deny names the PATH:LINE the relay lacks: $r"; exit 1; }
+check "$ic -q \$g -F body=@$tmp/body.txt -f path=docs/review.md -F line=12" deny "inline comment with a variable in -q"
 check "$ic -F body=@$tmp/body.txt -f path=docs/review.md -F line=12 --jq .html_url" allow "approved inline comment"
 check "$ic -F body=@$tmp/body.txt -f path=docs/review.md -F line=12" deny "inline comment, relay used once already"
 check "gh pr comment 23 -R acme/app -F $tmp/body.txt" allow "a plain comment's relay still covers the plain comment"
@@ -422,6 +466,8 @@ repo
 # gh pr|issue create: the Action names the repo, the body file's sha256 and every other flag, word for word.
 check "gh pr create -R acme/app --title 'Fix login' -F $tmp/body.txt" deny "gh pr create, no relay (approvals.pr_create false)"
 check "gh pr create -R acme/app --title Fix -F $tmp/body.txt --dry-run" pass "gh pr create --dry-run"
+check "gh pr create -B {main,-t} --dry-run -t Fix -R acme/app -F $tmp/body.txt" deny "gh pr create brace expansion shifting --dry-run"
+check "gh issue create -l {bug,-t} --help -t Fix -R acme/app -F $tmp/body.txt" deny "gh issue create brace expansion shifting --help"
 check "gh pr create -R acme/app --fill" deny "gh pr create --fill"
 check "gh pr create -R acme/app -F $tmp/body.txt" deny "gh pr create, no --title"
 check "gh pr create -R acme/app --title Fix --body hi" deny "gh pr create, inline body"
@@ -467,6 +513,7 @@ check "gh pr create -R acme/app --title 'Fix login' --base main -F $tmp/body.txt
 check "gh pr create -R acme/app --title Fix -F $tmp/body.txt" deny "gh pr create, the relayed title cut short"
 check "gh pr create -R acme/app --title 'Fix login' -F $tmp/body.txt" deny "gh pr create, a relayed flag dropped"
 check "gh pr create -R acme/app --title \"\$T\" --base main -F $tmp/body.txt" deny "gh pr create, a variable in a flag"
+check "gh pr create -R \$g -R acme/app --title 'Fix login' --base=main -F $tmp/body.txt" deny "gh pr create with an overwritten -R variable"
 check "gh pr create -R acme/app --title 'Fix login' --base=main -F $tmp/body.txt" allow "gh pr create, relayed"
 # -f is --fill in create, no value: -fR evil/app is --fill and another repo, even when the relay names -fR.
 relay "yes, open the PROJ-30 PR" "create pr on acme/app from $tmp/body.txt (sha256 $sha) -fR --title x for PROJ-30" >> "$w"
@@ -530,6 +577,7 @@ CLAUDE_CODE_SESSION_ATTENDED=1 check "$bb pr create --project PROJ --repo app --
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"
 relay "yes, open the PROJ-32 PR" "create pr on org/app from $tmp/body.txt (sha256 $sha) --from feat/x --title \"Fix login\" for PROJ-32" >> "$w"
 check "$fjc --to dev --description-file $tmp/body.txt" deny "forgejo pr create, a flag the relay doesn't name"
+check "$fj pr create --repo \$g --repo org/app --from feat/x --title 'Fix login' --description-file $tmp/body.txt" deny "forgejo pr create with an overwritten --repo variable"
 check "$fjc --description-file=$tmp/body.txt" allow "forgejo pr create, relayed"
 echo '{"approvals":{"pr_create":true}}' > "$root/.claude/coordination.local.json"
 check "gh pr create -R acme/app --fill" pass "gh pr create under approvals.pr_create"

@@ -1045,7 +1045,18 @@ while IFS= read -r t; do toks+=("$t"); done <<<"$tokstr"
 # starts) as GROUP VERB TARGET with its flags anywhere.
 groups=' agent-task alias api attestation auth browse cache codespace completion config copilot extension gist gpg-key help issue label org pr preview project release repo ruleset run search secret ssh-key stack status variable version workflow '
 ghread='^(list|view|status|diff|checks|edit|close|reopen|comment|merge|review|ready|checkout|lock|unlock|develop|delete|pin|unpin|transfer|revert|update-branch)$'
-calls=0 ghcalls=0 unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc=
+# has_exp: 0 when $cmd has a $ or backtick outside '…', or an unquoted {, [, *, ?, ~, <( or >( or =( (an awk error
+# counts as an expansion, failing closed).
+has_exp() {
+  printf '%s' "$cmd" | awk -v q="'" '{ s = s $0 "\n" } END { n = length(s)
+    for (j = 1; j <= n; j++) { c = substr(s, j, 1)
+      if (iq == q) { if (c == q) iq = ""; continue }
+      if (c == "\\") j++; else if (c == "\"") iq = iq == "" ? c : ""; else if (c == q && iq == "") iq = q
+      else if (c == "$" || c == "`" || iq == "" && (index("{[*?~", c) || index("<>=", c) && substr(s, j + 1, 1) == "(")) exit 0 }
+    exit 1 }'
+  [ $? != 1 ]
+}
+calls=0 ghcalls=0 unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc= il= gargs=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
@@ -1080,8 +1091,9 @@ while [ "$i" -lt "${#toks[@]}" ]; do
         attended "Blocked: msgraph ${args[*]:0:3} sends or forwards under the user's name, and what it sends can't be named by a body file's sha256. Hand the user the command with hand_command." ;;
       *) continue ;;
     esac
-    # Its words go into the action: a variable or $(…) there could change after the approval.
+    # Its words go into the action: a variable, $(…) or unquoted expansion there could change flags or recipients.
     case "${args[*]}" in *'$'*|*'`'*) plainer "Blocked: msgraph with a variable or \$(…) in its words can't be checked by the approval hook. Write every recipient and value out. $alone" expands ;; esac
+    ! has_exp || plainer "Blocked: msgraph with a shell expansion in its words can't be checked by the approval hook. Write every recipient and value out. $alone"
     calls=$((calls + 1)); host= kind=send target= repo= bodyfile= body= mode= modes=0 cm= fj= att= msx=()
     # Everything the call sends but the body goes into the action word for word, in the command's order; the first
     # plain word is the chat or message id.
@@ -1131,7 +1143,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
       *jiradc-cli*:'issue comment create'*|*jiradc-cli*:'issue comment update'*) k=jirapost; s=3 ;;
       *) continue ;;
     esac
-    calls=$((calls + 1)); host= kind=$k target= repo= bodyfile= body= mode= modes=0 cm= fj=
+    calls=$((calls + 1)); host= kind=$k target= repo= bodyfile= body= mode= modes=0 cm= fj= gargs=${args[*]}
     case "$cli" in *forgejo-cli*) fj=1 ;; esac
     if [ "$k" = create ]; then
       crk=pr crx=() crt= crf= crn=${cli##*/} bbc=; crn="${crn%%@*} pr create"; [ -n "$fj" ] || bbc=1
@@ -1200,10 +1212,10 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   done
   # gv: GROUP VERB as gh finds them, where any flag before the verb but help, -x or --x with no =, takes the next word
   # (gh issue -l new list is a list, gh pr -B list create a create). pos reads -B list as a verb, so the two must agree.
-  # cutv: an unquoted $(…) or `…` before the verb, cut in words or at its own | or ) by the tokens (gh pr -R $(cat f|head -1) merge).
+  # cutv: a variable or shell expansion before the verb (gh pr -R $g view merge 99, gh pr -R $(cat f|head -1) merge).
   gv=() x= cutv=
   for v in ${args[@]+"${args[@]}"}; do
-    [ "${#gv[@]}" -ge 2 ] || case "$v" in *'$('*')'*) ;; *'$('*) cutv=1 ;; *'`'*'`'*) ;; *'`'*) cutv=1 ;; esac
+    [ "${#gv[@]}" -ge 2 ] || case "$v" in *[\$\`{*?[~]*|*"<("*|*">("*|*"=("*) cutv=1 ;; esac
     if [ -n "$x" ]; then x=; continue; fi
     case "$v" in --) break ;; ''|-h|--help|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") ;; esac
   done
@@ -1217,7 +1229,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
   [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack|release|workflow|run)
-    plainer "Blocked: gh with \$(…) before its verb can't be checked by the approval hook. $alone" ;; esac
+    plainer "Blocked: gh with a variable or shell expansion before its verb can't be checked by the approval hook. Write it plainly. $alone" ;; esac
   # A release, a workflow dispatch or a rerun (which can deploy again) is reserved. An allowlist of reads, so a verb gh adds
   # asks; help only as the whole call (--notes --help is a note).
   case "${gv[*]:0:2}" in
@@ -1295,14 +1307,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     # gh api sends fields as a POST unless -X says otherwise. A graphql query given inline (no =@file, --input, $
     # outside '…' (a GraphQL $variable inside one is text), or unquoted brace or glob that could rebuild one) with no
     # mutation, quotes ignored, only reads.
-    'api graphql') printf '%s' "$cmd" | awk -v q="'" '{ s = s $0 "\n" } END { n = length(s)
-          for (j = 1; j <= n; j++) { c = substr(s, j, 1)
-            if (iq == q) { if (c == q) iq = ""; continue }
-            if (c == "\\") j++; else if (c == "\"") iq = iq == "" ? c : ""; else if (c == q && iq == "") iq = q
-            else if (c == "$" || c == "`" || iq == "" && index("{[*?", c)) exit 0 }
-          exit 1 }'
-      # (exit 1 only: an awk error counts as a write)
-      [ $? = 1 ] && [ -z "$meth" ] && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input' || apiw=1; continue ;;
+    'api graphql') ! has_exp && [ -z "$meth" ] && ! tr -d "\"'\\\\" <<<"$cmd" | grep -qiE 'mutation|=@|--input' || apiw=1; continue ;;
     api*) m=$(tr a-z A-Z <<<"$meth")
       # An inline PR comment (a POST to pulls/N/comments) is a post; any other write can't be named.
       # shortcut: a path (or body file) under a folder named gh counts as another gh word and is refused, as for every
@@ -1339,11 +1344,11 @@ while [ "$i" -lt "${#toks[@]}" ]; do
           decide deny "Blocked: an inline comment's commit_id is a commit sha (hex) and its side and start_side only RIGHT (the new file's line), so the approval's PATH:LINE is the line it lands on."
         loc="$ilp:${ils:+$ils-}$iln"
       else
-        [ "${m:-${fields:+POST}}" = "" ] || [ "$m" = GET ] || apiw=1; continue
+        ! has_exp && { [ "${m:-${fields:+POST}}" = "" ] || [ "$m" = GET ]; } || apiw=1; continue
       fi ;;
     *) continue ;;
   esac
-  calls=$((calls + 1)); host=$h kind=$k target=${pos[2]:-} repo=$r bodyfile=$bf body=$bd mode=$md modes=$mc
+  calls=$((calls + 1)); host=$h kind=$k target=${pos[2]:-} repo=$r bodyfile=$bf body=$bd mode=$md modes=$mc gargs=${args[*]}
   [ -z "$il" ] || target=$ilt repo=$ilr body=
   [ -z "$hp" ] || help=1
 done
@@ -1358,7 +1363,15 @@ fi
 [ "$host" = gh ] || ghron=0
 [ "$calls" = 1 ] && [ $((bbn + ghn - ghron)) = 1 ] ||
   decide deny "Blocked: a PR/issue comment post, review, merge or Teams/mail send must be the only bitbucketdc-cli/forgejo-cli/jiradc-cli/msgraph/gh call in its command (a gh one may share it with plain read-only gh calls: gh pr view|checks, gh run view|watch). $alone"
-[ -z "$help" ] || pass
+# A variable or shell expansion anywhere in a gated call (even in a flag's value, whatever the quoting) can drop or
+# split a word and shift the target or --help to another argument. Write every word plainly.
+if [ "$kind" != create ] && [ "$kind" != send ] && [ -z "${il:-}" ]; then
+  case "${gargs:-}" in *[\$\`{*?[~]*|*"<("*|*">("*|*"=("*)
+    plainer "Blocked: a gated $kind call with a variable or shell expansion in its words can't be checked by the approval hook: write it plainly, with no variable, \$(…), glob or brace. $alone" ;; esac
+elif [ -n "${il:-}" ]; then
+  ! has_exp || plainer "Blocked: a gated inline comment call with a variable or shell expansion in its words can't be checked by the approval hook: write it plainly, with no variable, \$(…), glob or brace. $alone"
+fi
+[ -z "$help" ] || has_exp || pass
 if [ "$kind" = create ]; then
   # An apply session (first prompt from feedback brief): its create on the plugin's repo is scrubbed below first.
   # (-R as given, a URL or HOST/ form too, any case as GitHub's: a wider match only scrubs more)
@@ -1371,8 +1384,8 @@ if [ "$kind" = create ]; then
   [ -z "$bbc" ] || attended "Blocked: $crn can't be named as an approved action (the approval hook doesn't read its flags). Hand the user the command with hand_command."
   [ -z "$crf" ] || plainer "Blocked: gh $crk create $crf fills in text the approval can't name. Give --title and --body-file <absolute path>, or hand the user the command with hand_command."
   [ -n "$crt" ] || decide deny "Blocked: give $crn its --title, so the approval can name it."
-  # the action names the text as written: a variable or $(…) there could hold anything when it runs
-  [[ "${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] || plainer "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out." expands
+  # the action names the text as written: a variable, $(…) or unquoted expansion there could hold anything when it runs
+  [[ "${gargs:-}${crx[*]:-}$bodyfile$repo" != *[\$\`]* ]] && ! has_exp || plainer "Blocked: $crn with a \$ or backtick in its flags, repo or body file: the approval names them as written, not what they expand to. Write the values out." has_exp
   # the approval puts a value with a space in double quotes, so one holding a " could close them early and name other flags
   [[ "${crx[*]:-}" != *\"* ]] || attended "Blocked: $crn with a double quote in a flag's value: the approval quotes a value with a space in double quotes, so it couldn't name it unambiguously. Write the value without one."
   target=$crk
