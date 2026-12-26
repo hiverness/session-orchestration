@@ -29,6 +29,8 @@ file, one line per entry:
 - Append only, with `>>` or an edit at the end, leaving other lines as they are: other sessions write it too, and
   deleting, merging and moving entries is the prune's and the [graduate](../graduate/SKILL.md) pass's.
 - The user says "remember this" about the project: append it the same way.
+- Never paste passwords, tokens, API keys or private keys into memory or cases: writes are refused before touching
+  disk and name the secret kind so you can reword (`secret-check` and `memory-add` beside this file).
 - In a repo with a committed `.claude/coordination/memory.md` (session-orchestration's shared mode), read that team
   memory first, the same way (its index, then its `memory/<topic>.md` files whose trigger matches), then yours, which
   uses the same topic names and wins where they differ. Tag an entry true and useful to a collaborator on another
