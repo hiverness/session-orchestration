@@ -33,6 +33,8 @@
 #   line to the first one; so does a handoff.at.KIND lowered by the hard - 10000 cap (both values, the window that lifts it).
 # - SessionStart after a compaction, a (sub)coordinator: at each one, re-invoke the skill, re-read the Start context and
 #   the plugin docs it had read (below).
+# - A coordinator that ran swarm coord successor (.succ, which swarm writes) or was renamed NAME-prev-K: past at or hard,
+#   finish that handover and start no second successor; after a compaction, run no Start again (handover_state).
 # - SessionStart after a compaction, chunk sessions only: write the handoff from what's on disk and stop. A
 #   compaction or resume also clears the stamps (a resume may bring another window: the thresholds too, and the
 #   compacted-mid-chunk stamp).
@@ -101,6 +103,17 @@ if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && 
     | {from: $n, quote: .[0], action: .[1], sid: .[2], scwd: .[3]}' <<<"$input" 2>/dev/null)
   [ -z "$out" ] || { emit "${out%$'\n'}"; exit 0; }
 fi
+# handover_state: a (sub)coordinator's handover in $ho: `over` (renamed NAME-prev-K, or `swarm coord successor done`
+# ran), `begun` (`swarm coord successor` started one, or printed the call or command that does), else empty.
+# .succ: "NAME begun|done|back", written by swarm; back: it ran swarm coord start since, so it coordinates again, even
+# under a -prev-K name.
+handover_state() {
+  local me; ho=
+  [ ! -f "$s.succ" ] || read -r _ ho < "$s.succ"
+  case $ho in done) ho=over ;; back) ho=; return ;; esac
+  me=$(grep -F '"agent-name"' "$tp" 2>/dev/null | jq -r 'select(.type == "agent-name") | .agentName // empty' 2>/dev/null | tail -1)
+  [[ ! $me =~ -prev-[0-9]+$ ]] || ho=over
+}
 claim() { (set -C; : > "$1") 2>/dev/null; }   # atomic: parallel tool calls fire the hook at once
 # Classifying (no .kind yet: a session's first prompt, or a resume) takes ~40 processes: 5-18 s on a loaded machine,
 # past the 5 s kill, which left no .kind, so every prompt redid it. A resume and a first prompt classify in a detached
@@ -216,9 +229,23 @@ if [ "$ev" = SessionStart ] && [[ $kind == coordinator || $kind == subcoordinato
   st="Read $d/start-$sid.md (your Start context)"
   [ -f "$d/start-$sid.md" ] || st="run the status command with \`--start\` as a background Bash command and Read the memory files, as the skill's Start step 1 says (your Start context's file is gone)"
   [ "$kind" != subcoordinator ] || st="Read ${here%/hooks}/skills/orchestrating-sessions/subcoordinator.md whole and the \`## Handoff\` in $key-coordinator.md in the replies folder (the skill's Start isn't yours: no --start)"
+  handover_state; hd=${here%/hooks}/skills/orchestrating-sessions/handover.md
+  if [ "$ho" = over ]; then
+    if [ "$kind" = subcoordinator ]; then fw="act on nothing that still reaches you, and end your turn."
+    else fw="Read $hd for what is left of the handover (forwarding to the inbox a message that still reaches you, your \`-prev-K\` rename), do only that and end your turn. Only if your \`coord await started\` said no session took over, do what it said."; fi
+    emit "${card:+$card
+
+}You were compacted after handing over: another session is the coordinator now. Don't act as one: run no Start (no \`--start\`), arm no watcher, open no pane; $fw"
+    card=; exit 0
+  fi
+  begun=
+  if [ "$ho" = begun ]; then
+    begun="You had run \`swarm coord successor\`: unless that handover was called off, run no Start and start no second successor, only Read $hd and finish what is left of its steps. If it was called off: "
+    [ "$kind" = subcoordinator ] || st="run \`swarm coord start\` as a background Bash command and Read the memory files, as the skill's Start step 1 says (it also ends that handover)"
+  fi
   emit "${card:+$card
 
-}You were compacted: your Start context and the docs you read are gone, and the skill may be cut. Before anything else, in one batch: invoke the session-orchestration:orchestrating-sessions skill again; $st${docs:+; and Read the plugin docs you had read: $docs}."
+}${begun}You were compacted: your Start context and the docs you read are gone, and the skill may be cut. Before anything else, in one batch: invoke the session-orchestration:orchestrating-sessions skill again; $st${docs:+; and Read the plugin docs you had read: $docs}."
   card=; exit 0
 fi
 [ ! -e "$s.hard" ] || exit 0   # past the hard stop: told to stop, nothing more (but a card still due)
@@ -330,6 +357,12 @@ if [ -n "$app" ]; then   # it works on until the app asks: no "stop", no "no new
   if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; k+=", past the hard stop"; else claim "$s.soft" || exit 0; fi
   [ "$kind" != coordinator ] || [ "${SO_APP_NOTE:-}" != 1 ] || exit 0   # the app writes that note (app.md, The handover note)
   say "Context is at $k: bring your handoff up to date ($where).$edits$tell"; exit 0
+fi
+[ "$kind" != coordinator ] || handover_state
+if [ -n "${ho:-}" ]; then   # its successor was started already: the usual text would have it start a second one
+  if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; k+=", past the hard stop"; else claim "$s.soft" || exit 0; fi
+  say "Context is at $k. You already began your handover (\`swarm coord successor\`): don't start a second successor, and leave the handover note as it is. Only finish the steps it printed that are left (a start call or command it printed and you haven't made or handed over yet; forwarding messages to the inbox; the wait it named; your \`-prev-K\` rename), then end your turn. Run it again only when a \`coord await\` says no session took over. If that handover was called off: bring the note up to date first, then run \`swarm coord successor\` again."
+  exit 0
 fi
 if (( ctx > hard )); then
   claim "$s.hard" || exit 0; touch "$s.soft"

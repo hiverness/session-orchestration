@@ -1416,6 +1416,9 @@ ho_took() { local s; s=$(cat "$HO_DIR/$1.ready" 2>/dev/null)
 # ho_heir NAME ID: the live session other than ID that holds NAME or is NAME-next, its Start finished or not
 ho_heir() { local r; r=$(awk -F'\t' -v me="$2" -v n="$1" '$1 != me && ($2 == n || $2 == n "-next") { print $1; exit }' <<<"$live")
   [ -n "$r" ] || { r=$(ho_next "$1"); [ -n "$r" ] && [ "$r" != "$2" ] && [ "$(ho_name "$r")" = "$1-next" ] || r=; }; echo "$r"; }
+# ho_succ NAME begun|done (--start makes it back): marks the caller ($id) as handing NAME over: context-watch.sh then asks for no second successor
+# and, after a compaction, for no Start
+ho_succ() { echo "$1 $2" > "${HO_DIR%/*}/handoff-$id.succ"; }
 ho_base() { local b=$1; [[ $b =~ ^(.+)-prev-[0-9]+$ ]] && b=${BASH_REMATCH[1]}; echo "${b%-next}"; }
 ho_tty() { local p t; p=$(ho_field 1 "$1" 9); [ -n "$p" ] && t=$(ps -o tty= -p "$p" 2>/dev/null | tr -d ' ') && [ -n "$t" ] && [[ $t != \?* ]] && echo "$t"; }   # no tty: ?? on macOS, ? on Linux
 # ho_retitle ID TITLE: ID's terminal tab titled TITLE (after load_terminal); fails when it has no tty or the terminal didn't
@@ -1481,11 +1484,11 @@ if [ "${1:-}" = --successor ]; then
     if [ "$me" = "$n" ]; then s=$(cat "$HO_DIR/$n.ready" 2>/dev/null)
       [ -n "$s" ] && [ "$(ho_name "$s")" = "$n-next" ] ||
         { echo "no live \"$n-next\" has finished its Start (\`$SELF ${o_await:-coord await} ready\` wakes when one has): no done stamp written"; exit 3; }
-      echo "$id" > "$HO_DIR/$n.done"
+      echo "$id" > "$HO_DIR/$n.done"; ho_succ "$n" done
       echo "done: now, last, rename yourself (name_session with the name \`$SELF ${o_prev_name:-session prev-name} --title\` prints; it also titles your tab) and end your turn; the successor takes \"$n\" and closes this session's terminal once it is idle."; exit 0
     fi
     [[ $me =~ -prev-[0-9]+$ ]] || { echo "\"$me\" isn't a renamed old coordinator (NAME-prev-K): no done stamp written"; exit 2; }
-    echo "$id" > "$HO_DIR/$n.done"
+    echo "$id" > "$HO_DIR/$n.done"; ho_succ "$n" done
     echo "done: end your turn; the successor closes this session's terminal once it is idle (forward anything still arriving first)."; exit 0
   fi
   # a renamed old one whose started successor never took NAME (--await started woke it) starts one again
@@ -1525,6 +1528,7 @@ if [ "${1:-}" = --successor ]; then
   # becomes the name `claude agents` lists is unverified.
   if [[ ${CLAUDE_CODE_ENTRYPOINT:-} == claude-desktop* ]] && [ -z "$given" ]; then
     rm -f "$HO_DIR/$id.over"   # no successor runs yet: --started, or its Start, locks this one again
+    ho_succ "$n" begun
     echo "This is Claude Code Desktop: start the successor as an app session. Call mcp__ccd_session__start_session (ToolSearch it) with:"
     echo "  title \"$n-next\", context \"fresh\", use_worktree false${sm:+, model \"$sm\"}${se:+, effort \"$se\"},"
     # start.handover at_once: the person's standing yes, so a context-mark handover needs no click
@@ -1565,6 +1569,7 @@ if [ "${1:-}" = --successor ]; then
   # CLI session beside the chat.
   desk=; [[ ${CLAUDE_CODE_ENTRYPOINT:-} != claude-desktop* ]] || desk="This is Claude Code Desktop: tell the user to run it in the session's Terminal (its title bar, or Ctrl+\`) or any terminal app; the successor is a terminal session from then on."
   [ "$rc" = 0 ] || rm -f "$HO_DIR/$id.over"   # as above
+  ho_succ "$n" begun   # a failed terminal too: the split may have started one, or the user gets the command
   case $rc in
     0) echo "$id" > "$HO_DIR/$n.done"; echo "$n" > "$HO_DIR/$id.over"; echo "started \"$n-next\" under $(tilde "$acct") ($out)."; echo "$now" ;;
     2) echo "nothing opened (terminal $(config terminal)): hand the user this command (hand_command, key coordinator), then go on:"
@@ -1959,6 +1964,9 @@ if [ "${1:-}" = --start ]; then
     if [[ $n == *-next ]]; then n=${n%-next}; s=$(awk -F'\t' -v me="$id" -v n="$n" '$1 != me && $2 == n { print $1; exit }' <<<"$live")
       [ -z "$s" ] || { mkdir -p "$HO_DIR"; echo "$n" > "$HO_DIR/$s.over"; }; fi
   fi
+  # not refused above: it acts as the coordinator (again), so a handover it once began is off (ho_succ)
+  succ=${HO_DIR%/*}/handoff-$id.succ
+  [ ! -f "$succ" ] || { read -r succ_n _ < "$succ"; echo "$succ_n back" > "$succ"; }
   TMP=$(mktemp -d); trap 'r=$?; rm -rf "$TMP"; exit_fault $r' EXIT
   # an older setup's layout made current first, so the reads below see the moved files; shown when it did or asks something
   mg=$("$SELF" ${o_init:-init} --migrate 2>&1) || :

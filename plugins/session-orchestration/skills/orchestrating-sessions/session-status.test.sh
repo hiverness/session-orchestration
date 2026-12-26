@@ -3007,6 +3007,10 @@ out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -qF "  cd $root && CLAUDE_CONFIG_DIR=~/cfg claude --model opus --effort medium -n p-coordinator-next 'You succeed \"p-coordinator\" (0a0a0a0a).'" <<<"$out" &&
   grep -qF -- '--await ready` (Bash, run_in_background)' <<<"$out" && ! grep -q 'Claude Code Desktop' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.done" ] || { echo "--successor, plain terminal: $rc $out"; exit 1; }
+# It stamps the caller for context-watch.sh (no second successor, no Start after a compaction); its own --start takes it back.
+succ=$tmp/.cache/session-status/handoff-$o.succ
+[ "$(cat "$succ")" = 'p-coordinator begun' ] && as "$z" --start >/dev/null && [ -e "$succ" ] && as "$o" --start >/dev/null && [ "$(cat "$succ")" = 'p-coordinator back' ] ||
+  { echo "--successor's stamp, taken back by --start"; exit 1; }
 # The handover note missing, or older than the caller's start (a failed Write left the predecessor's): refused, nothing started.
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive | sed "s/}\$/,\"startedAt\":$(( ($(date +%s) + 3600) * 1000 ))}/")"
 for ep in '' claude-desktop-3p; do
@@ -3014,6 +3018,7 @@ for ep in '' claude-desktop-3p; do
   [ "$rc" = 3 ] && grep -qF 'coordinator-handover.md is missing or older than this session' <<<"$out" && ! grep -q 'claude --model\|start_session' <<<"$out" ||
     { echo "--successor, stale note ($ep): $rc $out"; exit 1; }
 done
+[ "$(cat "$succ")" = 'p-coordinator back' ] || { echo "a refused --successor left its stamp"; exit 1; }
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"; rm "$root/replies/coordinator-handover.md"
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 3 ] && grep -qF 'is missing or older' <<<"$out" || { echo "--successor, no note: $rc $out"; exit 1; }
@@ -3051,7 +3056,7 @@ out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p as "$o" --successor) && rc=0 || r
   grep -qF 'title "p-coordinator-next", context "fresh", use_worktree false, model "opus", effort "medium",' <<<"$out" &&
   grep -qF "First run \`$here/session-status --successor --started p-coordinator\`" <<<"$out" && grep -qF -- '--await ready` (Bash' <<<"$out" &&
   grep -qF 'the successor moves the pin and archives this one once it holds "p-coordinator"' <<<"$out" &&
-  ! grep -q 'claude --model' <<<"$out" || { echo "--successor from Desktop: $rc $out"; exit 1; }
+  ! grep -q 'claude --model' <<<"$out" && [ "$(cat "$succ")" = 'p-coordinator begun' ] || { echo "--successor from Desktop: $rc $out"; exit 1; }
 grep -qF 'else "own_initiative" (a card the user starts; config start.handover at_once' <<<"$out" || { echo "--successor from Desktop, start.handover propose: $out"; exit 1; }
 # start.handover at_once: the person's standing yes, so user_asked whoever started the handover.
 rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"; echo '{"start": {"handover": "at_once"}}' > "$cf"
@@ -3077,7 +3082,7 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New sess
   { as "$o" --successor || [ $? = 3 ]; } | grep -qF '"p-coordinator-next" (0b0b0b0b) runs already' &&
   ! as "$x" --await name --timeout 1 >/dev/null && as "$o" --await ready --timeout 2 | grep -q '^ready: "p-coordinator-next" (0b0b0b0b)' &&
   setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive),$(sess "$x" 'New session' idle 1 interactive)" &&
-  { as "$x" --await name --timeout 2 || :; } | grep -qF '("p-coordinator" is free: call name_session with name p-coordinator first)' && as "$o" --successor --done >/dev/null &&
+  { as "$x" --await name --timeout 2 || :; } | grep -qF '("p-coordinator" is free: call name_session with name p-coordinator first)' && as "$o" --successor --done >/dev/null && [ "$(cat "$succ")" = 'p-coordinator done' ] &&
   out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$x" --await done --timeout 2) &&
   grep -qF 'handover done: the old coordinator (0a0a0a0a, "p-coordinator-prev-1") keeps its row in the app'"'"'s sidebar' <<<"$out" &&
   grep -qF 'in three batches' <<<"$out" && grep -qF '(2) Not detached: mcp__ccd_session_mgmt__detach_session "self", since archiving it takes you too; get_session on its id (pinned?); the sidebar tasks' <<<"$out" &&
@@ -3085,14 +3090,16 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New sess
   grep -qF 'archive_session, reason "handed over to p-coordinator") unless a session it started other than you is listed' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] || { echo "--successor --started, a Desktop successor by id"; exit 1; }
 # Once the successor started, the old one's .over stamp holds its watcher and commands (coordinator-guard.sh); its own
-# Start takes the project back, but not from a live successor. The successor gets none.
-ov=$tmp/.cache/session-status/handover; rm -f "$ov"/*.over
+# Start takes the project back, but not from a live successor (a refused one leaves its .succ begun). The successor gets none.
+ov=$tmp/.cache/session-status/handover; rm -f "$ov"/*.over; echo 'p-coordinator begun' > "$succ"
 setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New session' idle 1 interactive)"
 as "$x" --successor --started p-coordinator >/dev/null; [ "$(cat "$ov/$o.over")" = p-coordinator ] && [ ! -e "$ov/$x.over" ] &&
   { as "$x" --start >/dev/null 2>&1 || :; } && [ -e "$ov/$o.over" ] && { out=$(as "$o" --start) && rc=0 || rc=$?; } &&
   [ "$rc" = 3 ] && [[ $out == 'You handed "p-coordinator" over and your successor (0b0b0b0b) is live'* ]] && [ -e "$ov/$o.over" ] &&
-  setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)" && { as "$o" --start >/dev/null 2>&1 || :; } && [ ! -e "$ov/$o.over" ] ||
-  { echo "the .over stamp: $rc $out $(ls "$ov")"; exit 1; }
+  [ "$(cat "$succ")" = 'p-coordinator begun' ] &&
+  setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)" && { as "$o" --start >/dev/null 2>&1 || :; } && [ ! -e "$ov/$o.over" ] &&
+  [ "$(cat "$succ")" = 'p-coordinator back' ] ||
+  { echo "the .over stamp: $rc $out $(ls "$ov") $(cat "$succ")"; exit 1; }
 # One the user started from the printed command (no --started) stamps the old one in its Start.
 rm -f "$ov/p-coordinator.next"; setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
 as "$x" --start >/dev/null 2>&1 || :; [ "$(cat "$ov/$o.over")" = p-coordinator ] && [ ! -e "$ov/$x.over" ] || { echo "a successor's Start left the old one unlocked"; exit 1; }
@@ -3141,8 +3148,8 @@ out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 0 ] && grep -q '^started "p-coordinator-next" under ~/cfg (tab 2 quiet)' <<<"$out" || { echo "--successor, split failed: $rc $out"; exit 1; }
 # A split that errs (exit 3) may have started it already: no tab opened, and the text says to check that tab.
 echo 'split_tty() { echo boom; return 3; }' >> "$tmp/.config/session-orchestration/terminals/fake.sh"
-out=$(as "$o" --successor) && rc=0 || rc=$?
-[ "$rc" = 3 ] && grep -qF 'the terminal failed (exit 3): boom. The split of this session'"'"'s tab (ttys009) may have started it: check that tab first. Nothing there: hand the user' <<<"$out" &&
+rm -f "$succ"; out=$(as "$o" --successor) && rc=0 || rc=$?
+[ "$rc" = 3 ] && [ "$(cat "$succ")" = 'p-coordinator begun' ] && grep -qF 'the terminal failed (exit 3): boom. The split of this session'"'"'s tab (ttys009) may have started it: check that tab first. Nothing there: hand the user' <<<"$out" &&
   ! grep -q 'tab 2' <<<"$out" || { echo "--successor, split errored: $rc $out"; exit 1; }
 # A background caller: the split goes into the tab showing it (here a `claude attach` to it), not its daemon pty's.
 echo 'split_tty() { [ "$1" != --account ] || shift 2; echo "split $1"; }' >> "$tmp/.config/session-orchestration/terminals/fake.sh"

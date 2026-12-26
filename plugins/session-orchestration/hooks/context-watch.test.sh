@@ -214,6 +214,30 @@ grep -q '^Coordinated session (session-orchestration)' <<<"$out" && grep -q "You
 grep -q 'skill again; Read .*/skills/orchestrating-sessions/subcoordinator\.md whole and the `## Handoff` in PROJ-123-coordinator\.md in the replies folder (the skill.s Start isn.t yours: no --start);' <<<"$out" ||
   fail "sub-coordinator: its own Start, not --start: $out"
 EXTRA='{"source": "resume"}' expect so "$coord" 1000 '' SessionStart
+# A coordinator that began its handover (swarm's .succ stamp) isn't told to start a second successor (issue 676), nor to
+# run Start again after a compaction once it handed over (issue 677: the done stamp, or its -prev-K name).
+st=$XDG_CACHE_HOME/session-status
+renamed='{"type":"agent-name","agentName":"p-coordinator-prev-1"}'
+expect su1 "$coord" 146000 'start your successor with'
+echo 'p-coordinator begun' > "$st/handoff-su1.succ"
+out=$(fire su1 "$coord" 173000)
+grep -q "past the hard stop.*don't start a second successor" <<<"$out" && ! grep -q 'start your successor with' <<<"$out" || fail "hard stop after coord successor: $out"
+expect su1 "$coord" 174000 ''
+echo 'p-coordinator begun' > "$st/handoff-su2.succ"
+expect su2 "$coord" 146000 "at 146K\. You already began your handover.*don't start a second successor"
+expect su2 "$coord" 147000 ''
+LINE=$renamed expect su3 "$coord" 146000 "don't start a second successor"
+expect su2 "$coord" 1000 'unless that handover was called off, run no Start.*If it was called off: You were compacted: .*skill again; run .swarm coord start.' SessionStart
+# swarm coord start took the handover back: a coordinator again, even while still named -prev-K.
+echo 'p-coordinator back' > "$st/handoff-su5.succ"
+LINE=$renamed expect su5 "$coord" 1000 '^You were compacted: .*skill again' SessionStart
+LINE=$renamed expect su5 "$coord" 146000 'start your successor with'
+echo 'p-coordinator done' > "$st/handoff-su2.succ"
+for i in su2 su3; do
+  out=$(LINE=$([ $i = su2 ] || echo "$renamed") fire $i "$coord" 1000 SessionStart)
+  grep -q 'compacted after handing over.*run no Start' <<<"$out" && ! grep -q 'skill again' <<<"$out" || fail "$i: compacted after its handover: $out"
+done
+LINE='{"type":"agent-name","agentName":"PROJ-123-coordinator-prev-1"}' expect su4 "$sc" 1000 'compacted after handing over.*act on nothing' SessionStart
 # A compaction clears the once-per-context doc stamps (doc-inject.sh, approved-action.sh); a resume keeps them.
 x=$XDG_CACHE_HOME/session-status/handoff-so; for e in postdoc relaydoc panedoc relayingdoc; do touch "$x.$e"; done
 EXTRA='{"source": "resume"}' fire so "$coord" 1000 SessionStart >/dev/null; [ -e "$x.panedoc" ] || fail 'a resume cleared .panedoc'
