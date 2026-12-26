@@ -160,6 +160,11 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
   start), and a prompt whose first step is
   `swarm coord successor started NAME`. Make it: the successor is an app session in the sidebar. Leave your
   pin and your archiving to it: archiving yourself takes it with you.
+- Auto mode's check may refuse that call even under `at_once`. Don't retry it, and arm no `swarm coord await ready`:
+  ask the user in plain chat whether to start it, naming the start (`NAME-next`, an app session in this checkout), and
+  make the same call on their yes. The app itself refusing is the `own_initiative` retry above.
+- Once the successor has run `swarm coord successor started NAME`, the guard refuses your messages and every command
+  but the handover's steps, and your watcher stays silent unless the successor never comes up: you only forward (handover.md, step 1).
 - With `--account DIR` (another account) it opens a terminal successor as the CLI does; where nothing opens, the
   user runs the command you hand them in the session's Terminal (its title bar, or Ctrl+`) or any terminal app.
 - When `swarm coord await ready` wakes you, detach each session you started other than your successor, as it says

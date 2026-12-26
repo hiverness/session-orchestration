@@ -14,6 +14,8 @@
 #   `claude --bg`: a sidebar session is in no listing the status reads. Config start.sidebar true (a person key,
 #   default false) lets all three through: the user chose sidebar tasks over the status's view of them.
 #   Only the user turns it on: the person config files are guarded in every session (below).
+# - Once its successor has started (swarm's handover/ID.over stamp): SendMessage, reply, the app's session starts and
+#   any Bash but the handover's own steps (swarm coord, inbox, session prev-name) are refused; `swarm coord start` takes the project back.
 # - Edit/Write/MultiEdit/NotebookEdit of a file inside the project root: allowed only in .claude/ (not its settings*.json
 #   or hooks/), the replies folder, the handoff file (pending.file), the project memory (lib.sh memory_path: the file and its memory/ folder)
 #   and the root's CLAUDE.md (once it exists) or CLAUDE.local.md while git doesn't track it (or the root is no git
@@ -292,6 +294,7 @@ fi
 sa=; [[ $input =~ \"agent_id\":\ *\"[^\"]+\" ]] && ! [[ $input =~ \"tool_name\":\ *\"mcp__ccd_session__(start_session|hand_off_to_session|spawn_task)\" ]] && sa=1
 [[ $input =~ \"session_id\":\ *\"([A-Za-z0-9_-]+)\" ]] || exit 0
 k=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-${BASH_REMATCH[1]}.kind
+over=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handover/${BASH_REMATCH[1]}.over
 kind= skey=
 if [ -f "$k" ]; then read -r kind skey _ < "$k"
 # a subagent's transcript_path is its own: only a cached kind counts for it
@@ -316,6 +319,13 @@ esac
 # one jq, NUL-separated (a command spans lines); the command last, so a NUL inside it cuts only itself
 { IFS= read -r -d '' tool; IFS= read -r -d '' cwd; IFS= read -r -d '' path; IFS= read -r -d '' cmd; } < <(jq -j '.tool_name // "",
   "\u0000", .cwd // "", "\u0000", (.tool_input.file_path // .tool_input.notebook_path // ""), "\u0000", .tool_input.command // "", "\u0000"' <<<"$input")
+# Its successor has started (swarm's .over stamp): two coordinators acting on the same events do each thing twice.
+# shortcut: a command naming a handover step passes whole, its chain included; read it by piece (scmds) if one is misused
+if [ "$kind" = coordinator ] && [ -f "$over" ]; then
+  re='(swarm|session-status)["'\'']? +(coord|inbox|session prev-name|--await|--inbox|--prev-name|--successor|--start)'
+  case $tool in SendMessage|mcp__session-orchestration__reply|mcp__ccd_session__*) ;; Bash) [[ ! $cmd =~ $re ]] ;; *) false ;; esac &&
+    deny "Your successor has started and runs this project now: do nothing yourself. Forward what reached you, its text on stdin, with \`swarm inbox add --from '<name> (<id8>)'\`, and end your turn. Only if the user says the successor is gone: \`swarm coord start\` takes the project back, once that session is closed." handed-over
+fi
 # The self-handover at the context mark (context-watch.sh prints it to a task, chunk or sub-coordinator): this plugin's
 # session-status by its full path, --handover --self -- 'NEXT STEP', one line, no chain or substitution. Past the
 # classifier, which reads it as a session start and refuses it in auto mode.
