@@ -946,7 +946,161 @@ mq=$(printf '%s' "$scan" | awk -v Q="'" 'function wd(c) { if (c == Q || c == "\"
 ghcp='(^|[;&|({`]|\$\(|[[:space:]](then|do|else|!))[[:space:]]*'
 # (a gh api field, -f path=x/gh/y, is an argument, never an assignment: its value is dropped here)
 mqp=$(sed -E 's/(^|[[:space:]])(-[fF]|--field|--raw-field)([[:space:]]+|=)[^[:space:];&|()]+/\1\2\3_/g' <<<"$mq") || exit 1
-grep -qE '(^|[^A-Za-z0-9_$-])([A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+([^;&|()]*[[:space:]])?([^[:space:];&|()]*/)?gh([^A-Za-z0-9_.-]|$)|([A-Z_][A-Z0-9_]*|path)(\[[^]]*\])?\+?=|[A-Za-z_][A-Za-z0-9_]*\[[^]]*\]\+?=)|'"$ghcp"'((export|declare|typeset|readonly|alias|hash|function|unset)([[:space:]]|$)|for[[:space:]]+([A-Z_][A-Z0-9_]*|path)[[:space:]]|printf[[:space:]]+-v[[:space:]]*([A-Z_]|path)|read[[:space:]][^;&|]*[[:space:]]([A-Z_][A-Z0-9_]*|path)([[:space:];]|$)|gh[[:space:]]*\(\))' <<<"$mqp" &&
+# plainvars: the command only sets variables that mean nothing to gh, and its every part is known harmless. It reads the
+# command as typed, by a small part of the shell's grammar; anything outside it (a \, {…}, a subscript, ((…)), a heredoc,
+# a comment, a function, a command not listed) fails, and the rule below then refuses as without this exemption:
+# - NAME=value stands alone or is a for loop's, and is no risky name: one that gh, git, a shell, a loader or what they
+#   start reads, one a shell sets or evaluates itself, or one in the environment (gh inherits the new value). From: gh
+#   help environment and gh's strings; man git, zshparam, bash, less, dyld; Go's net/http, crypto/x509 and runtime.
+# - a command that only reads or prints its arguments (data) takes any variable; gh, git, sed, find … take one only in a
+#   word that is a whole number, sha or path, never in a flag; gh api takes none, and as a command's name only a script of this plugin.
+# - no command that can run another one (find -exec, git rebase -x, gh alias): its text could set PATH for a gh of its own;
+#   and none that writes a file but by a data name (x.json), since git config, a git hook or a script would run later (a
+#   settings.json can too: that write passes without a variable as well, so it is not this rule's to stop).
+# In a word, V is a control character and stands around a variable's name, X for any other expansion.
+plainvars() { printf '%s' "$raw" | awk -v S="${here%/hooks}/skills/orchestrating-sessions/" -v Q="'" -v V=$'\001' -v X=$'\002' '
+  function no() { exit 1 }
+  function risky(k) { return (k in ENVIRON) || k ~ R || tolower(k) ~ /(_proxy|^(local)?appdata)$/ || k ~ /^((cd|f|man|mail|module_)?path|psvar|prompt|status|pipestatus|argv|histchars|fignore|watch)$/ }
+  # one number, sha or path, whatever harmless variables it is built from (one at its start may still be empty: $F--web)
+  function safe(v,  i, k) {
+    while (i = index(v, V)) { k = substr(v, i + 1); k = substr(k, 1, index(k, V) - 1); if (!(k in set) || k in unsafe) return 0
+      if (i == 1 && substr(v, length(k) + 3) !~ /^([\/.]|$)/) return 0
+      v = substr(v, 1, i - 1) "/v" substr(v, i + length(k) + 2) }
+    return v ~ /^[0-9]+$/ || length(v) > 6 && v ~ /^[0-9a-f]+$/ || v ~ /\// && v ~ /^[A-Za-z0-9_.\/][A-Za-z0-9_.\/@%-]*$/ }
+  function bare(v) { return index(v, V) == 1 && index(substr(v, 2), V) == length(v) - 1 }
+  function put(k, v) { if (risky(k)) no(); set[k] = 1; ak[++na] = k; av[na] = v }
+  # an expansion at p, as it stands in a word: $NAME, ${NAME}, $1, $? or $(…); with none, a $ before a blank or the like
+  function dollar(  t, r, e) { t = substr(s, p + 1)
+    if (match(t, /^[A-Za-z_][A-Za-z0-9_]*/)) { r = V substr(t, 1, RLENGTH) V; p += RLENGTH + 1 }
+    else if (match(t, /^[{][A-Za-z_][A-Za-z0-9_]*[}]/)) { r = V substr(t, 2, RLENGTH - 2) V; p += RLENGTH + 1 }
+    else if (match(t, /^([0-9]+|[?])/)) { r = X; p += RLENGTH + 1 }
+    else if (t ~ /^[(][^(]/) { p += 2; list(1); r = X }
+    else if (t ~ /^([ \t\n|),.\/]|$)/ || dq && t ~ /^"/) { p++; return "$" }
+    else no()
+    # what may follow it: in zsh a subscript $F[…] and a modifier $F:F:…: are arithmetic, which can set a name, and é goes on
+    # with one (index, not a range: a locale could take é for a letter)
+    e = substr(s, p, 1)
+    if (e == ":") { if (substr(s, p + 1) !~ /^([ \t\n"]|$)/) no() }
+    else if (e != "" && !index(" \t\n;|&<>)\"$/.,=@%+-_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" Q, e)) no()
+    return r }
+  # a list of commands, up to the ) of its $(…) when nested
+  function list(nested,  w, plain, n, cur, has, at, dir, c, d, i) { n = 0; cur = ""; has = at = dir = 0
+    for (;;) { c = p > N ? "\n" : substr(s, p, 1)
+      if (c ~ /[ \t\n;|&<>)]/) {
+        if (has) { if (dir) { if (dir == 1 && cur !~ datafile) no(); dir = 0 } else if (c !~ /[<>]/ || at || cur !~ /^[0-9]+$/) { w[++n] = cur; plain[n] = at ? at : length(cur) + 1 } }
+        else if (dir && c !~ /[ \t]/) no()
+        cur = ""; has = at = 0
+        if (p > N) { if (nested) no(); stmt(w, plain, n); return }
+        d = substr(s, ++p, 1)
+        if (c ~ /[ \t]/) continue
+        if (c == ">") {
+          if (d == "&") { if (!match(substr(s, p + 1), /^([0-9]+|-)([ \t\n;|&)]|$)/)) no(); while (substr(s, ++p, 1) ~ /[0-9-]/) ; continue }
+          if (d ~ /[>|]/) p++
+          dir = 1; continue }
+        if (c == "<") { if (d ~ /[<>&]/) no(); dir = 2; continue }
+        if (c == "&" && d == ">") { p++; if (substr(s, p, 1) == ">") p++; dir = 1; continue }
+        if (c == "&" && d != "&" || c == "|" && d == "&" || c == ";" && d ~ /[;&|]/ || c == ")" && !nested) no()
+        if (c ~ /[|&]/ && d == c) p++
+        stmt(w, plain, n); n = 0; split("", w)
+        if (c == ")") return
+        continue }
+      if (c == "\\") { if (substr(s, p + 1, 1) != "\n" || substr(s, p - 1, 1) !~ /[ \t]/) no(); p += 2; continue }   # a line going on: never inside a name
+      d = substr(s, p + 1, 1)
+      if (c ~ /[`(){}]/ || c == "#" && !has || c == "!" && !has && dir || c == "$" && (d == "\"" || d == Q)) no()
+      has = 1
+      if (c != "\"" && c != "$" && c != Q) { cur = cur c; p++; continue }
+      if (!at) at = length(cur) + 1
+      if (c == "$") { dq = 0; cur = cur dollar(); continue }
+      if (c == Q) { i = index(substr(s, p + 1), Q); if (!i) no(); cur = cur substr(s, p + 1, i - 1); p += i + 1; continue }
+      for (p++; (c = substr(s, p, 1)) != "\""; ) { if (p > N || c == "`") no()
+        if (c == "$") { dq = 1; cur = cur dollar(); continue }
+        if (c == "\\") { d = substr(s, p + 1, 1); if (d == "\n") no()
+          if (d == "\"" || d == "$" || d == "`" || d == "\\") { c = d; p++ } }
+        cur = cur c; p++ }
+      p++ } }
+  # plain[i]: where the first quote or expansion of word i is; past its end with none
+  function stmt(w, plain, n,  i, j, k, c, m, g) {
+    for (i = 1; i <= n && plain[i] > length(w[i]) && w[i] ~ /^(if|then|elif|else|while|until|do|!)$/; i++) ;
+    if (i > n) return
+    c = w[i]
+    if (match(c, /^[A-Za-z_][A-Za-z0-9_]*=/) && plain[i] > RLENGTH) {
+      # assignments alone: one before a command (NAME=x gh …) goes to its environment
+      for (; i <= n; i++) { if (!match(w[i], /^[A-Za-z_][A-Za-z0-9_]*=/) || plain[i] <= RLENGTH) no()
+        put(substr(w[i], 1, RLENGTH - 1), substr(w[i], RLENGTH + 1)) }
+      return }
+    # a script of this plugin by a variable ($F mode, $S/session-status --kind): read at the end, once every value is known
+    if (index(c, V) == 1 && i < n && plain[i + 1] > length(w[i + 1])) { if (w[i + 1] == "--config" && n != i + 2) no()   # (with a value it writes the setting)
+      run[++nr] = c; arg[nr] = w[i + 1]; return }
+    if (plain[i] <= length(c)) no()
+    if (c ~ /^(done|fi)$/) { if (i < n) no(); return }
+    if (c == "set") { while (++i <= n) if (w[i] ~ /^[-+][eux]*o$/) { if (i == n || w[++i] != "pipefail") no() } else if (w[i] !~ /^[-+][eux]+$/) no()
+      return }
+    if (c == "for") { k = w[i + 1]; if (n < i + 2 || k !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || w[i + 2] != "in") no()
+      if (n == i + 2) put(k, "")
+      for (j = i + 3; j <= n; j++) put(k, w[j])
+      return }
+    if (c == "cd") { ncd++; cdw = n == i + 1 ? w[n] : "" }   # (zsh: cd OLD NEW goes elsewhere)
+    if (c ~ data) return
+    # (%d and %*s are arithmetic in zsh)
+    if (c == "printf") { if (i == n) no(); k = w[i + 1]; gsub(/%(%|-?[0-9]*s)/, "", k); if (k ~ /^-|%/ || index(k, V) || index(k, X)) no(); return }
+    if (c == "test" || c == "[" || c == "[[") { m = n; if (c != "test" && w[m--] != (c == "[" ? "]" : "]]")) no()
+      if (w[i + 1] == "!") i++
+      if (!(m == i + 2 && w[i + 1] ~ /^-[nzedfrswxLh]$/ || m == i + 3 && w[i + 2] ~ /^!?==?$/)) no() }
+    else if (c == "gh") { k = w[i + 1] " " w[i + 2]
+      # (only reading ones: a variable could shift which PR the call means)
+      if (k !~ /^(pr (view|list|checks|status|diff)|(issue|run|release|workflow|repo) (view|list)|(label|cache) list|search [a-z]+|auth status)$|^api /) no()
+      for (j = i + 1; j <= n; j++) if (w[j] == "--") no() }
+    else if (c == "git") { for (j = i + 1; w[j] == "-C" || w[j] == "--no-pager"; j++) if (w[j] == "-C") j++
+      g = j; k = w[j]
+      if (k !~ gitread && k !~ /^(add|commit|push|fetch|ls-remote|branch|worktree)$/) no()
+      # (git takes any unique start of an option: --u=CMD is --upload-pack, which runs a command, as an ext:: address does)
+      while (++j <= n) if (k ~ /^(push|fetch|ls-remote)$/ ? w[j] ~ /::/ || w[j] ~ /^-/ && w[j] !~ (k == "push" ? "^-u$|" gitopt : gitopt) : w[j] ~ /^--o/ && w[j] != "--oneline") no() }
+    else if (c == "sed") { j = i + 1; if (w[j] == "-n") j++; if (w[j] !~ /^([0-9]+|[$])(,([0-9]+|[$]))?[pdq]$/) no()
+      while (++j <= n) if (w[j] ~ /^-/) no() }
+    else if (c == "awk") { for (j = i + 1; j <= n; j++) if (w[j] ~ /^-[^Fv]|system|getline|[|@>]/) no() }
+    else if (c == "find") { for (j = i + 1; j <= n; j++) if (w[j] ~ /^-/ && w[j] !~ /^-(i?name|i?path|type|maxdepth|mindepth|newer|mtime|mmin|size|empty|print|not|o|a)$/) no() }
+    else no()
+    # a variable: in git only after the name of a reading command, and never alone after an option, which takes the next
+    # word when it is empty
+    for (j = i + 1; j <= n; j++) if (index(w[j], V) || index(w[j], X)) { use[++nu] = w[j]
+      if (c == "gh" && w[i + 1] == "api" || c == "git" && (j <= g || w[g] !~ gitread)) no()
+      if (c !~ /^(test|\[\[?)$/ && w[j - 1] ~ /^-/ && w[j - 1] != "--" && bare(w[j])) no() } }
+  BEGIN { rel = "plugins/session-orchestration/skills/orchestrating-sessions/"
+    data = "^(:|cd|echo|cat|head|tail|grep|egrep|fgrep|jq|wc|cut|tr|ls|mkdir|dirname|basename|date|sleep|true|pwd|which|ps|pgrep|uptime)$"
+    datafile = "^(/dev/null|[A-Za-z0-9_./" V "-]+[.](json|txt|md|log|tsv|csv|out))$"
+    gitread = "^(log|show|diff|status|rev-parse|rev-list|ls-files|ls-tree|merge-base|cat-file|blame|describe)$"
+    gitopt = "^(-[qfnvpd]|--(quiet|verbose|prune|tags|no-tags|heads|force|force-with-lease|force-if-includes|delete|dry-run|set-upstream))$"
+    R = "^(_.*|(BASH|ZSH|ZLE|COMP|READLINE|HIST|PROMPT|RPROMPT|LESS|CLICOLOR|TERM|CLAUDE|CODESPACE|PYTHON|PERL|RUBY|MALLOC)[A-Z0-9_]*"
+    R = R "|(GH|GITHUB|GIT|XDG|DYLD|LD|LC|SSH|SSL|TLS|OPENSSL|CURL|GPG|GLAMOUR|TEA|GRPC|DOCKER|DBUS|WSL|KRB5|RESOLV|NODE|NPM|BUN|SO|COPILOT|SUDO|HOMEBREW|ANTHROPIC|GREP|JQ|LS|ZFTP|ZLS)_[A-Z0-9_]*"
+    R = R "|[A-Z0-9_]*(PAGER|EDITOR|BROWSER|ASKPASS|CA_BUNDLE)|VISUAL|MORE|LV|PATH|HOME|IFS|ENV|ZDOTDIR|SHELL|SHELLOPTS"
+    R = R "|(CD|F|MODULE_|MAN|MAIL|GCONV_|LOC|NLS)PATH|(GLOB|EXEC|F)IGNORE|POSIXLY_CORRECT|R?PS[0-9]|SPROMPT|(READ)?NULLCMD|ARGV0|STTY"
+    R = R "|INPUTRC|HOSTFILE|MAIL|MAILCHECK|TMP|TEMP|TMPDIR|TMPPREFIX|TMPSUFFIX|PWD|OLDPWD|USER|USERNAME|LOGNAME|E?[UG]ID|OPT(IND|ARG|ERR)"
+    R = R "|FUNCNEST|TMOUT|TIMEFMT|TIMEFORMAT|COLUMNS|LINES|LANG|LANGUAGE|TZ|TZDIR|ZONEINFO|EMAIL|GNUPGHOME|NETRC|DISPLAY|DEBUG"
+    R = R "|DO_NOT_TRACK|(NO|FORCE)_COLOR|COLORTERM|COLORFGBG|ACCESSIBLE|REQUEST_METHOD|SSLKEYLOGFILE|LOCALDOMAIN|RES_OPTIONS|HOSTALIASES"
+    R = R "|GLIBC_TUNABLES|GO[A-Z0-9_]+|JAVA_TOOL_OPTIONS|CI|BUILD_NUMBER|RUN_ID|(AI_|AUGMENT_)?AGENT|GEMINI_CLI|(CODEX|CURSOR|OPENCODE|ANTIGRAVITY|GOOSE)[A-Z0-9_]*"
+    # (zsh evaluates what is assigned to its integer names, as bash does HISTCMD: SECONDS=PATH++)
+    R = R "|SECONDS|REPORT(TIME|MEMORY)|S?RANDOM|SAVEHIST|LISTMAX|KEYTIMEOUT|DIRSTACKSIZE|LOGCHECK|LINENO|SHLVL|PPID|BAUD|ERRNO|TTYIDLE|EPOCH[A-Z]*|TRY_BLOCK_[A-Z]*"
+    R = R "|MATCH|MBEGIN|MEND|PSVAR|FCEDIT|POSTEDIT|KRB5CCNAME|WATCH|WORDCHARS|KEYBOARD_HACK|ARGC|PIPESTATUS|REPLY|MAPFILE|COPROC|DIRSTACK|GROUPS"
+    R = R "|(HOST|MACH|OS)TYPE|HOSTNAME"
+    R = R "|USERPROFILE|HOMEDRIVE|HOMEPATH|MENU[A-Z]+|LISTPROMPT|CORRECT_IGNORE(_FILE)?|WATCHFMT|ZBEEP|VENDOR|CPUTYPE|IGNOREEOF|FUNCNAME"
+    R = R "|TEXTDOMAIN(DIR)?|MSYSTEM|TMUX|STY|WT_SESSION|WAYLAND_DISPLAY|XAUTHORITY|KUBECONFIG|SECURITYSESSIONID|SESSIONNAME)$" }
+  { s = s (NR > 1 ? "\n" : "") $0 } END { if (index(s, V) || index(s, X)) no()
+    N = length(s); p = 1; list(0)
+    # (again for each assignment: a loop may set a variable after its use)
+    for (i = 1; i <= na; i++) for (j = 1; j <= na; j++) if (!safe(av[j])) unsafe[ak[j]] = 1
+    for (i = 1; i <= nu; i++) if (!safe(use[i])) no()
+    for (i = 1; i <= nr; i++) { c = substr(run[i], 2); k = substr(c, 1, index(c, V) - 1); m = 0
+      for (j = 1; j <= na; j++) if (ak[j] == k) { m++; t = av[j] }
+      u = t = t substr(c, length(k) + 2)
+      # (the installed copy; by a relative path, the one where the command runs, or in this repo or a worktree of it after one cd)
+      if (m != 1 || t !~ /^[A-Za-z0-9_.\/-]+$/ || t ~ /\.\./ || !sub(/(feedback|session-status)$/, "", t)) no()
+      if (t != S) { if (t != rel) no()
+        d = S; if (ncd && (ncd > 1 || !sub(rel "$", "", d) || index(cdw, d ".worktrees/") != 1 && cdw != substr(d, 1, length(d) - 1) || cdw !~ /^[A-Za-z0-9_.\/-]+$/ || cdw ~ /\.\./)) no() }
+      if (arg[i] !~ (u ~ /feedback$/ ? "^(mode|repo|label|mark|list|scrub)$" : "^--(pending-(add|done)|kind|inbox|config)$")) no() } }'; }
+# (lower-case names that matter too: zsh's path and its special arrays, a proxy, one in the environment)
+envl=$(compgen -e | grep -E '^[A-Za-z0-9_]*[a-z][A-Za-z0-9_]*$' | tr '\n' '|') || envl=
+low='((dis_)?(functions|[gs]?aliases|builtins)|commands|options|[a-z_]+_functions)=\(|('$envl'[a-z]+_proxy)\+?='
+grep -qE '(^|[^A-Za-z0-9_$-])('"$low"'|[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:]]*[[:space:]]+([^;&|()]*[[:space:]])?([^[:space:];&|()]*/)?gh([^A-Za-z0-9_.-]|$)|([A-Z_][A-Z0-9_]*|path)(\[[^]]*\])?(::?|\+)?=|[A-Za-z_][A-Za-z0-9_]*\[[^]]*\]\+?=)|'"$ghcp"'((export|declare|typeset|readonly|alias|hash|function|unset)([[:space:]]|$)|for[[:space:]]+([A-Z_][A-Z0-9_]*|path)[[:space:]]|printf[[:space:]]+-v[[:space:]]*([A-Z_]|path)|read[[:space:]][^;&|]*[[:space:]]([A-Z_][A-Z0-9_]*|path)([[:space:];]|$)|gh[[:space:]]*\(\))' <<<"$mqp" && ! plainvars &&
   plainer "Blocked: a variable set in a command with gh (PATH=, HOME=, export, a function named gh) can pick another gh or config, so the approval hook can't check it. Run the gh call alone, as one plain command." notgh
 grep -qE "$ghcp([^[:space:]]*/)?gh([[:space:]]|$)" <<<"$mq" && grep -qE "$ghcp"'(eval|source|\.|exec|coproc|(([^[:space:]]*/)?(env|command|time|nohup|nice)[[:space:]]+(-[^[:space:]]*[[:space:]]+)*)*([^[:space:]]*/)?(sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|xargs|awk))([[:space:]<>]|$)' <<<"$mq" &&
   plainer "Blocked: a command that runs or sources text (eval, ., bash, exec) can't share a command with gh: it could run gh's output. Run the gh call alone, as one plain command."
