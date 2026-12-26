@@ -813,6 +813,8 @@ printf 'ok\tapp#7 conflict @- (ABC-12) → "fix it" 11111111\tsent\n' | run --ou
 # The outbox: --outbox lists its entries for the pane, and only --outbox-done drops them; one no pane took in OUTBOX_S
 # is a PR event.
 printf '%s\tid\tfix it\tapp#9 ci-failed @- (ABC-12) → "fix it" 11111111\tText\n' "$(date +%s)" > "$e.outbox"
+ov=$tmp/.cache/session-status/handover; mkdir -p "$ov"; echo p > "$ov/$cid.over"   # a coordinator that handed over sends none
+[ -z "$(CLAUDE_CODE_SESSION_ID=$cid run --outbox)" ] && [ -s "$e.outbox" ] && rm "$ov/$cid.over" || { echo "--outbox after the handover"; exit 1; }
 [ "$(run --outbox | cut -f3,5)" = "$(printf 'fix it\tText')" ] && [ -s "$e.outbox" ] &&
   printf 'ok\tapp#9 ci-failed @- (ABC-12) → "fix it" 11111111\tsent\n' | run --outbox-done && [ ! -s "$e.outbox" ] && : > "$e.forwarded" &&
   printf '1\tid\tfix it\tapp#9 ci-failed @- (ABC-12) → "fix it" 11111111\tText\n' > "$e.outbox" && out=$(run --changes) &&
@@ -851,6 +853,20 @@ echo 2 > "$tmp/n"; out=$(SESSION_STATUS_CONFIRM_S=1 run --watch --every 1 2>"$tm
   [ "$out" = "$(printf 'was: %s\nnow: %s' "$(echo 0 > "$tmp/n"; run ABC-12)" "$(echo 9 > "$tmp/n"; run ABC-12)")" ] &&
   [ "$(cat "$tmp/err")" = "session-status --watch: poll failed (1/3), retrying in 1s: Jira did not respond" ] ||
   { echo "--watch retry failed: $out / $(cat "$tmp/err")"; exit 1; }
+# ended PID: waits up to 2 min for it, so a watcher that never wakes fails its check instead of hanging the suite.
+ended() { local _; for _ in $(seq 120); do kill -0 "$1" 2>/dev/null || break; sleep 1; done; kill "$1" 2>/dev/null || :; wait "$1"; }
+# After its successor started (.over) the watcher neither wakes nor polls; with the stamp gone it goes on.
+echo p > "$ov/$cid.over"; rm -f "$e.watching"; s=$SECONDS
+echo 0 > "$tmp/n"; CLAUDE_CODE_SESSION_ID=$cid run --changes >/dev/null; echo 4 > "$tmp/n"   # its own baseline: another session's is only replaced
+CLAUDE_CODE_SESSION_ID=$cid SESSION_STATUS_TICK_S=1 SESSION_STATUS_CONFIRM_S=1 run --watch --every 1 > "$tmp/held" 2>/dev/null & w=$!
+# Up (its .watching stamp), then three times what the poll above took: on a loaded machine a fixed wait ends before any poll.
+s=$(( (SECONDS - s) * 3 + 6 )); for _ in $(seq 120); do [ ! -e "$e.watching" ] || break; sleep 1; done
+[ -e "$e.watching" ] && sleep "$s" && [ ! -s "$tmp/held" ] && [ "$(cat "$tmp/n")" = 4 ] && kill -0 "$w" && rm "$ov/$cid.over" && ended "$w" && grep -q '^now:' "$tmp/held" ||
+  { echo "--watch after the handover: n $(cat "$tmp/n"), $(cat "$tmp/held")"; exit 1; }
+# No successor came up: it wakes the old one to say so, and keeps the lock.
+echo p > "$ov/$cid.over"; CLAUDE_CODE_SESSION_ID=$cid SESSION_STATUS_TICK_S=1 SESSION_STATUS_HEIR_S=1 run --watch --every 1 > "$tmp/held" 2>/dev/null & w=$!
+ended "$w" || :; out=$(cat "$tmp/held")
+[[ $out == "Your successor hasn't come up: no live session holds \"p\""* ]] && [ -e "$ov/$cid.over" ] && rm "$ov/$cid.over" || { echo "--watch, no successor: $out"; exit 1; }
 mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
 # A session with no row (no task) going busy and idle doesn't wake ("Waiting on you" churn); one that ends does.
 printf '#!/bin/sh\nprintf %s "$(cat %s/sstate)"\n' "'[{\"sessionId\":\"$sid\",\"name\":\"fix it\",\"cwd\":\"$root\",\"state\":\"working\"},{\"sessionId\":\"$cid\",\"name\":\"docs\",\"cwd\":\"$root\",\"state\":\"%s\"}]'" "$tmp" > "$tmp/bin/claude"
@@ -3033,6 +3049,25 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New sess
   grep -qF 'list_sessions {"linked": true} (the sessions it started), and get_session on each sidebar task your handoff file names' <<<"$out" && grep -qF 'you were detached before (1) (you can'"'"'t see what it holds)' <<<"$out" &&
   grep -qF 'archive_session, reason "handed over to p-coordinator") unless a session it started other than you is listed' <<<"$out" &&
   [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] || { echo "--successor --started, a Desktop successor by id"; exit 1; }
+# Once the successor started, the old one's .over stamp holds its watcher and commands (coordinator-guard.sh); its own
+# Start takes the project back, but not from a live successor. The successor gets none.
+ov=$tmp/.cache/session-status/handover; rm -f "$ov"/*.over
+setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" 'New session' idle 1 interactive)"
+as "$x" --successor --started p-coordinator >/dev/null; [ "$(cat "$ov/$o.over")" = p-coordinator ] && [ ! -e "$ov/$x.over" ] &&
+  { as "$x" --start >/dev/null 2>&1 || :; } && [ -e "$ov/$o.over" ] && { out=$(as "$o" --start) && rc=0 || rc=$?; } &&
+  [ "$rc" = 3 ] && [[ $out == 'You handed "p-coordinator" over and your successor (0b0b0b0b) is live'* ]] && [ -e "$ov/$o.over" ] &&
+  setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)" && { as "$o" --start >/dev/null 2>&1 || :; } && [ ! -e "$ov/$o.over" ] ||
+  { echo "the .over stamp: $rc $out $(ls "$ov")"; exit 1; }
+# One the user started from the printed command (no --started) stamps the old one in its Start.
+rm -f "$ov/p-coordinator.next"; setacct cfg "$(sess "$o" p-coordinator idle 1 interactive),$(sess "$x" p-coordinator-next idle 1 interactive)"
+as "$x" --start >/dev/null 2>&1 || :; [ "$(cat "$ov/$o.over")" = p-coordinator ] && [ ! -e "$ov/$x.over" ] || { echo "a successor's Start left the old one unlocked"; exit 1; }
+echo p-coordinator > "$ov/$o.over"; rm -f "$ov/p-coordinator.next"; setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
+out=$(CLAUDE_CODE_ENTRYPOINT=claude-desktop as "$o" --successor) || :
+[ ! -e "$ov/$o.over" ] || { echo "--successor again kept .over: $out"; exit 1; }
+# The refused start: no retry, and the wait is armed only once the call answered. A message the user types is forwarded.
+grep -A1 "^If auto mode's check refuses the call (not the app): don't make it again and arm nothing" <<<"$out" |
+  grep -q '^Only in a later response, once the call has answered .*await ready' && grep -qF 'answer it yourself until "p-coordinator-next" runs; from then on forward it too' <<<"$out" ||
+  { echo "--successor from Desktop, a refused start: $out"; exit 1; }
 # The old one no longer listed (exited): its sidebar row stays, pinned and unarchived, so the same Desktop steps.
 setacct cfg "$(sess "$x" p-coordinator idle 1 interactive)"; echo "$o" > "$tmp/.cache/session-status/handover/p-coordinator.done"
 # handover.archive_idle (a person key): only a running side session keeps it unarchived, so each is checked in (2)
@@ -3056,7 +3091,7 @@ echo p-coordinator-next > "$tmp/tab-title"; setacct cfg "$(sess "$o" p-coordinat
 out=$(as "$o" --successor) && rc=0 || rc=$?
 # Started: the old one hands NAME over in this turn, its one wait --await started (issue 368), its done stamp written
 # for the successor.
-[ "$rc" = 0 ] && grep -q '^started "p-coordinator-next" under ~/cfg (tab 2 quiet)' <<<"$out" && [ "$(cat "$tmp/tab-title")" = p-coordinator ] &&
+[ "$rc" = 0 ] && grep -q '^started "p-coordinator-next" under ~/cfg (tab 2 quiet)' <<<"$out" && [ "$(cat "$tmp/tab-title")" = p-coordinator ] && [ -e "$tmp/.cache/session-status/handover/$o.over" ] &&
   grep -qF -- '--await started` (Bash, run_in_background: it wakes you only if no session takes "p-coordinator" in 15 minutes), then, last, rename yourself' <<<"$out" && ! grep -q 'await ready' <<<"$out" &&
   [ "$(cat "$tmp/.cache/session-status/handover/p-coordinator.done")" = "$o" ] ||
   { echo "--successor from a tab still titled NAME-next: $rc $out"; exit 1; }
@@ -3082,7 +3117,7 @@ setacct cfg "$(sess "$o" p-coordinator idle 7 background)"; out=$(as "$o" --succ
 # The retitle failed (no terminal for its process): refused, and the text says the tab may be the caller's own.
 echo p-coordinator-next > "$tmp/tab-title"; setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
 out=$(as "$o" --successor) && rc=0 || rc=$?
-[ "$rc" = 3 ] && grep -q "It may be this session's own tab" <<<"$out" || { echo "--successor, retitle failed: $rc $out"; exit 1; }
+[ "$rc" = 3 ] && grep -q "It may be this session's own tab" <<<"$out" && [ -e "$tmp/.cache/session-status/handover/$o.over" ] || { echo "--successor, retitle failed: $rc $out"; exit 1; }
 # The renamed old one's rerun (--await started woke it), refused by a NAME-next tab left open, keeps its done stamp,
 # so the run its refusal asks for, once the tab is closed, starts the successor.
 setacct cfg "$(sess "$o" p-coordinator-prev-1 idle 1 interactive)"; echo "$o" > "$tmp/.cache/session-status/handover/p-coordinator.done"

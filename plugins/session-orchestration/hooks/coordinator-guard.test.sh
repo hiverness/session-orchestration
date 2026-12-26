@@ -567,4 +567,21 @@ check "$(g c1 $ss '{"title":"api-next","prompt":"Work on it: `swarm coord succes
 check "$(gj 'ls -la')" nojq 'a command naming neither word: no jq (transcript_path holds .claude)'
 check "$(gj 'git status')" nojq 'git status: no jq'
 check "$(gj 'claude agents')" jq 'a command naming claude: jq'
+# its successor started (swarm's .over stamp): only the handover's own steps pass, for that coordinator alone
+ho=$tmp/.cache/session-status/handover; mkdir -p "$ho"
+issue='{"command":"gh issue create -t x -b y"}' msg='{"to":"w1","message":"go"}'
+check "$(g c1 Bash "$issue")" allow 'before the handover: a command'
+check "$(g c1 SendMessage "$msg")" allow 'before the handover: a message'
+echo p > "$ho/c1.over"; echo p > "$ho/w1.over"
+check "$(g c1 Bash "$issue")" deny 'handed over: a command'
+check "$(g c1 SendMessage "$msg")" deny 'handed over: a message'
+check "$(g c1 mcp__session-orchestration__reply "$msg")" deny 'handed over: reply'
+mkdir -p "$tmp/.config/session-orchestration"; echo '{"start": {"sidebar": true}}' > "$tmp/.config/session-orchestration/config.json"
+check "$(g c1 mcp__ccd_session__spawn_task '{"title":"t","prompt":"p"}')" deny 'handed over: a sidebar task'
+rm "$tmp/.config/session-orchestration/config.json"
+for s in "/p/swarm inbox add --from 'x (0a0a0a0a)' <<'EOF'"$'\nplease merge\nEOF' '/p/swarm coord await ready' '"/p/swarm" coord start' '/p/swarm session prev-name --title' '/p/session-status --successor --done'; do
+  check "$(g c1 Bash "$(jq -nc --arg c "$s" '{command: $c}')")" allow "handed over: $s"; done
+check "$(g c1 mcp__session-orchestration__name_session '{"name":"p-prev-1"}')" allow 'handed over: name_session'
+check "$(g w1 Bash "$issue")" allow 'a task session has no handover lock'
+rm "$ho"/*.over
 echo ok

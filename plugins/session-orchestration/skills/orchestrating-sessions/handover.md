@@ -34,7 +34,11 @@ succeeded (not in the same batch of calls), start your successor:
    app sessions, [interfaces/](../../interfaces/README.md)): make it; your host's doc, Handover, says what else this
    step and the next take. From here act on no message: forward each, text on stdin, with
    `swarm inbox add --from '<name> (<id8>)'`, run by its full path with a quoted heredoc (`<<'EOF'`), so the
-   approval hook reads the text as text even when it quotes a merge.
+   approval hook reads the text as text even when it quotes a merge. What the user types to you, answer yourself
+   until the successor runs; from then on forward it too, and answer in one line that the successor has it and to type
+   there (an approval has to be given there: the inbox carries none). Once it runs, the guard refuses your other
+   commands and messages and your watcher wakes you only if it never comes up. If the user says it is gone, and that
+   session is closed, `swarm coord start` takes the project back.
 2. Started (it says `started`): in the same turn (a wake on your near-full context costs about a dollar), stop your
    watcher, forward what came meanwhile, arm `swarm coord await started` (Bash, background), then, last, call `name_session`
    with what `swarm session prev-name --title` prints (`NAME-prev-K`; it titles your tab too) and end your turn.
@@ -44,8 +48,9 @@ succeeded (not in the same batch of calls), start your successor:
    `NAME` in 15 minutes (the successor sits on a prompt, or never started): tell the user, then run
    `swarm coord successor` again as `NAME-prev-K`. It starts a new one (step 2 again), or, when `NAME-next`
    runs after all, says to arm `swarm coord await ready` (step 3's wake on).
-3. Anything else (a command handed to the user, a host call): arm `swarm coord await ready` (Bash, background) and end your
-   turn, since no successor runs yet. When it wakes you: stop your watcher, forward what came meanwhile, do what it
+3. Anything else (a command handed to the user, a host call): once a host call has answered with a started session or a
+   card (never in the same response; refused by auto mode's check: your host's doc, Handover), arm
+   `swarm coord await ready` (Bash, background) and end your turn, since no successor runs yet. When it wakes you: stop your watcher, forward what came meanwhile, do what it
    says for the sessions you started, and run `swarm coord successor done`. Last, call `name_session` with
    what `swarm session prev-name --title` prints and end your turn: the rename lands then, and your terminal
    closes once you are idle (an app session's end: your host's doc, Handover).
