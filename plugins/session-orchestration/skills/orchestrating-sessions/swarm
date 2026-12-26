@@ -3841,14 +3841,17 @@ adapter_done() {
   return $rc
 }
 
-# --peek ID [N]: what a session said and did lately, for the pane's Peek (one parser: session-peek.jq).
+# --peek ID [N]: what a session said and did lately, for the pane's Peek (one parser: session-peek.jq). --last ID: only its last text, whole.
 if [ -n "$PEEK" ]; then
+  whole=false from=2000; [ "${1:-}" != --last ] || { whole=true from=+1; shift; }   # --last reads it all: its text may be far back
   want=${1:-} n=${2:-12}
   [[ $want != local_* ]] || want=$(desk_id "$want") || { echo "no Desktop session record for $1 (local_ and 8+ hex characters)"; exit 2; }
-  [ "${#want}" -ge 8 ] && [[ $want =~ ^[0-9a-f-]+$ && $n =~ ^[0-9]+$ ]] || { echo "usage: ${O_peek:-swarm session peek} ID [N] (ID: 8+ characters, or Desktop's local_ id)"; exit 2; }
+  [ "${#want}" -ge 8 ] && [[ $want =~ ^[0-9a-f-]+$ && $n =~ ^[0-9]+$ ]] || { echo "usage: ${O_peek:-swarm session peek} ID [N] | --last ID (ID: 8+ characters, or Desktop's local_ id)"; exit 2; }
   f=$(ls "$CUR"/projects/*/"$want"*.jsonl 2>/dev/null | head -1)
   [ -n "$f" ] || { echo "no transcript for session $want"; exit 2; }
-  tail -n 2000 "$f" | jq -rRn --argjson n "$n" -f "$(dirname "$SELF")/session-peek.jq" || exit 1
+  out=$(tail -n "$from" "$f" | jq -rRn --argjson n "$n" --argjson whole "$whole" -f "$(dirname "$SELF")/session-peek.jq") || exit 1
+  if [ "$whole" = true ]; then [ -n "$out" ] || { echo "no text of its own yet in session $want"; exit 1; }; printf '%s\n' "$out"; exit 0; fi
+  printf '%s\n' "$out"
   doing=$(activity_fields "$f" | cut -f1)
   echo; echo "_Now: ${doing:-nothing known}_"
   exit 0

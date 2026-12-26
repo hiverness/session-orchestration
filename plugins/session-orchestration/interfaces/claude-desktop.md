@@ -133,7 +133,7 @@ questions in the app rather than through the coordinator. There:
 - The plain status lists a sidebar session under Other sessions, from the app's record of it (macOS): one under the
   root or a session-dir, unarchived, active in the last day, as `"TITLE" sidebar AGE — LAST (Desktop app session:
   swarm session peek local_…)`. It is no task row, so it has no state, idle notice, resume or stop: follow it
-  through the user and its replies, and name each in your handoff file with its `local_…` id
+  through the user and its replies (`swarm session peek --last local_…` prints its last reply whole), and name each in your handoff file with its `local_…` id
   (`list_sessions {"linked": true}` lists them).
 
 ### `local_…` ids
