@@ -80,6 +80,7 @@ pending show	--pending
 pending add	--pending-add
 pending done	--pending-done
 pending history	--pending-history
+pending detail	--pending-detail
 pending git	--git-history
 plan show	--plan FILE
 plan check	--plan FILE --check

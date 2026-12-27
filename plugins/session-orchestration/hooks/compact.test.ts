@@ -54,7 +54,7 @@ test('rows show ctx; an idle session\'s card offers Compact, which runs swarm se
   await ui.press({ key: 'refresh' })
   const text = async (key: string) => (await ui.find({ type: 'Button', key }))?.text
 
-  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 needs human review ctx 87% (Code Review) Race to settle')
+  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 Race to settle needs human review ctx 87% (Code Review)')
   expect(await text('other-22222222')).toMatch(/ctx 30% 8m$/)
   // The busy session: no Compact.
   await ui.press({ key: 'other-22222222' })

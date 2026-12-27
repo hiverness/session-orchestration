@@ -59,7 +59,7 @@ test('task rows and Other sessions say what a working session is doing, and flag
   const text = async (key: string) => (await ui.find({ type: 'Button', key }))?.text
 
   // The task row: its progress instead of "session working", and the quiet flag.
-  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 Running the tests · 5m, no output for 12m, needs human review (Code Review) Race to settle')
+  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 Race to settle Running the tests · 5m, no output for 12m, needs human review (Code Review)')
   // Other sessions: a review leads with its task key; an idle one shows its last line.
   expect((await ui.find({ type: 'Button', key: 'sec-Other sessions' }))?.text).toMatch(/OTHER SESSIONS 5 /)
   // Running first, then idle, then done.
@@ -78,6 +78,6 @@ test('task rows and Other sessions say what a working session is doing, and flag
   // A minute on, the activity refresh alone moves the clocks; once the session writes again the flag goes.
   activity = activity.replace(`\t${S(12)}\tRunning`, `\t${S(0)}\tRunning`)
   await clock.advance(60_000)
-  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 Running the tests · 6m, needs human review (Code Review) Race to settle')
+  expect(await text('task-PROJ-4157')).toBe('PROJ-4157 Race to settle Running the tests · 6m, needs human review (Code Review)')
   await ui.unmount()
 })

@@ -181,5 +181,5 @@ off.
   itself. A plugin tool that goes missing mid-session (the host can retract them after an interrupted call) is
   registered again when the turn ends: load it the turn after; if it still doesn't show, reload the plugins by hand (your host doc).
   Hooks and tools change on the reload, never before it. Where it fails (your turn ends with `Reloading plugins
-  failed`) or the reload can't run in your session, only a new session has the new version: hand over
+  failed`, as in a desktop app session, which refuses it) or the reload can't run in your session, only a new session has the new version: hand over
   ([handover.md](handover.md)).

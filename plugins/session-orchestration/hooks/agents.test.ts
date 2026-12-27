@@ -73,7 +73,7 @@ test('a card peeks; all projects lists the others', async ($, on) => {
   expect((await ui.find({ type: 'Button', key: 'sec-Other projects' }))?.text).toMatch(/OTHER PROJECTS 1 /)
   expect((await ui.find({ type: 'Button', key: 'all-9999bbbb-2' }))?.text).toBe('docs pass other-repo Sent the report 30m')
   // This project's session still shows its activity on its task row.
-  expect((await ui.find({ type: 'Button', key: 'task-PROJ-4157' }))?.text).toMatch(/^PROJ-4157 Running the tests · 5m/)
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-4157' }))?.text).toMatch(/^PROJ-4157 Race to settle Running the tests · 5m/)
   await ui.press({ key: 'all-9999bbbb-2' })
   await ui.press({ key: 'details' })
   expect(await ui.find({ type: 'Text', text: 'CLAUDE_CONFIG_DIR=~/.claude-work claude attach 9999bbbb' })).toBeDefined()
