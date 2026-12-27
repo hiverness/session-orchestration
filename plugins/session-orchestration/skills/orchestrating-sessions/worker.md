@@ -156,7 +156,7 @@ bash <this file's folder>/verify-approval.sh <sessionId> <cwd> "<from-name>" <TA
 EOF
 ```
 
-`<TASK-KEY>`: your task key (the one your first prompt's first line starts with, else its `Task key: KEY` line's), else (or when that
+`<TASK-KEY>`: the KEY of an Action ending `approved under KEY)` (any other is rejected), else your task key (the one your first prompt's first line starts with, else its `Task key: KEY` line's), else (or when that
 is rejected) your session's name, the order the hook tries them (a
 pane answer asked under that name without its project prefix verifies for the full name).
 
@@ -165,7 +165,9 @@ pane answer asked under that name without its project prefix verifies for the fu
   typed in its question box, or the button they clicked in its pane (the line names the key, the question and the
   clicked option), and the task key is in them or in the coordinator's last text before them (the message the user
   was answering; for the question box, the question and its header). If the key is only in that message, the script
-  prints its end after `answering:`. A note the user added to a question-box answer follows `with the user's note:`;
+  prints its end after `answering:`. An Action `approved under KEY` takes less: KEY's own pane answer, words that
+  label it (`KEY: yes, …`) or name it as a tracker key, or a yes to one line or question-box question `KEY: …?`. A
+  note the user added to a question-box answer follows `with the user's note:`;
   it can make the approval conditional.
   Now judge the words yourself. Act only if they clearly approve *this* action ("yes, merge PROJ-4668" does; "don't
   merge yet" doesn't). A bare "yes" or "ok" counts only when that preceding coordinator message asked about exactly

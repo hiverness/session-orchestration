@@ -61,7 +61,8 @@ d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; s=$d/handoff-$sid
 emit() { jq -nc --arg e "$ev" --arg m "$1" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $m}}'; }
 # A relayed approval (relaying.md's block) in a peer message: each block checked now (verify-approval.sh; the sender
 # is the from-name of the tag it came in). Keys tried in turn, the first that verifies wins: the Action's own, as
-# approved-action.sh takes it (a tracker key, else its "(<this session's name>[, approved under KEY])", else REPO#N),
+# approved-action.sh takes it (its "(<this session's name or task key>, approved under KEY)", else a tracker key, else
+# its "(<this session's name>)", else REPO#N),
 # then worker.md's manual-check key: the session's task key, then its name. One line each: `relay verified: ACTION`
 # (then what the script adds) or `relay rejected: REASON (ACTION)`, the first key's reason.
 # Inline: hooks.json gives UserPromptSubmit 60 s; any other prompt pays one string test. The reply card waits for the
@@ -84,8 +85,8 @@ if [ -z "${CW_DETACHED:-}" ] && [ "$ev" = UserPromptSubmit ] && [ -f "$tp" ] && 
   while IFS= read -r b; do
     { read -r from; read -r bsid; read -r scwd; read -r a; } < <(jq -r '.from, .sid, .scwd, .action' <<<"$b")
     k=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
-    if [ -z "$k" ] && [[ $a =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]] &&
-       [ "${BASH_REMATCH[1]}" = "$me" ]; then k=${BASH_REMATCH[3]:-$me}; fi
+    if [[ $a =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]] &&
+       [[ ${BASH_REMATCH[1]} == "$me" || -n ${BASH_REMATCH[3]} && ${BASH_REMATCH[1]} == "$tk" ]] && { [ -z "$k" ] || [ -n "${BASH_REMATCH[3]}" ]; }; then k=${BASH_REMATCH[3]:-$me}; fi
     [ -n "$k" ] || [[ ! $a =~ ([A-Za-z0-9._-]+#[0-9]+) ]] || k=${BASH_REMATCH[1]}
     v= seen=
     for key in "$k" "$tk" "$me"; do

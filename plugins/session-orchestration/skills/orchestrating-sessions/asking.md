@@ -88,7 +88,7 @@ projects' asks).
   question; the key alone removes all its asks. It submits no answer, and a click on a removed ask's buttons does
   nothing.
 - **The question box** also verifies (the clicked label, or the user's "Other" text, is the
-  Quote; the key in the answer, the question or its header). But while it is open no worker message reaches you, so
+  Quote; the key in the answer, the question or its header; for a landing under another key, the question reads `KEY: …?`). But while it is open no worker message reaches you, so
   use it only for an answer that needs the user's own words, and only when they're at the keyboard. It is yours
   only: sessions ask in plain text.
 - **The pane waiting for width** (`open_pane` or `ask_approval` says it isn't on screen, its reason naming a width: a
@@ -103,7 +103,7 @@ projects' asks).
 - **Without the pane** (no pane shows here: the agent view, a background session, another app that draws no panes): each
   decision is
   its own plain-text message, recommended answer first, and the answer one standalone message, less than 24h old: the worker only accepts a whole message. It must name
-  the task key, or answer your last message, which names it. Ask about one action at a time: a bare "yes" only
+  the task key, or answer your last message, which names it (a landing under another key: which asks `KEY: …?` on one line). Ask about one action at a time: a bare "yes" only
   counts when your question was about exactly that action. "yes, merge PROJ-4668" works either way. A numbered
   reply ("do 1, 3, 4") to a summary of several items doesn't verify, even when the summary named the keys: queue
   each reserved action as its own `ask_approval`.

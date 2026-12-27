@@ -356,12 +356,29 @@ sf=$CLAUDE_CONFIG_DIR/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$t/proj")/$src.jso
 rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk 'merge acme/app#5 (x-land)' "$src")")
 out=$(LINE='{"type":"agent-name","agentName":"x-land"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay2 "$task" 1000 UserPromptSubmit)
 [ "$out" = 'relay verified: merge acme/app#5 (x-land)' ] || fail "short-key relay: $out"
+# "approved under KEY" is tried with that KEY alone, before a tracker key in the name, and never falls back to the name.
+q='Approval pane answer for design-v: Yes, land it before PROJ-5-fix. Asked: Land design-v?'
+as=('merge acme/app#6 (PROJ-5-fix, approved under design-v)' 'merge acme/app#7 (PROJ-5-fix, approved under lexer-2)')
+{ jq -nc --arg q "$q" '{type: "user", origin: {kind: "plugin", name: "session-orchestration"}, timestamp: (now - 60 | todate), message: {content: $q}}'
+  for a in "${as[@]}"; do
+    jq -nc --arg m "$(blk "$a" "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'; done
+} >> "$sf"
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n\n%s\n</cross-session-message>' \
+  "$(blk "${as[0]}" "$src")" "$(blk "${as[1]}" "$src")")
+out=$(LINE='{"type":"agent-name","agentName":"PROJ-5-fix"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay6 "$task" 1000 UserPromptSubmit)
+[[ $out == "relay verified: ${as[0]}"$'\n'"relay rejected: no recent yes given under lexer-2"*"(${as[1]})" ]] || fail "approved-under relay: $out"
+# The bracket may hold the session's task key, not its title.
+a='merge acme/app#8 PROJ-9 (fix-relay, approved under design-v)'
+jq -nc --arg m "$(blk "$a" "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}' >> "$sf"
+rp=$(printf '<cross-session-message from="uds:/s" from-name="x-coordinator">\n%s\n</cross-session-message>' "$(blk "$a" "$src")")
+out=$(LINE='{"type":"agent-name","agentName":"Fix the relay hook"}' EXTRA=$(jq -nc --arg p "$rp" '{prompt: $p}') fire relay7 'Work on fix-relay' 1000 UserPromptSubmit)
+[ "$out" = "relay verified: $a" ] || fail "approved-under relay, its bracket the task key: $out"
 # Task key and name differ (upstream #268): a tracker-less `Work on fix-relay` session titled otherwise. An Action
 # with no key, ending "(<task key>)" or "(<title>, approved under <task key>)" verifies with the task key, as
-# worker.md's manual check does; the yes was typed to a message naming that key. Before and after classifying.
+# worker.md's manual check does; the yes was typed to a message labelled with that key. Before and after classifying.
 q='yes'
 as=('approve the plan' 'approve the plan (fix-relay)' 'approve the plan (Fix the relay hook, approved under fix-relay)')
-{ jq -nc '{type: "assistant", timestamp: (now - 90 | todate), message: {content: [{type: "text", text: "Approve the plan for fix-relay? It has 2 steps."}]}}'
+{ jq -nc '{type: "assistant", timestamp: (now - 90 | todate), message: {content: [{type: "text", text: "fix-relay: approve the plan? It has 2 steps."}]}}'
   jq -nc --arg q "$q" '{type: "user", origin: {kind: "human"}, timestamp: (now - 60 | todate), message: {content: $q}}'
   for a in "${as[@]}"; do
     jq -nc --arg m "$(blk "$a" "$src")" '{type: "assistant", timestamp: (now - 30 | todate), message: {content: [{type: "tool_use", name: "SendMessage", input: {to: "w", message: $m}}]}}'; done
@@ -414,7 +431,7 @@ tkey 1 'in a fence' $'Fix the relay hook.\n```\nTask key: fix-relay\n```'
 tkey 1 'with words after it' $'Fix the relay hook.\nTask key: fix-relay once we agree'
 tkey 1 'in a reminder' $'<system-reminder>\nTask key: fix-relay\n</system-reminder>\nFix the relay hook.'
 tkey 3 'between a reminder and a paste' $'<system-reminder>\nLinked sessions now\n</system-reminder>\nFix the relay hook.\nTask key: fix-relay\n<pasted_content id="1a">\nTask key: other-task\n</pasted_content id="1a">'
-# A plain word is no key: most messages hold it (the yes here answers "Approve the plan for fix-relay? It has 2 steps.").
+# A plain word is no key: most messages hold it (the yes here answers "fix-relay: approve the plan? It has 2 steps.").
 tkey 1 'a plain word' $'Fix the relay hook.\nTask key: plan'
 tkey 1 'a bare number' $'Fix the relay hook.\nTask key: 2'
 tkey 1 'a plain word beside a key' $'Fix the relay hook.\nTask key: plan\nTask key: fix-relay'
