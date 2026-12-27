@@ -575,7 +575,7 @@ echo '{"handoff": {"at": {"chunk": 90000}}, "plan": {"max_parallel": 0, "models"
 [ "$(config handoff.at.chunk)" = 90000 ] || fail 'person-wide handoff.at.chunk'
 [ "$(config plan.models.design)" = sonnet/max ] || fail 'plan.models.design'
 [ "$(config plan.max_parallel 2>/dev/null)" = 3 ] && [ "$(config plan.models.build 2>/dev/null)" = opus/medium ] &&
-  [ "$(config plan.models.review 2>/dev/null)" = opus/xhigh ] || fail 'bad values rejected'
+  [ "$(config plan.models.review 2>/dev/null)" = opus/high ] || fail 'bad values rejected'
 config plan.max_parallel 2>&1 >/dev/null | grep -q 'not valid' || fail 'bad value warns'
 [ "$(config plan.split.sessions):$(config plan.split.start)" = 3:40000 ] || fail 'plan.split defaults'
 while IFS='|' read -r j w bad; do

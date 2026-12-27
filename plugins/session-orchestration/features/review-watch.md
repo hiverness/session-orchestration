@@ -61,6 +61,17 @@ still records `Head:`, so it clears.
   NAME is `review-<repo>-<id>`, with the project's prefix in front when its task keys are session names
   (`claude-plugins-review-session-orchestration-207`); a re-review's round K adds `-rK` (`…-207-r2`), which retro
   counts as K-1 rounds sent back.
+- **A risky PR's first round** ([starting.md](../skills/orchestrating-sessions/starting.md), How many reviews), judged
+  before the ask by its changed file names alone: `git fetch origin pull/ID/head BASE`, then
+  `git diff --name-only --no-renames origin/BASE...FETCH_HEAD` (BASE is what
+  `gh pr view ID -R OWNER/REPO --json baseRefName -q .baseRefName` prints). The ask says `Start two review sessions?`; a
+  re-review or a replies-only round stays one session. The second is NAME`-b`, its report `PR-<repo>-<id>-b.md`, which
+  the watch doesn't read. Both briefs name the ask's head by its full SHA (`git rev-parse SHA7`), the only commit to
+  review, and have the round end in `Reviewed: <that SHA>` in place of `Head:`, so the PR stays listed until you merge:
+  add the second's findings to the first's round, with that round's `Blocking:` and `Files:`, and `Head:` copied from
+  `Reviewed:`, never from a new fetch.
+- **A report with `Reviewed:` but no `Head:`** (look in both files before an ask): two reviews not merged yet, so no new
+  ask. Both reports there: merge them. One session gone without its report: start only that one again, on the same SHA.
 
 The brief:
 

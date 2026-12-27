@@ -5536,7 +5536,7 @@ echo '{"telemetry": "local", "start": {"sidebar": true}}' > "$tmp/.config/sessio
 [ "$(run --kind build)" = '--model opus --effort medium --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
   [ "$(run --kind research)" = '--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup' ] &&
   [ "$(run --kind coordinator)" = '--model opus --effort medium' ] && mkdir "$root/.worktrees" &&
-  [ "$(run --kind review)" = '--model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup,EnterWorktree' ] &&
+  [ "$(run --kind review)" = '--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup,EnterWorktree' ] &&
   rmdir "$root/.worktrees" || { echo "--kind's --disallowedTools"; exit 1; }
 # A fable kind: plan.models.scan fable/low starts on fable under an account fable.accounts lists, else the default.
 echo '{"fable": {"accounts": ["~/elsewhere"]}, "plan": {"models": {"scan": "fable/low"}}}' > "$tmp/.config/session-orchestration/config.json"
@@ -5552,7 +5552,7 @@ printf '30\t%s\n' $(( $(date +%s) + 86400 )) > "$u/cfg"; printf '%s\trow-fable\n
 hit() { printf '{"type":"assistant","uuid":"row-fable","quotaLimits":{"status":"rejected","rateLimitType":"seven_day_overage_included","resetsAt":%s},"message":{"model":"<synthetic>","content":[{"type":"text","text":"You'"'"'ve hit your Fable limit"}]}}\n' "$1" > "$proj/$fsid.jsonl"; }
 hit $(( $(date +%s) + 3600 ))
 [ "$(kind design)" = '--model opus --effort xhigh' ] && [ "$(kind coordinator)" = '--model opus --effort medium' ] &&
-  [ "$(kind scan)" = '--model haiku --effort low' ] || { echo "--kind with the Fable limit hit: $(kind design)"; exit 1; }
+  [ "$(kind review)" = '--model opus --effort high' ] && [ "$(kind scan)" = '--model haiku --effort low' ] || { echo "--kind with the Fable limit hit: $(kind design)"; exit 1; }
 hit $(( $(date +%s) - 60 ))
 [ "$(kind design)" = '--model fable --effort xhigh' ] || { echo "--kind after the Fable limit reset: $(kind design)"; exit 1; }
 rm -f "$proj/$fsid.jsonl" "$u/cfg" "$u/cfg.fable"
@@ -5574,7 +5574,7 @@ echo '{"telemetry": "local", "plan": {"advisor": {"build": "opus", "mechanical":
   [ "$(kind research kind-adv 2>&1)" = "$(printf 'plan.advisor.research=sonnet doesn'"'"'t pair with opus (an advisor ranks at or above the model, none on fable): no --advisor\n--model opus --effort high')" ] &&
   [ "$(tail -1 "$tmp/state/session-orchestration/usage.jsonl" | sed -E 's/"t":[0-9]+/"t":T/;s/"sess":"[0-9a-f]+"/"sess":H/')" = '{"t":T,"k":"start","what":"research","model":"opus","effort":"high","sess":H}' ] &&
   [ "$(kind scan 2>&1)" = "$(printf 'plan.advisor.scan=fable: this account has no fable (config fable.accounts, or its Fable limit is hit): no --advisor\n--model haiku --effort low')" ] &&
-  [ "$(kind retro 2>/dev/null)" = '--model opus --effort xhigh' ] && [ "$(kind review)" = '--model opus --effort xhigh' ] ||
+  [ "$(kind retro 2>/dev/null)" = '--model opus --effort xhigh' ] && [ "$(kind review)" = '--model opus --effort high' ] ||
   { echo "--kind with plan.advisor"; tail -2 "$tmp/state/session-orchestration/usage.jsonl"; exit 1; }
 echo '{"fable": {"accounts": ["~/cfg"]}, "plan": {"advisor": {"scan": "fable", "design": "fable"}}}' > "$tmp/.config/session-orchestration/config.json"
 [ "$(kind scan)" = '--model haiku --effort low --advisor fable' ] && [ "$(kind design 2>/dev/null)" = '--model fable --effort xhigh' ] ||
