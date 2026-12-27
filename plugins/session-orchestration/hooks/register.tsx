@@ -476,6 +476,22 @@ export const pendingOf = (text: string) => ({
 })
 // A handoff entry's label, as `pending` (and stale.jq's lines) name it: the text up to the first ` (` or `:`.
 export const pendingLabel = (text: string) => text.split(/ \(|:/)[0] ?? text
+const projectSlug = (root: string) => (root.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+const coordinatorName = (root: string) => `${projectSlug(root)}-coordinator`
+// A key or session name without its project's name, which the pane is about anyway. A tracker key (PROJ-12) stays whole.
+export const shortKey = (key: string, project: string) =>
+  project && key.length > project.length + 1 && key.toLowerCase().startsWith(`${project}-`) && !/^[A-Z][A-Z0-9]+-\d+/.test(key) ? key.slice(project.length + 1) : key
+// A handoff entry as its row shows it, without the words that say whose it is (the chip does). rest is '' when the
+// text has no label of its own (a colon in a time or a link, or a parenthesis mid-sentence, ends none).
+export function entryRow(text: string, project = '') {
+  const raw = pendingLabel(text)
+  const sep = /^(?: \([^()]*\))?:(?:\s+|$)/.exec(text.slice(raw.length))
+  if (!sep) return { label: shortKey(text, project), rest: '' }
+  const rest = text.slice(raw.length + sep[0].length)
+    .replace(/^(?:on you|on the user|the user|your call|coordinator)\s*:\s*/i, '')
+  const label = !rest ? raw : /^(?:on you|on the user|the user|your call|coordinator)$/i.test(raw) ? '' : raw.replace(/\s+(?:on you|on the user|your call)$/i, '')
+  return { label: shortKey(label, project), rest }
+}
 // The status footer of flagged asks and handoff entries (swarm, stale.jq): `ask ID KEY: WHY`, `pending
 // "LABEL": WHY`, anything else (a session asking with no ask queued) drawn as an item. WHY's reasons join with "; ".
 export const STALE_ITEMS = 'Stale'
@@ -694,7 +710,7 @@ export const UK: Record<string, string> = {
   'on you': 'на вас', 'nothing on you': 'на вас нічого', brief: 'зведення', 'all projects': 'усі проєкти', details: 'деталі',
   'Now:': 'Зараз:', 'Reminders:': 'Нагадування:',
   // buttons
-  Open: 'Відкрити', 'Open (copy command)': 'Відкрити (копіювати команду)', Reply: 'Відповісти', Archive: 'Архівувати',
+  Open: 'Відкрити', Reply: 'Відповісти', Archive: 'Архівувати',
   Attach: 'Під’єднатися', Ask: 'Запитати', Peek: 'Глянути', 'Hide peek': 'Сховати', Compact: 'Стиснути', Stop: 'Зупинити', 'Back now': 'Повернути',
   'Resolve conflicts': 'Розв’язати конфлікти', 'Fix CI': 'Виправити CI', 'Address comments': 'Врахувати коментарі',
   'Allow this call': 'Дозволити цей виклик', 'Up a rung': 'Сильніша модель', 'Down a rung': 'Слабша модель',
@@ -702,9 +718,34 @@ export const UK: Record<string, string> = {
   // chips: at most 10 (a solid chip's width, solidChip doesn't cut), 12 for the rest
   'needs you': 'чекає вас', '✗ conflict': '✗ конфлікт', '✗ ci failed': '✗ CI впав', changes: 'правки', 'sent back': 'повернуто',
   running: 'працює', 'in review': 'на рев’ю', approved: 'схвалено', merged: 'злито', unpushed: 'не надіслано', stale: 'застаріле',
-  later: 'пізніше', session: 'сесія', pending: 'відкладене', waiting: 'чекає', quiet: 'тиша', idle: 'без руху',
+  later: 'пізніше', session: 'сесія', pending: 'рішення', waiting: 'чекає', quiet: 'тиша', idle: 'без руху',
+  // a task's facts, ages
+  'session stalled: message it to continue': 'сесія зупинилася: напишіть їй, щоб продовжила', 'session blocked on you': 'сесія чекає на вас',
+  'merge conflict': 'конфлікт злиття', 'CI failed': 'CI впав', 'session working': 'сесія працює', 'needs human review': 'потрібне рев’ю людини',
+  'not yet Ready for Test': 'ще не Ready for Test', 'put off (Later)': 'відкладено (Пізніше)', 'no session': 'без сесії', 'just now': 'щойно',
+  // the Now line
+  'Answer ask': 'Відповісти на запит', 'Reply to': 'Відповісти', 'Decide:': 'Вирішити:',
+  // asks and handed commands
+  NEW: 'НОВЕ', OLD: 'СТАРЕ', STALE: 'ЗАСТАРІЛЕ', APPROVE: 'СХВАЛИТИ', RUN: 'ЗАПУСТИТИ', 'Running…': 'Виконується…', Run: 'Запустити', Copy: 'Копіювати',
+  'Run (waiting)': 'Запустити (чекає)', 'Send now': 'Надіслати зараз', Cancel: 'Скасувати', Withdraw: 'Відкликати',
+  'In your own words…': 'Своїми словами…', 'Clean up all': 'Прибрати все',
+  'commands sessions handed you; Run makes the call here, as your request': 'команди від сесій; «Запустити» виконує їх тут, як ваш запит',
 }
-export const tr = (lang: string, s: string) => (lang === 'uk' ? UK[s] ?? s : s)
+// The labels that hold a number or a name; the wording avoids Ukrainian plural forms.
+const UK_PATTERNS: [RegExp, string][] = [
+  [/^changes asked by (.+)$/, 'правки просить $1'], [/^sent back by (.+)$/, 'повернуто: $1'], [/^approved by (.+)$/, 'схвалення: $1'],
+  [/^(\d+) unpushed commits?$/, 'не надіслано комітів: $1'], [/^PR info from (.+)$/, 'дані PR від $1'], [/^no output for (.+)$/, 'без виводу $1'],
+  [/^(\d+) tasks$/, 'задач: $1'], [/^(\d+) pending$/, 'відкладено: $1'], [/^(\d+) new$/, 'нових: $1'], [/^(\d+) asks?$/, 'запитів: $1'],
+  [/^(\d+)m ago$/, '$1 хв тому'], [/^(\d+)h ago$/, '$1 год тому'],
+  [/^(\d+) worktrees clean\+merged$/, 'чистих і злитих worktree: $1'],
+  [/^(\d+) sessions idle over a day or superseded$/, 'сесій без руху понад день або замінених: $1'],
+  [/^Stop all (\d+)$/, 'Зупинити всі ($1)'], [/^Approve all (\d+) merges…$/, 'Схвалити всі злиття ($1)…'],
+]
+export const tr = (lang: string, s: string) => {
+  if (lang !== 'uk') return s
+  const p = UK_PATTERNS.find(([re]) => re.test(s))
+  return UK[s] ?? (p ? s.replace(p[0], p[1]) : s)
+}
 // shortcut: one pane per session, so its render sets this; pass the language through if a second pane draws.
 let paneLang = 'en'
 const L = (s: string) => tr(paneLang, s)
@@ -774,7 +815,7 @@ const BAND_OF: Record<string, 'on' | 'working' | 'done'> = {
   Landing: 'working', [OTHER]: 'working', Answers: 'done', [REPORT_PAGES]: 'done', Notices: 'done',
 }
 const BANDS = [['on', 'Waits on you', 'warning'], ['working', 'Working', 'suggestion'], ['done', 'Done, unread', 'ide'], ['later', 'Later', 'inactive']] as const
-const sessLabel = (s: Sess) => (s.state === 'none' ? `no session${s.maybe && ` (maybe ${s.maybe})`}` : `${s.name} ${s.state}`)
+const sessLabel = (s: Sess) => (s.state === 'none' ? `${L('no session')}${s.maybe && ` (maybe ${s.maybe})`}` : `${s.name} ${s.state}`)
 const ago = (ms: number) => (ms < 60_000 ? 'just now' : ms < 3600_000 ? `${Math.floor(ms / 60_000)}m ago` : `${Math.floor(ms / 3600_000)}h ago`)
 // The task key in a session's name (`pr review proj-4679`), as the tracker writes it; only a key the board has.
 export const keyIn = (name: string, keys: Set<string>) =>
@@ -813,12 +854,16 @@ export function onYouOf(list: Ask[], st: Status | undefined, pend: ReturnType<ty
 }
 // The Now line (#517): up to 3 next steps for the user, most pressing first. A waiting session or task whose key has
 // an ask queued counts as that ask (onYouOf), so the line agrees with the header.
-export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?: string }[], decisions: { label: string }[], tasks: { key: string; fact: string }[], done: HandedDone[] = []) {
+// A step whose verb the one before has leaves it out. `project`: its name comes off the keys; `l` translates.
+export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?: string }[], decisions: { label: string }[], tasks: { key: string; fact: string }[], done: HandedDone[] = [],
+  project = '', l = (s: string) => s) {
   const asked = (k?: string) => !!k && list.some(a => a.key === k)
-  const runnable = hs.filter(h => !handedBlocked(h, hs, done))
-  return [...list.map(a => `Answer ask #${a.id} (${a.key})`), ...runnable.map(h => `Run "${h.what}" (${h.key})`),
-    ...waits.filter(w => !asked(w.key)).map(w => `Reply to "${w.name}"`), ...decisions.map(p => `Decide: ${p.label}`),
-    ...tasks.filter(t => !asked(t.key) && !waits.some(w => w.key === t.key)).map(t => `${t.key}: ${t.fact}`)].slice(0, 3)
+  const k = (key: string) => shortKey(key, project)
+  const steps = [...list.map(a => ['Answer ask', `#${a.id} (${k(a.key)})`]),
+    ...hs.filter(h => !handedBlocked(h, hs, done)).map(h => ['Run', `"${h.what}" (${k(h.key)})`]),
+    ...waits.filter(w => !asked(w.key)).map(w => ['Reply to', `"${w.name}"`]), ...decisions.map(p => ['Decide:', p.label]),
+    ...tasks.filter(t => !asked(t.key) && !waits.some(w => w.key === t.key)).map(t => ['', `${k(t.key)}: ${l(t.fact)}`])].slice(0, 3)
+  return steps.map(([verb = '', what = ''], i) => (verb && verb !== steps[i - 1]?.[0] ? `${l(verb)} ${what}` : what))
 }
 // Reminders: handoff entries dated after today (an entry's date is the day it was written, so a later one is when it
 // is due), soonest first, 5 at most. A second view: each still shows, and counts, in its own section.
@@ -2420,7 +2465,6 @@ async function desktopTitle($: EngineInterface, name: string) {
   if (r?.deny !== undefined) return ` Its Claude Code Desktop sidebar title stays as it is: setting it to "${name}" was refused (${r.deny}).`
   return r && !r.isError ? '' : ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".`
 }
-const coordinatorName = (root: string) => `${(root.split('/').pop() ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-coordinator`
 // A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of
 // the session holding its name: from a task session's pane (/coordinator run there), or an old or next coordinator's
 // while the other holds the name, it would land in the wrong session. Why not, or undefined when this one may answer.
@@ -2656,9 +2700,13 @@ async function runCompact($: EngineInterface, id: string, name: string) {
 // A card's Peek at session `id`: a press opens it under that card (closing another's), a second press closes it.
 async function togglePeek($: EngineInterface, row: string, id: string) {
   let opening = false
-  await update($, peek, p => ((opening = p?.row !== row) ? { row, text: '', loading: true as const } : null))
-  if (!opening) return
-  const text = await runStatus($, ['session', 'peek', id])
+  await update($, peek, p => ((opening = p?.row !== row) ? p : null))
+  if (opening) await loadPeek($, row, ['session', 'peek', id])
+}
+// The box under card `row`: what `swarm ARGS` prints, marked loading until it does.
+async function loadPeek($: EngineInterface, row: string, args: string[], init: Parameters<typeof runStatus>[2] = {}) {
+  await update($, peek, () => ({ row, text: '', loading: true as const }))
+  const text = await runStatus($, args, init)
   // Still the one asked for: a press elsewhere meanwhile wins.
   await update($, peek, p => (p?.row === row ? { row, text } : p))
 }
@@ -2794,7 +2842,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'reload_plugins',
-    description: 'Runs /reload-plugins in this session when the current turn ends, so a plugin just updated (`claude plugin update`) takes effect without the user typing it. It reloads only the session that calls it: to reload a worker, message it to call this tool. New tools register on the reload: load them with ToolSearch in the next turn.',
+    description: 'Runs /reload-plugins in this session when the current turn ends, so a plugin just updated (`claude plugin update`) takes effect without the user typing it. A desktop app session refuses it: the turn then ends with "Reloading plugins failed". It reloads only the session that calls it: to reload a worker, message it to call this tool. New tools register on the reload: load them with ToolSearch in the next turn.',
   },
   {
     name: 'name_session',
@@ -3103,8 +3151,11 @@ export const register: Register = on => {
     const failed: string[] = []
     const run = async (command: string, args: string, what: string) => {
       try {
-        await $.command.run({ command, args })
-        return true
+        const { text = '' } = await $.command.run({ command, args })
+        // A host that refuses a command (a desktop app or remote session) returns it as text, it doesn't throw.
+        if (!/\/[\w:-]+ (?:isn['’]t|is not) available\b/i.test(text)) return true
+        failed.push(`${what} failed (${oneLine(text)}).${command === 'reload-plugins' ? ' Only a new session has the new version.' : ''}`)
+        return false
       } catch (err) {
         failed.push(`${what} failed (${err instanceof Error ? err.message : String(err)}). Run /${command}${args ? ` ${args}` : ''}.`)
         return false
@@ -3375,7 +3426,7 @@ export const register: Register = on => {
   // run inside the tool call: turn.complete runs it, as it runs /rename.
   on('tool.call', { tool: 'mcp__session-orchestration__reload_plugins' }, async $ => {
     await update($, reloading, () => true)
-    return { result: 'Plugins reload (/reload-plugins) when this turn ends. A new tool registers then: load it with ToolSearch next turn.' }
+    return { result: 'Tries /reload-plugins when this turn ends. The host may refuse it (a desktop app session does): then a "Reloading plugins failed" line follows and only a new session has the new version, so don\'t say it is loaded yet. If it worked, a new tool registers then: load it with ToolSearch next turn.' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -3589,7 +3640,7 @@ export const register: Register = on => {
     const merges: [Ask, string, Nested?][] = [...bulkMerges(list, now, stale.asks),
       ...nestedAsks.flatMap(n => bulkMerges(n.asks, now, new Map()).map(([a, y]): [Ask, string, Nested] => [a, y, n]))]
     // In this project's box, else (no own asks) the first nested box.
-    const mergeAll = merges.length > 1 && <Button key="asks-merge-all" label={`Approve all ${merges.length} merges…`} onPress={approveAll(merges)} />
+    const mergeAll = merges.length > 1 && <Button key="asks-merge-all" label={L(`Approve all ${merges.length} merges…`)} onPress={approveAll(merges)} />
     const firstNested = nestedAsks.find(n => n.asks.length)
     // Each task's facts and group, worked out once per drawing.
     // A blocked session whose waiting row is put off (Later) isn't on you: its chip says later.
@@ -3608,11 +3659,14 @@ export const register: Register = on => {
     // The next of 1-9, for each Waiting on you row that takes one (a session, a pending item), in order.
     let digits = 0
     const digit = () => (digits < 9 ? String(++digits) : undefined)
+    const project = projectSlug(acts?.root ?? '')
+    // A task's title; the tracker gave none: its handoff entry's text.
+    const titleOf = (key: string) => st?.tasks.find(t => t.key === key)?.title || entryRow(pend?.find(p => p.label === key)?.text ?? '').rest
     const keySeg = (rowId: string, key: string) => seg(key, sel === rowId ? { bold: true, underline: true } : { bold: true })
     // No root, no fix-line actions: they run in the project root, nowhere else.
     const proj = paneActions(acts?.shown ?? [], acts ? st?.fixes ?? [] : [], acts?.owned)
     const actErrors = [...(acts?.errors ?? []), ...proj.errors, ...(!acts && st?.fixes.length ? ['project root unknown (swarm config root): fix lines not offered'] : [])]
-    const counts = [st && `${st.tasks.length} tasks`, pend && `${pend.length} pending`].filter(Boolean).join(' · ')
+    const counts = [st && `${st.tasks.length} tasks`, pend && `${pend.length} pending`].filter((x): x is string => !!x).map(L).join(' · ')
 
     // A section: an accent bar, the title in capitals, the count as a badge, then a rule to the pane's edge; its
     // state (sectionState) says whether its rows follow (open), not (line: no blank line above it either) or the
@@ -3667,7 +3721,7 @@ export const register: Register = on => {
       const seenIds = new Set(known)
       const fresh = !isOpen && items && known ? items.filter(i => !seenIds.has(i.id)) : []
       const accent = accentOf(id)
-      const news = fresh.length ? ` · ${fresh.length} new` : ''
+      const news = fresh.length ? ` · ${L(`${fresh.length} new`)}` : ''
       const title = L(id).toUpperCase()
       const head = `▌ ${title} ${count} ▾${news} `
       return (
@@ -3686,14 +3740,19 @@ export const register: Register = on => {
     // `hotkey`: a digit that selects it while the pane has focus. The engine draws it (`1: `) before the lead,
     // so the lead gives up those 3 columns: its leading space and 2 of its padding.
     const used = new Map<string, number>()
-    const row = (base: string, accent: Color, lead: Seg, body: Seg[], more: () => RenderElement[], hotkey?: string) => {
+    const row = (base: string, accent: Color, lead: Seg, body: Seg[] | ((open: boolean) => Seg[]), more: () => RenderElement[], hotkey?: string, onOpen?: () => Promise<void>) => {
       const n = used.get(base) ?? 0
       used.set(base, n + 1)
       const id = n ? `${base}~${n}` : base
       const isSel = sel === id
       const sec = curSec
-      const press = () => (isSel || logSection('card', sec), select(id)()) // an open, not a close
+      const press = async () => {
+        if (!isSel) logSection('card', sec) // an open, not a close
+        await select(id)()
+        if (!isSel) await onOpen?.()
+      }
       const cut = !isSel
+      const segs = typeof body === 'function' ? body(isSel) : body
       const text = hotkey ? lead[0].slice(1, -2) : lead[0]
       const line = (
         <Box height={cut ? 1 : undefined} overflow={cut ? 'hidden' : undefined}>
@@ -3701,11 +3760,18 @@ export const register: Register = on => {
             <Button key={`${id}:lead`} plain hotkey={hotkey} onPress={press}><Text>{draw([[text, lead[1]]])}</Text></Button>
           </Box>
           <Box flexGrow={1} flexShrink={1}>
-            <Button key={id} plain onPress={press}><Text>{draw(cut ? clip(body, cols - LEAD_W - 1) : body)}</Text></Button>
+            <Button key={id} plain onPress={press}><Text>{draw(cut ? clip(segs, cols - LEAD_W - 1) : segs)}</Text></Button>
           </Box>
         </Box>
       )
       return [isSel ? <Box flexDirection="column" borderStyle="round" borderColor={accent} paddingRight={1}>{line}{more()}</Box> : line]
+    }
+
+    // A row's key, title and the rest. Closed, the title takes the width the rest leaves, at least half the row, so
+    // what the row waits on still shows.
+    const titled = (key: Seg, title: string, isOpen: boolean, rest: Seg[]): Seg[] => {
+      const left = cols - LEAD_W - 2 - [key, ...rest].reduce((n, [t]) => n + [...t].length, 0)
+      return [key, ...(title ? [seg(' '), ...(isOpen ? [seg(title)] : clip([seg(title)], Math.max(left, Math.floor((cols - LEAD_W) / 2))))] : []), ...rest]
     }
 
     const taskRow = (t: Task, accent: Color, group: Group) => {
@@ -3727,14 +3793,16 @@ export const register: Register = on => {
       const id = `task-${t.key}`
       const open = prs.filter(p => p.state === 'OPEN').map(p => `${p.repo}#${p.id}`).join(', ')
       // A chip its group's heading already says (IN REVIEW under In review, …) gives way to a blank lead.
-      const lead = c.onYou && claim(t.key) ? solidChip(c.chip) : IMPLIED[group] === c.chip ? seg(' '.repeat(LEAD_W)) : wordChip(c.chip, c.color)
-      return row(id, accent, lead, [
-        keySeg(id, t.key), seg(' '),
-        ...(words.length > 0 ? [seg(words.map(f => f.text).join(', '), { color: words[0]?.color }), seg(' ')] : []),
-        ...ctxOf(sa),
-        ...(status ? [seg(`(${t.status})`, { dimColor: true }), seg(' ')] : []),
-        seg(t.title, { dimColor: true }),
-      ], () => [
+      // So does a tracker status too long for a chip: the row has it in full.
+      const long = L(c.chip).length > CHIP_W
+      const lead = c.onYou && claim(t.key) ? solidChip(c.chip) : long || IMPLIED[group] === c.chip ? seg(' '.repeat(LEAD_W)) : wordChip(c.chip, c.color)
+      const title = titleOf(t.key)
+      const ctx = ctxOf(sa)
+      return row(id, accent, lead, isOpen => titled(keySeg(id, isOpen ? t.key : shortKey(t.key, project)), title, isOpen, [
+        ...(words.length > 0 ? [seg(' '), seg(words.map(f => L(f.text)).join(', '), { color: words[0]?.color })] : []),
+        ...(ctx.length > 0 ? [seg(' '), ...ctx] : []),
+        ...(status || long ? [seg(ctx.length > 0 ? '' : ' '), seg(`(${t.status})`, { dimColor: true })] : []),
+      ]), () => [
         // Wrapped here, not by the terminal, so each line keeps the gutter; the card's border and padding take 3.
         ...(det ? wrapText([t.status, t.extra, t.wt, sessLabel(t.sess)].filter(Boolean).join(' · '), cols - LEAD_W - 6).map((l, i) =>
           detail(c.color, '│', <Text>{i === 0 ? <Text color={stateColor(t.sess.state)}>●</Text> : ' '} <Text dimColor>{l}</Text></Text>)) : []),
@@ -3774,12 +3842,13 @@ export const register: Register = on => {
         // Put off (Later): listed, dimmed, not on you, until its condition holds or Back now.
         const sz = off.find(s => s.id === w.id)
         const chip = sz ? wordChip('later', 'inactive') : unanswered ? wordChip('stale', 'inactive') : !queued.length && claim(key ?? `session ${w.name}`) ? solidChip('session') : wordChip('session', 'warning')
-        const body = [
-          ...(key ? [keySeg(id, key), seg(' '), seg(rest, { dimColor: true })] : [keySeg(id, w.name)]),
+        const about = key ? titleOf(key) : ''
+        const body = (isOpen: boolean) => titled(keySeg(id, isOpen ? w.name : shortKey(key ?? w.name, project)), about, isOpen, [
+          ...(key && rest && !isOpen ? [seg(' '), seg(rest, { dimColor: true })] : []),
           ...(queued.length ? [seg(` → ask ${queued.join(', ')}`, { color: 'permission' })] : []),
           ...(wctx.length > 0 ? [seg(' '), ...wctx] : []),
           ...(w.blocked ? [seg(' '), seg(w.blocked, { dimColor: true })] : []),
-        ]
+        ])
         // Later's choices: CI when its task has an open PR the adapter links on GitHub, the limit once a reading is in.
         const t = key ? st?.tasks.find(x => x.key === key) : undefined
         const pr = t && prsOf(t).filter(x => x.state === 'OPEN').map(x => /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(linkFor(b?.urls ?? '', 'pr', x) ?? '')).find(m => m)
@@ -3794,7 +3863,7 @@ export const register: Register = on => {
           await update($, laterOpen, () => null)
           await setSnooze($, w.id, { id: w.id, ...(key ? { key } : {}), until: c.until, at })
         }
-        return row(id, accent, chip, sz ? [...body.map(([x]) => seg(x, { dimColor: true })), seg(` · ${snoozeText(sz, now)}`, { dimColor: true })] : body, () => [
+        return row(id, accent, chip, sz ? isOpen => [...body(isOpen).map(([x]) => seg(x, { dimColor: true })), seg(` · ${snoozeText(sz, now)}`, { dimColor: true })] : body, () => [
           ...(sz ? [detail(accent, '│', <Text dimColor wrap="wrap">{`Later: ${snoozeText(sz, now)}; not counted on you, nor notified.`}</Text>)] : []),
           ...(later === id ? [detail(accent, '│', <Box columnGap={2} flexWrap="wrap"><Text dimColor>Later:</Text>{choices.map(c =>
             <Button key={`${id}-later-${c.k}`} plain label={c.label} onPress={putOff(c)} />)}</Box>)] : []),
@@ -3822,12 +3891,12 @@ export const register: Register = on => {
         const oa = acts_.find(a => a.id.startsWith(o.id))
         const prog = progressOf(oa, now)
         const chip = isRunning(o.state) ? wordChip('running', 'suggestion') : wordChip(o.state, o.state === 'idle' ? 'success' : 'inactive')
-        return row(id, accent, chip, [
+        return row(id, accent, chip, isOpen => [
           // A review: its task key first, as a row of that task reads; the session's name when it says more.
           ...(o.review
             ? [keySeg(id, o.review), seg(' review', { dimColor: true }),
                ...(o.name.toUpperCase().includes(o.review.toUpperCase()) ? [] : [seg(` "${o.name}"`, { dimColor: true })])]
-            : [keySeg(id, o.name)]),
+            : [keySeg(id, isOpen ? o.name : shortKey(o.name, project))]),
           // Replaced through --handover: its task belongs to the new session now.
           ...(o.superseded ? [seg(` superseded by ${o.superseded}`, { color: 'warning' })] : []),
           seg(' '),
@@ -3875,22 +3944,27 @@ export const register: Register = on => {
       // The date at local midnight (no Z: local time), so the age is in the user's calendar days.
       const days = p.date === undefined ? undefined : Math.max(Math.floor((now - new Date(`${p.date}T00:00`).getTime()) / DAY), 0)
       const id = `${top ? 'on' : 'pend'}-${p.text}`
-      // The lead: on the user, the chip (solid the first time); else the item's age, amber from a week.
+      const e = entryRow(p.text, project)
+      const [head, tail] = e.rest ? [e.label, e.rest] : [key ?? '', key ? text : e.label]
+      // The lead: on the user, the chip (solid the first time); else a dot, amber from a week. The open card has the date.
       const lead = mine ? (claim(key ?? p.text) ? solidChip(top ? 'pending' : 'on you') : wordChip('on you', 'warning'))
-        : seg(` ${(days === undefined ? '·' : `${days}d`).padEnd(CHIP_W)} `, days !== undefined && days >= 7 ? { color: 'warning', bold: true } : { color: accent })
-      return row(id, accent, lead, [
-        ...(key ? [keySeg(id, key), seg(' ')] : []),
-        ...(mine && days !== undefined ? [seg(`${days}d`, { dimColor: true }), seg(' ')] : []),
-        ...(why ? [seg('STALE', { color: 'warning', bold: true }), seg(` · ${why} `, { color: 'warning' })] : []),
-        seg(text, mine ? undefined : { dimColor: true }),
+        : seg(` ${'·'.padEnd(CHIP_W)} `, days !== undefined && days >= 7 ? { color: 'warning', bold: true } : { color: accent })
+      return row(id, accent, lead, isOpen => [
+        ...((isOpen ? key : head) ? [keySeg(id, (isOpen ? key : head) ?? ''), seg(' ')] : []),
+        ...(why ? [seg(L('STALE'), { color: 'warning', bold: true }), seg(` · ${why} `, { color: 'warning' })] : []),
+        seg(isOpen ? text : tail, mine ? undefined : { dimColor: true }),
+        ...(isOpen && days !== undefined ? [seg(` · ${p.date}, ${days}d`, { dimColor: true })] : []),
       ], () => [bar(accent,
         !top && !twin && act('e', 'Archive', archive(label, why && !weakStale(why, true) ? `stale: ${why}` : 'archived from the pane')),
-        act('k', 'Ask', ask(`the pending item ${JSON.stringify(p.text)}`)))], hotkey)
+        act('k', 'Ask', ask(`the pending item ${JSON.stringify(p.text)}`))),
+        ...peekView(id, accent, true)],
+      // Its context: the detail file or report behind the line (swarm pending detail), read once per opening.
+      hotkey, () => loadPeek($, id, ['pending', 'detail', p.text], { cwd: acts?.root, timeoutMs: 15_000 }))
     }
     // An answer the coordinator wrote: its age, the question; the card holds the answer and its file.
     const answerRow = (a: Answer, accent: Color) => {
       const path = `${answersDir}/${a.name}`
-      return row(`answer-${a.name}`, accent, seg(` ${ago(now - a.at).padEnd(CHIP_W)} `, { color: accent }), [seg(a.question)], () => [
+      return row(`answer-${a.name}`, accent, seg(` ${L(ago(now - a.at)).padEnd(CHIP_W)} `, { color: accent }), [seg(a.question)], () => [
         detail(accent, '│', <Box flexDirection="column">{md(`answermd-${a.name}`, a.body || '_(no answer under the question)_')}</Box>),
         detail(accent, '│', <Text dimColor wrap="truncate-end">{path}</Text>),
         bar(accent, act('e', 'Mark as read', markRead(a)), act('k', 'Explain', async () => {
@@ -3970,14 +4044,21 @@ export const register: Register = on => {
     const live = liveIds(b?.agents ?? '')
     const decisions: typeof topPend = [], behind: typeof topPend = []
     for (const p of topPend) (liveBehind(p.text, st, live) ? behind : decisions).push(p)
-    // shortcut: the Now line's steps stay English (they quote keys, names and fact texts); translate once facts are.
+    const brief40 = (s: string) => clip([seg(s)], 40).map(([t]) => t).join('')
     const steps = nowSteps(list, hs,
-      (waitSec?.items ?? []).filter(i => !isOff(i)).map(waitingOf).flatMap(w => (w ? [{ name: w.name, key: waitKey(w.name) }] : [])),
-      decisions,
+      (waitSec?.items ?? []).filter(i => !isOff(i)).map(waitingOf).flatMap(w => {
+        if (!w) return []
+        const key = waitKey(w.name)
+        return [{ name: brief40((key && w.name.toLowerCase() === key.toLowerCase() && titleOf(key)) || shortKey(w.name, project)), key }]
+      }),
+      decisions.map(p => {
+        const e = entryRow(p.text, project)
+        return { label: brief40(e.label || e.rest) }
+      }),
       (st?.tasks ?? []).filter(t => groupOfT.get(t) === 'Needs action').flatMap(t => {
         const f = factsOf(t).find(x => x.onYou)
         return f ? [{ key: t.key, fact: f.text }] : []
-      }), hDone)
+      }), hDone, project, L)
     const rem = reminders(pend, localDay(now))
     // A fold (foldOf): one row for the items, their copied commands joined, each item's text in its card.
     const foldRow = (title: string, fold: string[], accent: Color) => {
@@ -3987,7 +4068,7 @@ export const register: Register = on => {
         return c && !leftovers ? stopOf(c) : c
       }).filter((c): c is string => !!c)
       return row(`fold-${title}`, accent, wordChip(`${fold.length}`, accent), [
-        seg(leftovers ? `${fold.length} worktrees clean+merged` : `${fold.length} sessions idle over a day or superseded`, { dimColor: true }),
+        seg(L(leftovers ? `${fold.length} worktrees clean+merged` : `${fold.length} sessions idle over a day or superseded`), { dimColor: true }),
       ], () => [
         ...(det ? fold.map(i => detail(accent, '│', <Text dimColor wrap="truncate-end">{i}</Text>)) : []),
         bar(accent, act(leftovers ? 'c' : 's', leftovers ? 'Clean up all' : `Stop all ${cmds.length}`, copy(cmds.join('; ')))),
@@ -4030,10 +4111,11 @@ export const register: Register = on => {
     const linkPress = (l: { href: string }) => $.ui.toast(`Not opened from the pane: ${l.href}`)
 
     // A card's Peek, under its buttons: the session's last turns as markdown (swarm session peek).
-    const peekView = (rowId: string, accent: Color): RenderElement[] => {
-      if (pk?.row !== rowId) return []
+    // A handoff entry's (`entry`): its context, no box when there is none.
+    const peekView = (rowId: string, accent: Color, entry = false): RenderElement[] => {
+      if (pk?.row !== rowId || (entry && !pk.loading && !pk.text)) return []
       return [<Box key={`peek-${rowId}`} flexDirection="column" borderStyle="single" borderColor={accent} paddingX={1}>
-        {pk.loading ? <Text dimColor>Reading its transcript…</Text> : md(`peekmd-${rowId}`, clean(pk.text).slice(-BODY_MAX) || '_nothing read_')}
+        {pk.loading ? <Text dimColor>{entry ? 'Reading its context…' : 'Reading its transcript…'}</Text> : md(`peekmd-${rowId}`, clean(pk.text).slice(-BODY_MAX) || '_nothing read_')}
       </Box>]
     }
     const peekAct = (rowId: string, id: string) =>
@@ -4044,7 +4126,7 @@ export const register: Register = on => {
     const sessActs = (command: string, name: string, a: Activity | undefined, waits = a?.status === 'waiting') => {
       const bg = a?.kind !== 'interactive' && term !== 'plain'
       const tab = bg && act('t', 'Open', p => openInTerminal($, p, term, command, name, a?.cwd ?? ''))
-      const rest = [act('a', bg ? 'Attach' : 'Open (copy command)', copy(command)), !waits && tab]
+      const rest = [act('a', bg ? 'Attach' : 'Copy command', copy(command)), !waits && tab]
       const first = waits && tab
       return { first, rest, all: [first, ...rest] }
     }
@@ -4085,12 +4167,12 @@ export const register: Register = on => {
             <Text>{draw(clip([
               seg(aOpen ? '▾ ' : '▸ ', { color: 'permission' }),
               seg(`#${a.id} `, { dimColor: true }), // ask_approval's id, so the user and coordinator can name the ask; first, so clip never cuts it
-              ...(!n && isNew(a) ? [seg('NEW ', { color: 'permission', bold: true })] : []),
-              ...(isOld(a, now) ? [seg('OLD ', { color: 'warning', bold: true })] : []),
-              ...(why ? [seg(`STALE · ${why} `, { color: 'warning', bold: true })] : []),
+              ...(!n && isNew(a) ? [seg(`${L('NEW')} `, { color: 'permission', bold: true })] : []),
+              ...(isOld(a, now) ? [seg(`${L('OLD')} `, { color: 'warning', bold: true })] : []),
+              ...(why ? [seg(`${L('STALE')} · ${why} `, { color: 'warning', bold: true })] : []),
               ...kindBadge(a),
               seg(shortShas(oneLine(clean(a.question))), aOpen ? { bold: true } : undefined),
-              seg(` ${ago(now - a.at)}`, isOld(a, now) ? { color: 'warning' } : { dimColor: true }),
+              seg(` ${L(ago(now - a.at))}`, isOld(a, now) ? { color: 'warning' } : { dimColor: true }),
             ], cols - 8))}</Text>
           </Button>
           {aOpen && (
@@ -4101,7 +4183,7 @@ export const register: Register = on => {
               {why && (
                 <Box columnGap={2}>
                   <Text color="warning" wrap="wrap">Stale: {why}</Text>
-                  {!weakStale(why) && <Button key={`ask-${id}-cancel`} plain label="Cancel" onPress={cancelStale(a, why)} />}
+                  {!weakStale(why) && <Button key={`ask-${id}-cancel`} plain label={L('Cancel')} onPress={cancelStale(a, why)} />}
                 </Box>
               )}
               <Text bold wrap="wrap">{draw(kindBadge(a))}{clean(a.question)}</Text>
@@ -4125,7 +4207,7 @@ export const register: Register = on => {
                 <Button key={`ask-${id}-${i}`} label={o} onPress={answer(a, o, n)} />
               ))}
               {/* shortcut: the dialog takes 2-4 options, so an ask with 5-6 has no own-words button; add one if they get used */}
-              {!n && a.options.length <= 4 && <Button key={`ask-${a.id}-words`} label="In your own words…" onPress={answerInWords(a)} />}
+              {!n && a.options.length <= 4 && <Button key={`ask-${a.id}-words`} label={L('In your own words…')} onPress={answerInWords(a)} />}
             </Box>
           )}
         </Box>
@@ -4318,7 +4400,7 @@ export const register: Register = on => {
                     {g.slices.map((s, i) => <Text key={s} color={g.landed.includes(s) ? 'success' : undefined}>{i ? ' ' : ''}{s.startsWith(`${g.key}-`) ? s.slice(g.key.length + 1) : s}{g.landed.includes(s) ? ' ✓' : ''}</Text>)}
                     <Text dimColor> · {left >= 86_400 ? `${Math.floor(left / 86_400)}d` : `${Math.max(1, Math.ceil(left / 3600))}h`} left</Text>
                   </Text>
-                  <Button key={`feat-${id}-withdraw`} plain label="Withdraw" onPress={() => withdrawFeature($, g, nestedName)} />
+                  <Button key={`feat-${id}-withdraw`} plain label={L('Withdraw')} onPress={() => withdrawFeature($, g, nestedName)} />
                 </Box>
               )
             })}
@@ -4327,14 +4409,14 @@ export const register: Register = on => {
         {nHeld > 0 && (
           <Box key="held" marginTop={1} paddingX={1}>
             <Text color="permission">{nHeld} answer{nHeld === 1 ? '' : 's'} batched, sent together {HOLD_MS / 1000} s after the last answer </Text>
-            <Button key="held-send" label="Send now" onPress={() => (logPress($, 'Send held answers'), sendHeld($))} />
+            <Button key="held-send" label={L('Send now')} onPress={() => (logPress($, 'Send held answers'), sendHeld($))} />
           </Box>
         )}
         {list.length > 0 && (
           <Box key="asks" flexDirection="column" marginTop={1} borderStyle="bold" borderColor="permission" paddingX={1}>
             <Text>
-              <Text {...solid('permission')}> ⚑ APPROVE {list.length} </Text>
-              {fresh > 0 && <Text bold color="permission"> {fresh} new</Text>}
+              <Text {...solid('permission')}> ⚑ {L('APPROVE')} {list.length} </Text>
+              {fresh > 0 && <Text bold color="permission"> {L(`${fresh} new`)}</Text>}
             </Text>
             {mergeAll}
             {[...asksBy].map(([key, as]) => {
@@ -4345,10 +4427,10 @@ export const register: Register = on => {
                   <Button key={`askgrp-${key}`} plain onPress={setOpen(`group-${key}`, !gOpen)}>
                     <Text wrap="truncate-end">
                       <Text color="permission">{gOpen ? '▾' : '▸'}</Text> <Text bold>{key}</Text>
-                      <Text dimColor> {as.length} ask{as.length === 1 ? '' : 's'}</Text>
+                      <Text dimColor> {L(`${as.length} ask${as.length === 1 ? '' : 's'}`)}</Text>
                       {kindCounts(as).map(c => <Text key={c.kind} color={KIND_COLOR[c.kind]}> · {c.text}</Text>)}
-                      {nNew > 0 && <Text bold color="permission"> · {nNew} new</Text>}
-                      <Text dimColor> · {ago(now - Math.max(...as.map(a => a.at)))}</Text>
+                      {nNew > 0 && <Text bold color="permission"> · {L(`${nNew} new`)}</Text>}
+                      <Text dimColor> · {L(ago(now - Math.max(...as.map(a => a.at))))}</Text>
                     </Text>
                   </Button>
                   {gOpen && byKind(as).map(a => askItem(a))}
@@ -4361,7 +4443,7 @@ export const register: Register = on => {
           // A nested project's asks (relaying.md, Nested projects' asks): an answer here goes to that project's own pane.
           <Box key={`nested-${n.pre}`} flexDirection="column" marginTop={1} borderStyle="bold" borderColor="permission" paddingX={1}>
             <Text wrap="truncate-end">
-              <Text {...solid('permission')}> ⚑ APPROVE · {n.name} {n.asks.length} </Text>
+              <Text {...solid('permission')}> ⚑ {L('APPROVE')} · {n.name} {n.asks.length} </Text>
               <Text dimColor> {n.root}</Text>
             </Text>
             {n.waiting > 0 && <Text dimColor>{n.waiting} answer{n.waiting === 1 ? '' : 's'} waiting for {n.name}</Text>}
@@ -4375,8 +4457,8 @@ export const register: Register = on => {
           // it and what it does. No hotkeys: a stray key never runs one.
           <Box key="handed" flexDirection="column" marginTop={1} borderStyle="bold" borderColor="warning" paddingX={1}>
             <Text wrap="truncate-end">
-              <Text {...solid('warning')}> ▶ RUN {hs.length} </Text>
-              <Text dimColor> commands sessions handed you; Run makes the call here, as your request</Text>
+              <Text {...solid('warning')}> ▶ {L('RUN')} {hs.length} </Text>
+              <Text dimColor> {L('commands sessions handed you; Run makes the call here, as your request')}</Text>
             </Text>
             {[...hs.reduce((m, c) => m.set(c.key, [...(m.get(c.key) ?? []), c]), new Map<string, Handed[]>())].map(([key, items]) => (
               <Box key={`hgrp-${key}`} flexDirection="column">
@@ -4385,7 +4467,7 @@ export const register: Register = on => {
                   const wait = handedBlocked(c, hs, hDone)
                   return (
                     <Box key={`h-${c.id}`} flexDirection="column" paddingLeft={2}>
-                      <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {ago(now - c.at)}</Text></Text>
+                      <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {L(ago(now - c.at))}</Text></Text>
                       <Text wrap="wrap" color="claude">! {c.command}</Text>
                       {wait && <Text dimColor wrap="wrap">after: {wait}</Text>}
                       {c.account !== myAccount && <Text dimColor wrap="wrap">handed over under {c.account || 'the default account'}; it runs under this session's</Text>}
@@ -4393,10 +4475,10 @@ export const register: Register = on => {
                       {c.outcome && <Text color="error" wrap="wrap">last run: {c.outcome}</Text>}
                       <Box columnGap={2}>
                         {wait
-                          ? <Text dimColor>Run (waiting)</Text>
-                          : <Button key={`hrun-${c.id}`} label={c.running ? 'Running…' : 'Run'} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />}
-                        <Button key={`hcopy-${c.id}`} plain label="Copy" onPress={p => (logPress($, 'Copy handed'), copy(c.command)(p))} />
-                        <Button key={`hdrop-${c.id}`} plain dimColor label="Dismiss" onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
+                          ? <Text dimColor>{L('Run (waiting)')}</Text>
+                          : <Button key={`hrun-${c.id}`} label={L(c.running ? 'Running…' : 'Run')} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />}
+                        <Button key={`hcopy-${c.id}`} plain label={L('Copy')} onPress={p => (logPress($, 'Copy handed'), copy(c.command)(p))} />
+                        <Button key={`hdrop-${c.id}`} plain dimColor label={L('Dismiss')} onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
                       </Box>
                     </Box>
                   )

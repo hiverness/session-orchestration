@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, reminders, tr, replyText, featureTail, featureUntil, isFeature, parseFeatureTail, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, shortKey, entryRow, reminders, tr, replyText, featureTail, featureUntil, isFeature, parseFeatureTail, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -1086,12 +1086,12 @@ const AGENTS = '61c8fb76-aaaa\tpr review proj-4679\tblocked\tCLAUDE_CONFIG_DIR=~
 const ROW_4679 = 'PROJ-4679  In Development app#236 OPEN +Ann  | no-wt | sess:"pr review proj-4679" idle | Decisive automap'
 const LEFTOVER = '\nLeftovers (task finished):\n  PROJ-4177 Done — session "old": claude stop 18a61163'
 
-function sweep(on: On, status: string | (() => string) = STATUS, sections = '{}', lang = 'en') {
+function sweep(on: On, status: string | (() => string) = STATUS, sections = '{}', lang = 'en', detail = '') {
   const runs: string[][] = []
   on('process.run', async (_, e) => {
     runs.push(e.argv.slice(2))
     const arg = e.argv.slice(2, 4).join(' ')
-    const stdout = arg === 'notices dismiss' ? '' : arg === 'session stop' ? `stopped "probe" (${e.argv[4]})` : arg === 'pending show' ? PENDING : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : e.argv[4] === 'pane.sections' ? sections : e.argv[4] === 'ui.language' ? lang : typeof status === 'string' ? status : status()
+    const stdout = arg === 'notices dismiss' ? '' : arg === 'session stop' ? `stopped "probe" (${e.argv[4]})` : arg === 'pending show' ? PENDING : arg === 'pending detail' ? detail : arg === 'status urls' ? URLS : arg === 'status agents' ? AGENTS : e.argv[4] === 'pane.sections' ? sections : e.argv[4] === 'ui.language' ? lang : typeof status === 'string' ? status : status()
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -1111,13 +1111,13 @@ test('rows say what they wait on in plain words; a section title folds it', asyn
     (await ui.find({ type: 'Button', key: `${key}:lead` }))?.text, (await ui.find({ type: 'Button', key }))?.text,
   ]
   // the session row drew PROJ-4679's solid chip; its task row repeats it in words
-  expect(await row('task-PROJ-4679')).toEqual([' NEEDS YOU    ', 'PROJ-4679 merge conflict, 1 unpushed commit (In Development) Decisive automap'])
+  expect(await row('task-PROJ-4679')).toEqual([' NEEDS YOU    ', 'PROJ-4679 Decisive automap merge conflict, 1 unpushed commit (In Development)'])
   expect(await row('task-PROJ-4157')).toEqual([' '.repeat(15), 'PROJ-4157 Race to settle']) // the In review heading says it
-  expect(await row('task-PROJ-5131')).toEqual([' MERGED       ', 'PROJ-5131 not yet Ready for Test (Code Review) Tighten docs'])
+  expect(await row('task-PROJ-5131')).toEqual([' MERGED       ', 'PROJ-5131 Tighten docs not yet Ready for Test (Code Review)'])
   expect(await row('task-PROJ-4842')).toEqual([' CODE REVIEW  ', 'PROJ-4842 Extend settler']) // nothing known: the status
-  expect(await row('wait-61c8fb76')).toEqual(['● SESSION  ', 'PROJ-4679 pr review blocked: Bash `touch x`']) // the engine draws its hotkey, `1: `, before it
+  expect(await row('wait-61c8fb76')).toEqual(['● SESSION  ', 'PROJ-4679 Decisive automap pr review blocked: Bash `touch x`']) // the engine draws its hotkey, `1: `, before it
   expect(await row('Notices-mail      Accountant: pay the levy')).toEqual([' MAIL         ', 'Accountant: pay the levy'])
-  expect((await row('pend-PROJ-4679 (#236): waiting on a prod release.'))[1]).toBe('PROJ-4679 (#236): waiting on a prod release.')
+  expect((await row('pend-PROJ-4679 (#236): waiting on a prod release.'))[1]).toBe('PROJ-4679 waiting on a prod release.')
   expect(await ui.find({ type: 'Text', text: /carried/ })).toBeUndefined()
   // a plain entry (not stale, not on the user) archives too, in the user's words
   await ui.press({ key: 'pend-PROJ-4842 all done.' })
@@ -1126,6 +1126,33 @@ test('rows say what they wait on in plain words; a section title folds it', asyn
   await ui.press({ key: 'sec-Pending' })
   expect((await ui.find({ type: 'Button', key: 'sec-Pending' }))?.text).toMatch(/PENDING 2 ▸/)
   expect(await ui.find({ type: 'Button', key: 'pend-PROJ-4842 all done.' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a pressed handoff entry shows the context behind its line', async ($, on) => {
+  mock.clock(on)
+  const runs = sweep(on, STATUS, '{}', 'en', 'Option A or B. Take A.')
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'pend-PROJ-4842 all done.' })
+  expect(runs).toContainEqual(['pending', 'detail', 'PROJ-4842 all done.'])
+  expect((await ui.find({ key: 'peek-pend-PROJ-4842 all done.' }))?.text).toMatch(/Option A or B\. Take A\./)
+  await ui.press({ key: 'pend-PROJ-4842 all done.' }) // closed: read once, no box
+  expect(runs.filter(a => a[1] === 'detail').length).toBe(1)
+  expect(await ui.find({ key: 'peek-pend-PROJ-4842 all done.' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a pressed handoff entry with no context draws no box', async ($, on) => {
+  mock.clock(on)
+  sweep(on)
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'pend-PROJ-4842 all done.' })
+  expect(await ui.find({ key: 'act-e' })).toBeDefined()
+  expect(await ui.find({ key: 'peek-pend-PROJ-4842 all done.' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1240,7 +1267,7 @@ test('a selected task shows its details and actions: attach, links, ask; its row
   status = STATUS.replace(/^PROJ-4679 .*$/m, ROW_4679).replace(/\nWaiting on you:\n.*\n/, '')
   await clock.advance(600_000)
   await clock.settle()
-  expect((await ui.find({ type: 'Button', key: 'task-PROJ-4679' }))?.text).toBe('PROJ-4679 approved by Ann (In Development) Decisive automap')
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-4679' }))?.text).toBe('PROJ-4679 Decisive automap approved by Ann (In Development)')
   expect((await ui.find({ type: 'Button', key: 'task-PROJ-4157:lead' }))?.text).toBe(' '.repeat(15)) // other rows stay
   await ui.press({ key: 'task-PROJ-4679' }) // pressed again: deselected
   expect(await ui.find({ type: 'Button', key: 'act-k' })).toBeUndefined()
@@ -2121,6 +2148,18 @@ test('a failed /reload-plugins says so and names the command to run', async ($, 
   expect(r.text).toMatch(/^done\n\nReloading plugins failed \(.*\)\. Run \/reload-plugins\.$/)
 })
 
+test('a /reload-plugins the host refuses in its text is a failure; any other text is not', async ($, on) => {
+  let text = "/reload-plugins isn't available over a remote connection in this session."
+  on('command.run', { command: 'reload-plugins' }, async () => ({ text }))
+  on('turn.complete', async () => ({ text: 'done' }))
+  const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
+  await $.tool.call({ tool: 'mcp__session-orchestration__reload_plugins' })
+  expect((await $.turn.complete(end)).text).toBe(`done\n\nReloading plugins failed (${text}). Only a new session has the new version.`)
+  text = "Reloaded: 3 plugins. A server isn't available."
+  await $.tool.call({ tool: 'mcp__session-orchestration__reload_plugins' })
+  expect((await $.turn.complete({ ...end, turnId: 't2' })).text).toBe('done')
+})
+
 test('a tool the engine retracted mid-session is registered again at the turn\'s end, once per retraction; none missing, nothing',async ($, on) => {
   const all = ['open_pane', 'ask_approval', 'cancel_approval', 'phone_setup', 'phone_answers', 'reload_plugins', 'name_session', 'hand_command', 'reply']
   let listed = all
@@ -2935,9 +2974,51 @@ test('the Now line, reminders, the uk labels and a Reply\'s text', () => {
   expect(reminders([{ date: '2026-12-01', text: 'past' }, { date: '2026-12-10', text: 'today' }, { text: 'undated' }, ...dated], '2026-12-10').map(r => r.text))
     .toEqual(['2026-12-11', '2026-12-15', '2026-12-20', '2027-01-01', '2027-01-02'])
   expect(reminders(undefined, '2026-12-10')).toEqual([])
+  expect(['changes asked by ann', '3 unpushed commits', '1 ask', '5m ago', 'Stop all 4', 'merge conflict'].map(s => tr('uk', s)))
+    .toEqual(['правки просить ann', 'не надіслано комітів: 3', 'запитів: 1', '5 хв тому', 'Зупинити всі (4)', 'конфлікт злиття'])
+  expect(nowSteps([], [], [], [{ label: 'D-4' }], [blocked('E-5')], [], '', s => tr('uk', s))).toEqual(['Вирішити: D-4', 'E-5: сесія чекає на вас'])
   expect([tr('uk', 'Reply'), tr('uk', 'no such label'), tr('en', 'Reply')]).toEqual(['Відповісти', 'no such label', 'Reply'])
   // a reply approves nothing: never an approval answer's opening
   expect(replyText('fix it', '1111aaaa', 'rebase\n on main')).toBe('Coordinator pane reply for the session "fix it" (1111aaaa): rebase on main. Relay it per pane.md (Card actions).')
+})
+
+test('shortKey and entryRow leave out what the pane already says', () => {
+  expect([shortKey('my-app-fix-login', 'my-app'), shortKey('PROJ-12', 'proj'), shortKey('my-app', 'my-app'), shortKey('fix', '')])
+    .toEqual(['fix-login', 'PROJ-12', 'my-app', 'fix'])
+  expect(entryRow('my-app-fix (1a2b3c4d): on you: pick one.', 'my-app')).toEqual({ label: 'fix', rest: 'pick one.' })
+  expect(entryRow('on you: pick one.')).toEqual({ label: '', rest: 'pick one.' })
+  expect(entryRow('PROJ-1 your call: prod data.')).toEqual({ label: 'PROJ-1', rest: 'prod data.' })
+  // no label: a colon or parenthesis inside the sentence cuts nothing
+  for (const t of ['PROJ-4842 all done.', 'Call ops at 14:30 about it', 'see https://host/x', 'Upgrade the db (prod) before Friday', 'fix (a (b) c): x'])
+    expect(entryRow(t)).toEqual({ label: t, rest: '' })
+})
+
+test('a long title leaves room for what the row waits on, and takes the whole row when nothing follows', async ($, on) => {
+  mock.clock(on)
+  const long = 'x'.repeat(130)
+  sweep(on, `PROJ-8     Code Review    app#7 OPEN  | no-wt | sess:"PROJ-8" blocked | ${long}
+PROJ-9     Code Review    app#8 OPEN  | no-wt | sess:— | ${'y'.repeat(80)}
+
+Waiting on you:
+  "PROJ-8" (claude attach 61c8fb76) — blocked: Bash \`touch x\``)
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  expect((await ui.find({ type: 'Button', key: 'wait-61c8fb76' }))?.text).toMatch(/^PROJ-8 x+… .*blocked: Bash `touch x`$/)
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-9' }))?.text).toBe(`PROJ-9 ${'y'.repeat(80)}`)
+  expect(await ui.find({ type: 'Text', text: /^Now: .*x{39}…"/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a tracker status too long for a chip is written whole in the row', async ($, on) => {
+  mock.clock(on)
+  sweep(on, 'PROJ-7     Waiting for Deployment    -  | no-wt | sess:— | Ship it')
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-7:lead' }))?.text).toBe(' '.repeat(15))
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-7' }))?.text).toBe('PROJ-7 Ship it (Waiting for Deployment)')
+  await ui.unmount()
 })
 
 test('card actions: Now and reminders under the header, details, Reply sends the user\'s words, Archive stops an idle session', async ($, on) => {
@@ -2990,6 +3071,7 @@ test('ui.language uk: bands, section titles, the header and card buttons', async
   expect(await ui.find({ type: 'Text', text: /^ ЧЕКАЄ НА ВАС \d+ $/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'sec-In review' }))?.text).toMatch(/НА РЕВ’Ю \d+ ▾/)
   expect(await ui.find({ type: 'Text', text: /^◆ +1 на вас/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'task-PROJ-4679' }))?.text).toMatch(/конфлікт злиття, не надіслано комітів: 1/)
   await ui.press({ key: 'wait-61c8fb76' })
   const labels = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('act-')).map(b => b.text)
   expect(labels).toEqual(expect.arrayContaining(['Відповісти', 'Запитати']))

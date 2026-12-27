@@ -217,6 +217,7 @@ report answers read|
 pending add|
 pending done|
 pending history|
+pending detail|
 pending git|
 plan show|
 plan check|

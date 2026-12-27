@@ -26,6 +26,9 @@
 #                                printed in place of FILE, so `- ` lines under a later heading that is no log's show
 #                                too, headed [HEADING], with a word that no command here takes them; it names the
 #                                headings of what it leaves out.
+#   pending detail LABEL|TEXT    what the pane shows under a pressed entry, at most 4 KB: its detail file, else the opening of
+#                                the report it names or that is filed under its LABEL; then its last earlier wordings.
+#                                TEXT: the entry's whole text after its date. Exit 1, nothing printed: there is none.
 #   pending history LABEL [--last N]  an entry's history (open or archived), or its header and last N changes.
 #   pending history --find KEY   the history file (path from the root) of the entry naming KEY; open ones first.
 #   pending history --scan       every version of FILE in its folder's git history (history-git), else in the project's transcripts, every account (lib.sh
@@ -103,6 +106,8 @@ fi
 rel=${P#"$ROOT"/}
 # In a UTF-8 locale awk, sed and cut stop at a byte that is not UTF-8, and every entry after it would look gone. Not for
 # history: it names project folders (enc_path, by character).
+# detail's two folders are worked out before it, for the same reason.
+[ "${1:-}" != detail ] || { replies=$(replies_path "$ROOT"); answers=$(state_path answers "$ROOT"); }
 [ "${1:-}" = history ] || export LC_ALL=C
 D=${P%.md}; A=$D-archive; AI=$A.md; DN=${D##*/}; AN=${A##*/}
 mkdir -p "$C"
@@ -373,6 +378,36 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
     retire "$l" "$sl" "$line" "$reason" || { echo "couldn't archive $l, so it stays in $rel"; exit 1; }
     update
     echo "archived $l → ${AI#"$ROOT"/} ($AN/$sl.history.md)" ;;
+  detail)
+    [ -n "${2:-}" ] || { echo "usage: ${O_pending_detail:-swarm pending detail} LABEL|TEXT"; exit 2; }
+    # spaces don't count: the pane's own reading of an entry (parsePending) trims it differently
+    hit=$(entries "$P" | L=$2 awk -F'\t' 'function sp(x) { gsub(/[ \t]+/, " ", x); gsub(/^ | $/, "", x); return x }
+      BEGIN { L = sp(ENVIRON["L"]) } { t = $3; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", t) }
+      !f && sp(t) == L { print; f = 1 } sp($1) == L && l == "" { l = $0 } END { if (!f && l != "") print l }')
+    [ -n "$hit" ] || exit 1
+    IFS=$'\t' read -r _ sl line <<<"$hit"
+    # Files named by a SLUG another entry has too (in any case: one file on a Mac) may be that one's: left out.
+    out= from=$DN/$sl.history.md own=; [ "$(entries "$P" | cut -f2 | grep -cixF -- "$sl")" != 1 ] || own=1
+    if [ -n "$own" ] && [ -f "$D/$sl.md" ]; then out=$(grep -v '^History: ' "$D/$sl.md") || :; from=$DN/$sl.md
+    else
+      # the first report the line names, else the one filed under its label; only inside the project's state folder
+      for f in $(grep -oE '(replies|answers)/[A-Za-z0-9._/-]+\.md' <<<"$line") ${own:+"replies/$sl.md"}; do
+        case $f in
+          *..*) continue ;;
+          replies/*) a=$replies/${f#replies/} ;;
+          *) a=$answers/${f#answers/} ;;
+        esac
+        [ -f "$a" ] && { out="From $f:"$'\n\n'"$(grep . "$a" | head -15)"; from=$f; break; }
+      done
+    fi
+    if [ -n "$own" ]; then
+      w=$(wordings "$D/$sl.history.md" | grep -vxF -- "$line" | tail -3) || :
+      [ -z "$w" ] || out="${out:+$out$'\n\n'}Earlier wordings:"$'\n'"$(sed 's/^/- /' <<<"$w")"
+    fi
+    [ -n "$out" ] || exit 1
+    [ "${#out}" -gt 4095 ] || { printf '%s\n' "$out"; exit 0; }
+    printf '%s' "${out:0:3900}" | iconv -c -f UTF-8 -t UTF-8 || :   # the cut may split a letter
+    printf '…\n\n(cut at 4 KB: the rest is in %s)\n' "$from" ;;
   history)
     shift
     case ${1:-} in
@@ -467,5 +502,5 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
         l=$(entries <(printf -- '- %s\n' "$text") | cut -f1); k=$(grep -m1 -oE -- "$kre" <<<"$l" | head -1)
         printf '%s\t%s\tresolved from pending: %s\n' "${k:-\"$l\"}" "$e" "$why"
       done ;;
-  *) echo "usage: pending hook | done LABEL [--] REASON | add [--replace] 'LABEL: TEXT' | tidy [--net] | brief [SKIP] | history … | entries | notices | yesterday EPOCH KEYRE"; exit 2 ;;
+  *) echo "usage: pending hook | done LABEL [--] REASON | add [--replace] 'LABEL: TEXT' | tidy [--net] | brief [SKIP] | detail LABEL|TEXT | history … | entries | notices | yesterday EPOCH KEYRE"; exit 2 ;;
 esac

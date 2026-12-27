@@ -3403,7 +3403,7 @@ if [ "${1:-}" = --pending ]; then
   adapter pending 2>/dev/null | SWARM_OLD=$OLD_SELF bash "$(dirname "$SELF")/pending" brief "${3:-0}"; exit "${PIPESTATUS[0]}"
 fi
 # The handoff file's archive and per-entry history (lib.sh archive_file): next to this script, `pending`.
-case ${1:-} in --pending-done|--pending-history|--pending-add) a=${1#--pending-}; shift; SWARM_OLD=$OLD_SELF bash "$(dirname "$SELF")/pending" "$a" "$@"; exit ;; esac
+case ${1:-} in --pending-done|--pending-history|--pending-detail|--pending-add) a=${1#--pending-}; shift; SWARM_OLD=$OLD_SELF bash "$(dirname "$SELF")/pending" "$a" "$@"; exit ;; esac
 # The replies folder's and the handoff files' local git history (the Stop hook keeps it): `history-git`.
 [ "${1:-}" = --git-history ] && { shift; SWARM_OLD=$OLD_SELF bash "$(dirname "$SELF")/history-git" run "$@"; exit; }
 PENDING=$(archive_file "$ROOT"); [ -f "$PENDING" ] || PENDING=

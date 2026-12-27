@@ -56,6 +56,40 @@ grep -q 'resolved: unknown' "$root/notes/pending-archive/ABC-2.history.md" && [ 
 grep -qE '^- 2026-10-03 → [0-9-]+ [0-9:]+ ABC-2: something · reason: unknown → pending-archive/ABC-2.history.md$' "$root/notes/pending-archive.md" ||
   fail "index line: $(cat "$root/notes/pending-archive.md")"
 
+# detail: the detail file without its History: line and the earlier wordings; by the whole text; none; a named report
+out=$(run detail ABC-1) || fail "detail: exit $?"
+grep -qx 'Detail\.' <<<"$out" && ! grep -q '^History:' <<<"$out" && grep -A1 -x 'Earlier wordings:' <<<"$out" | grep -q 'first wording' &&
+  ! grep -q 'second, longer' <<<"$out" || fail "detail: $out"
+[ "$(run detail 'ABC-1 (waits on review): second, longer wording continued: an indented line of the same entry')" = "$out" ] || fail "detail by text"
+rc=0; out=$(run detail 'deploy window') || rc=$?; [ "$rc:$out" = 1: ] || fail "detail with none: $rc $out"
+r3=$(mkroot det); mkdir -p "$tmp/replies"; printf 'Out.\n' > "$tmp/x.md"; printf 'Opening.\n\nMore.\n' > "$tmp/replies/r-1.md"
+printf 'Replies folder: `%s`\n' "$tmp/replies" > "$r3/CLAUDE.md"
+printf -- '- 2026-10-01 on you: pick one, see replies/r-1.md\n- 2026-10-01 on you: see replies/../x.md\n- 2026-10-01 r-1: filed\n' > "$r3/notes/pending.md"
+det() { (cd "$r3" && bash "$here/pending" detail "$1"); }
+[ "$(det 'on you: pick one, see replies/r-1.md')" = "$(printf 'From replies/r-1.md:\n\nOpening.\nMore.')" ] || fail "detail of a named report: $(det 'on you: pick one, see replies/r-1.md')"
+[ "$(det r-1 | tail -1)" = More. ] || fail "detail of a report filed under the label"
+rc=0; out=$(det 'on you: see replies/../x.md') || rc=$?; [ "$rc:$out" = 1: ] || fail "detail left the replies folder: $out"
+
+# two entries with one SLUG: neither shows the file or report found by it; spaces don't matter; a return to an earlier
+# wording lists the other one; a cut says so
+printf -- '- 2026-10-01 on you: pick a db\n- 2026-10-01 On you: approve\n- 2026-10-01 tab: a\tb \n  more \n  end\n- 2026-10-01 back: A\n- 2026-10-01 big: x\n' > "$r3/notes/pending.md"
+mkdir -p "$r3/notes/pending"; echo 'Take X.' | tee "$r3/notes/pending/on-you.md" > "$r3/notes/pending/tab.md"; echo Y > "$tmp/replies/on-you.md"
+rc=0; out=$(det 'on you: pick a db') || rc=$?; [ "$rc:$out" = 1: ] || fail "detail of a shared SLUG: $out"
+[ "$(det "$(printf 'tab: a\tb  more end')")" = 'Take X.' ] || fail "detail by a text spaced another way"
+printf '# back: history\n\n- 2026-10-01 10:00 (u) 2026-10-01 back: A\n- 2026-10-01 11:00 (u) 2026-10-01 back: B\n' > "$r3/notes/pending/back.history.md"
+[ "$(det back)" = "$(printf 'Earlier wordings:\n- 2026-10-01 back: B')" ] || fail "detail after a return to a wording: $(det back)"
+printf 'щ%.0s' $(seq 1 2500) > "$r3/notes/pending/big.md"; out=$(det big)
+[ "$(printf %s "$out" | wc -c)" -le 4096 ] && [ "$(tail -1 <<<"$out")" = '(cut at 4 KB: the rest is in pending/big.md)' ] && iconv -f UTF-8 -t UTF-8 <<<"$out" >/dev/null || fail "a cut detail: $(tail -2 <<<"$out")"
+# a root with letters outside ASCII: the state folder's name goes by letters, not bytes
+u=$(locale -a | grep -iE '^(C|en_US)\.utf-?8$' | sed -n 1p) || :
+if [ -n "$u" ]; then
+  r4=$(mkroot 'проєкт'); printf '#!/bin/sh\n' > "$r4/.claude/session-status-adapter"; chmod +x "$r4/.claude/session-status-adapter"
+  rp=$(cd "$r4" && LC_ALL=$u bash -c '. "$0/../../lib.sh"; replies_path' "$here"); mkdir -p "$rp"; echo 'Seen.' > "$rp/r-9.md"
+  echo '- 2026-10-01 on you: see replies/r-9.md' > "$r4/notes/pending.md"
+  out=$(cd "$r4" && LC_ALL=$u bash "$here/pending" detail 'on you') || :
+  [ "$(tail -1 <<<"$out")" = Seen. ] || fail "detail in a root outside ASCII ($rp): $out"
+fi
+
 # done: none, ambiguous, a unique prefix
 rc=0; out=$(run done nope -- why) || rc=$?
 [ $rc = 2 ] && grep -q 'no entry labelled nope' <<<"$out" || fail "done with no match: $rc $out"

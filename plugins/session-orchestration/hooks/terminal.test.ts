@@ -78,11 +78,11 @@ test('with a terminal, Open leads a waiting card, runs swarm session open, and c
   expect(l.indexOf('Attach')).toBeLessThan(l.indexOf('Open'))
   expect(l).not.toContain('Logs in split')
 
-  // The plain terminal: only the copy button, labelled Open.
+  // The plain terminal: only the copy button, labelled for what it does.
   term = 'plain'
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'other-22222222' })
   expect(await labels()).not.toContain('Open')
-  expect(await labels()).toContain('Open (copy command)')
+  expect(await labels()).toContain('Copy command')
   await ui.unmount()
 })

@@ -282,6 +282,8 @@ test('after validation, ordering, handedBlocked and nowSteps', async () => {
   // Now: excludes blocked commands until their predecessor succeeds.
   expect(nowSteps([], [s1, s2], [], [], [], [])).toEqual(['Run "Releases" (PROJ-1)'])
   expect(nowSteps([], [s2], [], [], [], [d1])).toEqual(['Run "Installs" (PROJ-1)'])
+  // two of a kind: the verb once
+  expect(nowSteps([], [s1, { ...s1, id: 'c'.repeat(16), key: 'app-x', what: 'Tags' }], [], [], [], [], 'app')).toEqual(['Run "Releases" (PROJ-1)', '"Tags" (x)'])
 })
 
 test('hand_command stores after, refuses self-reference, and clears stale done on re-hand', async ($, on) => {

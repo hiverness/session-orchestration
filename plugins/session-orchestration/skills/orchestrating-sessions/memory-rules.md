@@ -38,7 +38,9 @@ or act on a retro's approved proposals.
   reworded entry keeps its LABEL: a new LABEL is a new entry, and the old one is archived with reason `unknown`.
 - Detail that doesn't fit the line goes in `NAME/SLUG.md` beside the file. SLUG is LABEL with each run of characters
   other than `A-Za-z0-9._-` turned into `-` (`deploy window` → `deploy-window`). Keep it under 4 KB, with only
-  what's current (Notices says when it grows past).
+  what's current (Notices says when it grows past). An entry on the user whose line doesn't hold the whole choice
+  gets this file, with the options and a recommendation: the pane shows it when the user presses the entry
+  (`swarm pending detail LABEL`).
 - A hook records every wording of every entry in `NAME/SLUG.history.md` as the file changes. `swarm pending history
   LABEL [--last N]` prints it. It's for retro and for the rare entry whose past you need: don't read history files by
   default.
