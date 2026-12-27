@@ -260,7 +260,7 @@ if [ "$how" = resume ]; then
   # once the copy started.
   if ! new8=$(resume_copy "$pre" "$cwd" "$id" "$text" ${flags[@]+"${flags[@]}"}); then
     settings_undo
-    if [ -n "$pid" ]; then echo "stopped $who, but $new8: settings unchanged; wake it (--send-when-idle ${id:0:8} TEXT) or run this --set again"
+    if [ -n "$pid" ]; then echo "stopped $who, but $new8: settings unchanged; wake it (--send-when-idle --note ${id:0:8} TEXT) or run this --set again"
     else echo "$who: $new8: settings unchanged"; fi
     exit 1
   fi

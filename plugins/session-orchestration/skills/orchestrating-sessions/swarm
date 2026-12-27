@@ -2133,7 +2133,7 @@ if [ "${1:-}" = --resume-ended ]; then
   for want; do
     still_ended "$want" || continue
     if [ -n "$did" ]; then sleep "$pause"; still_ended "$want" || continue; fi
-    did=1; "$SELF" ${o_send_when_idle:-session send} "$id" "$text" || rc=$?
+    did=1; "$SELF" ${o_send_when_idle:-session send} --note "$id" "$text" || rc=$?
   done
   exit "$rc"
 fi
@@ -2771,7 +2771,7 @@ forward_event() {
   [ "$2" != "${CLAUDE_CODE_SESSION_ID:-}" ] || { unsent="yours: send it to the session whose PR it is"; return 1; }
   [ "${5:-}" != app ] && ! app_hosted || { unsent="an app session: send it with the app's send"; return 1; }
   pr_triage "$1" "$2" "$4" </dev/null; [ "$tri_do" = send ] || return 0; nudge=$tri_text
-  r=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} "$2" "$nudge" </dev/null 2>/dev/null); rc=$?
+  r=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} --note "$2" "$nudge" </dev/null 2>/dev/null); rc=$?
   r=$(tail -1 <<<"$r"); r=${r:-exit $rc}
   if [ "$rc" = 0 ] && [[ $r != send:* ]]; then printf 'ok\t%s\t%s\n' "$1" "$r" | locked_append "$fw"; return 0; fi
   if [ "$rc" = 0 ] || [[ $r == *"still busy"* ]]; then
@@ -3008,7 +3008,7 @@ resume_fire() {
   # stopped while it waited (the user, the watcher's finished-task stop): a stop wins, never a resume
   live_bg 0 | cut -f2 | grep -qxF "$id" || { echo "\"$n\" (${id:0:8}): stopped since its limit row: nothing sent" >&2; return 0; }
   line="\"$n\" (${id:0:8}) 5-hour limit reset"
-  out=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} "$id" "$text" </dev/null 2>/dev/null); rc=$?
+  out=$(SESSION_STATUS_WAIT_S=0 SESSION_STATUS_KEEP_HELD=1 "$SELF" ${o_send_when_idle:-session send} --note "$id" "$text" </dev/null 2>/dev/null); rc=$?
   out=$(tail -1 <<<"$out"); out=${out:-exit $rc}
   if [ "$rc" = 0 ] && [[ $out != send:* ]]; then printf 'ok\t%s\t%s\n' "$line" "$out" | locked_append "$(fwd_file forwarded)"
   elif [ "$rc" = 0 ] || [[ $out == *"still busy"* ]]; then
@@ -3356,7 +3356,7 @@ if [ "${1:-}" = --changes ]; then
     fi
     [ -n "${SESSION_STATUS_PEEK:-}" ] && [ -f "$last.when" ] || printf '%s\n' "$held" > "$last.when"
   fi
-  [ -z "$restored" ] || ev+=${ev:+$'\n'}$'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, '"${O_send_when_idle:-swarm session send}"$' ID TEXT):\n'${restored%$'\n'}
+  [ -z "$restored" ] || ev+=${ev:+$'\n'}$'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, '"${O_send_when_idle:-swarm session send}"$' --note ID TEXT):\n'${restored%$'\n'}
   sent=$(awk -F'\t' -v rx="$rx" '$1 == "ok" { split($2, w, " "); t = w[2]; gsub(/-/, "_", t); if (t == "all_merged") t = "merged"
     if (index(rx, " " t "=forward ")) next; print "  * " $2 " (" $3 ")" }' <<<"$fwc")
   # A baseline another session wrote (a predecessor's, hours old) would wake this coordinator on rows and reports it
@@ -4105,8 +4105,21 @@ if [ -n "$SEND" ]; then
     c=$(activity_fields "$1" | cut -f4); [ "${c:-0}" -gt "$max" ] || return 1
     echo "\"$2\" (${3:0:8}) holds $c tokens of context, over $max: not resumed for a follow-up. Hand its task to a fresh session: $(app_hosted && echo "$app_fresh" || echo "bash $(printf %q "$SELF") ${o_handover:-session handover} $3 -- '<what next>'")"
   }
-  here= hold=; while :; do case ${1:-} in --here) here=1; shift ;; --hold) hold=1; shift ;; *) break ;; esac; done
+  # cold_big TRANSCRIPT NAME ID: new work for a session idle over SESSION_STATUS_FRESH_IDLE_S (3600: its prompt cache is gone)
+  # holding over SESSION_STATUS_COLD_FRESH (100000) tokens re-sends all of it at full price: refused (exit 4) with the
+  # command that starts a fresh one. A relay block and a --note go through: an approval is tied to that session. So does
+  # a send to one waiting on a prompt (not idle), or whose idle time or size can't be read.
+  cold_big() {
+    local c at idle max=${SESSION_STATUS_COLD_FRESH:-100000}
+    [ -z "$note" ] && [[ $text != *'APPROVAL relayed from the user'* ]] && [ "${status:-}" != waiting ] || return 1
+    at=$(mtime "$1" 2>/dev/null) && [ -n "$at" ] || return 1
+    idle=$(( $(date +%s) - at )); [ "$idle" -gt "${SESSION_STATUS_FRESH_IDLE_S:-3600}" ] || return 1
+    c=$(activity_fields "$1" | cut -f4); [ "${c:-0}" -gt "$max" ] || return 1
+    echo "\"$2\" (${3:0:8}) is idle $((idle / 60)) min with $c tokens of context, over $max: its prompt cache is gone, so new work would re-send all of it at full price; nothing sent. Start a fresh session for it: $(app_hosted && echo "$app_fresh" || echo "bash $(printf %q "$SELF") ${o_handover:-session handover} $3 -- '<what next>' (where that refuses: do what it says, or ${O_launch:-swarm session launch} under a new name, the brief opening 'You replace session ${3:0:8}')"). A relayed approval or a one-line note (--note) still goes to it"
+  }
+  here= hold= note=; while :; do case ${1:-} in --here) here=1; shift ;; --hold) hold=1; shift ;; --note) note=1; shift ;; *) break ;; esac; done
   want=${1:-}; text=${2:-}
+  [ -z "$note" ] || [[ $text != *$'\n'* ]] || { echo "--note: one line only; new work goes without it; nothing sent"; exit 2; }
   # a Gemini run's name (features/gemini.md): a new agy run continues its conversation once the last one ended
   am=${XDG_CACHE_HOME:-$HOME/.cache}/session-status/agy/$want.meta
   if [ -f "$am" ] && [ -n "$text" ] && [ "$(jq -r '.root // empty' "$am" 2>/dev/null)" = "$ROOT" ]; then
@@ -4116,12 +4129,12 @@ if [ -n "$SEND" ]; then
       from=$(list_sessions | awk -F'\t' -v s="${CLAUDE_CODE_SESSION_ID:-}" 's != "" && $1 == s && !k++ { print $2 }')
     SWARM_OLD=$OLD_SELF AGY_FROM=$from exec bash "$(dirname "$SELF")/agy-run" send "$want" "$text"
   fi
-  [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: ${O_send_when_idle:-swarm session send} [--here | --hold] ID TEXT (ID: 8+ characters)"; exit 2; }
+  [ "${#want}" -ge 8 ] && [ -n "$text" ] || { echo "usage: ${O_send_when_idle:-swarm session send} [--here | --hold] [--note] ID TEXT (ID: 8+ characters)"; exit 2; }
   # A resumed session reads TEXT as its user's prompt, which the approval hook never reads as a relay (relaying.md):
   # each path that resumes with TEXT refuses one (exit 6). A live session's `send:` leaves TEXT to SendMessage, which it reads.
   no_relay() {
     [[ $text != *'APPROVAL relayed from the user'* ]] ||
-      { echo "a relay can't go in TEXT here: it would wake the session as its user's prompt, which its hook doesn't read. Wake it with a note that approves nothing (\"a message follows; act only if it verifies\"), then SendMessage the relay block once it is live; nothing sent"; exit 6; }
+      { echo "a relay can't go in TEXT here: it would wake the session as its user's prompt, which its hook doesn't read. Wake it with a --note that approves nothing (\"a message follows; act only if it verifies\"), then SendMessage the relay block once it is live; nothing sent"; exit 6; }
   }
   # Its transcript in any project folder (a worktree's too); successors in the root's (--handover starts them there)
   # and its own, newest first.
@@ -4189,12 +4202,13 @@ if [ -n "$SEND" ]; then
         [ -z "$s" ] || { echo "\"$name\" (${id:0:8}) handed over: \"$b\" (${s:0:8}) owns its work now: send to that one (${o_send_when_idle:-swarm session send} ${here:+--here }${s:0:8} TEXT); nothing sent"; exit 5; }
       fi
       if [ -z "$pid" ]; then
-        no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4
+        no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4; ! cold_big "$f" "$name" "$id" || exit 4
         with_held "$id"; resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")" || { held_back; exit 1; }
         echo "woke \"$name\" (${id:0:8}, was $st) with the text$(moved && echo ', moved to this account')"; exit 0
       fi
       # Live under another account: its socket takes the message at once, mid-turn or on a prompt too.
       if [ -z "$here" ] && [ "$pre" != claude ] && addr=$(sock_addr "$pid"); then
+        mid_turn || ! cold_big "$(transcript_of "$id")" "$name" "$id" || exit 4
         with_held "$id" send; held_shown
         echo "send: SendMessage to \"$addr\" now (\"$name\", $status, live under another account); the text is yours to send${hb:+, with the held messages above after it (off its held list now: a failed send resends them)}"; exit 0
       fi
@@ -4211,17 +4225,18 @@ if [ -n "$SEND" ]; then
     [ "$(config features.accounts 2>/dev/null)" = true ] || [ "$( . "$LIB_DIR/features/accounts.sh" && list_accounts | grep -c .)" -lt 2 ] ||
       { echo "no session $want in this account, and another account shares these transcripts: it may run there. Turn features.accounts on (${O_init:-swarm init} --check), or resume it yourself once the user confirms it isn't running"; exit 2; }
     sid=$(basename "$1" .jsonl)
-    no_relay; ! too_big "$1" "$sid" "$sid" || exit 4
+    no_relay; ! too_big "$1" "$sid" "$sid" || exit 4; ! cold_big "$1" "$sid" "$sid" || exit 4
     with_held "$sid"; resume_with claude "$ROOT" "$sid" "$text" || { held_back; exit 1; }
     echo "resumed ${sid:0:8} with the text (not listed in any account)"; exit 0
   fi
   if [ "$pre" = claude ]; then
+    ! cold_big "$(transcript_of "$id")" "$name" "$id" || exit 4
     with_held "$id" send; held_shown
     echo "send: SendMessage to \"$name\" now ($status, live in this account); the text is yours to send${hb:+, with the held messages above after it (off its held list now: a failed send resends them)}"; exit 0
   fi
   [ "$status" = idle ] && [ "$kind" = background ] || {
     echo "\"$name\" is $status in another account (SendMessage can't reach it): ask the user to answer it: $pre attach ${id:0:8}"; exit 3; }
-  no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4
+  no_relay; f=$(transcript_of "$id"); [ -z "$f" ] || ! too_big "$f" "$name" "$id" || exit 4; ! cold_big "$f" "$name" "$id" || exit 4
   stop_session "$pre" "$id" || { echo "couldn't stop \"$name\""; exit 1; }
   with_held "$id"
   if ! resume_with "$(to)" "$cwd" "$id" "$text" "$(moved && echo "$name")"; then

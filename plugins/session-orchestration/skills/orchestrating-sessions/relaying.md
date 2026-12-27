@@ -168,10 +168,10 @@ The user's click there is theirs, on your pane, so a reserved action's yes holds
   user's Yes on your own pane, naming the action `swarm link send … --check` prints (remote.md, Links).
 - **A relay goes as a message, never inside a resume prompt** (the guard hook refuses a resume or
   `swarm session send` holding one, and `swarm session send` itself refuses it; a Gemini run is the exception: its relay
-  goes by `swarm session send`, [features/gemini.md](../../features/gemini.md)). Wake a retired session with a note that
+  goes by `swarm session send`, [features/gemini.md](../../features/gemini.md)). Wake a retired session with a `--note` that
   approves nothing ("a message follows; act only if it verifies"), then message it the relay block. A live session under another account gets it at its socket's address: send the relay to the
   `uds:` line `swarm session address <id>` prints (its hook verifies it as any relay). With no live socket (exit 1),
-  move it to yours first with `swarm session send --here <id> '<that note>'` (same id and name; also
+  move it to yours first with `swarm session send --here --note <id> '<that note>'` (same id and name; also
   when the user wants it moved; [accounts](../../features/accounts.md)).
 - **An action the session also handed over** (it shows in the pane's Run box): the relay replaces that command, never
   both. On `verified`, `verify-approval.sh` names the session's handed commands for the key, and the session withdraws

@@ -126,7 +126,7 @@ task on) and
 wakes no one for it: a retired session or one in another account through `swarm session send`, a live one of this
 account (or of another, by its socket's `uds:` address) through your pane's timer (keep the pane open). What it sent shows under `Forwarded` beside the next change
 that wakes you: nothing to do. A `PR events` section in the output is one it couldn't send (`not forwarded: WHY`, or
-`→ no owner`): send that session the `nudge:` line under it through `swarm session send ID TEXT` (it prints
+`→ no owner`): send that session the `nudge:` line under it through `swarm session send --note ID TEXT` (it prints
 `send:` when the send is yours to do, and refuses an ID a later handover superseded, naming its successor: send it
 there; [resuming.md](resuming.md)); an all-merged one with no owner: revive or start
 its session for the deploy and the status move. Don't relay it to the user or ask first: it is the worker's own task.

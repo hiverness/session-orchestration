@@ -799,7 +799,8 @@ cp "$tmp/bin/claude" "$tmp/claude.keep"; { echo '#!/bin/sh'; echo '[ "$1" != --b
   sed 1d "$tmp/claude.keep"; } > "$tmp/bin/claude"
 echo 'app#1 OPEN CONFLICT | ' > "$tmp/prs"
 out=$(SESSION_STATUS_PEEK=1 SESSION_STATUS_FORWARD=1 run --changes) && grep -q '^  \* app#1 conflict' <<<"$out" && [ ! -s "$e.forwarded" ] &&
-  out=$(SESSION_STATUS_FORWARD=1 run --changes) && ! grep -q '^PR events' <<<"$out" &&
+  echo '{"type":"assistant","message":{"usage":{"input_tokens":150000}}}' >> "$proj/$sid.jsonl" &&   # cold and big: a nudge isn't new work
+  out=$(SESSION_STATUS_FRESH_IDLE_S=-1 SESSION_STATUS_FORWARD=1 run --changes) && ! grep -q '^PR events' <<<"$out" &&
   grep -q '^Forwarded (PR events sent to their owners; nothing to do):$' <<<"$out" &&
   grep -q '^  \* app#1 conflict @- (ABC-12) → "fix it" 11111111 (woke "fix it"' <<<"$out" && [ ! -s "$e.forwarded" ] ||
   { echo "forwarding failed: $out"; exit 1; }
@@ -1681,6 +1682,34 @@ out=$(run --send-when-idle "$rid" "Follow up: Y")
 [[ $out == 'Held messages (1, oldest first; none needs an action or a reply):'$'\n''['[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]' unknown] Note A'$'\n''  # two'$'\n''send: SendMessage to "rev" now (idle, live in this account); the text is yours to send, with the held messages above after it (off its held list now: a failed send resends them)' ]] &&
   [ "$(run --send-when-idle "$rid" "Again")" = 'send: SendMessage to "rev" now (idle, live in this account); the text is yours to send' ] ||
   { echo "held not delivered with the next send: $out"; exit 1; }
+# Idle over an hour with over 100K of context (620k): new work is refused (exit 4), naming the handover that starts a
+# fresh session; a relay, a --note, a session under the line and one idle under an hour still go. A --note is one line.
+touch -t 202001010000 "$proj/$rid.jsonl"
+rc=0; out=$(run --send-when-idle "$rid" "New work: Z") || rc=$?
+[ "$rc" = 4 ] && grep -q 'with 620002 tokens of context, over 100000' <<<"$out" && grep -qF -- "--handover $rid -- '<what next>' (where that refuses: do what it says, or session-status --launch under a new name, the brief opening 'You replace session ${rid:0:8}')" <<<"$out" ||
+  { echo "cold big send not refused: $rc $out"; exit 1; }
+rc=0; out=$(hosted app --send-when-idle "$rid" "New work: Z") || rc=$?
+[ "$rc" = 4 ] && grep -qF "the app's stop, then its start_session" <<<"$out" || { echo "cold big send in the app: $rc $out"; exit 1; }
+[[ $(run --send-when-idle "$rid" $'APPROVAL relayed from the user\nQuote: x') == 'send: SendMessage to "rev" now'* ]] || { echo "cold big relay refused"; exit 1; }
+[[ $(run --send-when-idle --note "$rid" "CI is green") == 'send: SendMessage to "rev" now'* ]] || { echo "cold big note refused"; exit 1; }
+rc=0; run --send-when-idle --note "$rid" $'two\nlines' >/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "--note of two lines: $rc"; exit 1; }
+[[ $(SESSION_STATUS_COLD_FRESH=700000 run --send-when-idle "$rid" "New work") == 'send: SendMessage to "rev" now'* ]] || { echo "cold small send refused"; exit 1; }
+# not idle (on a prompt), or its idle time (no transcript) or size (none in it) unknown: it goes
+setacct cfg "$(sess "$rid" rev waiting 1)"
+[[ $(run --send-when-idle "$rid" "New work") == 'send: SendMessage to "rev" now'* ]] || { echo "big send to a waiting session refused"; exit 1; }
+setacct cfg "$(sess "$rid" rev idle 1)"; mv "$proj/$rid.jsonl" "$tmp/rid.keep"
+out=$(run --send-when-idle "$rid" "New work" 2>&1) && [[ $out == 'send: SendMessage to "rev" now'* ]] || { echo "send, idle time unknown: $out"; exit 1; }
+echo '{}' > "$proj/$rid.jsonl"; touch -t 202001010000 "$proj/$rid.jsonl"
+out=$(run --send-when-idle "$rid" "New work" 2>&1) && [[ $out == 'send: SendMessage to "rev" now'* ]] || { echo "send, size unknown: $out"; exit 1; }
+mv "$tmp/rid.keep" "$proj/$rid.jsonl"
+# retired: new work wakes nothing, a note does
+setacct cfg "$(sess "$rid" rev '' null)"; calls >/dev/null
+rc=0; out=$(SESSION_STATUS_MAX_RESUME=700000 run --send-when-idle "$rid" "New work") || rc=$?
+[ "$rc" = 4 ] && [[ $out == *'its prompt cache is gone'* ]] && ! calls | grep -q -- '--bg' || { echo "cold big retired send: $rc $out"; exit 1; }
+SESSION_STATUS_MAX_RESUME=700000 run --send-when-idle --note "$rid" "Wake up" | grep -q '^woke "rev"' || { echo "cold big note to a retired session refused"; exit 1; }
+setacct cfg "$(sess "$rid" rev idle 1)"; calls >/dev/null
+touch "$proj/$rid.jsonl"
+[[ $(run --send-when-idle "$rid" "New work") == 'send: SendMessage to "rev" now'* ]] || { echo "warm big send refused"; exit 1; }
 # a handed-over predecessor (NAME-prev-K) gets no more sends: refused (exit 5), nothing held
 setacct cfg "$(sess "$rid" rev-prev-1 idle 1)"
 rc=0; out=$(run --send-when-idle --hold "$rid" "Note") || rc=$?
@@ -1784,6 +1813,10 @@ for st in idle busy waiting; do setacct .claude-work "$(sess "$rid" rev $st $$)"
   out=$(run --send-when-idle "$rid" x)
   [ "$out" = "send: SendMessage to \"$addr\" now (\"rev\", $st, live under another account); the text is yours to send" ] &&
     ! calls | grep -q 'stop\|--bg' || { echo "send to the socket, $st: $out"; exit 1; }; done
+# cold and big: new work is refused there too, but not mid-turn (a long tool call) or on a prompt
+for st in idle busy waiting; do setacct .claude-work "$(sess "$rid" rev $st $$)"
+  rc=0; SESSION_STATUS_FRESH_IDLE_S=-1 run --send-when-idle "$rid" x >/dev/null || rc=$?
+  [ "$rc" = "$([ $st = idle ] && echo 4 || echo 0)" ] || { echo "cold big send to the socket, $st: $rc"; exit 1; }; done
 setacct .claude-work "$(sess "$rid" rev idle $$)"
 run --send-when-idle --here "$rid" "Moved" | grep -q '^moved "rev" (22222222) to this account' || { echo "send --here with a socket didn't move"; exit 1; }
 setacct .claude-work "$(sess "$rid" rev idle 1)"
@@ -1923,7 +1956,7 @@ rm -f "$wproj/$wo.jsonl" "$proj/$ws.jsonl" "$tmp/.cache/session-status/settings/
 setacct cfg "$(sess "$rid" rev idle 1)"; echo '{"effort":"low","by":"lead","why":"","at":1}' > "$tmp/.cache/session-status/settings/$rid.json"
 cp "$J" "$tmp/state.before"
 rc=0; out=$(FAIL_BG_IN=cfg run --set "$rid" --mode auto) || rc=$?
-[ $rc = 1 ] && [ "$out" = "stopped \"rev\" (22222222), but its copy didn't start (Workspace not trusted): settings unchanged; wake it (--send-when-idle 22222222 TEXT) or run this --set again" ] &&
+[ $rc = 1 ] && [ "$out" = "stopped \"rev\" (22222222), but its copy didn't start (Workspace not trusted): settings unchanged; wake it (--send-when-idle --note 22222222 TEXT) or run this --set again" ] &&
   cmp -s "$J" "$tmp/state.before" && [ "$(O | jq -r .effort)" = low ] && [ ! -e "$proj/$cc.jsonl" ] &&
   [ "$(ls -A "$tmp/.cache/session-status/settings")" = "$rid.json" ] && [ ! -e "$tmp/.cache/session-status/compact-$rid" ] ||
   { echo "set: a copy that doesn't start changes nothing: $rc $out"; exit 1; }
@@ -2369,7 +2402,7 @@ printf 'ABC-42 · b · blocked\nBlocker: the gh login expired, the user signs in
 printf 'ABC-43 · b · blocked\nBlocker: the PR author, on the catalog index\n' > "$root/replies/ABC-43.md"
 printf 'ABC-44 · blocked-x · coding\nBlocker: gh auth login\n' > "$root/replies/ABC-44.md"
 touch "$tmp/signed-out"; run --changes >/dev/null; [ "$(run --changes)" = "no changes" ] && rm "$tmp/signed-out" &&
-  [ "$(SESSION_STATUS_PEEK=1 run --changes)" = "$(printf 'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, session-status --send-when-idle ID TEXT):\n  * Sign in — blocked on it: ABC-42')" ] &&
+  [ "$(SESSION_STATUS_PEEK=1 run --changes)" = "$(printf 'Logins restored (no ask: tell each session blocked on it to retry its Blocker step, session-status --send-when-idle --note ID TEXT):\n  * Sign in — blocked on it: ABC-42')" ] &&
   [ "$(run --changes | head -2 | tail -1)" = "  * Sign in — blocked on it: ABC-42" ] && [ "$(run --changes)" = "no changes" ] ||
   { echo "login restored failed: $(run --changes)"; exit 1; }
 # A `when` that hangs (a gh, ignoring SIGALRM) is stopped at its 10 s cap and keeps the last state.
@@ -2482,7 +2515,9 @@ rm "$root/.claude/coordination.local.json" "$root/pend.md"
 mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
 # e2's name is taken by a copy resumed by hand that has retired since (no process): still a duplicate.
 setacct cfg "$(failed "$e1" one),$(failed "$e2" ABC-62-x),$(sess "$e5" ABC-62-x '' null),$(sess "$e3" three idle 1)"; calls >/dev/null
-out=$(run --resume-ended --pause 0 "${e1:0:8}" "${e2:0:8}" "${e3:0:8}" ffffffff) && rc=0 || rc=$?
+# (e1 is cold and over 100K: this resume goes on with its own work, so it isn't refused as new work is)
+echo '{"type":"assistant","message":{"usage":{"input_tokens":150000}}}' >> "$proj/$e1.jsonl"
+out=$(SESSION_STATUS_FRESH_IDLE_S=-1 run --resume-ended --pause 0 "${e1:0:8}" "${e2:0:8}" "${e3:0:8}" ffffffff) && rc=0 || rc=$?
 [ "$rc" = 2 ] && [ "$(calls | grep -v ' agents ')" = "cfg --bg --resume $e1 $(sed -n 's/^  text=.\(The background service stopped.*\).$/\1/p' "$here/swarm")" ] &&
   grep -q '^woke "one" (e1e1e1e1, was failed)' <<<"$out" && grep -qx '"ABC-62-x" (e2e2e2e2): another session has that name or supersedes it: not resumed' <<<"$out" &&
   grep -qx '"three" (e3e3e3e3) is blocked now, not ended: not resumed' <<<"$out" && grep -qx 'ffffffff: not listed in any account: not resumed' <<<"$out" ||
@@ -6441,9 +6476,13 @@ turn 3 'a message during the wait' >> "$proj/$lid.jsonl"; limit "$r"
 rc=0; out=$(run --launch --now resume:stuck:ssssssss) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *'kept queued, nothing sent' ]] && [ "$(grep -c . "$e.launches")" = 1 ] && [ ! -s "$e.outbox" ] || { echo "--now before the reset: $rc $out"; exit 1; }
 # a hit whose reset has passed: queued and, due at once, sent through the outbox in the same run, waking no one
+# (listed idle, cold and over 100K: it goes on with its own work, so it isn't refused as new work is)
+setacct cfg "$(sess "$lid" stuck idle "$live")"
+echo '{"type":"assistant","message":{"usage":{"input_tokens":150000}}}' >> "$proj/$lid.jsonl"
 p=$(( $(date +%s) - 120 )); limit "$p"
-out=$(due) && [ -z "$out" ] && [ "$(jq -r .reset "$e.launches")" = "$r" ] && [ "$(cut -f2,3,4 "$e.outbox")" = "$(printf '%s\tstuck\t"stuck" (ssssssss) 5-hour limit reset' "$lid")" ] &&
+out=$(SESSION_STATUS_FRESH_IDLE_S=-1 due) && [ -z "$out" ] && [ "$(jq -r .reset "$e.launches")" = "$r" ] && [ "$(cut -f2,3,4 "$e.outbox")" = "$(printf '%s\tstuck\t"stuck" (ssssssss) 5-hour limit reset' "$lid")" ] &&
   [[ $(cut -f5 "$e.outbox") == 'The 5-hour limit reset: continue. '* ]] && [ -z "$(due)" ] && [ "$(grep -c . "$e.outbox")" = 1 ] || { echo "limit resume not sent: $out $(cat "$e.outbox")"; exit 1; }
+setacct cfg "$(sess "$lid" stuck busy "$live")"
 # resumed before it came due (a reply after the row), or stopped meanwhile (no live process): nothing sent
 : > "$e.outbox"; : > "$e.launches"; p=$(( p - 60 )); limit "$p"; done_ 5 >> "$proj/$lid.jsonl"
 jq -cn --argjson r "$p" --arg id "$lid" --arg f "$proj/$lid.jsonl" '{due: 1000, name: "resume:stuck:ssssssss", kind: "resume", send: $id, session: "stuck", reset: $r, file: $f, text: "T"}' > "$e.launches"

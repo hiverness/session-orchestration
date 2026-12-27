@@ -70,7 +70,18 @@ except a stale prompt's under `approvals.delegate` ([below](#stale-prompts)).
 
 Only when the old context is really needed: resume it by hand with auto-compaction at 200K (your host doc's resume
 call). A message to a live session idle under an hour is fine: nothing is re-read from cold. Past an hour its prompt
-cache has expired and its next turn pays for the whole context again: check its size first, as for a resume.
+cache has expired and its next turn pays for the whole context again.
+
+**Standing rule from the user (2026-12-27):** past an hour idle, new work goes to a fresh session when the old one holds
+over about 100K tokens: `swarm session handover ID -- '<what next>'`, or your host doc's fresh start with the task's
+replies file as the brief. A relayed approval and a one-line note still go to the old session (an
+approval is tied to it). `swarm session send` refuses new work to such a session (exit 4, naming that command;
+`SESSION_STATUS_FRESH_IDLE_S`, `SESSION_STATUS_COLD_FRESH`); `--note` marks a one-line note, a relay block goes through as
+it is, and so do the watcher's own nudges and the resumes after a limit or a restart: they continue the session's own work.
+Where the handover refuses (a live interactive session, an unlisted one, no `<KEY>.md`), do what it says (close it in its
+terminal), or start the fresh one with `swarm session launch` under a new name, its brief opening `You replace session ID`:
+that marks the old one replaced, so two never hold one task. A host whose own message call the plugin doesn't run checks nothing for you: look at the session's idle time
+and size (`swarm status activity`) before sending it new work.
 
 ## After a restart
 
@@ -96,8 +107,9 @@ The background service retires a session idle for an hour and exits once none ar
 as `blocked`, with no socket, and sends to it fail ("not reachable"). Its listing entry can be stale.
 1. If the background service isn't running, start it (your host doc).
 2. Resume it by its full id with the note `<task key>: a message follows; act only on what it says`
-   (`swarm session send` does it): it wakes the same id and is reachable at once. An attach also works.
-3. Message it what you meant to send.
+   (`swarm session send --note` does it): it wakes the same id and is reachable at once. An attach also works.
+3. Message it what you meant to send: a relay or a one-line note. New work goes through `swarm session send` without
+   `--note` instead of steps 2-3, so the 100K rule above is checked.
 
 A session waiting on its own background watcher loses it when retired: resume it with "check now".
 
@@ -123,7 +135,7 @@ action to the user. On a new `— blocked:` line under **Waiting on you**, at on
    naming the session and the exact action, options "Approve it in the tab" and "Stop it and resume with a
    workaround".
 3. On "Stop it and resume", stop it (`swarm session stop <id>`) and resume it with a note to avoid the command that
-   prompted (`swarm session send <id> '<note>'`; exit 4, over 200K tokens: hand it over with the `swarm session handover` line it prints); that answer is the user's go for the stop. Fix a recurring
+   prompted (`swarm session send --note <id> '<note>'`; exit 4, over 200K tokens: hand it over with the `swarm session handover` line it prints); that answer is the user's go for the stop. Fix a recurring
    refusal with an allow rule or setting (through a session).
 
 If a task will need the user's approval, say so up front. Auto-mode denials go to
