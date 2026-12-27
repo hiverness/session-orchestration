@@ -1214,7 +1214,44 @@ has_exp() {
     exit 1 }'
   [ $? != 1 ]
 }
-calls=0 ghcalls=0 unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc= il= gargs=
+# ghopts COMMAND WORD…: the words after GROUP VERB as gh's own parser (pflag) reads them, into na: each option a word of
+# its own and its value the next (-sbX is -s -b X, --body=x is --body x), so no value is read as the PR or as --help.
+# bad: the first word gh 2.103.3 has no such option for, or that no approval can name (--attach, --delete-last, a
+# comment's --editor or --web), a switch with a =value, or --.
+ghopts() {
+  local vs bs vl bl a c
+  na=() bad=
+  case $1 in
+    'pr merge') vs=AbFtR bs=dmrsh vl=' author-email body body-file subject match-head-commit repo ' bl=' admin auto delete-branch disable-auto merge rebase squash help ' ;;
+    'pr review') vs=bFR bs=acrh vl=' body body-file repo ' bl=' approve comment request-changes help ' ;;
+    'pr create') vs=tbFBHralpmTR bs=dewfh vl=' title body body-file base head reviewer assignee label project milestone recover template repo ' bl=' draft editor web fill fill-first fill-verbose no-maintainer-edit dry-run help ' ;;
+    'issue create') vs=tbFalpmTR bs=ewh vl=' title body body-file assignee label project milestone recover template type parent blocked-by blocking repo ' bl=' editor web help ' ;;
+    api) vs=XFfHptq bs=ih vl=' hostname method field raw-field header preview input template jq cache ' bl=' include slurp paginate silent verbose allow-escape-sequences help ' ;;
+    *) vs=bFR bs=h vl=' body body-file repo ' bl=' edit-last create-if-none help ' ;;   # pr comment, issue comment
+  esac
+  shift
+  while [ $# -gt 0 ]; do
+    a=$1; shift
+    case $a in
+      --) bad=${bad:-$a}; na+=("$@"); return ;;
+      --*) c=${a#--}; c=${c%%=*}
+        if [[ $vl == *" $c "* ]]; then na+=("--$c")
+          if [[ $a == *=* ]]; then na+=("${a#*=}"); elif [ $# -gt 0 ]; then na+=("$1"); shift; fi
+        else [[ $bl == *" $c "* && $a != *=* ]] || bad=${bad:-$a}; na+=("$a"); fi ;;
+      -?*) [[ $a != -test.* ]] || bad=${bad:-$a}   # pflag skips go test's own options
+        a=${a#-}
+        while [ -n "$a" ]; do c=${a:0:1}; a=${a:1}
+          na+=("-$c")
+          if [[ $vs == *"$c"* ]]; then
+            [[ $a != =?* ]] || a=${a#=}
+            if [ -n "$a" ]; then na+=("$a"); a=; elif [ $# -gt 0 ]; then na+=("$1"); shift; fi
+          elif [[ $bs != *"$c"* || $a == =* ]]; then bad=${bad:--$c$a}; a=; fi
+        done ;;
+      *) na+=("$a") ;;
+    esac
+  done
+}
+calls=0 ghcalls=0 crb= unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc= il= gargs=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
@@ -1345,6 +1382,31 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   fi
   # gh: flags anywhere; the first two other words are GROUP VERB, the third the target.
   ghcalls=$((ghcalls + 1))
+  # gv: GROUP VERB as gh finds them, where any flag before the verb but --help, -x or --x with no =, takes the next word
+  # (gh issue -l new list is a list, gh pr -B list create a create; -h too: gh has no such short option there). pos
+  # reads -B list as a verb, so the two must agree.
+  # cutv: a variable or shell expansion before the verb (gh pr -R $g view merge 99, gh pr -R $(cat f|head -1) merge), or
+  # --version, which takes the next word after the group but not before it.
+  gv=() gj=() x= cutv=
+  for ((j = 0; j < ${#args[@]}; j++)); do v=${args[j]}
+    [ "${#gv[@]}" -ge 2 ] || case "$v" in --version) [ "${#args[@]}" = 1 ] || cutv=1 ;; *[\$\`{*?[~]*|*"<("*|*">("*|*"=("*) cutv=1 ;; esac
+    if [ -n "$x" ]; then x=; continue; fi
+    case "$v" in --) break ;; ''|--help|--version|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") gj+=("$j") ;; esac
+  done
+  # gk: a command gated here (new is gh's alias of create, the one alias of a verb gated here). gh cuts the group and
+  # verb out and reads every other word, those before them too, by that command's own options: so are args put here.
+  gk= bad=
+  case "${gv[0]:-} ${gv[1]:-}" in
+    'pr merge'|'pr comment'|'pr review'|'pr create'|'issue comment'|'issue create') gk="${gv[0]} ${gv[1]}" ;;
+    'pr new'|'issue new') gk="${gv[0]} create" ;;
+    'api '*) gk=api ;;
+  esac
+  if [ -n "$gk" ]; then
+    gr=(); for ((j = 0; j < ${#args[@]}; j++)); do
+      [ "$j" = "${gj[0]}" ] || { [ "$gk" != api ] && [ "$j" = "${gj[1]}" ]; } || gr+=("${args[j]}"); done
+    ghopts "$gk" ${gr[@]+"${gr[@]}"}
+    args=($gk ${na[@]+"${na[@]}"})
+  fi
   pos=() r= bf= bd= hp= md= mc=0 meth= fields= il=
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
@@ -1362,20 +1424,11 @@ while [ "$i" -lt "${#toks[@]}" ]; do
       -a|--approve) md=approve; mc=$((mc + 1)) ;;
       -r|--request-changes) md=request-changes; mc=$((mc + 1)) ;;
       -c|--comment) md=comment; mc=$((mc + 1)) ;;
-      -t|--subject|--title|-A|--author-email|--match-head-commit|--hostname|-H|--header|-q|--jq|--template|-p|--preview) shift ;;
+      -t|--subject|--title|-A|--author-email|--match-head-commit|--hostname|-H|--header|-q|--jq|--template|-p|--preview|--cache) shift ;;
       -*) ;;
       *) pos+=("$1") ;;
     esac
     shift
-  done
-  # gv: GROUP VERB as gh finds them, where any flag before the verb but help, -x or --x with no =, takes the next word
-  # (gh issue -l new list is a list, gh pr -B list create a create). pos reads -B list as a verb, so the two must agree.
-  # cutv: a variable or shell expansion before the verb (gh pr -R $g view merge 99, gh pr -R $(cat f|head -1) merge).
-  gv=() x= cutv=
-  for v in ${args[@]+"${args[@]}"}; do
-    [ "${#gv[@]}" -ge 2 ] || case "$v" in *[\$\`{*?[~]*|*"<("*|*">("*|*"=("*) cutv=1 ;; esac
-    if [ -n "$x" ]; then x=; continue; fi
-    case "$v" in --) break ;; ''|-h|--help|--*=*) ;; --*|-?) x=1 ;; -*) ;; *) gv+=("$v") ;; esac
   done
   # Its words must be plain: a variable or $(…) there, or an unknown group (an alias), can't be read.
   # A plain $var past a plain read-only group and verb (a status poll's `for n in …; do gh pr view $n`) reads only.
@@ -1386,8 +1439,10 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     plainer "Blocked: gh with a quoted run of words as its command (gh pr 'merge 5') can't be checked by the approval hook. $alone"
   [ -z "${pos[0]:-}" ] || [[ $groups == *" ${pos[0]} "* ]] ||
     attended "Blocked: \"gh ${pos[0]}\" isn't a gh command the approval hook knows (an alias?). Run the gh command it stands for, as one plain command."
-  [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack|release|workflow|run)
-    plainer "Blocked: gh with a variable or shell expansion before its verb can't be checked by the approval hook. Write it plainly. $alone" ;; esac
+  [ -z "$cutv" ] || case "${gv[0]:-}" in ''|pr|issue|stack|release|workflow|run|extension)
+    plainer "Blocked: gh with a variable, a shell expansion or --version before its verb can't be checked by the approval hook. Write it plainly. $alone" ;; esac
+  [ "${gv[*]:0:2}" != 'extension exec' ] ||
+    plainer "Blocked: gh extension exec runs an extension past the approval hook's checks. Run it by its own name: gh NAME …"
   # A release, a workflow dispatch or a rerun (which can deploy again) is reserved. An allowlist of reads, so a verb gh adds
   # asks; help only as the whole call (--notes --help is a note).
   case "${gv[*]:0:2}" in
@@ -1395,12 +1450,13 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     'release '*|'workflow '*|'run rerun'|'run '*[{*?[]*) { [ -n "$hp" ] && [ "${#args[@]}" -le 3 ]; } ||
       attended "Blocked: gh ${gv[*]:0:2} is reserved for the user (a release, a workflow run or a change to one), and no relay can name it. Hand the user the command with hand_command." ;;
   esac
-  # new is gh's alias of create, the one alias of a verb gated here.
-  case "${gv[*]:0:2}" in 'pr merge'|'pr comment'|'pr review'|'pr create'|'pr new'|'issue comment'|'issue create'|'issue new')
-    v=${gv[1]}; [ "$v" != new ] || v=create
-    [ "${pos[*]:0:2}" = "${gv[*]:0:2}" ] || { [ -n "$hp" ] && [ "$v" != create ]; } ||
-      plainer "Blocked: gh ${gv[0]} with a flag before ${gv[1]} can't be checked by the approval hook. Put the flags after: gh ${gv[0]} $v -R OWNER/REPO …"
-    pos[1]=$v ;;
+  # create's bad option waits for approvals.pr_create, below; an unknown one only makes gh api fail.
+  [ -z "$bad" ] || [[ $gk == api || $gk == *create ]] ||
+    plainer "Blocked: gh $gk with $bad: the approval hook takes only the options an approval can name, each written plainly (no --, no switch with a =value). Write it without, or hand the user the command with hand_command."
+  # A gated verb only pos reads (gh pr -s merge 12: gh takes merge as the value of -s). Not new: nothing below gates it.
+  case "$gk:${pos[*]:0:2}" in ':pr merge'|':pr comment'|':pr review'|':pr create'|':issue comment'|':issue create')
+    plainer "Blocked: gh ${pos[0]} with a flag before ${pos[1]} can't be checked by the approval hook. Put the flags after: gh ${pos[0]} ${pos[1]} -R OWNER/REPO …" ;; esac
+  case "${gv[*]:0:2}" in
   # Denied below: gh issue artifact create.
   'issue artifact') case "${gv[2]:-}" in create|new) pos=(issue artifact create) ;; esac ;;
   'stack '*) [ "${pos[0]:-}" = stack ] ||
@@ -1417,7 +1473,6 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     'pr create'|'issue create') k=create crk=${pos[0]} crx=() r= bf= bd= hp= crt= cro= crn="gh ${pos[0]} create" bbc=
       set -- ${args[@]+"${args[@]}"}
       while [ $# -gt 0 ]; do
-        case "$1" in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case "$1" in
           -h|--help|--dry-run) hp=1 ;;
           -R|--repo) r=${2:-}; shift ;;
@@ -1428,13 +1483,14 @@ while [ "$i" -lt "${#toks[@]}" ]; do
           -t|--title) crt=1; crx+=("$1 ${2:-}"); shift ;;
           -H|--head) crx+=("$1 ${2:-}"); shift ;;
           -B|--base|-l|--label) crx+=("$1 ${2:-}"); shift ;;
-          # cro: the flags feedback.send auto refuses (glued -F/path included: gh reads it as the body file)
-          -a|--assignee|-r|--reviewer|-m|--milestone|-p|--project) cro+=" $1"; crx+=("$1 ${2:-}"); shift ;;
+          # cro: the flags feedback.send auto refuses
+          -a|--assignee|-r|--reviewer|-m|--milestone|-p|--project|--type|--parent|--blocked-by|--blocking) cro+=" $1"; crx+=("$1 ${2:-}"); shift ;;
           -d|--draft) crx+=("$1") ;;
           -*) cro+=" $1"; crx+=("$1") ;;
         esac
         shift
-      done ;;
+      done
+      [ -z "$bad" ] || hp= crb=$bad ;;
     # A create misread above (a value flag before the verb: gh pr -B main create) still counts.
     # unread: no verb gh knows was read (gh pr -t $(date) merge: the walk stops at the ")"), so a text that looks like
     # a gated call is denied below.
@@ -1446,7 +1502,8 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     # without one (text from its commits, nothing the approval could name): they pass on approvals.pr_create, but
     # never in an apply session (its PRs are scrubbed). Every other verb (merge lands the whole stack, unstack drops
     # it on GitHub, alias writes a wrapper the hook can't see, feedback opens a browser, one unknown here) asks.
-    stack|'stack '*) [ -z "$hp" ] || continue
+    # (help only as the whole call: in --merge-method --help it is a value)
+    stack|'stack '*) [[ ! ${args[*]} =~ ^stack(\ [a-z-]+)?\ (-h|--help)$ ]] || continue
       [ -n "${pos[1]:-}" ] || unread=1
       # A flag before the verb may take a value the walk reads as the verb (gh stack --remote origin merge).
       [ "${args[1]:-}" = "${pos[1]:-}" ] ||
@@ -1539,6 +1596,7 @@ if [ "$kind" = create ]; then
   # approvals.pr_create: the session opens its own task's PR without an ask (an issue still asks).
   prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
   [ -z "$prc" ] || [ -n "$apply" ] || pass
+  [ -z "$crb" ] || plainer "Blocked: $crn with $crb: the approval hook takes only the options an approval can name, each written plainly (no --, no switch with a =value). Write it without, or hand the user the command with hand_command."
   [ -z "$bbc" ] || attended "Blocked: $crn can't be named as an approved action (the approval hook doesn't read its flags). Hand the user the command with hand_command."
   [ -z "$crf" ] || plainer "Blocked: gh $crk create $crf fills in text the approval can't name. Give --title and --body-file <absolute path>, or hand the user the command with hand_command."
   [ -n "$crt" ] || decide deny "Blocked: give $crn its --title, so the approval can name it."
@@ -1606,6 +1664,15 @@ else
   [ -n "$bodyfile" ] && [ "$bodyfile" != - ] || decide deny "Blocked: post the comment with $bf, so the approval can name the file's sha256."
   case "$bodyfile" in /*) ;; *) decide deny "Blocked: give the body file as an absolute path: $bf." ;; esac
   [ -f "$bodyfile" ] || decide deny "Blocked: no such body file: $bodyfile"
+  # The sha256 is taken before the command runs, and one approval is one post: beside it only commands that can't write
+  # the file or run the post again (no redirect to a file, no loop, no function, no "$(…)", which lex leaves as $_), and
+  # no sleep, which leaves time to change it from another call. The post itself may be spelled by a path or a runner.
+  beside=$(printf '%s\n' "$code" | awk "${awkv[@]}" -v "SAFE=${SAFE/ claude / shasum sha256sum date pwd }" "$awklib"'
+    { s = s $0 "\n" } END { sub(/\n+$/, "", s); gsub(/\$\?/, "$0", s); u = lex(s)   # "$?" would read as $_ too
+      gsub(/[A-Za-z0-9._\/~+-]*\/gh[ \t]/, "gh ", u); gsub(/bunx[ \t]/, "npx ", u)
+      gsub(/npx([ \t]+(-y|--yes))*[ \t]+(-p|--package)[ \t=]+[A-Za-z0-9@._\/-]+[ \t]+((bitbucketdc|forgejo|jiradc|msgraph)-cli|msgraph)[ \t]/, "msgraph ", u)
+      print (LQ == "" && (u !~ /[;|&()<>`\n]|\$_/ || safe(u) && u !~ /\$_|\([ \t\n\001]*\)|orchestrating-sessions|(^|[ \t\n;|&()`])(while|until)([ \t\n;|&()`]|$)/)) + 0 }') || exit 1
+  [ "$beside" = 1 ] || decide deny "Blocked: a post shares its command only with plain reads (cd, cat, grep, jq, gh pr view, …): anything else could change the body file after its check, or post it twice. $alone"
   # An apply session's create on the plugin's own repo, under feedback.send auto (the person's standing yes for plugin
   # feedback) or approvals.pr_create, passes once feedback scrub finds nothing personal in its flags and body. A hit
   # goes the relay way with the scrub's lines, so the user can still pass a false positive.
@@ -1630,8 +1697,7 @@ else
     fi
     auto=; [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config feedback.send 2>/dev/null)" != auto ] || auto=1
     if [ -z "$hit" ] && [ -n "$auto$prc" ]; then
-      # (a glued -F/path among them: gh reads it as the body file, which the scrub below wouldn't see)
-      [ -z "$cro" ] || decide deny "Blocked: under feedback.send auto (or approvals.pr_create in an apply session), gh $crk create takes only -R, -t/--title, -F/--body-file <absolute path> (space-separated), -l/--label, -B/--base, -H/--head and -d/--draft; not:$cro. Drop it and run it again."
+      [ -z "$cro" ] || decide deny "Blocked: under feedback.send auto (or approvals.pr_create in an apply session), gh $crk create takes only -R, -t/--title, -F/--body-file <absolute path>, -l/--label, -B/--base, -H/--head and -d/--draft; not:$cro. Drop it and run it again."
       # The scrubbed flags: all, but -H only its branch, and not when it is the session's own (its name, which matches
       # key_pattern): its fork owner is public, and git push publishes that branch anyway. Own: the cwd's branch, or the
       # first prompt's task key (the branch's name), since a session in the main checkout works in a worktree by path
