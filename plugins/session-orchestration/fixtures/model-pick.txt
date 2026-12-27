@@ -1,1 +1,1 @@
---model opus --effort xhigh --disallowedTools=AskUserQuestion,ScheduleWakeup
+--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup

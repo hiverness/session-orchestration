@@ -602,7 +602,7 @@ detect_host() {
 #   plan.models.KIND    MODEL/EFFORT (effort low|medium|high|xhigh|max; fable only under an account fable.accounts
 #                       lists, else the default), KIND design | build | mechanical | review
 #                       | release | scan | coordinator | retro | research     default opus/xhigh, opus/medium,
-#                       sonnet/medium, opus/xhigh, sonnet/medium, haiku/low, opus/medium, opus/xhigh, opus/high
+#                       sonnet/medium, opus/high, sonnet/medium, haiku/low, opus/medium, opus/xhigh, opus/high
 #                       (coordinator: what coord_start, the feature doc's start and --successor fall back to when the
 #                       predecessor's transcript names none; fable/medium under an account fable.accounts lists;
 #                       design, review, retro: fable/xhigh there). A gemini-* or agy-* model (gemini-4-neon/high,
@@ -1090,10 +1090,11 @@ config() {
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
     policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
     plan.enabled) echo true ;; plan.max_parallel|plan.split.sessions) echo 3 ;; plan.split.start) echo 40000 ;; plan.pick.*) echo order ;;
-    plan.models.*) case ${key#plan.models.} in design|review) v=opus/xhigh ;; build|coordinator) v=opus/medium ;;
-        mechanical|release) v=sonnet/medium ;; scan) v=haiku/low ;; retro) v=opus/xhigh ;; research) v=opus/high ;; esac
-      # the kinds that default to fable where the account has it (fable_ok), at the same effort; today's model elsewhere
-      case ${key#plan.models.} in design|review|coordinator|retro) ! fable_ok || v=fable/${v#*/} ;; esac
+    plan.models.*) case ${key#plan.models.} in design|retro) v=opus/xhigh ;; build|coordinator) v=opus/medium ;;
+        mechanical|release) v=sonnet/medium ;; scan) v=haiku/low ;; review|research) v=opus/high ;; esac
+      # the kinds that default to fable where the account has it (fable_ok), at the same effort (review at xhigh: only
+      # opus was measured at high); today's model elsewhere
+      case ${key#plan.models.} in review) ! fable_ok || v=fable/xhigh ;; design|coordinator|retro) ! fable_ok || v=fable/${v#*/} ;; esac
       echo "$v" ;;
     handoff.at.chunk) echo 125000 ;; handoff.at.task) echo 145000 ;; handoff.at.coordinator) echo 145000 ;;
     handoff.models.claude-fable-5-2.task) echo 220000 ;; handoff.models.claude-fable-5-2.chunk) echo 200000 ;;

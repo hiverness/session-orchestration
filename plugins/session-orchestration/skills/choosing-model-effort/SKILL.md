@@ -7,13 +7,13 @@ disable-model-invocation: true
 # Choosing a model and effort
 
 Each kind maps to a model and effort through config `plan.models.<kind>` (defaults: `scan` haiku/low, `mechanical`
-and `release` sonnet/medium, `build` opus/medium, `design`, `review` and `retro` opus/xhigh, `research` opus/high, `coordinator` opus/medium). Size the work into a kind, then take that kind's values.
+and `release` sonnet/medium, `build` opus/medium, `design` and `retro` opus/xhigh, `review` and `research` opus/high, `coordinator` opus/medium). Size the work into a kind, then take that kind's values.
 `coordinator` is what a coordinator's start and its successor run on (a successor or handed-over session keeps what
 its predecessor ran on, fable too, when the transcript says).
 
 **Fable** only runs under an account config `fable.accounts` lists (the person sets it: nothing tells reliably which
-accounts have fable). There `design`, `review`, `coordinator` and `retro` default to `fable` at the same effort, any kind may be
-set to `fable/<effort>`, and an escalation goes on from opus/max to fable/max. Under any other account a `fable` value
+accounts have fable). There `design`, `review`, `coordinator` and `retro` default to `fable` at the same effort
+(`review` at xhigh: only Opus was measured at high), any kind may be set to `fable/<effort>`, and an escalation goes on from opus/max to fable/max. Under any other account a `fable` value
 falls back to the kind's default, so fable never starts there. Nor does it while the account's weekly Fable limit
 is reached (lib.sh `fable_out`: the "You've hit your Fable limit" row a session got, until its reset): every start
 takes what it would without fable, then fable again once the limit resets. No Fable percent is readable, so this
@@ -60,7 +60,7 @@ Size by what the hardest step needs, not by the task's label. A "fix" can be `me
 | `mechanical` | Changes whose every edit is known before you start | A one-file doc fix, a rename, a scrub tweak, a config value, a fix the case already spells out |
 | `build` | Code that needs judgement: a cause to find, tests to write, or several files to keep consistent | A bug whose cause isn't known, a small feature in an existing pattern |
 | `design` | Choices to make before code: a new interface, a new feature, a plan to split | A new command or skill, a change in how parts fit together |
-| `review` | Judging someone else's change | A PR review, a diff audit |
+| `review` | Judging someone else's change (a risky PR gets two: [starting.md](../orchestrating-sessions/starting.md), How many reviews) | A PR review, a diff audit |
 | `release` | Landing and releasing work that is already done | Running the release steps, checking the installed version |
 | `research` | Answers a question from sources outside the project (the web, docs, other tools' code), judging what is reliable and what applies here; changes nothing (the `research` skill) | An other-tools scan, a library comparison, how another tool solves a problem |
 

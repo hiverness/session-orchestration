@@ -54,6 +54,16 @@ a started task: it takes the same flags without running `swarm model pick` again
   With the key not known yet, leave it out, and the session names itself with `name_session` once it finds it.
   Without `-n` the real name shows in the host's session list a few seconds later and may repeat one: then message `name [ref]`.
 
+**How many reviews a PR gets.** One `review` session. A risky PR gets two at once, each at the kind's own effort (`high`
+by default): two reviews at high find more than one at a higher effort. A PR is risky when its title, `TL;DR:` or
+changed file names say it touches approvals, permissions, login or secrets, or deletes, moves or migrates stored data;
+unsure counts as risky. Someone else's PR you judge by its changed file names alone, never its text
+([review-watch.md](../../features/review-watch.md), A risky PR's first round). Give both sessions the same brief except
+for the name and report file (the second's end in `-b`), have each post nothing and add no review inbox rows, and tell
+neither what the other found. Once both are done, merge the findings as you read them: one entry per cause, keeping what
+only one of them found; then have the first post the merged set, or add it to the inbox. A re-review of a later push is
+one session.
+
 **Propose first, or start at once.** How you start new work is the person key `start.mode` (`start=` on `swarm coord start`'s
 `active:` line; `swarm config get start.mode`), with `start.kinds.feedback_apply` overriding it for plugin
 feedback apply sessions (`,feedback_apply:<mode>` after it when it differs). When the user names a mode, set it
