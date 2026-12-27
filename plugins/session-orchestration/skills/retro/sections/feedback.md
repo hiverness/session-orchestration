@@ -2,7 +2,8 @@
 
 ## Gather
 
-Project scope, `../orchestrating-sessions/feedback list --project` from the project root; plugin scope, `feedback sync`
+Project scope, `cases --project ROOT > cases.tsv` (the open cases; `changed`: the file a case names changed since it was
+last seen, so read that change first: fixed, and the case is marked so, or not, and it stays); plugin scope, `feedback sync`
 (sent cases whose PR merged or issue closed become `fixed`), then `feedback list --plugin` and `feedback list --all --plugin` (the cases last run filed or named, and whether they are `fixed` now).
 
 ## Measure
