@@ -36,6 +36,9 @@ ask() { # $1 tool_use id, $2 question, $3 answer, $4 timestamp, $5 sidechain
     toolUseResult: {questions: [{question: "Restart fe?", header: "ABC-8"}, {question: "Deploy?"}],
       answers: {"Restart fe?": "Yes", "Deploy?": "deploy ABC-9 after lunch"},
       annotations: {"Deploy?": {notes: "only if QA is done"}}}}'
+  jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "t8", name: "AskUserQuestion", input: {}}]}}'
+  jq -nc --arg ts "$now" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "t8"}]},
+    toolUseResult: {questions: [{question: "design-u: land stage 1?", header: "Landing"}], answers: {"design-u: land stage 1?": "Yes, land stage 1"}}}'
   # A declined box: the result is an error string. Then a typed reply to the next question.
   jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "t7", name: "AskUserQuestion", input: {}}]}}'
   jq -nc --arg ts "$now" '{type: "user", timestamp: $ts, toolUseResult: "Error: declined",
@@ -149,6 +152,12 @@ check ABC-3 Yes "verified, answering: Restart ABC-3 pods?"                    # 
 check ABC-2 "Yes, patch the ABC-2 config" "$no ABC-2 in it or in the message it answers"  # wrong label
 check ABC-5 "Sure, rebase it" "$no ABC-5 in it or in the message it answers"  # key nowhere
 check ABC-4 "Yes, deploy ABC-4" "$no ABC-4 in it or in the message it answers"  # stale
+# An Action "approved under KEY": the question labels KEY; not the box's header, not another key; a tracker key typed.
+under() { ACT="merge acme/app#5 (x-land, approved under $1)" v "${3:-$1}" "$2"; }
+[ "$(under design-u "Yes, land stage 1")" = "verified, answering: Landing: design-u: land stage 1?" ] &&
+  [[ $(under Landing "Yes, land stage 1") == "rejected: no recent yes given under Landing: "* ]] &&
+  [ "$(under Landing "Yes, land stage 1" design-u)" = "rejected: its Action says approved under Landing, not design-u" ] &&
+  [ "$(under ABC-47 "yes, push ABC-47.")" = verified ] || { echo "FAIL approved under KEY"; exit 1; }
 check ABC-6 "Yes, push ABC-6" "$no ABC-6 in it or in the message it answers"  # subagent's question box
 check ABC-7 "Yes, push ABC-7" "$no ABC-7 in it or in the message it answers"  # no matching AskUserQuestion
 check ABC-8 Yes "verified, answering: ABC-8: Restart fe?"                    # key in the header; newest "Yes" wins

@@ -180,7 +180,8 @@ The user's click there is theirs, on your pane, so a reserved action's yes holds
 - **A hook-gated action's yes** ([asking.md](asking.md), Hook-gated posts and merges): pass its Action whole as ACTION
   to `swarm approval relay KEY ACTION`, which builds the block (or the go note). Landing a task's own PR:
   `swarm approval relay KEY 'merge OWNER/REPO#ID (<session name>)'`, KEY being the key the starting yes was given
-  under (`swarm approval relay` adds `approved under` itself when that isn't the session's own). The grammar, what one relay
+  under (`swarm approval relay` adds `approved under` itself when that isn't the session's own; a typed yes under such a
+  KEY counts only as an answer to one line or question-box question `KEY: …?`, so ask that way). The grammar, what one relay
   allows and its time limit: [worker.md](worker.md#posting-and-merging), the one home.
 - Never relay an approval for something that was denied or blocked in your own session.
 - A mail request (`features/mail.py`) can't be relayed: only the user's finger and click on the Mac approve it.

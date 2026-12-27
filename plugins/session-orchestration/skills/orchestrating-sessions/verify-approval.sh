@@ -20,7 +20,8 @@
 #     the transcript proof of a send within MAX_AGE_H, or of a stopped source's, when it sent the relay). The task key is in
 #     the quote, or in the coordinator's last text before it (the message the user was answering). A pane answer for
 #     <task-key> without the project prefix of a "<project>-coordinator" sender (a Desktop sender: the newest name
-#     its transcript gives) counts as naming it.
+#     its transcript gives) counts as naming it. An <action> ending "approved under KEY)" takes only KEY, and only
+#     its own pane answer, words that label it ("KEY: …") or name it as a tracker key, or a yes to a line "KEY: …?".
 #     An answer the user gave in the coordinator's question box (AskUserQuestion: the option label they
 #     clicked, or their "Other" text) counts the same way, with the question as the message answered.
 #     So does a click in the coordinator pane (hooks/register.tsx): the prompt it submits, a user row whose
@@ -98,6 +99,12 @@ fi
 pfx=${cname%-coordinator*}- fullkey=$key
 [[ $cname == ?*-coordinator* && $key == "$pfx"?* && ! $key =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ &&
    $q == "Approval pane answer for ${key#"$pfx"}: "* ]] && key=${key#"$pfx"}
+# An Action's "approved under KEY" names the key the yes was given under, so only that key verifies it, and only as the
+# one asked about (matches, given and asked): any other word of the yes or of the message it answers would pass otherwise.
+under=false   # ANY_KEY=1: the approval hook's checks of any other action, whose KEY is the target or tracker key it must name
+if [ -z "${ANY_KEY:-}" ] && [[ $action =~ ,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)\)[[:space:]]*\.?[[:space:]]*$ ]]; then
+  under=true; [ "${BASH_REMATCH[1]}" = "$fullkey" ] || reject "its Action says approved under ${BASH_REMATCH[1]}, not $fullkey"
+fi
 ref=$(date +%s)
 # The relay's proof in the source's own transcript: an interactive session (no bg turn) that went by the sender's name
 # and sent this whole relay (SendMessage). It holds, running or stopped, so it goes first: the session listing it
@@ -132,7 +139,7 @@ else
     esac
   fi
 fi
-matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" --argjson nb "$not_before" --argjson rowid "$([ "${ROW_ID:-}" = 1 ] && echo true || echo false)" "$quotes_def"'
+matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" --argjson nb "$not_before" --argjson under "$under" --argjson rowid "$([ "${ROW_ID:-}" = 1 ] && echo true || echo false)" "$quotes_def"'
   def trim: gsub("^\\s+|\\s+$"; "");
   # grants.sh pane_def'"'"'s: the click time a taken nested answer'"'"'s next line names.
   def clicked_at: (capture("^Coordinator pane: the answer above was clicked at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ").t | try fromdate catch null) // null;
@@ -140,7 +147,15 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
   # relay may quote the message with them, as the coordinator saw it.
   def typed: gsub("\\s*<system-reminder>[\\s\\S]*?</system-reminder>\\s*"; "\n") | trim;
   ($q | quotes | typed) as $qn |
-  def names_key: test("(^|[^A-Za-z0-9._-])" + ($key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)")) + "($|[^A-Za-z0-9_-])");
+  def key_re: $key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
+  def names_key: test("(^|[^A-Za-z0-9._-])" + key_re + "($|[^A-Za-z0-9_-])");
+  # An "approved under KEY": the yes is a pane answer of KEY, or words that label it ("KEY: …") or name it as a tracker
+  # key (given); or it answers a message with a line "KEY: …?", the question on that same line (asked).
+  # shortcut: any label that asks counts (Note: ok?), a list of the asked keys would tell; upgrade if one is misused.
+  def tagged: "(^|\n)(?:[\\s>*_`#+-]|[0-9]+[.)]\\s)*" + . + "[*_`]*:(?=$|[\\s*_`])";
+  def given: if startswith("Approval pane answer for ") then startswith("Approval pane answer for \($key): ")
+    else test(key_re | tagged) or (($key | test("^[A-Z][A-Z0-9_]+-[0-9]+$")) and names_key) end;
+  def asked: test((key_re | tagged) + "[^\n]*(?:\\?(?!\\w)|？)");   # ?x=1 in a link asks nothing
   # A click in the coordinator pane: the prompt this plugin submits, and nothing else it might submit.
   def pane($o): $o.kind == "plugin" and $o.name == "session-orchestration";
   # A run (the transcript'"'"'s start, or a SessionStart startup or resume row) has no reply yet: its prompt so far may
@@ -191,7 +206,7 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
        elif $e.type == "user" and (.asks as $a | any($e.message.content[]?; $a[.tool_use_id? // ""] == true)) then
          ($e.toolUseResult | objects // {}) as $r
          | .cands = [$r.answers | objects | to_entries[] | .key as $qn
-                     | {text: (.value | tostring), ts: $e.timestamp,
+                     | {text: (.value | tostring), ts: $e.timestamp, question: $qn,
                         answered: ([first($r.questions[]? | select(.question == $qn) | .header // empty), $qn] | join(": ")),
                         note: ($r.annotations[$qn]?.notes? // "")}]
        else .cands = [] end;
@@ -202,8 +217,8 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      | select((.text | quotes | trim) == $qn)
      | (if (.note // "") != "" then ", with the user'"'"'s note: \(.note | gsub("\\s+"; " "))" else "" end
         + if $rowid and .row != null then "\nrow: \(.row)" else "" end) as $note
-     | if .text | names_key then "verified\($note)"
-       elif .answered | names_key then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
+     | if .text | if $under then given else names_key end then "verified\($note)"
+       elif if $under then .question // .answered | asked else .answered | names_key end then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
        else empty end)] | last // empty' "$1"; }
 # A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from its predecessor's own swarm
 # --successor or start_session call) relays what the user told the coordinator it took over from: that one's
@@ -220,6 +235,7 @@ while IFS= read -r t; do
   r=$(matches "$t"); [ -z "$r" ] || break
 done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) "$names" 2>/dev/null)
 [ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
+[ -n "$r" ] || [ "$under" = false ] || reject "no recent yes given under $key${short:-}: that is its own pane answer, or a typed or question-box yes to a line \"$key: …?\" (its label, then the question)$stop"
 [ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers$stop"
 echo "$r"
 # A command this session also handed the user for this task (hand_command) is still runnable from the pane: doing the

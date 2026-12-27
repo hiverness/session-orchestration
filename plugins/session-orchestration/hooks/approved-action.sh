@@ -1930,6 +1930,12 @@ while IFS= read -r r; do
     # (A send's key from outside its action: a subject or id there may hold words like UTF-8.)
     a=$act; [ "$kind" != send ] && [ "$kind" != create ] || a=${act/"$action"/}
     key=$target; [ "$kind" = jirapost ] || key=$(grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' <<<"$a" | head -1)
+    # (A landing's "approved under KEY" is verified with that KEY alone, whatever tracker key the Action also holds. A
+    # create under a tracker KEY takes it here: its yes speaks of the PR or issue, not of landing.)
+    ak=1; [ "$kind" != merge ] && [ "$kind" != create ] || ak=
+    if [ -z "$ak" ] && [[ $a =~ ,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)\)[[:space:]]*\.?[[:space:]]*$ ]]; then
+      key=${BASH_REMATCH[1]}; [ "$kind" = create ] && [[ $key =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ ]] || key=
+    fi
     # A merge is the task's landing, which approving the task covers: with session-name keys, an Action ending
     # "(<this session's name>)" is verified with that name, so the user's yes to the task itself verifies. A yes given
     # under another key whose answer started this session with its landing (a design task's pane ask): "(<this
@@ -1937,11 +1943,11 @@ while IFS= read -r r; do
     # (A sentence's closing . after the bracket is allowed: it claims nothing. The name may hold spaces: a title.)
     if [ -z "$key" ] && { [ "$kind" = merge ] || [ "$kind" = create ]; } && [[ $act =~ \(([A-Za-z0-9][^(),]*)(,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*))?\)[[:space:]]*\.?[[:space:]]*$ ]]; then
       nm=${BASH_REMATCH[1]} under=${BASH_REMATCH[3]} ownk=
-      # The bracket may hold this session's task key, not its name (a readable title, #734): a merge is then held to the
-      # "approved under" rule below, a create to that key.
-      if [ "$nm" != "$me" ] && [ -z "$under" ]; then
+      # The bracket may hold this session's task key, not its name (a readable title, #734): with no KEY of its own, a
+      # merge is then held to the "approved under" rule below, a create to that key.
+      if [ "$nm" != "$me" ]; then
         [ -n "$otk_done" ] || otk=$(own_key) otk_done=1
-        [ "$nm" != "$otk" ] || { nm=$me; under=$otk; ownk=1; }
+        [ "$nm" != "$otk" ] || { nm=$me; [ -n "$under" ] || { under=$otk; ownk=1; }; }
       fi
       [ "$nm" = "$me" ] || hint=" (its Action names the session $nm, but this session is ${me:-unnamed})"
       # Under another key, the yes itself must speak of the landing: a yes to start some task approves no merge.
@@ -1976,7 +1982,7 @@ while IFS= read -r r; do
     for k in "${keys[@]}"; do
       [ -n "$k" ] && [ "$k" != "$k1" ] || continue
       vw=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
-          bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$k" "$act")
+          ANY_KEY=$ak bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$k" "$act")
       [ -n "$k1" ] || { k1=$k v=$vw; }
       [[ $vw != verified* ]] || { key=$k v=$vw; break; }
     done
@@ -1990,7 +1996,7 @@ while IFS= read -r r; do
       v="$v; with this sub-coordinator's key $skey: the quote doesn't speak of landing or merging"
     elif [ "$skind" = subcoordinator ] && [ -n "$skey" ] && [ "$skey" != - ] && [ "$skey" != "$key" ]; then
       v2=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |
-        bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$skey" "$act") && v=$v2 ||
+        ANY_KEY=$ak bash "$here/../skills/orchestrating-sessions/verify-approval.sh" "$(jq -r .sid <<<"$r")" "$(jq -r .scwd <<<"$r")" "$(jq -r .name <<<"$r")" "$skey" "$act") && v=$v2 ||
         v="$v; with this sub-coordinator's key $skey: $v2"
     fi
   fi
