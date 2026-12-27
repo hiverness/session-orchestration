@@ -26,6 +26,9 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
      locally, and `git log --oneline -3 origin/main -- <that test file>` shows nothing new: a flake candidate. Check it
      failed the same way elsewhere: `gh run list -R OWNER/REPO -w test --status failure -L 10`, then
      `gh run view <OTHER> -R OWNER/REPO --log-failed | grep -m3 FAIL` for each.
+   - A job cut by its time limit: look at the silence before the cut. Many runners name a test only once it ends, so
+     "every listed test passed" clears nothing. The log doesn't name what hung and the PR adds or changes a test: yours.
+     The log shows something else hanging (another suite's heading, an install or download step): a flake candidate.
    - `macos (N)` red on `main` after a green PR: the PR never ran on macOS, so suspect the landing itself first.
    - Fails on one OS only: a BSD/GNU or bash 3.2/5 difference (the ones already hit: `tail -r`, `sed -i ''`,
      `date -v`, main vs master, `VAR=x` before an outer `$(…)`).
