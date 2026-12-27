@@ -2976,6 +2976,8 @@ test('the Now line, reminders, the uk labels and a Reply\'s text', () => {
   expect(reminders(undefined, '2026-12-10')).toEqual([])
   expect(['changes asked by ann', '3 unpushed commits', '1 ask', '5m ago', 'Stop all 4', 'merge conflict'].map(s => tr('uk', s)))
     .toEqual(['правки просить ann', 'не надіслано комітів: 3', 'запитів: 1', '5 хв тому', 'Зупинити всі (4)', 'конфлікт злиття'])
+  expect(['blocked: Bash `touch x`', 'blocked: Bash `curl x` · unanswered 7h; stop: claude stop 91d21a06'].map(s => tr('uk', s)))
+    .toEqual(['чекає: Bash `touch x`', 'чекає: Bash `curl x` · без відповіді 7h; зупинити: claude stop 91d21a06'])
   expect(nowSteps([], [], [], [{ label: 'D-4' }], [blocked('E-5')], [], '', s => tr('uk', s))).toEqual(['Вирішити: D-4', 'E-5: сесія чекає на вас'])
   expect([tr('uk', 'Reply'), tr('uk', 'no such label'), tr('en', 'Reply')]).toEqual(['Відповісти', 'no such label', 'Reply'])
   // a reply approves nothing: never an approval answer's opening
@@ -3072,7 +3074,9 @@ test('ui.language uk: bands, section titles, the header and card buttons', async
   expect((await ui.find({ type: 'Button', key: 'sec-In review' }))?.text).toMatch(/НА РЕВ’Ю \d+ ▾/)
   expect(await ui.find({ type: 'Text', text: /^◆ +1 на вас/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'task-PROJ-4679' }))?.text).toMatch(/конфлікт злиття, не надіслано комітів: 1/)
+  expect((await ui.find({ type: 'Button', key: 'wait-61c8fb76' }))?.text).toMatch(/чекає: Bash `touch x`$/)
   await ui.press({ key: 'wait-61c8fb76' })
+  expect(await ui.find({ type: 'Text', text: /^чекає: Bash `touch x`$/ })).toBeDefined()
   const labels = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('act-')).map(b => b.text)
   expect(labels).toEqual(expect.arrayContaining(['Відповісти', 'Запитати']))
   await ui.unmount()
