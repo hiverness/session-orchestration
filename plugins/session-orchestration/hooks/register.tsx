@@ -736,6 +736,7 @@ const UK_PATTERNS: [RegExp, string][] = [
   [/^changes asked by (.+)$/, 'правки просить $1'], [/^sent back by (.+)$/, 'повернуто: $1'], [/^approved by (.+)$/, 'схвалення: $1'],
   [/^(\d+) unpushed commits?$/, 'не надіслано комітів: $1'], [/^PR info from (.+)$/, 'дані PR від $1'], [/^no output for (.+)$/, 'без виводу $1'],
   [/^(\d+) tasks$/, 'задач: $1'], [/^(\d+) pending$/, 'відкладено: $1'], [/^(\d+) new$/, 'нових: $1'], [/^(\d+) asks?$/, 'запитів: $1'],
+  [/^blocked: (.+) · unanswered (\S+); stop: (.+)$/, 'чекає: $1 · без відповіді $2; зупинити: $3'], [/^blocked: (.+)$/, 'чекає: $1'],
   [/^(\d+)m ago$/, '$1 хв тому'], [/^(\d+)h ago$/, '$1 год тому'],
   [/^(\d+) worktrees clean\+merged$/, 'чистих і злитих worktree: $1'],
   [/^(\d+) sessions idle over a day or superseded$/, 'сесій без руху понад день або замінених: $1'],
@@ -3848,7 +3849,7 @@ export const register: Register = on => {
           ...(key && rest && !isOpen ? [seg(' '), seg(rest, { dimColor: true })] : []),
           ...(queued.length ? [seg(` → ask ${queued.join(', ')}`, { color: 'permission' })] : []),
           ...(wctx.length > 0 ? [seg(' '), ...wctx] : []),
-          ...(w.blocked ? [seg(' '), seg(w.blocked, { dimColor: true })] : []),
+          ...(w.blocked ? [seg(' '), seg(L(w.blocked), { dimColor: true })] : []),
         ])
         // Later's choices: CI when its task has an open PR the adapter links on GitHub, the limit once a reading is in.
         const t = key ? st?.tasks.find(x => x.key === key) : undefined
@@ -3868,7 +3869,7 @@ export const register: Register = on => {
           ...(sz ? [detail(accent, '│', <Text dimColor wrap="wrap">{`Later: ${snoozeText(sz, now)}; not counted on you, nor notified.`}</Text>)] : []),
           ...(later === id ? [detail(accent, '│', <Box columnGap={2} flexWrap="wrap"><Text dimColor>Later:</Text>{choices.map(c =>
             <Button key={`${id}-later-${c.k}`} plain label={c.label} onPress={putOff(c)} />)}</Box>)] : []),
-          ...(w.blocked ? [detail(accent, '│', <Text wrap="wrap">{w.blocked}</Text>)] : []),
+          ...(w.blocked ? [detail(accent, '│', <Text wrap="wrap">{L(w.blocked)}</Text>)] : []),
           ...(p ? [detail(accent, '│', <Text wrap="wrap">{`Allow this call runs exactly: ${p.tool} ${clean(p.call)}`}</Text>)] : []),
           ...(det ? [detail(accent, '│', <Text dimColor wrap="truncate-end">{w.command}</Text>)] : []),
           bar(accent, p && act('h', 'Allow this call', allowCall(p, w.name)), ...sessActs(w.command, w.name, wa, true).all,
