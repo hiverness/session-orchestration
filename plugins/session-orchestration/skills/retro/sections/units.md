@@ -15,6 +15,9 @@ sessions (`merge_ran`) and Gemini runs (`merge_gemini`) made. Time to merge and 
 `runs.json` (`gh run list --limit 1000 --json headBranch,conclusion,attempt,createdAt -R OWNER/REPO`), then `merges <dir> prs.json 7 OWNER/REPO runs.json P > merges.txt` (`waste`'s `sessions.tsv` first:
 it reads it for $ per PR).
 
+A project with neither tracker nor code host gets `stand-in` rows (one per task with a commit) and a `stand-in` line in
+`units.txt`: give that figure as a stand-in, by that name, and never beside a per-merge or per-ticket one.
+
 ## Measure
 
 Claude $ per Claude-merged PR: `per_claude_merge` in `units.txt` (main threads only) and the `Claude $` line of

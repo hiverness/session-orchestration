@@ -13,7 +13,9 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   human, xmsg; snippets capped at 220 chars. Last column `test`: -p or dontAsk for
                                   a headless test session (leave those out of refusal counts), else empty. stderr:
                                   `noverdict` (denials whose classifier gave no verdict, by cause: a hook changed the
-                                  call's input, another call in the response was changed, the response ended first)
+                                  call's input, another call in the response was changed, the response ended first);
+                                  `noverdict_hook` (the first two causes by the hook whose recorded output changed that
+                                  input, or `can't tell`)
   context [days=7] [split_iso] [project_rx]  context per request (avg, median, >200K and excess, base median) for
                                   all, since split, and matching projects; `over` rows per session; `fork` rows; an
                                   image in a `result` row is sized by its tokens (2.6 bytes each), not its base64
@@ -24,7 +26,11 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   by someone else, from --merged (the adapter's `yesterday EPOCH KEY…` output, the
                                   sessions' keys) or --prs (the host's PR list: number, headRefName, mergedAt,
                                   isCrossRepository; a branch named after a session or its key). stderr counts each:
-                                  merge_gemini, merge_host, merge_ran (a session ran it). --keys: also write the sessions' task keys to FILE, one line, for `yesterday`
+                                  merge_gemini, merge_host, merge_ran (a session ran it). --keys: also write the sessions' task keys to FILE, one line, for `yesterday`.
+                                  With --project ROOT (or, run from ROOT, its transcript folder's name) whose config has
+                                  neither tracker nor host, no regex or list passed and
+                                  no merge or finished ticket found: a `stand-in` row per task whose session ran
+                                  `git commit` (not one a script or a subagent ran), and their count on stderr
   waits [days=7] [min=5]          tool calls whose result came back >= min minutes later (prompts, hangs); `sleep`
                                   marks one the machine slept through half of (pmset -g log: a Sleep to the next full
                                   Wake) or, before that log starts, one ending in the same minute in 3+ sessions; totals
@@ -39,8 +45,14 @@ usage: python3 -I retro.py [--until YYYY-MM-DDTHH:MM[:SS]] CMD [args] [--project
                                   its session); totals on stderr
   replies [days=7]                task sessions idle > 6 h that never wrote replies/<KEY>* (by hand, or the reply
                                   tool's report with that key: lost reports); the key without the project's prefix,
-                                  its project's sessions' writes during its life and a successor's (Supersedes:) count; totals
-                                  on stderr
+                                  its project's sessions' writes during its life and a successor's (Supersedes:) count; last
+                                  column: the file expected. stderr: totals, and each session counted as `report`, not
+                                  lost: its prompt asks for no reply, and all it wrote in the project is .md or .html
+                                  files it created (an edit of an older one leaves it lost)
+  cases --project ROOT            ROOT's open friction cases (feedback list --project), most seen first: times seen,
+                                  changed (the day and commit of the named file's last change when that is on or after
+                                  the last day the case was seen, else `no`; `unknown`: it names no file of ROOT),
+                                  where, path, title. Reads ROOT's checkout as it is: a fix not pulled doesn't show
   waste DIR [days=7]              the waste counts of a retro folder's sessions/events/waits/usage.tsv (each
                                   optional) and the denial log: spend totals, denials by class and their retries,
                                   hook blocks (on landing commands too), `!` handoffs, waits by class, relayed
@@ -470,12 +482,14 @@ NOVERDICT = [("hook_changed", "a hook changed this call's input"), ("sibling_cha
 def events(days=7):
     window(days)
     nv = dict.fromkeys([k for k, _ in NOVERDICT] + ["other"], 0)
+    by_hook = collections.defaultdict(collections.Counter)   # the hooks that changed an input -> their denials by cause
     print("session\tts\tkind\tdetail\tdetail2\ttest")
     done = set()
     for f in transcripts():
         sid = os.path.basename(f)[:8]
         test = headless(f)
         uses, mine = {}, set()  # tool_use_id -> (name, input)
+        rsp, rewrote, unsure = {}, {}, []   # tool_use_id -> its response; -> the hooks that changed its input; (id, cause) denied
         for _, o in lines(f):
             cp = copied(o, done, mine)   # read for its calls (a result of the fork's own may answer one), never counted
             ts = o.get("timestamp", "")
@@ -485,10 +499,19 @@ def events(days=7):
             c = m.get("content")
             blocks = c if isinstance(c, list) else []
             row = lambda k, a, b="": cp or print("\t".join([sid, ts[:16], k, clip(a), clip(b), test]))
+            at = o.get("attachment")
+            if isinstance(at, dict) and at.get("hookEvent") == "PreToolUse" and at.get("toolUseID") in uses and "updatedInput" in str(at.get("stdout")):
+                try:
+                    new = json.loads(at["stdout"])["hookSpecificOutput"]["updatedInput"]
+                except (ValueError, KeyError, TypeError):
+                    new = None
+                if new is not None and new != uses[at["toolUseID"]][1]:   # the transcript keeps the input Claude wrote
+                    rewrote.setdefault(at["toolUseID"], set()).add(clip(at.get("command") or at.get("hookName") or "?", 120))
             if o.get("type") == "assistant":
                 for b in blocks:
                     if b.get("type") == "tool_use":
                         uses[b.get("id")] = (b.get("name"), b.get("input") or {})
+                        rsp[b.get("id")] = m.get("id") or o.get("requestId")
                         if b.get("name") == "AskUserQuestion":
                             qs = (b.get("input") or {}).get("questions") or [{}]
                             row("ask", qs[0].get("question", ""))
@@ -514,7 +537,10 @@ def events(days=7):
                         row("deny", f"{name}: {arg}", f"{pd.get('source')}/{pd.get('reasonType')}: {msg}")
                         if "gave no verdict" in rc and not test and not cp:
                             full = " ".join(rc.split())
-                            nv[next((k for k, t in NOVERDICT if t in full), "other")] += 1
+                            cause = next((k for k, t in NOVERDICT if t in full), "other")
+                            nv[cause] += 1
+                            if cause in ("hook_changed", "sibling_changed"):
+                                unsure.append((b.get("tool_use_id"), cause))
                     elif b.get("is_error"):
                         row("err", f"{name}: {arg}", rc.strip().split("\n")[0])
                     if name == "Bash":
@@ -530,7 +556,13 @@ def events(days=7):
                 elif k == "human":
                     row("human", txt)
         done |= mine
+        for tid, cause in unsure:
+            ids = [tid] if cause == "hook_changed" else [t for t in rsp if t != tid and rsp[t] and rsp[t] == rsp.get(tid)]
+            by_hook[" + ".join(sorted(set().union(*(rewrote.get(t, ()) for t in ids))))][cause] += 1
     print("noverdict " + " ".join(f"{k}={v}" for k, v in nv.items()), file=sys.stderr)
+    for h, c in sorted(by_hook.items(), key=lambda x: -sum(x[1].values())):
+        print(f"noverdict_hook hook_changed={c['hook_changed']} sibling_changed={c['sibling_changed']} "
+              + (h or "can't tell: the transcript shows no hook's rewrite"), file=sys.stderr)
 
 
 RAN = re.compile(r"<bash-input>([\s\S]*?)</bash-input>")
@@ -704,6 +736,27 @@ LANDS = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|bash|rtk proxy
 UNITS = {"merge": r"(?:" + CLI + r"(?:pr|mr) merge\s+" + REPO + r"((?:https?://\S+/)?\d+)|" + LANDS + ")",
          "done": CLI + r"issue transition (\S+) --to \"?Ready for Test",
          "post": CLI + r"(?:pr comment create|pr comment|pr review|mr note)\s+" + REPO + r"(\d+)"}
+# Where a project has neither tracker nor code host, a task's commit stands in for its merge (stands_in()).
+WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""   # a shell word, quoted parts and all
+COMMIT = (r"(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+|(?:env|command|rtk proxy|rtk|then|do|else)\s+)*(?:[^\s\"']*/)?git\s+"
+          r"(?:(?:-[Cc]\s+" + WORD + r"|--[a-z]" + WORD + r")\s+)*(commit)(?![\w-])"
+          r"(?![^;&|\n\"']*\s--dry-run\b)")
+
+
+def stands_in(o_):
+    """Whether units counts commits when it finds no merge or finished ticket: a ROOT whose config says neither tracker
+    nor host, and no regex or list passed (O_). ROOT may also be the cwd, when --project is its transcript folder's name
+    (a retro-brief.md has it so). The remote is asked too: setup writes host none for a GitLab one, which only warns."""
+    import shlex, subprocess
+    cwd = os.getcwd()
+    root = ROOT or (cwd if PROJECT_ARG == re.sub(r"[^A-Za-z0-9]", "-", cwd) else None)
+    if not root or {"--merge", "--done", "--merged", "--prs"} & set(o_):
+        return False
+    try:
+        return all(lib(f"cd {shlex.quote(root)} && {c} 2>&1") == "none" for c in ("config tracker", "config host", "detect_host"))
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"note: no stand-in, the project's tracker and host couldn't be read ({type(e).__name__})", file=sys.stderr)
+        return False
 
 
 def units(days=7, *opts):
@@ -719,7 +772,9 @@ def units(days=7, *opts):
     window(days)
     o_ = dict(zip(opts[::2], opts[1::2]))
     rx = {k: re.compile(o_.get(f"--{k}", v)) for k, v in UNITS.items()}
-    found, total, review, keys, names = {}, 0.0, 0.0, set(), set()
+    if stands_in(o_):
+        rx["stand-in"] = re.compile(COMMIT)
+    found, total, review, keys, names, commits = {}, 0.0, 0.0, set(), set(), {}   # commits: task -> its stand-in row
     starts = {}   # sess hash: [(t, kind)] in time order (a reused name has several)
     for o in log_lines("start"):
         if o.get("sess"):
@@ -734,7 +789,11 @@ def units(days=7, *opts):
         if k := task().search(first):
             keys.add(k.group(1))
         for key, ts, cmd in hits:
-            if key not in found:
+            if key[0] == "stand-in":
+                if not any(COORD_NAME.search(x) for x in called):
+                    uid = k.group(1) if k else re.sub(r"-prev-\d+$", "", sorted(called)[0]) if called else sid
+                    commits.setdefault(uid, [sid, ts[:16], clip(cmd, 120)])
+            elif key not in found:
                 found[key] = sid
                 print("\t".join([key[0], key[1], sid, ts[:16], clip(cmd, 120)]))
         if is_review:
@@ -779,6 +838,11 @@ def units(days=7, *opts):
     print(f"usd={total:.0f} review_usd={review:.1f} " + " ".join(per(k, v) for k, v in n.items())
           + "".join(f" merge_{w}={v}" for w, v in by.items()) + f" merge_ran={ran} rates={RATES_ID}",
           file=sys.stderr)
+    if "stand-in" in rx and not n["merge"] and not n["done"]:
+        for uid, r in commits.items():
+            print("\t".join(["stand-in", uid, *r]))
+        print(f"stand-in (no tracker, no code host: a task with a commit counts as one finished unit): tasks={len(commits)}"
+              + (f" per_task={total / len(commits):.1f}" if commits else ""), file=sys.stderr)
 
 
 def same_pr(a, b):
@@ -1734,6 +1798,7 @@ def bgtasks(regex=None, days=7):
 task_re = lambda k: re.compile(r"(?:Session task:|Work on|Task)\s+(?:https?://\S+/browse/)?" + k)
 TASK = task_re(r"([A-Z][A-Z0-9]+-\d+)")   # lib.sh key_re's default; --project ROOT takes the project's (task())
 ROOT = None   # --project's value when it is a path: task() reads that project's key_pattern
+PROJECT_ARG = None   # --project's value as given
 POSIX = {"[:upper:]": "A-Z", "[:lower:]": "a-z", "[:digit:]": "0-9", "[:alnum:]": "A-Za-z0-9", "[:alpha:]": "A-Za-z",
          "[:space:]": r"\s", "[:xdigit:]": "0-9A-Fa-f"}   # key_re's ERE classes, which Python reads as plain sets
 
@@ -1779,21 +1844,100 @@ def key_of(root):
     return _keys[root]
 
 
+def wrote_file(s, tool, path):
+    """Notes session S's write of PATH, when it is in S's project: a report (a .md or .html made with Write, and later
+    edits of it) in s["reports"], any other file as s["other"]. Replies and .claude/ files are neither."""
+    # shortcut: a file a script or a Bash redirect wrote isn't seen; read commands if that shows up
+    root = top = s.get("path")
+    while top and top != "/" and not os.path.exists(top + "/.git"):   # a session may start in a subfolder
+        top = os.path.dirname(top)
+    root = top if top and top != "/" else root
+    if not root or not path.startswith(root + "/") or re.search(r"/replies/.*\.(?:md|html)$", path):
+        return
+    rel = re.sub(r"^\.(?:claude/)?worktrees/[^/]+/", "", path[len(root) + 1:])
+    if rel in s["reports"] or rel.startswith(".claude/"):
+        return
+    if tool == "Write" and re.search(r"\.(?:md|html)$", rel):
+        s["reports"].append(rel)
+    else:
+        s["other"] = True
+
+
+def subs_wrote_other(s):
+    """Whether a subagent of session S wrote (or tried to) a file of S's project that isn't a report."""
+    for f in glob.glob(f"{s['file'][:-6]}/subagents/*.jsonl"):
+        for line, o in lines(f):
+            if '"file_path"' in line or '"notebook_path"' in line:
+                for name, path in file_writes(o).values():
+                    wrote_file(s, name, path)
+    return s["other"]
+
+
+def file_writes(o):
+    """The files transcript entry O's Write, Edit and NotebookEdit calls name: call id -> (tool, path)."""
+    c = (o.get("message") or {}).get("content") if o.get("type") == "assistant" else None
+    return {b.get("id"): (b["name"], str((b.get("input") or {}).get("file_path") or (b.get("input") or {}).get("notebook_path") or ""))
+            for b in (c if isinstance(c, list) else [])
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Write", "Edit", "NotebookEdit")}
+
+
+def cases(*args):
+    """The project's open friction cases, each with whether the file it names changed since the case was last seen (the
+    last day, not the filing: a case seen again after a change wasn't fixed by it; days carry no time, so the same day counts)."""
+    import subprocess
+    root = os.path.realpath(ROOT) if ROOT else ""
+    if args or not os.path.isdir(root):
+        sys.exit("usage: retro.py cases --project ROOT  (ROOT: the project's folder)")
+    fb = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "orchestrating-sessions", "feedback")
+    p = subprocess.run([fb, "list", "--project"], cwd=root, stdout=subprocess.PIPE, text=True)
+    if p.returncode:
+        sys.exit(p.returncode)
+    print("seen\tchanged\twhere\tpath\ttitle")
+    for line in p.stdout.splitlines():
+        n, _, path, title = line.split("\t", 3)
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        where, seen = ((re.search(rf"^- {k}: (.*)$", text, re.M) or ["", ""])[1] for k in ("where", "seen"))
+        days = re.findall(r"\d{4}-\d\d-\d\d", seen)
+        print("\t".join([n, changed_since(root, where, max(days)) if days else "unknown", clip(where, 120), path, title]))
+
+
+def changed_since(root, where, day):
+    """The day and commit of the last change to the file WHERE starts with, when on DAY or later; else `no`, or
+    `unknown` when WHERE names no file of ROOT's, now or in its history."""
+    import subprocess
+    where = where.strip().lstrip("`\"'(")
+    name = re.split(r"[\s:`,;#]", where)[0].rstrip("\"').")
+    full = os.path.normpath(os.path.join(root, os.path.expanduser(name)))
+    if not name or os.path.isdir(full) and "/" not in name and re.search(r"\s\w", where):   # "docs say…": a word, not the folder
+        return "unknown"
+    d, at = (full, ".") if os.path.isdir(full) else os.path.split(full)
+    if not os.path.isdir(d):   # its folder is gone too: the root's history has the deletion
+        d, at = root, os.path.relpath(full, root)
+    out = subprocess.run(["git", "-C", d, "--literal-pathspecs", "log", "-1", "--first-parent",   # a merged fix: the merge's day
+                          "--no-show-signature", "--format=%cs %h", "--", at],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    if not out and os.path.exists(full):
+        out = time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(full))) + " (not in git)"
+    return "unknown" if not out else out if out[:10] >= day else "no"
+
+
 def replies(days=7):
     """Lost replies: task sessions (first prompt "Work on KEY", or "Session task: KEY") idle > 6 h that never wrote
     replies/<KEY>* (Write/Edit on it, a Bash command that names it after `>`, mv, cp, tee, sed -i or python, or the
     reply tool's report with key KEY, or its done reply with key KEY, which files the text). Without --project ROOT
     each session's key is by its own project's key pattern (key_of). KEY is the task key or the key without the project's prefix (the folder name
     and a dash: proj-fix-x writes replies/fix-x.md), not another task's longer key (x-s2 for x) nor a folder; the write
-    may be any session's of the same project folder during this one's life, or come from a successor (Supersedes: its id, transitively), and a session is open while any of that chain is."""
+    may be any session's of the same project folder during this one's life, or come from a successor (Supersedes: its id, transitively), and a session is open while any of that chain is.
+    One whose prompt asks for no reply and that wrote only new reports (.md, .html) in its project owes none: `report`."""
     window(days)
-    tot = {"task": 0, "wrote": 0, "lost": 0, "open": 0}
+    tot = {"task": 0, "wrote": 0, "lost": 0, "open": 0, "report": 0}
     untasked = 0
     ss, writes = [], []   # pass 1: every project's transcripts, since another session's write excuses one of ours
     for f in transcripts(every=True):
-        s = dict(sid=os.path.basename(f)[:8], key=None, first="", last="", name="", sup="", root="",
-                 counted=not PROJECT or PROJECT(f))
-        rep = {}
+        s = dict(file=f, sid=os.path.basename(f)[:8], key=None, first="", last="", name="", sup="", root="",
+                 counted=not PROJECT or PROJECT(f), ask=False, reports=[], other=False)
+        rep, files = {}, {}   # tool_use_id -> the reply's key; -> (tool, path) of a file it writes
         for line, o in lines(f):
             ts = o.get("timestamp") or ""
             if ts and ts[:19] > END_ISO:
@@ -1816,10 +1960,17 @@ def replies(days=7):
                     s["key"] = ""  # the first prompt names no task: not a task session
                 if txt.strip():
                     s["sup"] = (SUP.search(txt) or [None, ""])[1]
-            if rep and o.get("type") == "user" and (o.get("permissionDecision") or {}).get("decision") != "reject":
+                    # "no reply needed" and "don't reply" ask for none; "don't reply until it's done" does
+                    said = re.sub(r"\b(?:no|do not|don['’]t|without an?|without) reply\b(?! (?:until|till|before|unless))", "", txt, flags=re.I)
+                    s["ask"] = bool(re.search(r"\brepl(?:y|ies)\b|\breport back\b", said, re.I))
+            if (rep or files) and o.get("type") == "user" and (o.get("permissionDecision") or {}).get("decision") != "reject":
                 for b in m.get("content") if isinstance(m.get("content"), list) else []:
                     if isinstance(b, dict) and b.get("tool_use_id") in rep and not b.get("is_error"):
                         writes.append((ts, "key", rep[b["tool_use_id"]], "", s))
+                    if isinstance(b, dict) and b.get("tool_use_id") in files and not b.get("is_error"):
+                        wrote_file(s, *files[b["tool_use_id"]])
+            if o.get("type") == "assistant" and ('"file_path"' in line or '"notebook_path"' in line):
+                files.update(file_writes(o))
             if o.get("type") == "assistant" and ("replies/" in line or '"report"' in line or '"done"' in line):
                 for b in m.get("content") if isinstance(m.get("content"), list) else []:
                     i = (b.get("input") or {}) if isinstance(b, dict) and b.get("type") == "tool_use" else {}
@@ -1886,9 +2037,12 @@ def replies(days=7):
             tot["wrote"] += 1
         elif any(x["last"] and P(x["last"]).timestamp() > END - 6 * 3600 for x in links):
             tot["open"] += 1  # ponytail: active in the last 6 h stands in for "still working"
+        elif any(x["reports"] for x in links) and not any(x["ask"] or x["other"] or subs_wrote_other(x) for x in links):
+            tot["report"] += 1
+            print(f"report in the project, no reply asked: {s['sid']} {key} {next(x['reports'][0] for x in links if x['reports'])}", file=sys.stderr)
         else:
             tot["lost"] += 1
-            print(f"{s['sid']}\t{key}\t{s['last'][:16]}\t{s['name']}")
+            print(f"{s['sid']}\t{key}\t{s['last'][:16]}\t{s['name']}\texpected replies/{key}.md")
     print(tot, file=sys.stderr)
     if untasked and not tot["task"]:
         hint = ("ROOT's key_pattern was read" if task() is not TASK else
@@ -4604,7 +4758,7 @@ def app(*args):
 
 CMDS = {"sessions": sessions, "events": events, "context": context, "units": units, "waits": waits, "tools": tools, "bgtasks": bgtasks, "replies": replies,
         "triggers": triggers, "usage": usage, "chunks": chunks, "kinds": kinds, "marks": marks, "trial": trial, "splits": splits, "handoff": handoff, "start": start, "loads": loads, "reads": reads, "search": search,
-        "sections": sections, "writer": writer, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections, "app": app}
+        "sections": sections, "writer": writer, "cases": cases, "html": md2html, "waste": waste, "merges": merges, "spend": spend, "injections": injections, "app": app}
 
 if __name__ == "__main__":
     a = sys.argv[1:]
@@ -4614,6 +4768,7 @@ if __name__ == "__main__":
         i = a.index("--project")
         if i + 1 >= len(a):
             sys.exit("--project needs a ROOT path or a regex")
+        PROJECT_ARG = a[i + 1]
         PROJECT = project_filter(a[i + 1])
         PROJECT_ROOT = project_root_filter(a[i + 1])
         if a[i + 1][:1] in "/~.":

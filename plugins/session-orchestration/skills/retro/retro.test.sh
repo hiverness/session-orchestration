@@ -106,7 +106,34 @@ grep -q $'dddddddd\t2026-10-11T08:00\tcompleted/exit 0\t0m\tpr-watch 9' <<<"$out
 out=$(retro replies 7 2>&1)
 grep -q $'eeeeeeee\tGHI-3\t2026-10-11T09:00\tquiet' <<<"$out" || fail "replies: the lost one" "$out"
 grep -q 'DEF-2' <<<"$out" && fail "replies: a written reply isn't lost" "$out"
-grep -q "{'task': 2, 'wrote': 1, 'lost': 1, 'open': 0}" <<<"$out" || fail "replies: totals" "$out"
+grep -q "{'task': 2, 'wrote': 1, 'lost': 1, 'open': 0, 'report': 0}" <<<"$out" || fail "replies: totals" "$out"
+grep -q $'\tGHI-3\t.*\tquiet\texpected replies/GHI-3.md$' <<<"$out" || fail "replies: a lost row names the file expected" "$out"
+# A prompt that asks for no reply, and only a report written in the project (then fixed): not lost. Lost all the same: one
+# asked to reply, one that also edited code, one whose report was refused and so wrote only outside the project.
+rp() { # ID KEY PROMPT TOOL PATH [ERR]: a session that ran TOOL on PATH, then wrote and edited the project's docs/w.md
+  local w=/x/proj/.worktrees/w e=${6:-false}
+  printf '%s\n' "{\"type\":\"user\",\"cwd\":\"$w\",\"timestamp\":\"2026-10-11T08:00:00.000Z\",\"message\":{\"content\":\"Work on $2$3\"}}" \
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-10-11T08:00:05.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"$1a\",\"name\":\"$4\",\"input\":{\"file_path\":\"$5\"}},{\"type\":\"tool_use\",\"id\":\"$1b\",\"name\":\"Write\",\"input\":{\"file_path\":\"$w/docs/w.md\"}},{\"type\":\"tool_use\",\"id\":\"$1c\",\"name\":\"Edit\",\"input\":{\"file_path\":\"$w/docs/w.md\"}}]}}" \
+    "{\"type\":\"user\",\"timestamp\":\"2026-10-11T08:00:06.000Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$1a\",\"content\":\"x\"},{\"type\":\"tool_result\",\"tool_use_id\":\"$1b\",\"is_error\":$e,\"content\":\"x\"},{\"type\":\"tool_result\",\"tool_use_id\":\"$1c\",\"is_error\":$e,\"content\":\"x\"}]}}" > "$a/$1-0001.jsonl"; }
+rp rp000001 RPT-1 ': weekly check' Write /tmp/notes.txt
+rp rp000002 RPT-2 ': weekly check, then reply' Write /tmp/notes.txt
+rp rp000003 RPT-3 ': weekly check' Edit /x/proj/.worktrees/w/src/a.py
+rp rp000004 RPT-4 ': weekly check' Write /tmp/notes.md true
+rp rp000005 RPT-5 ': weekly check. No reply needed.' Write /tmp/notes.txt
+rp rp000006 RPT-6 ': weekly check' Edit /x/proj/src/replies/a.py   # code in a folder named replies
+rp rp000007 RPT-7 ': weekly check' Write /tmp/notes.txt   # a subagent edited code
+mkdir -p "$a/rp000007-0001/subagents"
+echo '{"type":"assistant","isSidechain":true,"timestamp":"2026-10-11T08:00:05.000Z","message":{"content":[{"type":"tool_use","id":"s1","name":"Edit","input":{"file_path":"/x/proj/src/a.py"}}]}}' > "$a/rp000007-0001/subagents/agent-1.jsonl"
+rp rp000008 RPT-8 ': weekly check' Edit "$tmp/top/lib/a.py"   # started in a subfolder, edited code beside it
+mkdir -p "$tmp/top/.git"; sed -i.bak "s#/x/proj/.worktrees/w#$tmp/top/app#g" "$a/rp000008-0001.jsonl"; rm "$a/rp000008-0001.jsonl.bak"
+rp ab000009 RPT-9 ': weekly check' Write /tmp/notes.txt   # its successor was asked to reply
+rp rp000010 none '. Supersedes: ab000009. When finished: reply' Write /tmp/notes.txt
+rp rp000011 RPT-11 ": weekly check. Don't reply until it is done" Write /tmp/notes.txt
+out=$(retro replies 7 2>&1); rm -r "$a"/rp0000* "$a/ab000009-0001.jsonl"
+grep -qx 'report in the project, no reply asked: rp000001 RPT-1 docs/w.md' <<<"$out" && ! grep -q '^rp000001' <<<"$out" && grep -q "'report': 2}" <<<"$out" &&
+  grep -qx 'report in the project, no reply asked: rp000005 RPT-5 docs/w.md' <<<"$out" ||
+  fail "replies: a session asked for no reply that wrote only a report isn't lost" "$out"
+for n in rp000002 rp000003 rp000004 rp000006 rp000007 rp000008 ab000009 rp000011; do grep -q "^$n" <<<"$out" || fail "replies: $n is lost still" "$out"; done
 # A reply written through Bash (sed -i, a python3 heredoc) is a write too; removed again so later counts stay put.
 cat > "$a/rrrrrrrr-0001.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-11T08:00:00.000Z","message":{"content":"Work on JKL-4"}}
@@ -235,9 +262,20 @@ cat > "$a/vvvvvvvv-0001.jsonl" <<'EOF'
 {"type":"user","timestamp":"2026-10-12T08:30:02.000Z","permissionDecision":{"decision":"reject","source":"config","reasonType":"classifier"},"message":{"content":[{"type":"tool_result","tool_use_id":"v2","is_error":true,"content":"The server-side auto mode classifier gave no verdict for Bash: another call in this response was changed after auto mode reviewed it"}]}}
 {"type":"user","timestamp":"2026-10-12T08:30:03.000Z","permissionDecision":{"decision":"reject","source":"config","reasonType":"classifier"},"message":{"content":[{"type":"tool_result","tool_use_id":"v3","is_error":true,"content":"The server-side auto mode classifier gave no verdict (the response ended before its verdict arrived), so auto mode cannot approve it"}]}}
 EOF
-[ "$(retro events 7 2>&1 >/dev/null)" = 'noverdict hook_changed=1 sibling_changed=1 ended=1 other=0' ] ||
+[ "$(retro events 7 2>&1 >/dev/null)" = "noverdict hook_changed=1 sibling_changed=1 ended=1 other=0
+noverdict_hook hook_changed=1 sibling_changed=1 can't tell: the transcript shows no hook's rewrite" ] ||
   fail "events: no-verdict denials by cause" "$(retro events 7 2>&1 >/dev/null)"
-rm "$a/vvvvvvvv-0001.jsonl"
+# The hook is named from its recorded output: h.sh rewrote v1's input (v1's own denial and its sibling v2's); same.sh gave
+# the input back as it was; far.sh rewrote a call of another response. Neither of those two is named.
+hk() { printf '{"type":"attachment","timestamp":"2026-10-12T08:30:00.500Z","attachment":{"type":"hook_success","hookEvent":"PreToolUse","toolUseID":"%s","command":"bash /h/%s","stdout":"{\\"hookSpecificOutput\\":{\\"updatedInput\\":{\\"command\\":\\"%s\\"}}}"}}\n' "$@"; }
+v=$a/vvvvvvvv-0001.jsonl
+{ sed -n 1p "$v" | sed 's/"message":{/"message":{"id":"m1",/'
+  echo '{"type":"assistant","timestamp":"2026-10-12T08:30:00.000Z","message":{"id":"m2","content":[{"type":"tool_use","id":"v9","name":"Bash","input":{"command":"id"}}]}}'
+  hk v1 h.sh 'rtk ls'; hk v2 same.sh pwd; hk v9 far.sh 'rtk id'; sed 1d "$v"; } > "$tmp/v"; mv "$tmp/v" "$v"
+out=$(retro events 7 2>&1 >/dev/null)
+[ "$out" = 'noverdict hook_changed=1 sibling_changed=1 ended=1 other=0
+noverdict_hook hook_changed=1 sibling_changed=1 bash /h/h.sh' ] || fail "events: the hook that changed the input, named" "$out"
+rm "$v"
 out=$(retro events 7 2>/dev/null)
 grep -q $'ffffffff\t2026-10-12T08:00\tdeny\tBash: rm -rf x\tconfig/mode: denied\t-p' <<<"$out" || fail "events: a -p session's deny is tagged test" "$out"
 grep -q $'aaaaaaaa\t2026-10-12T10:20\tdeny\tBash: gh pr merge 7\tclassifier/x: denied\t$' <<<"$out" || fail "events: a real deny has an empty test column" "$out"
@@ -872,6 +910,46 @@ sed -i.bak 's#"cwd":"[^"]*",##' "$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/
 out=$(retro replies 7 --project '-kp$' 2>&1)
 grep -q "'task': 0," <<<"$out" && grep -q '^note: 1 sessions .*Pass --project ROOT' <<<"$out" || fail "replies: no task by the default keys, a note" "$out"
 
+# units: a project with neither tracker nor host gets one stand-in row per task with a commit that ran (two sessions of a
+# task are one; a dry run, a failed commit and a coordinator's are none); with a host, or a --merge regex, none.
+kt=$home/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$kp"); rm "$kt"/*
+ct() { # ID NAME PROMPT COMMAND [ERR]
+  printf '%s\n' "{\"type\":\"agent-name\",\"agentName\":\"$2\"}" "{\"type\":\"user\",\"cwd\":\"$kp\",\"timestamp\":\"2026-10-11T08:00:00.000Z\",\"message\":{\"content\":\"$3\"}}" \
+    "{\"type\":\"assistant\",\"requestId\":\"$1\",\"timestamp\":\"2026-10-11T08:00:05.000Z\",\"message\":{\"usage\":{\"output_tokens\":100000},\"content\":[{\"type\":\"tool_use\",\"id\":\"$1\",\"name\":\"Bash\",\"input\":{\"command\":\"$4\"}}]}}" \
+    "{\"type\":\"user\",\"timestamp\":\"2026-10-11T08:00:06.000Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$1\",\"is_error\":${5:-false},\"content\":\"x\"}]}}" > "$kt/$1-0001.jsonl"; }
+ct ct000001 one 'Work on kp-a' 'git add . && git -C /r commit -m x'
+ct ct000002 two 'Work on kp-a' 'git commit -m y'
+ct ct000003 loose-prev-1 'tidy up' 'git commit -m z'
+ct ct000004 dry 'Work on kp-b' 'git commit --dry-run'
+ct ct000005 no 'Work on kp-c' 'git commit -m n' true
+ct ct000006 kp-coordinator 'Act' 'git commit -m c'
+ct ct000007 tree 'Work on kp-d' 'git commit-tree x'
+ct ct000008 quoted 'Work on kp-e' "git -C '/a b' -c user.name='x y' commit -m q"
+ct ct000009 pager 'Work on kp-f' 'if true; then /usr/bin/git --no-pager commit -m q; fi'
+out=$(retro units 7 --project "$kp" 2>&1)
+[ "$(grep -c $'^stand-in\t' <<<"$out")" = 4 ] && grep -q $'^stand-in\tkp-a\tct00000[12]\t2026-10-11T08:00\tgit ' <<<"$out" &&
+  grep -q $'^stand-in\tloose\tct000003\t' <<<"$out" && grep -q '^usd=.* merge=0 done=0 post=0 ' <<<"$out" &&
+  grep -qE '^stand-in \(no tracker, no code host: .*\): tasks=4 per_task=[0-9.]+$' <<<"$out" || fail "units: the stand-in, one per task with a commit" "$out"
+# named by its transcript folder, as a retro-brief.md has it, from the project's root
+[ "$(cd "$kp" && retro units 7 --project "$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')" 2>&1 | grep -c '^stand-in (')" = 1 ] ||
+  fail "units: the stand-in with --project the folder's name" ""
+python3 -I - "$here/retro.py" <<'EOF' 2>/dev/null || fail "units: a slow config is no stand-in, not a crash" ""
+import importlib.util, subprocess, sys
+s = importlib.util.spec_from_file_location("retro", sys.argv[1]); r = importlib.util.module_from_spec(s); s.loader.exec_module(r)
+def lib(*a): raise subprocess.TimeoutExpired("bash", 30)
+r.ROOT, r.lib = "/", lib
+assert r.stands_in({}) is False
+EOF
+# setup writes host none for a GitLab remote: it has a host all the same
+git -C "$kp" init -q; git -C "$kp" remote add origin https://gitlab.com/o/r.git
+echo '{"key_pattern":"kp-[[:lower:][:digit:]-]+","host":"none"}' > "$kp/.claude/coordination/coordination.json"
+grep -q '^stand-in' <<<"$(retro units 7 --project "$kp" 2>&1)" && fail "units: no stand-in for a GitLab project" ""
+rm -rf "$kp/.git"
+grep -q '^stand-in' <<<"$(retro units 7 --project "$kp" --merge 'x(y)' 2>&1)" && fail "units: no stand-in beside a --merge regex" ""
+echo '{"key_pattern":"kp-[[:lower:][:digit:]-]+","host":"github"}' > "$kp/.claude/coordination/coordination.json"
+out=$(retro units 7 --project "$kp" 2>&1)
+[ "$(wc -l <<<"$out")" -eq 2 ] && ! grep -q '^stand-in' <<<"$out" || fail "units: no stand-in where the project has a host" "$out"
+
 # sections: a plugin run writes no project-only section, a project run no plugin-only one; retro.sections narrows them
 [ "$(retro sections plugin | tr '\n' ' ')" = "units context waste spend feedback protocol features sizing " ] || fail "sections plugin" "$(retro sections plugin)"
 [ "$(retro sections project | tr '\n' ' ')" = "units context waste feedback coordinator memory " ] || fail "sections project" "$(retro sections project)"
@@ -1176,6 +1254,36 @@ before=$(cat "$old")
 out=$(wr --file 1 2 2>&1)
 grep -q '^filed 1 .* (already)$' <<<"$out" && grep -q '^filed 2 .*retro-spend-table-misses-waits.md (already)$' <<<"$out" &&
   [ "$(cases)" = 2 ] && [ "$(cat "$old")" = "$before" ] || fail "writer --file K: a rerun files nothing new" "$out"
+
+# cases: whether the file an open case names changed since it was last seen (here: today)
+cr=$tmp/cr; mkdir -p "$cr/.claude" "$cr/d" "$cr/gone"; git -C "$cr" init -q
+cg() { GIT_COMMITTER_DATE="$1T12:00:00Z" git -C "$cr" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q --no-verify -am "$2"; }
+echo a > "$cr/d/old.sh"; echo a > "$cr/new.sh"; echo a > "$cr/gone/x.sh"; git -C "$cr" add -A; cg 2020-01-01 one
+echo b > "$cr/new.sh"; rm -r "$cr/gone"; cg 2037-01-01 two
+# a fix committed on a branch before the case was seen, merged after it
+git -C "$cr" checkout -q -b fix; echo a > "$cr/merged.sh"; git -C "$cr" add merged.sh; cg 2020-01-02 fix; git -C "$cr" checkout -q -
+GIT_COMMITTER_DATE=2037-01-03T12:00:00Z git -C "$cr" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false merge -q --no-ff --no-verify -m m fix
+ echo a > "$cr/loose.txt"; touch -t 203701011200 "$cr/loose.txt"
+for x in 'old d/old.sh:3' 'new new.sh (the retry)' 'gone gone/x.sh' 'loose loose.txt' 'host the sign-in page' \
+  'prose d says nothing of sign-in' 'comma new.sh, step 2' 'part (new.sh#top)' 'merged merged.sh'; do
+  (cd "$cr" && HOME=$home XDG_STATE_HOME=$tmp/crs "$here/../orchestrating-sessions/feedback" add --new --project bugfixes "case ${x%% *}" --where "${x#* }" --found 'worker; x' --evidence e) > /dev/null; done
+rc() { HOME=$home XDG_STATE_HOME=$tmp/crs python3 -I "$here/retro.py" cases "$@"; }
+out=$(rc --project "$cr" 2>&1)
+got=$(awk -F'\t' 'NR > 1 { sub(/ [0-9a-f]+$/, " SHA", $2); print $5 "=" $2 }' <<<"$out" | sort)
+[ "$got" = 'case comma=2037-01-01 SHA
+case gone=2037-01-01 SHA
+case host=unknown
+case loose=2037-01-01 (not in git)
+case merged=2037-01-03 SHA
+case new=2037-01-01 SHA
+case old=no
+case part=2037-01-01 SHA
+case prose=unknown' ] || fail "cases: changed since last seen" "$out"
+# seen again after the change: not fixed by it
+f=$(awk -F'\t' '$5 == "case new" { print $4 }' <<<"$out"); sed -i.bak 's/^- seen: .*/&, 2037-01-02/' "$f"; rm "$f.bak"
+out=$(rc --project "$cr" 2>&1)
+grep -q $'^2\tno\tnew.sh (the retry)\t' <<<"$out" || fail "cases: counted from the last day it was seen" "$out"
+rc 2>/dev/null && fail "cases: needs a ROOT" ""
 
 # tools: one row per call with its verdict; a subagent's call, one started before the window and their results are
 # left out; a call whose result comes after the window's end (or never) is open

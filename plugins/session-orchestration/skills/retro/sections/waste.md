@@ -4,7 +4,7 @@
 
 `sessions 7 P > sessions.tsv`, `events 7 P > events.tsv 2> events.txt`, `waits 7 5 P > waits.tsv 2> waits.txt`,
 `bgtasks 'swarm.*--watch' 7 P > bg-watch.tsv`, plus any `bgtasks` regex the project brief names (project
-scope), `replies 7 P > replies.tsv` (lost reports), and once they are written `waste <dir> 7 P > waste.txt` (the counts
+scope), `replies 7 P > replies.tsv` (lost reports; stderr's `report` sessions were asked for no reply: not lost), and once they are written `waste <dir> 7 P > waste.txt` (the counts
 below, tallied from them and `denied.jsonl`). Refusals: count them from `denied.jsonl` for the window when it covers it
 (project scope: the lines whose `cwd` is the root or under it), else from `deny` rows in `events.tsv` whose `test`
 column is empty (`-p`/`dontAsk`: headless permission tests); say which source was used. A denial whose text (a deny
@@ -13,7 +13,8 @@ split hint, not a refusal: count those separately, and leave them and the retry 
 retry-waste counts, so runs stay comparable. The classifier's no-verdict denials (`denied.jsonl` logs them as
 "Classifier unavailable") get their cause from `events.txt`'s `noverdict` line: report it beside the count.
 `hook_changed` and `sibling_changed` come from a before-tool-call hook that rewrites a call's input (`updatedInput`), which
-the user can fix in their own hooks; `ended` is the classifier's side.
+the user can fix in their own hooks; `ended` is the classifier's side. Name the hook only from the `noverdict_hook`
+lines under it; for the `can't tell` ones, say the transcripts don't show it.
 
 ## Measure
 
