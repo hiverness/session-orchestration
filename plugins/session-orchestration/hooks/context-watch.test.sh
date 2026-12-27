@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../test-slot.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; t=$(cd "$t" && pwd -P)
 export HOME=$t/home XDG_CACHE_HOME=$t/cache XDG_CONFIG_HOME=$t/config CLAUDE_CONFIG_DIR=$t/claude
-unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_PROJECT_DIR SO_HOST SO_APP_PID
+unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_PROJECT_DIR SO_HOST SO_APP_PID SO_APP_NOTE
 mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR" "$t/proj/.claude/coordination" "$XDG_CONFIG_HOME/session-orchestration"
 echo '{"autoCompactWindow": 220000}' > "$CLAUDE_CONFIG_DIR/settings.json"
 fail() { echo "FAIL $*"; exit 1; }
@@ -116,19 +116,34 @@ EXTRA='{"tool_name": "mcp__session-orchestration__open_pane", "tool_input": {}}'
 for k in chunk task coord sc; do
   p=${!k} own='session handover --self'; [ "$k" != coord ] || own='coord successor`'
   for at in 146000:'hand off' 171000:'Stop now'; do
-    [[ $k != coord && $k != sc ]] || at=${at%%:*}:'bring your handoff up to date'
     out=$(HOST=app fire "app-$k" "$p" "${at%%:*}")
-    grep -qF "${at#*:}" <<<"$out" && grep -qF "The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks" <<<"$out" &&
+    grep -qF 'bring your handoff up to date' <<<"$out" && grep -qF 'Say nothing in chat about writing the handoff.' <<<"$out" &&
+      ! grep -qE "waiting for the app|Stop now|stop point|no new step|Then end your turn" <<<"$out" && grep -qF "The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks" <<<"$out" &&
       ! grep -qE -- '--(handover|successor)|session-status|swarm (session|coord)' <<<"$out" || fail "$k in the app at $at: $out"
-    case $k in   # a coordinator, sub or not, works on until the app asks; a worker stops, its last line saying why
+    case $k in   # each works on until the app asks; a worker with no progress ends its turn, its last line saying so
       coord|sc) grep -qE '(coordinator-handover|PROJ-123-coordinator)\.md' <<<"$out" && grep -qF 'go on coordinating' <<<"$out" &&
-        ! grep -qE 'last line|Stop now|no new step' <<<"$out" ;;
-      *) grep -qE "last line \"waiting for the app's handoff\", or, when this handoff makes no progress .*\"handoff ready: [A-Z]+-[0-9]+" <<<"$out" ;;
+        ! grep -qF 'last line' <<<"$out" ;;
+      *) grep -qE 'Until it asks, go on with the task\. Only when this handoff makes no progress .*, end your turn instead, its last line "handoff ready: [A-Z]+-[0-9]+' <<<"$out" ;;
     esac || fail "$k in the app at $at: $out"
     out=$(HOST=nested fire "nested-$k" "$p" "${at%%:*}")
-    grep -qF -- "$own" <<<"$out" && ! grep -qF 'coordinator app' <<<"$out" || fail "$k nested in an app session at $at: $out"
+    grep -qF -- "$own" <<<"$out" && grep -qF "${at#*:}" <<<"$out" && ! grep -qF 'coordinator app' <<<"$out" || fail "$k nested in an app session at $at: $out"
   done
 done
+# SO_APP_NOTE=1, an app that writes the coordinator's handover note: no text for it, soft or hard; a sub-coordinator and
+# a worker still get theirs, and outside an app session (a terminal, a nested CLI) the variable changes nothing.
+export SO_APP_NOTE=1
+for at in 146000 171000; do
+  out=$(HOST=app fire note-coord "$coord" $at); [ -z "$out" ] || fail "coordinator, the app writes its note, at $at: $out"
+  for k in sc task; do
+    out=$(HOST=app fire "note-$k" "${!k}" $at); grep -qF 'bring your handoff up to date' <<<"$out" || fail "$k with SO_APP_NOTE at $at: $out"
+  done
+  for h in '' nested; do
+    out=$(HOST=$h fire "note-t$h" "$coord" $at); grep -qF 'coord successor`' <<<"$out" || fail "SO_APP_NOTE outside the app (${h:-terminal}) at $at: $out"
+  done
+done
+unset SO_APP_NOTE
+for i in 1 2; do HOST=app expect app-tc "$task" 1000 '^You were compacted\. Read `## Handoff` in your replies file.*go on with the task' SessionStart; done   # at each compaction
+HOST=nested expect nested-tc "$task" 1000 '' SessionStart
 out=$(HOST=app fire app-cc "$chunk" 1000 SessionStart)
 grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" || fail "a compacted chunk in the app: $out"
 # Window 200000 from env: the mismatch line once, and a lower hard (ceiling 167K - 15K = 152K; at 142K).
