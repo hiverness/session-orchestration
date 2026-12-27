@@ -453,7 +453,7 @@ a second view: each still shows, and counts, in its own section. Neither shows w
 EXTRA · worktree · session line, a session's attach command, another project's session's folder and command, a fold's
 items. Config `ui.language` `uk` draws the pane's own labels in Ukrainian (bands, section titles, the header, chips,
 card buttons, the Now steps; one with no Ukrainian stays English); what the pane submits, the usage names and the text
-of entries, questions and tasks stay as written.
+of entries, questions and tasks stay as written (the coordinator writes new ones in this language: SKILL.md, Messaging).
 
 A closed row holds a short key (the project's name left off its front; a tracker key stays whole), the task's title
 and what it waits on; a tracker status too long for the chip is written in the row. A pending entry's row has no day

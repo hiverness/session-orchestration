@@ -14,8 +14,8 @@ or act on a retro's approved proposals.
 - **`swarm coord start` prints the file, so don't Read it**: what waits on the user first, then the newest, each cut at 300
   bytes; `swarm pending show --brief N` prints the next ones, a grep of the label one whole.
 - Add an entry with `swarm pending add 'LABEL: what waits, on whom'`: it dates the line, puts it where the
-  pane reads it (above any heading after the entries) and refuses one over 298 bytes or a LABEL in use, whose
-  entry it shows. The same matter in new words: `swarm pending add --replace`. An Edit costs a Read of the whole file first.
+  pane reads it (above any heading after the entries) and refuses one over 298 bytes (about 140 Cyrillic
+  letters: the rest goes in its detail file, below) or a LABEL in use, whose entry it shows. The same matter in new words: `swarm pending add --replace`. An Edit costs a Read of the whole file first.
 - Say in the entry when it ends, as its last sentence (after a word and a full stop: `LABEL: ask ops. Drop after …`), and a script takes it out (an entry of one line only):
   - `Drop after 2026-12-31`: the first look after that day.
   - `Drop once OWNER/REPO#12 merged` (`#12` alone: this project's repo): the first Start after the merge.

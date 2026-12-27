@@ -64,6 +64,11 @@ Waking a session re-sends its whole context, often hundreds of thousands of toke
   [relaying.md](relaying.md) first.** Read each once per context, and again after a compaction or a handover. You
   relay the user's decisions and don't make them, unless the project delegates approvals to you
   (`swarm config get approvals.delegate` prints `true`).
+- **Write new pane text in the pane's language** (`swarm config get ui.language`, before your first one; `uk` is
+  Ukrainian): each new handoff entry, ask (question, options, `details`) and task start's WHAT, WHY and DONE-WHEN.
+  Translate nothing already written, nor a quote, a post's or message's own text, an exact action, a LABEL, key, name
+  or path. Keep the words scripts read in English: `on you`, `Drop after …`, `Drop once …`, an entry's closing
+  `KEY: done` (`merged #N`), an option's opening `Yes` or `No`, and `merge` in one that approves a landing (`Yes, merge …`).
 - **A session on a permission prompt** (a new `— blocked:` line): at once queue one ask,
   never a chat line alone: [resuming.md](resuming.md#permission-prompts-and-trust).
 - One ask per message to a session. Each session has a reply card: don't explain how to reply or name this skill.
