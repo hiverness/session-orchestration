@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Ask, Snooze } from '../types'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, shortKey, entryRow, reminders, tr, replyText, featureTail, featureUntil, isFeature, parseFeatureTail, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
+import { HIDDEN_BY_MARKDOWN, answerText, overdueAsks, parseAsks, queuedText, byKind, kindCounts, attachFor, clip, fixesOf, groupOf, keyIn, leftoverCommand, notice, wrapText, facts, orderTasks, parsePending, parseStatus, parseTask, pendingOf, prsOf, BUILTIN_KEYS, USAGE_EXTRA, USAGE_SECTIONS, usageName, GROUPS, RESOLVED, STALE, STALE_ITEMS, OTHER_PROJECTS, SENT, REPORT_PAGES, staleOf, staleWhy, weakStale, pendingLabel, foldOf, LEFTOVERS, OTHER, cancelText, onYouOf, sectionSlug, sectionState, parseSections, nativePath, permOf, parseAnswer, explainText, HOLD_MS, NAME_OK_MS, RENAME_SETTLE_MS, claimAndSubmit, sendHeld, snoozeBack, snoozeText, parseActivity, LINK_FREE, hex16, nowSteps, shortKey, entryRow, reminders, tr, replyText, featureTail, featureUntil, isFeature, parseFeatureTail, withdrawText, parseFeatureGrant, sha32, featureRowArgs } from './register'
 
 test('status rows parse whatever the columns hold', async () => {
   const pad = (k: string, st: string) => `${k.padEnd(9)} ${st.padEnd(14)} `
@@ -3061,6 +3061,25 @@ Other sessions:
   await ui.press({ key: 'other-dddddddd' })
   await ui.press({ key: 'act-e' })
   expect(runs).toContainEqual(['session', 'stop', 'dddddddd'])
+  await ui.unmount()
+})
+
+test('ui.language uk: a stale reason is drawn in Ukrainian, and archived in English', async ($, on) => {
+  const uk = (why: string) => staleWhy('uk', why)
+  expect(uk('ticket done; recheck: queued over 3d')).toBe('задачу завершено; перевірити: у черзі понад 3 дн.')
+  expect(uk('reword: #12 merged, app#13 closed; names 1111aaaa, 2222bbbb, gone')).toBe('переписати: #12 злито, app#13 закрито; сесій уже немає: 1111aaaa, 2222bbbb')
+  expect(uk('worktree /w/fix gone; reword: names ask 3, 4, not queued; = ask 5')).toBe('worktree /w/fix уже немає; переписати: запитів немає в черзі: 3, 4; = запит 5')
+  expect([uk('#1 declined'), uk('recheck: unchanged over 7d'), uk('something new'), staleWhy('en', 'reword: #12 merged, #13 closed')])
+    .toEqual(['#1 відхилено', 'перевірити: без змін понад 7 дн.', 'something new', 'reword: #12 merged, #13 closed'])
+  mock.clock(on)
+  const runs = sweep(on, `${STATUS}\n\nStale:\n  * pending "PROJ-4842 all done.": ticket done`, '{}', 'uk')
+  await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' })
+  expect((await ui.find({ type: 'Button', key: 'pend-PROJ-4842 all done.' }))?.text).toMatch(/ЗАСТАРІЛЕ · задачу завершено/)
+  await ui.press({ key: 'pend-PROJ-4842 all done.' })
+  await ui.press({ key: 'act-e' })
+  expect(runs).toContainEqual(['pending', 'done', 'PROJ-4842 all done.', '--', 'stale: ticket done'])
   await ui.unmount()
 })
 

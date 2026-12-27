@@ -719,6 +719,7 @@ export const UK: Record<string, string> = {
   'needs you': 'чекає вас', '✗ conflict': '✗ конфлікт', '✗ ci failed': '✗ CI впав', changes: 'правки', 'sent back': 'повернуто',
   running: 'працює', 'in review': 'на рев’ю', approved: 'схвалено', merged: 'злито', unpushed: 'не надіслано', stale: 'застаріле',
   later: 'пізніше', session: 'сесія', pending: 'рішення', waiting: 'чекає', quiet: 'тиша', idle: 'без руху',
+  'reword: ': 'переписати: ', 'recheck: ': 'перевірити: ', 'Stale:': 'Застаріле:',
   // a task's facts, ages
   'session stalled: message it to continue': 'сесія зупинилася: напишіть їй, щоб продовжила', 'session blocked on you': 'сесія чекає на вас',
   'merge conflict': 'конфлікт злиття', 'CI failed': 'CI впав', 'session working': 'сесія працює', 'needs human review': 'потрібне рев’ю людини',
@@ -737,6 +738,11 @@ const UK_PATTERNS: [RegExp, string][] = [
   [/^(\d+) unpushed commits?$/, 'не надіслано комітів: $1'], [/^PR info from (.+)$/, 'дані PR від $1'], [/^no output for (.+)$/, 'без виводу $1'],
   [/^(\d+) tasks$/, 'задач: $1'], [/^(\d+) pending$/, 'відкладено: $1'], [/^(\d+) new$/, 'нових: $1'], [/^(\d+) asks?$/, 'запитів: $1'],
   [/^blocked: (.+) · unanswered (\S+); stop: (.+)$/, 'чекає: $1 · без відповіді $2; зупинити: $3'], [/^blocked: (.+)$/, 'чекає: $1'],
+  // stale.jq's reasons
+  [/^ticket done$/, 'задачу завершено'], [/^names ask (.+), not queued$/, 'запитів немає в черзі: $1'], [/^names (.+), gone$/, 'сесій уже немає: $1'],
+  [/^worktree (.+) gone$/, 'worktree $1 уже немає'], [/^= ask (.+)$/, '= запит $1'], [/^queued over (\d+)d$/, 'у черзі понад $1 дн.'],
+  [/^unchanged over (\d+)d$/, 'без змін понад $1 дн.'], [/^(\S*#\d+) merged\b/, '$1 злито'], [/^(\S*#\d+) declined\b/, '$1 відхилено'],
+  [/^(\S*#\d+) closed\b/, '$1 закрито'],
   [/^(\d+)m ago$/, '$1 хв тому'], [/^(\d+)h ago$/, '$1 год тому'],
   [/^(\d+) worktrees clean\+merged$/, 'чистих і злитих worktree: $1'],
   [/^(\d+) sessions idle over a day or superseded$/, 'сесій без руху понад день або замінених: $1'],
@@ -747,6 +753,12 @@ export const tr = (lang: string, s: string) => {
   const p = UK_PATTERNS.find(([re]) => re.test(s))
   return UK[s] ?? (p ? s.replace(p[0], p[1]) : s)
 }
+// A stale reason as the pane draws it; what Cancel and Archive send, and weakStale, keep the English one.
+export const staleWhy = (lang: string, why: string) => why.split('; ').map(r => {
+  const [, pre = '', text = ''] = /^(reword: |recheck: )?(.*)$/.exec(r) ?? []
+  // a list of PRs (`#12 merged, #13 closed`) is translated one by one
+  return tr(lang, pre) + (/^\S*#\d+ \w+, /.test(text) ? text.split(', ').map(x => tr(lang, x)).join(', ') : tr(lang, text))
+}).join('; ')
 // shortcut: one pane per session, so its render sets this; pass the language through if a second pane draws.
 let paneLang = 'en'
 const L = (s: string) => tr(paneLang, s)
@@ -3953,7 +3965,7 @@ export const register: Register = on => {
         : seg(` ${'·'.padEnd(CHIP_W)} `, days !== undefined && days >= 7 ? { color: 'warning', bold: true } : { color: accent })
       return row(id, accent, lead, isOpen => [
         ...((isOpen ? key : head) ? [keySeg(id, (isOpen ? key : head) ?? ''), seg(' ')] : []),
-        ...(why ? [seg(L('STALE'), { color: 'warning', bold: true }), seg(` · ${why} `, { color: 'warning' })] : []),
+        ...(why ? [seg(L('STALE'), { color: 'warning', bold: true }), seg(` · ${staleWhy(paneLang, why)} `, { color: 'warning' })] : []),
         seg(isOpen ? text : tail, mine ? undefined : { dimColor: true }),
         ...(isOpen && days !== undefined ? [seg(` · ${p.date}, ${days}d`, { dimColor: true })] : []),
       ], () => [bar(accent,
@@ -4171,7 +4183,7 @@ export const register: Register = on => {
               seg(`#${a.id} `, { dimColor: true }), // ask_approval's id, so the user and coordinator can name the ask; first, so clip never cuts it
               ...(!n && isNew(a) ? [seg(`${L('NEW')} `, { color: 'permission', bold: true })] : []),
               ...(isOld(a, now) ? [seg(`${L('OLD')} `, { color: 'warning', bold: true })] : []),
-              ...(why ? [seg(`${L('STALE')} · ${why} `, { color: 'warning', bold: true })] : []),
+              ...(why ? [seg(`${L('STALE')} · ${staleWhy(paneLang, why)} `, { color: 'warning', bold: true })] : []),
               ...kindBadge(a),
               seg(shortShas(oneLine(clean(a.question))), aOpen ? { bold: true } : undefined),
               seg(` ${L(ago(now - a.at))}`, isOld(a, now) ? { color: 'warning' } : { dimColor: true }),
@@ -4184,7 +4196,7 @@ export const register: Register = on => {
               {a.answered && <Text dimColor wrap="wrap">Answered “{clean(a.answered.option)}” on {a.answered.name}'s pane {ago(now - a.answered.at)}: this pane takes it within a minute once it verifies.</Text>}
               {why && (
                 <Box columnGap={2}>
-                  <Text color="warning" wrap="wrap">Stale: {why}</Text>
+                  <Text color="warning" wrap="wrap">{L('Stale:')} {staleWhy(paneLang, why)}</Text>
                   {!weakStale(why) && <Button key={`ask-${id}-cancel`} plain label={L('Cancel')} onPress={cancelStale(a, why)} />}
                 </Box>
               )}
