@@ -29,7 +29,12 @@ case "$*" in
     printf '2026-12-08T10:00:00.1Z == plugins/x/slow.test.sh\n'
     printf '2026-12-08T10:00:01.1Z ok %s\n' {1..40}
     printf '2026-12-08T10:30:00.1Z ##[error]The operation was canceled.\n2026-12-08T10:30:01.1Z cleanup\n' ;;
-  *pulls/5/files*) echo plugins/x/foo.sh ;;
+  *jobs/11/logs*)   # node --test: a test's title once it ends, a file's path only in a stack trace; then silence
+    printf '2026-12-08T10:00:00.1Z > node --test src/**/*.test.ts\n2026-12-08T10:00:01.1Z     at file:///w/src/old.test.ts:3:1\n'
+    printf '2026-12-08T10:00:01.2Z ✔ passes %s (0.3ms)\n' 1 2 3
+    printf '2026-12-08T10:03:27.4Z ##[error]The operation was canceled.\n2026-12-08T10:03:28.1Z cleanup\n' ;;
+  *jobs/12/logs*) cat "$STUB_DIR/log" ;;
+  *pulls/5/files*) jq -r "${@: -1}" "$STUB_DIR/files" ;;
   *workflows/*/runs*) printf '%s\n' "$@" > "$STUB_DIR/runs.args"; echo 'success abc1234 earlier landing' ;;
   *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
@@ -68,6 +73,9 @@ reply() { jq -n --arg s "$1" '{type: "message", role: "assistant", stop_reason: 
   content: [{type: "thinking", thinking: "", signature: "sig"}, {type: "text", text: $s}]}' > "$t/reply"; }
 
 job() { jq -nc --argjson id "$1" --arg name "$2" --arg c "$3" --argjson steps "$4" '{id: $id, name: $name, conclusion: $c, steps: $steps}'; }
+file() { jq -nc --arg s "$1" --arg f "$2" --arg p "${3:-}" '{status: $s, filename: $f, patch: $p}'; }
+files() { jq -s . > "$t/files"; }
+file modified plugins/x/foo.sh | files
 jobs() { jq -s '{jobs: .}' > "$t/jobs"; }
 job 7 'shell (ubuntu-latest)' failure '[{"name": "suites"}]' | jobs
 
@@ -87,7 +95,7 @@ b=$t/curl.body
 [ "$(jq -r '.messages | length' "$b")" = 1 ] && [ "$(jq -r '.messages[0].role' "$b")" = user ] || fail "messages"
 u=$(jq -r '.messages[0].content' "$b")
 grep -qx 'FAIL: foo prints bar' <<<"$u" || fail "the FAIL line, colour codes and timestamp stripped" "$u"
-grep -q '### job: shell (ubuntu-latest)' <<<"$u" && grep -qx plugins/x/foo.sh <<<"$u" && grep -q 'success abc1234' <<<"$u" ||
+grep -q '### job: shell (ubuntu-latest)' <<<"$u" && grep -qxF 'plugins/x/foo.sh (modified)' <<<"$u" && grep -q 'success abc1234' <<<"$u" ||
   fail "job name, changed files or main's runs missing" "$u"
 jq -r .system "$b" | grep -q 'Is it yours' || fail "the skill's step 3 isn't in the system prompt"
 grep -qx 'https://api.anthropic.com/v1/messages' "$t/curl.args" && grep -qx 'x-api-key: sk-test-123' "$t/curl.headers" &&
@@ -161,6 +169,50 @@ grep -qxF '### job: ubuntu (4) (cancelled: it hit its time limit or was stopped)
 grep -qxF '2026-12-08T10:00:00.1Z == plugins/x/slow.test.sh' <<<"$u" && ! grep -q cleanup <<<"$u" &&
   grep -qxF '2026-12-08T10:30:00.1Z ##[error]The operation was canceled.' <<<"$u" || fail "the end of the timed-out job's log" "$u"
 [ "$(grep -c '^### job: ' <<<"$u")" = 1 ] || fail "a job with no runner, or one that passed, was read" "$u"
+
+# a time-limit cut on a PR that adds or changes a test. Nothing names what hung: the model's flake becomes real
+cut() { : > "$t/summary"; rm -f "$b"
+  job "$1" check cancelled "[{\"name\": \"setup\", \"conclusion\": \"success\"}, {\"name\": \"$2\", \"conclusion\": \"cancelled\"}]" | jobs
+  ANTHROPIC_API_KEY=sk-test-123 run || fail "a cut run exited non-zero"; u=$(jq -r '.messages[0].content' "$b"); }
+is() { grep -q "^::notice title=ci-triage::$1: " "$t/out" || fail "$2: not $1" "$(cat "$t/out")"; }
+reply 'flake: every listed test had passed'
+{ file modified README.md '+readme'; file added src/new.test.ts '+test("waits", () => new Promise(() => {}))'; } | files
+cut 11 'Run npm test'; is real "a hang the log doesn't name, with a test the PR adds"
+grep -q '^check hit its time limit.*src/new\.test\.ts.*The model said flake: every listed test had passed' "$t/summary" ||
+  fail "the reason for real" "$(cat "$t/summary")"
+grep -qxF -e '--- cut during the step: Run npm test; seconds with no output before the cut: 206' <<<"$u" || fail "the step and the silence" "$u"
+grep -qxF 'src/new.test.ts (added)' <<<"$u" && grep -qF '+test("waits"' <<<"$u" && ! grep -qF '+readme' <<<"$u" ||
+  fail "the added test's status and diff" "$u"
+grep -qF '"every listed test passed" clears nothing' <<<"$(jq -r .system "$b")" || fail "the time-limit rule isn't in the system prompt"
+# the model says flake for each of these cuts. Side by side, each in its own folder: VERDICT WHAT STEP PR-FILE LAST-LINE [SILENT-UNTIL]
+check() {
+  local d; d=$(mktemp -d "$t/cut.XXXXXX"); cp "$t/reply" "$d/"
+  file "${status:-modified}" "$4" | jq -s . > "$d/files"
+  jq -n --arg s "$3" '{jobs: [{id: 12, name: "check", conclusion: "cancelled", steps: [{name: $s, conclusion: "cancelled"}]}]}' > "$d/jobs"
+  printf '2026-12-08T10:00:00.1Z %s\n2026-12-08T10:%s.1Z ##[error]The operation was canceled.\n' "$5" "${6:-30:00}" > "$d/log"
+  PATH="$t/bin:$PATH" STUB_DIR=$d GITHUB_REPOSITORY=o/r RUN_ID=42 PR=5 GITHUB_STEP_SUMMARY=$d/summary ANTHROPIC_API_KEY=sk-test-123 \
+    "$here/ci-triage.sh" > "$d/out" 2>&1 || true
+  grep -q "^::notice title=ci-triage::$1: " "$d/out" || { echo "$2: not $1"; cat "$d/out"; } > "$d/bad"
+}
+check real 'a suite the PR changes' 'shell suites' x/slow.test.sh '== x/slow.test.sh' &
+check real 'only finished files named' 'Run npx vitest' src/new.test.ts 'PASS src/old.test.ts' &
+check real 'an absolute path' 'Run npm test' src/new.test.ts 'RUNS /w/r/src/new.test.ts' &
+check flake 'a suite the PR does not touch' 'shell suites' x/foo.test.sh '== x/slow.test.sh' &
+wait
+check flake 'a name inside a longer one' 'Run npm test' src/data.test.ts 'RUNS a.test.ts' &
+check flake 'pytest -v names another file' 'Run pytest -v' tests/test_ui.py 'tests/test_net.py::test_fetch' &
+check flake 'an install step' 'Run npm install -g pnpm@latest' src/new.test.ts 'fetching' &
+check flake 'an install step for tests' 'Install test dependencies' src/new.test.ts 'fetching' &
+wait
+check flake 'a job stopped while printing' 'Run npm test' src/new.test.ts 'ok 1' 00:05 &
+check flake 'a document called spec' 'Run npm test' docs/feature-spec.md 'ok 1' &
+status=removed check flake 'a test the PR removes' 'Run npm test' src/old.test.ts 'ok 1' &
+check flake 'a PR that changes no test' 'Run npm test' README.md 'ok 1' &
+wait
+[ "$(find "$t"/cut.* -name out | wc -l)" -eq 12 ] || fail "a time-limit case did not run"
+bad=$(find "$t"/cut.* -name bad -size +0 -exec cat {} +)
+[ -z "$bad" ] || fail "a time-limit case" "$bad"
+
 job 9 'macos (2)' cancelled '[]' | jobs
 : > "$t/summary"; rm "$t/curl.args"
 ANTHROPIC_API_KEY=sk-test-123 run || fail "a runner-less run exited non-zero"

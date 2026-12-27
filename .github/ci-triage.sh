@@ -37,13 +37,22 @@ pat=${TRIAGE_PATTERN:-$pat}
 case $(gh api --help 2>&1) in *--allow-escape-sequences*) raw=--allow-escape-sequences ;; *) raw='' ;; esac
 esc=$'\033'
 
+# The PR's files, and the tests among them it adds or changes (a push run on main has none).
+: > "$t/files"
+[ -z "${PR:-}" ] || gh api --paginate "repos/$repo/pulls/$PR/files" --jq '.[]' > "$t/files"
+# shortcut: knows a test file by foo.test.ts, foo_test.go, foo.spec.js or test_foo.py; add a form when a repo needs it
+test_name='(test_[^/[:space:]]*|[^/[:space:]]*[._-](test|spec))\.(sh|bats|py|go|rb|[cm]?[jt]sx?)'
+jq -r 'select(.status != "removed") | .filename' "$t/files" 2>/dev/null | grep -E "(^|/)$test_name\$" > "$t/tests"
+
 # A job that hit its time limit is `cancelled` with steps; one that never got a runner has none, and no log.
 # Each such job's log, colour codes and timestamps stripped, the lines around each failure (or its tail), at most 12 KB a job;
 # then a cancelled job's last lines before the cancel, 12 KB more, timestamps kept: a hang shows only there, as a gap.
+# $t/suspect lists the jobs cut while tests ran, a minute or more silent (a job stopped with its failed sibling isn't), on a
+# PR that touches tests, whose log names no other test file as running.
 gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[]
   | select(.conclusion == "failure" or (.conclusion == "cancelled" and (.steps | length) > 0))
-  | "\(.id)\t\(.name)\(if .conclusion == "cancelled" then " (cancelled: it hit its time limit or was stopped)" else "" end)"' |
-  while IFS=$'\t' read -r id name; do
+  | "\(.id)\t\(.name)\(if .conclusion == "cancelled" then " (cancelled: it hit its time limit or was stopped)" else "" end)\t\(first(.steps[]? | select(.conclusion == "cancelled") | .name) // "")"' |
+  while IFS=$'\t' read -r id name step; do
     echo "### job: $name"
     gh api ${raw:+"$raw"} "repos/$repo/actions/jobs/$id/logs" |
       sed -E "s/$esc\\[[0-9;?]*[A-Za-z]//g" > "$t/job.raw"
@@ -53,8 +62,24 @@ gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[]
     elif grep -qE -e "$pat" "$t/job.log"; then grep -B30 -A5 -E -e "$pat" "$t/job.log" | head -c 12000
     else tail -n 150 "$t/job.log" | head -c 12000; fi
     if [ -s "$t/job.raw" ] && [[ $name == *' (cancelled: '* ]]; then
+      sed '/##\[error\]The operation was canceled/q' "$t/job.raw" > "$t/job.cut"
+      silent=$(tail -n 2 "$t/job.cut" | cut -c1-19 |
+        jq -Rrs 'split("\n")[0:2] | map(. + "Z" | fromdateiso8601) | .[1] - .[0]' 2>/dev/null)
+      echo "--- cut during the step: ${step:-unknown}; seconds with no output before the cut: ${silent:-unknown}"
       echo "--- the end of this log, with timestamps:"
-      sed '/##\[error\]The operation was canceled/q' "$t/job.raw" | tail -n 150 | tail -c 12000
+      tail -n 150 "$t/job.cut" | tail -c 12000
+      # A runner's heading for a file it starts: the path first on its line, or after == or RUNS. PASS or a tick is a result.
+      running=$(sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' "$t/job.cut" |
+        grep -E "^[ =#>-]*(RUNS +)?([[:alnum:]_.@/-]*/)?$test_name([[:space:]]|::|:?\$)" | tail -n 1 |
+        grep -oE "([[:alnum:]_.@/-]*/)?$test_name" | head -n 1)
+      if [ -s "$t/tests" ] && [ "${silent:-0}" -ge 60 ] &&
+        grep -qiE '(^|[^[:alnum:]])((py|vi)?tests?|suites?|specs?)([^[:alnum:]]|$)' <<<"$step" &&
+        ! grep -qiE 'install|set ?up|download' <<<"$step" &&
+        { [ -z "$running" ] || awk -v run="$running" '
+          function ends(a, b) { a = "/" a; b = "/" b; return length(a) >= length(b) && substr(a, length(a) - length(b) + 1) == b }
+          ends(run, $0) || ends($0, run) { hit = 1 } END { exit !hit }' "$t/tests"; }; then
+        echo "${name%% (cancelled: *}" >> "$t/suspect"
+      fi
     fi
   done > "$t/logs"
 {
@@ -63,7 +88,13 @@ gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[]
   echo
   echo "## Files this PR changes"
   if [ -n "${PR:-}" ]; then
-    gh api --paginate "repos/$repo/pulls/$PR/files" --jq '.[].filename'
+    jq -r '"\(.filename) (\(.status))"' "$t/files"
+    if [ -s "$t/tests" ]; then
+      echo
+      echo "## What this PR changes in its tests (trimmed)"
+      jq -r --rawfile tests "$t/tests" 'select(.filename | IN($tests | split("\n")[]))
+        | "--- \(.filename)\n\(.patch // "(no diff given)")"' "$t/files" | head -c 8000
+    fi
   else
     echo "(a push run on main: no PR)"
   fi
@@ -104,7 +135,7 @@ authorize() {
 # The criteria live in the skill (one doc owns them): its step 3, verbatim.
 criteria=$(awk '/^3\. \*\*Is it yours/ {on=1} /^4\. / {on=0} on' "$here/../.claude/skills/diagnosing-a-red-ci-run/SKILL.md")
 system="You triage a failed CI run of $kind.
-Label it flake (a timeout or hang the change can't have caused, a runner or network problem, a race, a failure unrelated to the change that a rerun would likely pass) or real (a break a rerun won't fix: in the PR's change, a hang in a suite it touches or that tests what it touches included, or already red on main).
+Label it flake (a timeout or hang the change can't have caused, a runner or network problem, a race, a failure unrelated to the change that a rerun would likely pass) or real (a break a rerun won't fix: in the PR's change, a hang in a test or suite it adds or touches or that tests what it touches included, or already red on main).
 You can't run commands: judge from the trimmed logs, the PR's changed files and main's recent runs below, by these criteria from the repo's diagnosing-a-red-ci-run skill:
 $criteria
 Answer with one plain line only, no markdown: flake: <reason>, or real: <reason>, the reason naming the failing suite or section and the line that shows it, under 300 characters."
@@ -131,6 +162,11 @@ else
         reason="no verdict: ${reason:-the API gave no readable answer}"
       fi ;;
   esac
+  # The model has called such a hang a flake because every test the log lists had passed.
+  if [ "$verdict" = flake ] && [ -s "$t/suspect" ]; then
+    verdict=real
+    reason="$(paste -sd, "$t/suspect") hit its time limit while tests ran, the log names no other test file as running, and this PR adds or changes $(head -n 3 "$t/tests" | paste -sd, -): suspect a hang there first. (The model said flake: $reason)"
+  fi
 fi
 {
   echo "## CI triage: $verdict"
