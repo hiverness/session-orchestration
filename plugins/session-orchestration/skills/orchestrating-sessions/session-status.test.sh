@@ -6194,7 +6194,12 @@ printf '#!/bin/sh\necho %s\n' "'[$(s "$cid" coord 4242 2 interactive),$(s 414141
   pane 1 'ABC-46: Yes. Asked: Deploy ABC-46?'
   for i in 0 1 2 3 4; do pane "0.$(( i + 5 ))" "ABC-5$i: Yes. Asked: Push ABC-5$i?"; done; } >> "$proj/$cid.jsonl"
 mkdir -p "$tmp/replies"; echo "Replies folder: \`$tmp/replies\`" > "$root/CLAUDE.local.md"
-echo 'ABC-45 waits on its deploy' > "$tmp/replies/coordinator-handover.md"
+# The note as the coordinator app writes it (interfaces/app.md, The handover note): no header, a temp file renamed. Its
+# ABC-430 doesn't name ABC-43. A reply older than it (ABC-61) isn't listed, a newer one (ABC-60) is.
+printf 'Task: coordinate proj.\n\n- ABC-45: approved, not relayed yet; ABC-430 is done.\n' > "$tmp/replies/.note.tmp"
+mv "$tmp/replies/.note.tmp" "$tmp/replies/coordinator-handover.md"
+echo 'ABC-60 · x · coding' > "$tmp/replies/ABC-60.md"; echo 'ABC-61 · x · coding' > "$tmp/replies/ABC-61.md"
+touch -t "$(jq -nr 'now - 3 * 3600 | strflocaltime("%Y%m%d%H%M")')" "$tmp/replies/ABC-61.md"
 touch -t "$(jq -nr 'now - 2.75 * 3600 | strflocaltime("%Y%m%d%H%M")')" "$tmp/replies/coordinator-handover.md"
 out=$(ap --start) || :
 # (ABC-13 and ABC-14, the --relay answers above, are the newest two: left out here, their order a tie)
@@ -6205,6 +6210,10 @@ ABC-52: Yes. Asked: Push ABC-52? · 23h left
 (and 5 more, 9 done or stale: session-status --approvals lists them all)'
 [ "$(sed -n '/^## Approvals/,/^$/p' <<<"$out" | sed '/^$/d' | grep -v '^ABC-1[34]: ')" = "$want" ] && [ "$(ap --approvals | grep -c 'ABC-4[0-6]')" = 7 ] ||
   { echo "--start, trimmed approvals: $out"; exit 1; }
+# After the app's handover (its text is the first prompt) the note still picks both lists.
+out=$(SS_HANDOFF_IN_PROMPT=1 ap --start) || :
+[ "$(sed -n '/^## Approvals/,/^$/p' <<<"$out" | sed '/^$/d' | grep -v '^ABC-1[34]: ')" = "$want" ] && grep -q '^## Replies written since the handover' <<<"$out" &&
+  grep -q ' ABC-60\.md: ' <<<"$out" && ! grep -q ' ABC-61\.md: ' <<<"$out" || { echo "--start, the app's note: $out"; exit 1; }
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 # Held answers the pane sent as one prompt: each line an answer of its own.
 pane 0.04 $'ABC-70: Yes. Asked: Ship ABC-70?\nApproval pane answer for ABC-71: No. Asked: Ship ABC-71?' >> "$proj/$cid.jsonl"

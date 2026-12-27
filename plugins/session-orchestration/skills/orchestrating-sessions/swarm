@@ -205,7 +205,7 @@ SELF=${OLD_SELF:-$(cd "$(dirname "$0")" && pwd)/$(basename "$0")}   # what this 
 # In a coordinator-app session no handover starts here: a successor would run outside the app, beside the app's own.
 # set.sh refuses --how fresh with it too, before its --dry-run. app_fresh: what a refusal there names instead.
 app_refuse() {
-  ! app_hosted || { echo "the coordinator app hands sessions over: nothing started or changed. Yourself: write your state into your report or handover note, end your turn, and call the app's handoff tool when it asks. Another session: the app's send, or its stop and start_session ($(cd "$(dirname "$0")/../.." && pwd)/interfaces/app.md, Handover)."; exit 2; }
+  ! app_hosted || { echo "the coordinator app hands sessions over: nothing started or changed. Yourself: go on with your work, and call the app's handoff tool when it asks. Another session: the app's send, or its stop and start_session ($(cd "$(dirname "$0")/../.." && pwd)/interfaces/app.md, Handover)."; exit 2; }
 }
 app_fresh="the app's stop, then its start_session with the task's replies file as the brief"
 case "${1:-} ${2:-}" in '--successor --done'|'--successor --started') ;; '--handover '*|'--successor '*) app_refuse ;; esac

@@ -16,7 +16,9 @@
 #   one without messages tests this call's own stdin instead, so it never reads the transcript.
 # - Chunk and task texts end with the self-handover (swarm session handover --self), coordinator or not; they message
 #   the coordinator only when it fails or makes no progress. In a coordinator-app session (grants.sh app_hosted) every
-#   text names no handover command: the app hands over (interfaces/app.md, Handover).
+#   text names no handover command and none says to stop: the app hands over (interfaces/app.md, Handover), and until
+#   it asks the session goes on, with its handoff written and nothing about it in chat. A
+#   coordinator whose app writes its handover note (SO_APP_NOTE=1) gets no text at all.
 # - Window: lib.sh compact_window (env, the project's settings, the user's, else the expected one:
 #   handoff.models.MODEL.window, else compact.window), each settings file's modelSettings.MODEL.autoCompactWindow
 #   before its top-level one.
@@ -266,16 +268,19 @@ texts() {   # where the handoff goes, the -prev-K rename, whom to tell, and (chu
   esac
   . "$here/grants.sh"; app=; app_hosted || return 0
   app=1 tell=" The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks, which it does when a turn ends past its own mark."
-  # the app's mark may be higher: a coordinator works on until then; a worker's last line tells its coordinator why it is
-  # idle (app.md, Handover), or, when a handover won't help, wakes it ("handoff ready" is a word the app delivers at once)
+  # the app's mark may be higher: every kind works on until then (one that stopped would sit idle); a worker whom a
+  # handover won't help wakes its coordinator instead ("handoff ready" is a word the app delivers at once)
   case $kind in
     coordinator|subcoordinator) tell+=" Until it asks, go on coordinating as messages wake you." ;;
-    *) tell+=" Told to go on instead, go on with the task. Make your last line \"waiting for the app's handoff\", or, when this handoff makes no progress on the one your first prompt gave you$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (the coordinator decides whether to escalate)." ;;
+    *) tell+=" Until it asks, go on with the task. Only when this handoff makes no progress on the one your first prompt gave you$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), end your turn instead, its last line \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (the coordinator decides whether to escalate)." ;;
   esac
+  tell+=" Say nothing in chat about writing the handoff."
 }
 if [ "$ev" = SessionStart ]; then
-  [ "$kind" = chunk ] || exit 0
+  [ "$kind" = chunk ] || { [ "$kind" = task ] && [ "$key" != - ] && (( at > 0 )); } || exit 0
   texts
+  # a task in the app works on past its mark, so a long turn may compact: back to what it wrote there, each time
+  [ "$kind" = chunk ] || { [ -z "$app" ] || say "You were compacted. Read \`## Handoff\` in your replies file, if it has one (you wrote it at your context mark), then go on with the task. Say nothing about it in chat."; exit 0; }
   claim "$s.compact" || exit 0
   # the app won't ask now: the compacted context is far under its mark
   [ -z "$app" ] || { say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk, then go on with the chunk: the coordinator app hands you over when it asks; start no successor."; exit 0; }
@@ -319,9 +324,10 @@ if [ "$kind" = section ]; then   # no handover: the section's file says what it 
   elif (( ctx > at )) && claim "$s.soft"; then say "Context is at $k: $cut"; fi
   exit 0
 fi
-if [ -n "$app" ] && [[ $kind == *coordinator ]]; then   # it coordinates on until the app asks: no "stop", no "no new step"
+if [ -n "$app" ]; then   # it works on until the app asks: no "stop", no "no new step"
   if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; k+=", past the hard stop"; else claim "$s.soft" || exit 0; fi
-  say "Context is at $k: bring your handoff up to date ($where).$tell"; exit 0
+  [ "$kind" != coordinator ] || [ "${SO_APP_NOTE:-}" != 1 ] || exit 0   # the app writes that note (app.md, The handover note)
+  say "Context is at $k: bring your handoff up to date ($where).$edits$tell"; exit 0
 fi
 if (( ctx > hard )); then
   claim "$s.hard" || exit 0; touch "$s.soft"

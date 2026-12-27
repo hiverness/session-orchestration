@@ -16,7 +16,7 @@ The coordinator app (a separate project, `hivemind`, not published: this doc is 
 Node process that hosts every session through the Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
 extends [claude-cli.md](claude-cli.md): each section says where it differs. The app sets `SO_HOST=app` and
 `SO_APP_PID` (its own process id) in each session's environment, and passes the role's name as `--name` (the SDK's
-`extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`, and one that handles feature asks sets `SO_APP_FEATURES=1`. `session-init` reads `SO_HOST` for this doc's line, the listings read it for
+`extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`, and one that handles feature asks sets `SO_APP_FEATURES=1`; one that writes the coordinator's handover note sets `SO_APP_NOTE=1` (The handover note). `session-init` reads `SO_HOST` for this doc's line, the listings read it for
 their `app` host, and the approval hook takes the app branch only when both variables are set and its session's CLI is
 the app's own child (a `claude` a session starts from Bash inherits both, so it gets the CLI's answers). Starting,
 moving, prompts and handover are the app's; the plugin keeps the coordinator's Start, the approval gate's parsing, the
@@ -105,7 +105,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 |-----------------------|------|
 | A session's first prompt | As claude-cli.md: `start-inject.sh` |
 | A coordinated session's first prompt or message, clear, resume or compaction | As claude-cli.md: `section.sh` |
-| Each prompt, and each tool call | As claude-cli.md, but the context mark names no handover command: it says to write the handoff and wait for the app (Handover) |
+| Each prompt, and each tool call | As claude-cli.md, but the context mark names no handover command: it says to write the handoff and go on until the app asks (Handover) |
 | Before a Bash command | As claude-cli.md, with the app branch: in an app session, what the hook would deny for want of the user's approval asks instead, its reason naming the action for the user's Approve (`hooks/approved-action.sh`, `app()`). A command that only needs a plainer form, or is chained with others (a reserved action too), is denied with that reason: rewrite it as the reason says and run it again |
 | Before a session start, an edit or a message | As claude-cli.md: the guard's edit rules hold; the app's tools start sessions, so its `swarm session launch` rule meets no call |
 | Before a browser tool call | `live-app-guard.sh` refuses one naming the live app's address (its port is `SO_APP_PORT`, which the app sets in each session). Test on the fake: `node dev/fake.ts` in a hivemind checkout, http://127.0.0.1:4478/ or `HIVEMIND_FAKE_PORT`. To look at the live app where you have the tool `mcp__app__app_login`: open its one-time read-only URL, unchanged, with Playwright, the one live address that passes. Not caught: a click in a tab already on the live app, an address inside a script file |
@@ -310,16 +310,41 @@ approves it in the Inbox; never one the user declined. Don't queue an ask or ask
 
 The app hands over at its context mark (`HIVEMIND_HANDOVER_PCT`, default 60%): it asks the session for a handoff
 through its `handoff` tool, starts a fresh session under the same name and worktree with it, and keeps the old id. When
-asked for the handoff, write it as handover.md says for the handover note, call the tool, and end your turn. A
+asked for the handoff, write it as handover.md says for the handover note, call the tool, and reply `DONE`. The user
+isn't shown that turn: put anything meant for them in the handoff, for your successor to tell them. A
 coordinator leaves out what its successor's Start prints (the handoff file, the status, the replies) and the Inbox's cards.
 `swarm session handover` (`--self` or an id, so `swarm session set --how fresh` too) and `swarm coord successor` refuse in an app session. To
 give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
 
-The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and end your turn; don't call the
-tool unasked. The app asks only when a turn ends past its own mark, so a worker stopped below it sits idle, its `last` in
-`list_sessions` ending `waiting for the app's handoff`: the coordinator sends it `go on`, and it works on
-until the app asks. A worker's `handoff ready: KEY` with why (no progress, or a chunk past 2× its est) is the coordinator's to decide: `go on`, or
-`stop` and `start_session` on a higher model or effort. A coordinator, sub or not, coordinates on until the app asks.
+The user sees one continuous session per role, so never report note-keeping in chat: no line that a handoff or a
+handover note was written, is up to date or comes next.
+
+The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and go on with your work, a
+coordinator (sub or not) with coordinating; don't call the tool unasked. The app asks when a turn ends past its own
+mark. A worker's turn that compacts before that gets a line pointing it back to its `## Handoff`. Only a worker's `handoff ready: KEY` with why (no progress, or a chunk past 2× its est) is the coordinator's to decide: `go on`, or
+`stop` and `start_session` on a higher model or effort.
+
+### The handover note
+
+`<replies>/coordinator-handover.md` still matters in the app: a Start with no app session prints it, and after each
+handover the successor's Start (`swarm coord start`) picks by it which replies and approval answers to list. An app
+that sets `SO_APP_NOTE=1` in its sessions writes it itself, so the plugin's two reminders to a coordinator (the Stop
+hook's, the context mark's) stay silent there; unset, both stay. Outside an app session the variable does nothing.
+What such an app does:
+
+- **When**: as soon as it has a handoff text, so before it opens the successor, and when it keeps a plan-limit note (a
+  successor opened from that note later writes nothing again: Time); the project's coordinator only, never a
+  `KEY-coordinator` or a worker. Whole each time: a temp file in the same folder (a dot name, not `*.md`), renamed.
+- **Where**: the project's replies folder as the plugin finds it (a `Replies folder:` line in the project's CLAUDE.md
+  names another than the default). Where the app doesn't write there, it leaves `SO_APP_NOTE` unset.
+- **Text**: the handoff text as it is. No header line is needed or read. A `path:N` or `path:N-M` spot in it is pasted
+  under the note on a Start that prints it.
+- **Keys**: an answer clicked before the note, by an earlier session, is listed only when the note (or the handoff
+  file) names its ask's key: spelled exactly, same case, no letter or digit right before it and no digit right after
+  it (`ABC-45` in any sentence; `ABC-450` doesn't name it). So your handoff names each answer you haven't acted on.
+- **Time**: the file's modification time. Listed are replies files modified after it (the newest 20) and answers
+  clicked after it, or after the reading session's own start. So it must be the time the handoff text was written: a
+  newer one hides what came in between.
 
 ### Moving the coordinator
 

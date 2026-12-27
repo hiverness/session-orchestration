@@ -5,7 +5,7 @@ The coordinator's rules for replacing itself. Read this at the context-watch hoo
 Repeats and reloads). The successor's side: [successor.md](successor.md). The status command here is
 `swarm`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
 
-In the coordinator app the handoff text replaces all of this, the note too: the app starts your successor when it asks
+In the coordinator app the handoff text replaces all of this, the note too (one that sets `SO_APP_NOTE=1` writes it from that text): the app starts your successor when it asks
 for it ([app.md](../../interfaces/app.md), Handover), and `swarm coord successor` refuses.
 
 A `Cache:` wake is not a handover: it says to re-arm the watcher and end the turn, which keeps the prompt cache warm

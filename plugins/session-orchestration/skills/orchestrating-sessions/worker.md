@@ -316,8 +316,9 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
 
 ## Handing off at your context mark
 
-In the coordinator app the mark prints no command and `swarm session handover` refuses: write the handoff and end your turn on the
-last line the mark gives; the app asks for it ([app.md](../../interfaces/app.md), Handover). Everywhere else:
+In the coordinator app the mark prints no command and `swarm session handover` refuses: write the handoff, say
+nothing about it in chat and go on with the task until the app asks for it; only one with no progress ends your turn,
+on the last line the mark gives ([app.md](../../interfaces/app.md), Handover). Everywhere else:
 
 The context-watch hook's soft line says how (the handoff heading, the command): write the handoff, then hand yourself
 over with `swarm session handover --self -- '<next step>'`, coordinator or not. On a task that changes
