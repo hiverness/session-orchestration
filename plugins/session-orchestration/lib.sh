@@ -528,6 +528,8 @@ detect_host() {
 #                       (start_session); the status doesn't see one (person only)   default false
 #   start.handover      propose | at_once: a Claude Code Desktop coordinator's handover the user didn't ask for (the
 #                       context mark) starts its successor as a card the user starts, or at once (person only)   default propose
+#   start.pin           true | false: a Claude Code Desktop coordinator pins its own session in the sidebar when it takes
+#                       the coordinator's name (person only)            default true
 #   handover.archive_idle  true | false: a Claude Code Desktop successor archives the old coordinator even when idle
 #                       sessions it started are still linked (they go with it); only running ones keep it (person
 #                       only)                                           default false
@@ -988,7 +990,7 @@ DOCS_WATCH_PLUGIN_DOC=plugins/session-orchestration/writing-instructions.md
 config() {
   local key=${1:-} v ok=
   case $key in
-    tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
+    tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|start.pin|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
     features.retro|features.remote|features.mail|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups|retro.bug_hunt.schedule|retro.bug_hunt.cap|retro.bug_hunt.repos|retro.waste.cap|retro.waste.projects) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.split.sessions|plan.split.start|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
@@ -1004,7 +1006,7 @@ config() {
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,closed,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover start.pin handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,closed,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -1015,7 +1017,7 @@ config() {
     tasks.example|tasks.branch|worktrees.command) [[ $v != *[\`$'\n']* ]] && ok=1 ;;
     default_branch) [[ $v =~ ^[A-Za-z0-9._/-]+$ ]] && ok=1 ;;
     approvals.from_ancestor) case $v in true|all|false) ok=1 ;; esac ;;
-    approvals.delegate|approvals.pr_create|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.mail|features.answers|features.docs_watch|features.review_watch|features.pr_triage|features.phone_inbox|plan.enabled|start.sidebar|handover.archive_idle) case $v in true|false) ok=1 ;; esac ;;
+    approvals.delegate|approvals.pr_create|features.accounts|features.accounts_weekly_switch|features.retro|features.remote|features.mail|features.answers|features.docs_watch|features.review_watch|features.pr_triage|features.phone_inbox|plan.enabled|start.sidebar|start.pin|handover.archive_idle) case $v in true|false) ok=1 ;; esac ;;
     retro.scope) case $v in project) ok=1 ;; plugin|both) local pr; ok=1
       # plugin scope has one home: feedback.repo_dir's root when that is set, so all-project numbers are measured once
       pr=$(plugin_root) && [ "$pr" != "$(find_root)" ] &&
@@ -1084,7 +1086,7 @@ config() {
     docs_watch.files) local pr; pr=$(plugin_root) && [ "$pr" = "$(find_root)" ] && [ -f "$pr/$DOCS_WATCH_PLUGIN_DOC" ] && echo "$DOCS_WATCH_PLUGIN_DOC" ;;
     docs_watch.pattern) echo "$DOCS_WATCH_PATTERN" ;;
     approvals.delegate) [ -n "$v" ] && echo false || echo true ;;   # a mistyped value fails closed
-    features.pr_triage) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; ui.language) echo en ;; messages) echo none ;;
+    features.pr_triage|start.pin) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; ui.language) echo en ;; messages) echo none ;;
     start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;;
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|retro.bug_hunt.*|retro.waste.*|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out

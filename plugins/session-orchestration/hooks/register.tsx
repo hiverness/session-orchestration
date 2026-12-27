@@ -57,6 +57,7 @@ const handedResult = atom({ plugin: 'session-orchestration', key: 'handedResult'
 const perms = atom({ plugin: 'session-orchestration', key: 'perms' } as const, [])
 const terminal = atom({ plugin: 'session-orchestration', key: 'terminal' } as const, 'plain')
 const inboxWatched = atom({ plugin: 'session-orchestration', key: 'inboxWatched' } as const, null)
+const selfPinned = atom({ plugin: 'session-orchestration', key: 'selfPinned' } as const, false)
 const answers = atom({ plugin: 'session-orchestration', key: 'answers' } as const, [])
 const snoozed = atom({ plugin: 'session-orchestration', key: 'snoozed' } as const, [])
 const laterOpen = atom({ plugin: 'session-orchestration', key: 'laterOpen' } as const, null)
@@ -2464,7 +2465,7 @@ async function nameCoordinator($: EngineInterface) {
   if (held === 'held') return `Another live session (${holder.slice(0, 8)}) holds "${name}": a coordinator already runs. Stop here and ask the user which session coordinates; don't coordinate beside it.`
   if (held !== 'free') return `Couldn't check whether another session holds "${name}" (${held || 'no answer'}), so this session keeps its name: call open_pane again.`
   await update($, naming, () => name) // a command can't run inside the tool call: turn.complete runs it
-  return `This session becomes "${name}" when this turn ends: put that name in briefs.${await desktopTitle($, name)}`
+  return `This session becomes "${name}" when this turn ends: put that name in briefs.${await desktopTitle($, name)}${await desktopPin($, name)}`
 }
 // Desktop's sidebar row keeps its own title through /rename: a handover left rows with the same coordinator title.
 // Only a coordinator's names (NAME, NAME-prev-K): a task session has no sidebar row. Set here, so the model makes no
@@ -2477,6 +2478,20 @@ async function desktopTitle($: EngineInterface, name: string) {
   // refused by the user or a rule: naming the call again would ask twice
   if (r?.deny !== undefined) return ` Its Claude Code Desktop sidebar title stays as it is: setting it to "${name}" was refused (${r.deny}).`
   return r && !r.isError ? '' : ` That leaves its Claude Code Desktop sidebar title as it is: also call mcp__ccd_session_mgmt__set_session_title (ToolSearch it) with session_id "self" and title "${name}".`
+}
+// Desktop: a coordinator pins its own sidebar row when it takes NAME (a fresh one in open_pane, a successor in
+// name_session), unless config start.pin is false. Asked once per session, whatever came of it,
+// so the user's unpin or refusal holds.
+async function desktopPin($: EngineInterface, name: string) {
+  if (!name.endsWith('-coordinator') ||
+    !(await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined))?.startsWith('claude-desktop') || await read($, selfPinned)) return ''
+  // a failed read pins nothing: the user may have turned it off
+  const cwd = await projectRoot($)
+  if ((await runStatus($, ['config', 'get', 'start.pin'], cwd ? { cwd } : {})) !== 'true') return ''
+  await update($, selfPinned, () => true)
+  const r = await $.tool.call({ tool: 'mcp__ccd_sidebar__set_pinned', session_id: 'self', pinned: true }).catch(() => undefined)
+  if (r?.deny !== undefined) return ` It stays unpinned in the Claude Code Desktop sidebar: the pin was refused (${r.deny}), so don't pin it yourself, at \`swarm coord await done\` either.`
+  return r && !r.isError ? '' : ' It isn\'t pinned in the Claude Code Desktop sidebar: also call mcp__ccd_sidebar__set_pinned (ToolSearch it) with session_id "self" and pinned true; if that fails too, go on without it.'
 }
 // A pane answer is submitted as the user's prompt in this session, so it reaches the coordinator only from the pane of
 // the session holding its name: from a task session's pane (/coordinator run there), or an old or next coordinator's
@@ -2944,7 +2959,7 @@ export const register: Register = on => {
       return { deny: `name_session: a "-coordinator" name is the coordinator's (open_pane gives it); a successor takes it only as "${name}-next" once no other live session holds it.` }
     }
     await update($, naming, () => name)
-    return { result: `This session becomes "${name}" when this turn ends.${await desktopTitle($, name)}` }
+    return { result: `This session becomes "${name}" when this turn ends.${await desktopTitle($, name)}${await desktopPin($, name)}` }
   })
 
   // A worker's message without SendMessage's 2K schema: to a received `from`, else to this project's live

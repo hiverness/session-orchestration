@@ -64,7 +64,7 @@ result seen.
 ## What the status reads here
 
 - `CLAUDE_CODE_ENTRYPOINT` starting `claude-desktop`, read by session-init's line, `swarm model pick` and `swarm session launch` under
-  `start.sidebar`, `swarm coord successor`'s app call, the title note in `name_session`, and retro's entrypoint.
+  `start.sidebar`, `swarm coord successor`'s app call, the title and pin in `name_session` and `open_pane`, and retro's entrypoint.
 - The app's session records, `~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` (macOS
   only), for `swarm session peek`, `swarm session dir` and `swarm session diff local_…`, the Other sessions lines, and the `local_` map in
   `verify-approval.sh`.
@@ -175,6 +175,10 @@ The old coordinator's side ([handover.md](../skills/orchestrating-sessions/hando
 - `name_session` (and `open_pane`, when it names you) also sets your sidebar title, which keeps its own through a
   rename (`mcp__ccd_session_mgmt__set_session_title`). Its result names that call only when the app's tool was
   missing or failed: make it then.
+- Taking a `-coordinator` name (`open_pane`, or a successor's `name_session`) also pins your session in the sidebar,
+  once (`mcp__ccd_sidebar__set_pinned`), unless the user sets `"start": {"pin": false}` in their
+  `.claude/coordination.local.json`. With it off, a successor still takes over a pin its predecessor had (Succeeding):
+  the user unpins that row too. A result that says it isn't pinned names the call: try it once, then go on.
 - No terminal closes when you are idle: your successor archives you, or tells the user to.
 - Pass the printed `start_session` call's prompt unchanged: an answer the user gave you verifies for the successor
   only because your own call sent that prompt (Succeeding, below).

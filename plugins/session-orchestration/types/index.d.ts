@@ -138,6 +138,8 @@ declare module 'claude-code' {
       details: boolean
       // The review inbox open_pane watched in this session: a reopen doesn't watch it again (or repeat its line).
       inboxWatched: string | null
+      // This session asked Claude Code Desktop to pin it (register.tsx desktopPin): it doesn't ask again, so the user's unpin holds.
+      selfPinned: boolean
       // How many pane answers wait to go out together as one prompt (register.tsx holdAnswer).
       heldAnswers: number
       // The asks of nested projects that opted in (swarm coord nested), read each minute: each project's
