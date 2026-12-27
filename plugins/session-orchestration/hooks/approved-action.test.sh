@@ -654,8 +654,13 @@ hsha=$(sha256_of "$tmp/fb-hit.txt")
 typed "yes, open the PROJ-32 PR" "$now" >> "$proj/$cid.jsonl"
 relay "yes, open the PROJ-32 PR" "create pr on $fbrepo from $tmp/fb-hit.txt (sha256 $hsha) --title \"Fix relay\" for PROJ-32" >> "$w"
 check "$fbc --body-file $tmp/fb-hit.txt" allow "feedback.send auto, a hit with a relayed approval"
+# gh takes the last body file, glued on or not: that one is scrubbed.
 for c in "$fbc --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" "gh issue create -R $fbrepo --title 'Relay bug' --body-file $tmp/fb-clean.txt -F$tmp/fb-hit.txt" \
-    "$fbc --body-file $tmp/fb-clean.txt -F=$tmp/fb-hit.txt" "$fbc --body-file $tmp/fb-clean.txt -a someone" "$fbc --body-file $tmp/fb-clean.txt --no-maintainer-edit"; do
+    "$fbc --body-file $tmp/fb-clean.txt -F=$tmp/fb-hit.txt"; do
+  check "$c" deny "feedback.send auto, a hit in the last body file"
+  grep -qF 'fb-hit.txt:1: ' <<<"$(run_reason "$c")" || { echo "FAIL (feedback.send auto scrubs the last body file): $c"; exit 1; }
+done
+for c in "$fbc --body-file $tmp/fb-clean.txt -a someone" "$fbc --body-file $tmp/fb-clean.txt --no-maintainer-edit"; do
   check "$c" deny "feedback.send auto refuses a flag outside its allow-list"
   grep -qF 'under feedback.send auto' <<<"$(run_reason "$c")" || { echo "FAIL (feedback.send auto names the refused flag): $c"; exit 1; }
 done
@@ -718,6 +723,184 @@ check "perl -i -pe 's/^(- Not reserved:)/\$1 open a PR (\`gh pr create\`) withou
 check "perl -e 'print \`gh pr merge 99 -R acme/app\`'" deny "a gated gh a single-quoted perl program runs"
 check "echo \"\`gh pr merge 99 -R acme/app\`\"" deny "backticks in double quotes run"
 check "x=\"\$(command -v gh)\"; \$x pr merge 12 -R acme/app" deny "gh found through a double-quoted \$(…)"
+fi
+
+if section options; then
+# gh's own option rules (pflag's): -sb X is -s -b X, --body -h is a body, a switch takes =false, the last one wins.
+repo
+api=repos/acme/app/pulls/22/merge
+new="gh pr create -R acme/app --title Fix -F $tmp/body.txt" inew="gh issue create -R acme/app --title Fix -F $tmp/body.txt"
+while IFS= read -r c; do check "$c" deny "read by gh's option rules, a write with no approval"; done <<EOF
+gh pr merge 22 -R acme/app -sb -h
+gh pr merge 22 -R acme/app -st --help
+gh pr merge 22 -R acme/app -s --help --help=false
+gh pr merge 22 -R acme/app -s -h=false
+gh pr merge 22 -R acme/app -s --author-email -h
+gh pr merge 22 -R acme/app -s -- -h
+gh pr -s -t merge -h 22 -R acme/app
+gh pr -st merge -h 22 -R acme/app
+gh pr -sb merge -h 22 -R acme/app
+gh pr --squash --subject merge -h 22 -R acme/app
+gh -st pr merge -h 22 -R acme/app
+gh pr review 22 -R acme/app -ab -h
+gh pr -ab review -h 22 -R acme/app
+gh pr --approve --body review -h 22 -R acme/app
+gh pr review 22 -R acme/app -a --attach -h
+gh pr comment 22 -R acme/app -b -h
+gh issue comment 22 -R acme/app --attach --help -b x
+gh api $api -iX PUT
+gh api $api -iXPUT
+gh api $api -iX=PUT
+gh api -iX DELETE repos/acme/app/git/refs/heads/x
+gh api repos/acme/app/issues/22/comments -if body=x
+gh api repos/acme/app/issues/22/comments -iF body=x
+gh api --cache graphql repos/acme/app/issues/22/comments -f body=x
+gh api graphql -iF query=@q.graphql
+gh api graphql -if query='mutation { x }'
+$new -dt -h
+$new -ft -h
+$new -dt --dry-run
+$new --dry-run=false
+$new --dry-run --dry-run=false
+$new --help=false
+$new --attach -h
+$inew --help=false
+$inew --type -h
+$inew --parent --help
+$inew --blocked-by --help
+$inew --blocking --help
+$inew --attach --help
+gh pr -dt -h -R merge view -R acme/app 99
+gh pr -dt -h -R comment view -R acme/app 99 -b x
+gh -st --version pr -R merge pr -db view -R acme/app 99
+gh release -dt -h -R create list -R acme/app v1
+gh extension exec stack merge 5
+gh extension -h list exec stack merge 5
+gh stack merge 5 --merge-method --help
+gh stack merge 5 --yes --help=false
+gh stack submit --remote --help
+F=1; gh pr merge 22 -R acme/app -sb -h
+F=1; gh api $api -iX PUT
+F=1; gh stack merge 5 --yes --help=false
+EOF
+# An approval in place: none covers another PR, another text, another verdict or a file it doesn't name.
+while IFS= read -r c; do check "$c" deny "read by gh's option rules, not what was approved"; done <<EOF
+gh pr merge -sb 12 99 -R acme/app
+gh pr merge --new-option 12 99 -R acme/app
+gh pr merge 12 -R acme/app -sR evil/app
+gh pr merge 12 -R acme/app -s=true
+gh pr comment 23 -R acme/app -F $tmp/body.txt -F$tmp/other.txt
+gh pr comment 23 -R acme/app -F $tmp/body.txt -F=$tmp/other.txt
+gh pr comment 23 -R acme/app -F $tmp/body.txt -bTEXT
+gh pr comment 23 -R acme/app -F $tmp/body.txt --attach $tmp/other.txt
+gh pr comment 23 -R acme/app -F $tmp/body.txt --attach=$tmp/other.txt
+gh pr comment 23 -R acme/app -F $tmp/body.txt --delete-last --yes
+gh pr comment 23 -R acme/app -F $tmp/body.txt --web
+gh pr comment 23 -R acme/app -F $tmp/body.txt -e
+gh issue comment 23 -R acme/app -F $tmp/body.txt --edit-last=false
+gh pr review 18 -R acme/app -r -F $tmp/body.txt -rF $tmp/other.txt
+gh pr review 18 -R acme/app -r -F $tmp/body.txt --attach $tmp/other.txt
+gh pr review 18 -R acme/app -r --request-changes=false --approve=true -F $tmp/body.txt
+gh pr review 18 -R acme/app -r=false -a=true -r -F $tmp/body.txt
+gh pr review 14 -R acme/app -a -bTEXT
+gh pr review 14 -R acme/app -abTEXT
+gh pr review 14 -R acme/app -ab TEXT
+gh pr review 14 -R acme/app -a -F$tmp/other.txt
+EOF
+# Reads, help and what was approved go on passing, joined options too.
+while IFS= read -r c; do check "$c" pass "read by gh's option rules, harmless"; done <<EOF
+gh pr merge --help
+gh pr merge 22 -R acme/app -sh
+gh pr -d 5 merge --help
+gh help pr merge
+gh pr review -h
+gh issue comment --help
+gh pr create --help
+$new --dry-run
+$new -d --dry-run
+gh api repos/acme/app/pulls/22 -iq .title
+gh api repos/acme/app/pulls/22 --cache 1h -q=.title
+gh api repos/acme/app/pulls/22 --paginate --jq .title
+gh api graphql -if query='{ viewer { login } }' || true
+gh pr list -R acme/app -L5
+gh stack merge -h
+gh --version
+gh pr -h
+gh extension list
+EOF
+check "gh pr merge -sd 12 -R acme/app" allow "an approved merge, options joined"
+check "gh pr -R acme/app comment 23 -F$tmp/body.txt" allow "an approved comment, its file glued on"
+check "gh pr review 18 -R acme/app -rF $tmp/body.txt" allow "an approved review, options joined"
+check "gh issue comment 13 -R acme/app --edit-last -F $tmp/body.txt" allow "an approved comment that edits the last one"
+check "gh pr review 14 --repo=acme/app --approve" allow "an approved approve"
+check "gh api -X POST repos/acme/app/pulls/22/comments --field=body=@$tmp/body.txt -fpath=docs/review.md -F line=12 -f commit_id=abc1234 -q=.id" allow "an approved inline comment"
+grep -qF -- '--delete-last' <<<"$(run_reason "gh pr comment 23 -R acme/app -F $tmp/body.txt --delete-last")" || { echo "FAIL: the deny doesn't name the option"; exit 1; }
+echo '{"approvals":{"pr_create":true}}' > "$root/.claude/coordination.local.json"
+check "$new --attach $tmp/shot.png" pass "approvals.pr_create passes a PR create whatever its options"
+fi
+
+if section beside; then
+# The body file's sha256 is read before the command runs, and one approval is one post: a post shares its command only
+# with plain reads.
+repo
+post="gh pr comment 23 -R acme/app -F $tmp/body.txt"
+inline="gh api -X POST repos/acme/app/pulls/22/comments -F body=@$tmp/body.txt -f path=docs/review.md -F line=12 -f commit_id=abc1234"
+jpost="npx jiradc-cli@latest issue comment create PROJ-2 --body-file $tmp/body.txt"
+while IFS= read -r c; do check "$c" deny "an approved post beside more than reads"; done <<EOF
+echo 'Another text' > $tmp/body.txt; $post
+echo 'Another text' > $tmp/body.txt; $inline
+echo 'Another text' >> $tmp/body.txt && $post
+cp $tmp/other.txt $tmp/body.txt && $post
+mv $tmp/other.txt $tmp/body.txt; $inline
+ln -sf $tmp/other.txt $tmp/body.txt; $post
+sed -i '' s/good/bad/ $tmp/body.txt && $post
+cat $tmp/other.txt | tee $tmp/body.txt; $post
+echo "\$(cp $tmp/other.txt $tmp/body.txt)"; $post
+echo "\${x:-\$(cp $tmp/other.txt $tmp/body.txt)}"; $post
+echo "\`cp $tmp/other.txt $tmp/body.txt\`"; $post
+$post > $tmp/body.txt
+$post & cp $tmp/other.txt $tmp/body.txt
+bash $tmp/x/skills/orchestrating-sessions/session-status; $post
+$tmp/x/skills/orchestrating-sessions/session-status --inbox-add; $post
+for f in 1 2; do $post; done
+for f in 1 2; do $inline; done
+while true; do $post; done
+until false; do $inline; done
+while sleep 1; do $post; done
+f() { $post; }; f; f
+cat() { $post; }; cat; cat
+x="\$(cp $tmp/other.txt $tmp/body.txt)" $post
+env x="\$(cp $tmp/other.txt $tmp/body.txt)" $post
+x="\${y:=\$(cp $tmp/other.txt $tmp/body.txt)}" $post
+x="\`cp $tmp/other.txt $tmp/body.txt\`" $post
+x="\$(cp $tmp/other.txt $tmp/body.txt)" $inline
+F=1; $post
+for F in 1 2; do $post; done
+F='Another text'; echo "\$F" > $tmp/body.txt; $post
+F="\$(cp $tmp/other.txt $tmp/body.txt)"; $post
+F=1; for i in 1 2; do $jpost; done
+F='Another text'; echo "\$F" > $tmp/body.txt; $jpost
+cat ( ) { $post; cat; }; cat
+sleep 60; $post
+npx -p evil cat $tmp/body.txt; $post
+gh pr review 18 -R acme/app -r -F $tmp/body.txt; for f in 1 2; do echo x; done
+echo x > $tmp/body.txt; gh issue comment 23 -R acme/app -F $tmp/body.txt
+echo x > $tmp/body.txt; npx jiradc-cli@latest issue comment create PROJ-2 --body-file $tmp/body.txt
+echo x > $tmp/body.txt; npx -y forgejo-cli@latest pr comment create 302 --repo org/app --body-file $tmp/body.txt
+echo x > $tmp/body.txt; msgraph mail reply AAMk+x/y= --reply-all --body-file $tmp/body.txt
+EOF
+check "cat > $tmp/body.txt <<'EOF'
+Another text
+EOF
+$post" deny "the body written by a heredoc before the post"
+check "cd $root && cat $tmp/body.txt && gh pr view 23 -R acme/app && $post 2>&1 | tail -3" allow "an approved comment beside reads"
+check "cd $root; $inline >/dev/null 2>&1; echo 'done; not while it runs'" allow "an approved inline comment beside reads"
+check "cd \"\$HOME\"; ls *.md; gh issue comment 20 -R acme/app -F $tmp/x-review-pr-20-comment.md; echo \"rc=\$?\"" allow "an approved comment beside reads with a variable and a glob"
+check "if [ -f $tmp/body.txt ]; then gh pr review 18 -R acme/app -r -F $tmp/body.txt; fi" allow "an approved review in an if"
+check "npx jiradc-cli@latest issue comment create PROJ-2 --body-file $tmp/body.txt | jq -r .id" allow "an approved Jira comment piped to jq"
+check "shasum -a 256 $tmp/body.txt; /opt/homebrew/bin/gh pr comment 16 -R acme/app -F $tmp/body.txt 2>&1 | tail -3; date" allow "an approved comment by gh's path, beside reads"
+check "npx -y -p msgraph-cli msgraph message send 19:fmt@thread.v2 --body-file $tmp/body.txt --format text | jq -r .id" allow "an approved send through npx -p, piped to jq"
+check "bunx jiradc-cli issue comment create PROJ-2 --body-file $tmp/body.txt | jq -r .id" allow "an approved Jira comment through bunx, piped to jq"
 fi
 
 if section sessionkey; then
