@@ -115,7 +115,8 @@ retired session from `ps`: an attached background session runs as `claude bg-spa
 2. Wake a retired one: `claude --bg --resume <full id> '<task key>: a message follows; act only on what it says'`; it
    wakes the same id and is reachable at once. A short id here can start a copy that never runs the prompt.
    `claude attach` also works.
-3. `SendMessage` it the message you meant to send.
+3. `SendMessage` it the relay or short note. Not for a new task: that skips steps 2-3 (resuming.md, Reviving a retired
+   session).
 
 **`claude stop` fails on an asleep background session** with "couldn't confirm <id> was stopped — the background
 service may be restarting", and retrying doesn't help: wake it with the closing note, as resuming.md says.

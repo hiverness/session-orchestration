@@ -85,7 +85,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | Verb | Call here |
 |------|-----------|
 | Start a worker | The app's `start_session` (name, kind, brief): a worktree `.worktrees/NAME` on branch NAME, model and effort from `swarm model pick`. In the page: New task |
-| Message a session | The coordinator: the app's `send`, to a role wherever it runs; `hold: true` for a note that needs no action (Held messages). A worker: `reply` with `report` (the replies-folder report the app's board reads); `hold: true` on a done with no decision, held for an app coordinator as in a terminal |
+| Message a session | The coordinator: the app's `send`, to a role wherever it runs; `hold: true` for a note that needs no action (Held messages). New work for a role idle over an hour holding over about 100K tokens goes to a fresh session instead (the app's `stop`, then `start_session` with its replies file as the brief); a relayed approval or a one-line note still goes to it (orchestrating-sessions' resuming.md, the 2026-12-27 rule). A worker: `reply` with `report` (the replies-folder report the app's board reads); `hold: true` on a done with no decision, held for an app coordinator as in a terminal |
 | Wake a session | The app's `send`: an asleep role wakes on a message (the same session id) |
 | Stop a session | The app's `stop` |
 | List sessions | The app's `list_sessions`, or its Team view: every role of the project, wherever it runs, by state (needs you, working, idle, asleep); Past work lists finished ones. `last`, on a worker awake in the app: the end of its last turn's reply and when that turn ended. It is gone once the app puts the worker to sleep (idle for `HIVEMIND_SLEEP_MIN`, 60 minutes by default), with `all: true` too: read its replies file then. Where the tool takes `all` (hivemind #109), an asleep role a `send` would wake, with nothing held, is only a name under `asleep`; `all: true` gives every role in full |
@@ -261,7 +261,7 @@ the header shows each account's usage. New task picks the account; the coordinat
 default its own, and features/accounts.md's rule holds: keep a task under your account unless the user names
 another. A move resumes a role under the account it ran under. A role live under an account not in the list is shown
 read-only (an asleep one isn't: only the app's accounts' `claude agents` are read). To work with it, add the account
-and restart the app, or move it: `swarm session send --here ID TEXT` (features/accounts.md; needs `features.accounts`),
+and restart the app, or move it: `swarm session send --here --note ID TEXT` (features/accounts.md; needs `features.accounts`),
 run under one of the app's accounts, resumes it there with TEXT; message it once that turn ends.
 
 ## Remote Control

@@ -69,7 +69,7 @@ back to yours, even from an account a pick chose.
 - **Messages and approvals** to a live session under another account go to its `uds:` address. A relay goes straight
   there, no move first: the approval hook and `verify-approval.sh` already check the coordinator in every account.
 - **Moving a session to your account** (the user wants it moved, or it has no live socket): `swarm
-  --send-when-idle --here <id> "<note>"`, in the background. It waits until the session is idle, stops it under its
+  --send-when-idle --here --note <id> "<note>"`, in the background. It waits until the session is idle, stops it under its
   account and resumes it under yours with the same id and name (a retired one is just resumed here). The note
   approves nothing ("moved to the coordinator's account; a message follows; act only if it verifies"); the approval
   goes by message after the move, never in the note. Waiting on a prompt there: exit 3, as below.
