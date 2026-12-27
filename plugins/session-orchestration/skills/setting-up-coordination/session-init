@@ -570,7 +570,7 @@ if [ "$mode" = check ]; then
                 # --check only reads config: one merge serves the lookups below, its warnings reported with theirs
                 coord_memo=$(coord_json 2>>"$wf") coord_memo_pwd=$PWD
                 t=$(config tracker 2>>"$wf") h=$(config host 2>>"$wf") d=$(config approvals.delegate 2>>"$wf") pc=$(config approvals.pr_create 2>>"$wf")
-                st=$(config start.mode 2>>"$wf") sa=$(config start.kinds.feedback_apply 2>>"$wf") sb=$(config start.sidebar 2>>"$wf")
+                st=$(config start.mode 2>>"$wf") sa=$(config start.kinds.feedback_apply 2>>"$wf") sb=$(config start.sidebar 2>>"$wf") pn=$(config start.pin 2>>"$wf")
                 a=$(config features.accounts 2>>"$wf") r=$(config features.review_inbox 2>>"$wf")
                 te=$(config terminal 2>>"$wf") m=$(config messages 2>>"$wf") no=$(config features.notify 2>>"$wf") rt=$(config features.retro 2>>"$wf")
                 rm_=$(config features.remote 2>>"$wf") ml=$(config features.mail 2>>"$wf") an=$(config features.answers 2>>"$wf") pi=$(config features.phone_inbox 2>>"$wf")
@@ -594,6 +594,7 @@ if [ "$mode" = check ]; then
                 [ "$pc" = true ] && pc=on || pc=off
                 [ "$sa" = "$st" ] || st=$st,feedback_apply:$sa   # the per-kind override, only where it differs
                 [ "$sb" != true ] || st=$st,sidebar   # start.sidebar on: tasks may start as Desktop sidebar sessions
+                [ "$pn" != false ] || st=$st,pin:off   # start.pin off: a Desktop coordinator doesn't pin itself
                 [ "$(config start.handover 2>>"$wf")" != at_once ] || st=$st,handover:at_once   # a handover starts its successor without a click
                 f= docs=()
                 # The host's doc (interfaces/README.md): every session runs on Claude Code; Desktop's extends the CLI's.

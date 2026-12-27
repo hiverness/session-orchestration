@@ -114,6 +114,60 @@ test('open_pane names the coordinator <project>-coordinator', async ($, on) => {
   await ui.unmount()
 })
 
+const UNPINNED = ' It isn\'t pinned in the Claude Code Desktop sidebar: also call mcp__ccd_sidebar__set_pinned (ToolSearch it) with session_id "self" and pinned true; if that fails too, go on without it.'
+for (const [via, how, answer, tail] of [
+  ['open_pane', 'pinned', { result: 'ok' }, ''],
+  ['name_session', 'pinned', { result: 'ok' }, ''],
+  ['open_pane', 'the app threw', undefined, UNPINNED],
+  ['name_session', 'an error', { result: 'no such tool', isError: true }, UNPINNED],
+  ['name_session', 'refused', { deny: 'the user said no' }, ' It stays unpinned in the Claude Code Desktop sidebar: the pin was refused (the user said no), so don\'t pin it yourself, at `swarm coord await done` either.'],
+] as const) test(`a Desktop coordinator pins itself once as it takes its name, unless start.pin is off (${via}, ${how})`, async ($, on) => {
+  mock.clock(on)
+  on('command.run', { command: 'rename' }, async () => ({ text: 'renamed' }))
+  on('session.id', async () => ({ value: 'sess-c' }))
+  let entry = 'cli'
+  on('env.get', async (_, e) => ({ value: e.name === 'CLAUDE_CODE_ENTRYPOINT' ? entry : undefined }))
+  let pin = 'true\n' // what `swarm config get start.pin` prints, unset or on
+  let reads = 0
+  on('process.run', async (_, e) => {
+    if (e.argv.includes('start.pin')) reads++
+    return { value: { exitCode: 0, stdout: e.argv.includes('start.pin') ? pin : e.argv.includes('root') ? '/work/myproj' : e.argv.includes('name-check') ? 'free next\n' : '',
+      stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  on('turn.complete', async () => ({ text: '' }))
+  on('tool.call', { tool: 'mcp__ccd_session_mgmt__set_session_title' }, async () => ({ result: 'ok' }))
+  const pins: unknown[] = []
+  on('tool.call', { tool: 'mcp__ccd_sidebar__set_pinned' }, async (_, e) => {
+    pins.push([e.session_id, e.pinned])
+    if (!answer) throw new Error('app gone')
+    return answer
+  })
+  const name = async (n: string) => (await $.tool.call({ tool: 'mcp__session-orchestration__name_session', name: n })).result
+  const take = async () => via === 'name_session' ? name('myproj-coordinator') : (await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })).result
+  const named = via === 'name_session' ? 'This session becomes "myproj-coordinator" when this turn ends.'
+    : 'Coordinator pane open. This session becomes "myproj-coordinator" when this turn ends: put that name in briefs.'
+  expect(await take()).toBe(named)
+  expect([pins, reads]).toEqual([[], 0]) // another host: nothing new
+  entry = 'claude-desktop'
+  for (const off of ['false\n', '']) { // turned off, or no answer
+    pin = off
+    expect(await take()).toBe(named)
+  }
+  expect(pins).toEqual([])
+  pin = 'true\n'
+  await name('myproj-coordinator-prev-2')
+  await name('PROJ-1-fix')
+  expect(pins).toEqual([]) // only the coordinator's own name
+  expect(await take()).toBe(`${named}${tail}`)
+  expect(await take()).toBe(named) // asked once, whatever came of it
+  expect(pins).toEqual([['self', true]])
+  if (via === 'name_session') return
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  await ui.press({ key: 'refresh' }) // joins the sweep the open started
+  await ui.unmount()
+})
+
 test('open_pane watches the review inbox once and says whether its decisions wake the session', async ($, on) => {
   mock.clock(on)
   let url = 'https://claude.ai/artifact/Inbox_1'

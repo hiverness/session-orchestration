@@ -4327,6 +4327,16 @@ echo '{"start":{"sidebar":true}}' > "$a/.claude/coordination.local.json"
 echo '{"start":{"sidebar":true}}' > "$b/.claude/coordination/coordination.json"
 [ "$(cfg "$a" start.sidebar)" = true ] && [ "$(cfg "$b" start.sidebar)" = false ] ||
   { echo "config start.sidebar: $(cfg "$a" start.sidebar) $(cfg "$b" start.sidebar)"; exit 1; }
+# start.pin: a person key, on unless the person's file turns it off
+echo '{}' > "$a/.claude/coordination.local.json"
+echo '{"start":{"pin":false}}' > "$b/.claude/coordination/coordination.json"
+[ "$(cfg "$a" start.pin)" = true ] && [ "$(cfg "$b" start.pin)" = true ] &&
+  echo '{"start":{"pin":true}}' > "$a/.claude/coordination.local.json" && [ "$(cfg "$a" start.pin)" = true ] &&
+  echo '{"start":{"pin":false}}' > "$a/.claude/coordination.local.json" && [ "$(cfg "$a" start.pin)" = false ] &&
+  grep -qx 'active: .* start=read_only,pin:off terminal=.*' <<<"$(init "$a" --check)" &&
+  echo '{"start":{"pin":"off"}}' > "$a/.claude/coordination.local.json" &&
+  grep -qx 'warning: config start.pin=off is not valid: using the default' <<<"$(init "$a" --check)" ||
+  { echo "config start.pin: $(cfg "$a" start.pin) $(cfg "$b" start.pin)"; exit 1; }
 # a mistyped override is named by --check, not dropped silently
 echo '{"start":{"kinds":{"feedback_apply":"atonce"}}}' > "$a/.claude/coordination.local.json"
 grep -qx 'warning: config start.kinds.feedback_apply=atonce is not valid: using the default' <<<"$(init "$a" --check)" ||
