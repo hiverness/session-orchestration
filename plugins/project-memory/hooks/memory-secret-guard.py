@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse secret guard for project memory and friction case writes (called by memory-secret-guard.sh)."""
+"""Guard for project memory and friction case writes (called by memory-secret-guard.sh). Before the tool runs it refuses
+secrets, and an Edit or Write that adds a dated entry to a memory index with topic files. What a Bash command will write
+can't be read from its text, so the index is measured before it and again after it, and growth is told to the session."""
 from collections import Counter
 import glob as glob_mod
 import importlib.machinery
@@ -9,6 +11,7 @@ import os
 import re
 import shlex
 import sys
+import time
 
 IS_DARWIN = sys.platform == "darwin"
 PROJECT_MEM_LINE_RE = re.compile(r"^[^`\n]*[Pp]roject memory[^`\n]*:[^\S\n]*`([^`\n]+)`")
@@ -20,6 +23,10 @@ SHELL_OP_RE = re.compile(r"&>>?|>>?[|&]?|<<<|<<|<&|<|\|\||&&|;;|[;&|()\n]")
 # The lookbehind starts a match at a token's start only, so a long token is scanned once, not from every character.
 EMBEDDED_MD_RE = re.compile(r"""(?<![^\s'"`()\[\]{},;<>|&=:])[^\s'"`()\[\]{},;<>|&=:]+\.md\b""")
 HEREDOC_RE = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)\\?([A-Za-z0-9_.-]+)\1""")
+ISO_DATE = r"(?<!\d)20\d\d-\d\d-\d\d(?!\d)"
+# An entry: a list item with a date anywhere, or a line or table row that starts with one.
+ENTRY_RE = re.compile(rf"(?:[-*+]|\d+[.)])\s.*?{ISO_DATE}|[|>\s]*[*_`\[(]*{ISO_DATE}")
+TOPIC_ROW_RE = re.compile(r"[-*+|]\s*\[?`?[\w./-]+\.md\b")  # a row or bullet that starts with a topic file's name
 RESET = "\0reset"  # token between two readings of one command: start again from the session's folder
 
 READ_ONLY_CMDS = {
@@ -118,7 +125,17 @@ def is_in_memory_dir(parent_cmp, expected_mem_dir_cmp):
     return parent_cmp == expected_mem_dir_cmp or parent_cmp == os.path.join(expected_mem_dir_cmp, "archive")
 
 
+TOUCHED = set()  # the memory files is_guarded_path has seen
+
+
 def is_guarded_path(raw, base_cwd, state_dir, mem_indexes):
+    kind = guarded_kind(raw, base_cwd, state_dir, mem_indexes)
+    if kind == "memory":
+        TOUCHED.add(resolve_path(raw, base_cwd))
+    return kind
+
+
+def guarded_kind(raw, base_cwd, state_dir, mem_indexes):
     p = resolve_path(raw, base_cwd)
     if not p:
         return None
@@ -194,8 +211,107 @@ def added_lines(old_text, new_text):
     return out
 
 
+def topic_files(index):
+    """The topic files beside an index; none for a flat memory.md, which holds the entries itself."""
+    try:
+        return sorted(f for f in os.listdir(os.path.join(os.path.dirname(index), "memory")) if f.endswith(".md"))
+    except OSError:
+        return []
+
+
+def read_index(path):
+    """The text of an index with topic files, else None."""
+    if not os.path.isfile(path) or not topic_files(path):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def is_entry(line):
+    return bool(ENTRY_RE.match(line.strip())) and not TOPIC_ROW_RE.match(line.strip())
+
+
+def entries_gained(before, after):
+    """How many dated entries `after` has gained. A changed or merged entry is none, nor is an old line given a date.
+    shortcut: an old entry swapped for an unrelated new one is none either, compare their words if that happens."""
+    added = [ln for ln in added_lines(before, after) if is_entry(ln)]
+    gained = len(added)
+    for ln in added_lines(after, before):
+        words = ln.strip("-*+|. \t")
+        dated = next((a for a in added if words and words in a), None)
+        if is_entry(ln):
+            gained -= 1
+        elif dated:
+            added.remove(dated)
+            gained -= 1
+    return max(gained, 0)
+
+
+def where_entries_go(index):
+    topics = topic_files(index)
+    named = ", ".join([f for f in topics if f != "misc.md"][:20])
+    return (
+        f"the topic file in {os.path.join(os.path.dirname(index), 'memory')}/ whose \"Read when\" matches"
+        + (f" ({named})" if named else "")
+        + ("; none fits: misc.md" if "misc.md" in topics else "")
+    )
+
+
+def snapshot_file(state_dir, tool_use_id):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", tool_use_id or ""):
+        return None
+    return os.path.join(state_dir, "session-orchestration", "index-watch", tool_use_id)
+
+
+def snapshot_indexes(state_dir, tool_use_id, mem_indexes):
+    """Keeps the text of each index a Bash command may write, for after_bash.
+    shortcut: a background command's writes come after after_bash ran, check at a later hook if entries come that way."""
+    snap = snapshot_file(state_dir, tool_use_id)
+    if not snap or not TOUCHED:
+        return
+    paths = set(mem_indexes) | TOUCHED
+    for p in TOUCHED:  # a topic file's index
+        d = os.path.dirname(p)
+        d = os.path.dirname(d) if os.path.basename(d) == "archive" else d
+        paths.add(os.path.join(os.path.dirname(d), "memory.md"))
+    texts = {p: text for p in paths for text in [read_index(p)] if text is not None}
+    if not texts:
+        return
+    try:
+        folder = os.path.dirname(snap)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        for old in os.scandir(folder):  # left by a command that never ended
+            if old.stat().st_mtime < time.time() - 86400:
+                os.unlink(old.path)
+        with open(snap, "w", encoding="utf-8") as fh:
+            json.dump(texts, fh)
+    except OSError:
+        pass  # only the reminder is lost
+
+
+def after_bash(snap, event):
+    with open(snap, encoding="utf-8") as fh:
+        before = json.load(fh)
+    os.unlink(snap)
+    notes = []
+    for index, text in sorted(before.items()):
+        gained = entries_gained(text, read_index(index) or "")
+        if gained:
+            notes.append(
+                f"The project memory index {index} gained {gained} dated line(s) while this command ran. Every "
+                f"session reads the index at its start, so entries don't go there: move the ones you added to the end of "
+                f"{where_entries_go(index)}. Leave every other line as it is; if you put back entries that were there "
+                "before, nothing to do."
+            )
+    if notes:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(notes)}}))
+
+
 def simulate_edits(file_path, edits):
-    """Applies edits to the existing file in memory so partial-line edits are scanned with full line context."""
+    """The file's text before and after the edits, so partial-line edits are scanned with full line context."""
     if not os.path.isfile(file_path):
         return None
     try:
@@ -214,7 +330,7 @@ def simulate_edits(file_path, edits):
                 cur = cur.replace(old_s, new_s or "", 1)
         else:
             return None
-    return added_lines(orig, cur)
+    return orig, cur
 
 
 def target_label(raw):
@@ -452,22 +568,34 @@ def run():
             kinds = ", ".join(dict.fromkeys(k for _, _, k in findings))
             deny(f"Refused: write to {safe_label(label)} looks like a secret ({kinds}). Reword without the secret and retry.")
 
+    def check_index(fp, after):
+        index = resolve_path(fp, cwd)
+        before = read_index(index)
+        if before is not None and entries_gained(before, after):
+            deny(
+                "Refused: this adds a dated entry to the project memory index, which every session reads at its start. "
+                f"Append it to {where_entries_go(index)}. Topic rows, and rewording, merging (in one edit) or removing "
+                "entries already in the index, pass."
+            )
+
     if tool == "Write":
         fp = ti.get("file_path") or ""
         if is_guarded_path(fp, cwd, state_dir, mem_indexes):
             check_and_deny(os.path.basename(fp), target_label(fp))
             check_and_deny(ti.get("content") or "", target_label(fp))
+            check_index(fp, ti.get("content") or "")
 
     elif tool == "Edit":
         fp = ti.get("file_path") or ""
         if is_guarded_path(fp, cwd, state_dir, mem_indexes):
             check_and_deny(os.path.basename(fp), target_label(fp))
             rp = resolve_path(fp, cwd)
-            lines = simulate_edits(rp, [(ti.get("old_string"), ti.get("new_string"), bool(ti.get("replace_all")))])
-            if lines is None:
-                lines = added_lines(ti.get("old_string"), ti.get("new_string"))
+            sim = simulate_edits(rp, [(ti.get("old_string"), ti.get("new_string"), bool(ti.get("replace_all")))])
+            lines = added_lines(*(sim or (ti.get("old_string"), ti.get("new_string"))))
             if lines:
                 check_and_deny("\n".join(lines), target_label(fp))
+            if sim:
+                check_index(fp, sim[1])
 
     elif tool == "MultiEdit":
         fp = ti.get("file_path") or ""
@@ -479,13 +607,12 @@ def run():
                 for ed in (ti.get("edits") or [])
                 if isinstance(ed, dict)
             ]
-            lines = simulate_edits(rp, ed_list)
-            if lines is None:
-                lines = []
-                for old_s, new_s, _ in ed_list:
-                    lines.extend(added_lines(old_s, new_s))
+            sim = simulate_edits(rp, ed_list)
+            lines = added_lines(*sim) if sim else [ln for old_s, new_s, _ in ed_list for ln in added_lines(old_s, new_s)]
             if lines:
                 check_and_deny("\n".join(lines), target_label(fp))
+            if sim:
+                check_index(fp, sim[1])
 
     elif tool == "Bash":
         cmd = ti.get("command") or ""
@@ -753,9 +880,12 @@ def run():
                         check_and_deny(fh.read(), matched_label)
                 except OSError:
                     deny(f"Refused: source file for write to {safe_label(matched_label)} could not be read (failing closed).")
+        snapshot_indexes(state_dir, data.get("tool_use_id"), mem_indexes)
 
 
 def main():
+    if sys.argv[1] == "after":
+        return after_bash(*sys.argv[2:4])
     try:
         run()
     except SystemExit:

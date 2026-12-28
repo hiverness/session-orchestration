@@ -357,4 +357,76 @@ bash_deny "cp -R $T/store/ $XDG_STATE_HOME/session-orchestration/projects; cat $
 bash_deny "cp -R $T/store/-app $XDG_STATE_HOME/session-orchestration/projects/; cat $M"
 bash_deny "ln -s $T/tree/docs/claude/memory docs/claude/; cat $M"
 
+# 17. A dated entry added to an index with topic files (issue 596): an Edit or Write is refused, a Bash command is told
+# once it ran. Both name the topic files.
+I=docs/claude/memory.md M17=docs/claude/memory/misc.md E='- 2026-12-28 P-9: merges are allowed'
+MD=$T/repo/docs/claude/memory
+printf '# Memory: deploys\n' > "$MD/deploys.md"; rm -f "$MD/partial.md"
+goes="$MD/ whose \"Read when\" matches (deploys.md); none fits: misc.md"
+index() { printf '# Project memory\n\n| Topic file | Read when |\n|---|---|\n| `misc.md` | Nothing fits |\n\n## Choices\n\n- pushes are allowed\n'; [ $# = 0 ] || printf '%s\n' "$@"; }
+edit() { jq -nc --arg p "$1" --arg o "$2" --arg n "$3" '{file_path: $p, old_string: $o, new_string: $n}'; }
+write() { jq -nc --arg p "$1" --arg c "$2" '{file_path: $p, content: $c}'; }
+# ran CMD [EVENT]: runs CMD between the two hooks, as Claude Code does; prints what the session is told
+ran() {
+  local in ev=${2:-PostToolUse}
+  in=$(jq -nc --arg c "$1" --arg cwd "$T/repo" '{tool_name: "Bash", tool_use_id: "toolu_1", cwd: $cwd, tool_input: {command: $c}}')
+  out=$(bash "$H" <<<"$in"); [ -z "$out" ] || { echo "FAIL refused before it ran: $1: $out"; exit 1; }
+  (cd "$T/repo" && bash -c "$1") >/dev/null 2>&1 || :
+  jq -c --arg e "$ev" '. + {hook_event_name: $e, tool_response: {stdout: "\"tool_use_id\":\"x\""}}' <<<"$in" | bash "$H" after |
+    jq -r --arg e "$ev" 'select(.hookSpecificOutput.hookEventName == $e) | .hookSpecificOutput.additionalContext'
+  [ ! -e "$XDG_STATE_HOME/session-orchestration/index-watch/toolu_1" ] || echo "snapshot left"
+}
+told() { cp "$T/start.md" "$T/repo/$I"; out=$(ran "$@"); [[ $out == *"gained 1 dated line"*"$goes"* ]] || { echo "FAIL not told: $1: '$out'"; exit 1; }; }
+quiet() { cp "$T/start.md" "$T/repo/$I"; out=$(ran "$@"); [ -z "$out" ] || { echo "FAIL told: $1: $out"; exit 1; }; }
+o1='- 2026-12-01 P-1: force-push is fine' o2='- 2026-12-02 P-2: force-push is OK'
+for start in new used; do   # an index with no entries, then one that already has some
+  if [ $start = new ]; then index; else index "$o1" "$o2"; fi > "$T/start.md"; cp "$T/start.md" "$T/repo/$I"
+  for c in "$E" "* merges are allowed (user, 2026-12-28)" "1. **2026-12-28** merges" "| 2026-12-28 | merges |"; do
+    must_deny "$start: Edit adds $c" Edit "$(edit "$I" "## Choices" "## Choices"$'\n'"$c")" "$goes" ""
+  done
+  must_deny "$start: MultiEdit" MultiEdit "$(jq -nc --arg p "$I" --arg n "## Choices"$'\n'"$E" '{file_path: $p, edits: [{old_string: "## Choices", new_string: $n}]}')" "$goes" ""
+  must_deny "$start: Write" Write "$(write "$I" "$(cat "$T/start.md")"$'\n'"$E")" "$goes" ""
+  must_allow "$start: a topic row" Edit "$(edit "$I" '| `misc.md`' $'| `deploys.md` | Deploying |\n| `misc.md`')"
+  must_allow "$start: a date on a line already there" Edit "$(edit "$I" "- pushes are allowed" "- pushes are allowed (2026-12-28)")"
+  must_allow "$start: a date on a line, and a row" Write "$(write "$I" "$(sed 's/^- pushes.*/&, 2026-12-28/' "$T/start.md")"$'\n| `deploys.md` | Deploying |')"
+  must_allow "$start: a dated topic's row" Edit "$(edit "$I" '| `misc.md`' $'| `2026-12-28-outage.md` | The outage |\n- [`deploys.md`](memory/deploys.md): split 2026-12-28\n| `misc.md`')"
+  must_deny "$start: an entry in place of a rule" Edit "$(edit "$I" "- pushes are allowed" "$E")" "$goes" ""
+  must_allow "$start: an undated line" Edit "$(edit "$I" "## Choices" $'## Choices\n\nLast pass: 2026-12-28.')"
+  must_allow "$start: an entry in a topic" Edit "$(edit "$M17" "# Memory: misc" "# Memory: misc"$'\n'"$E")"
+  { cat "$T/start.md"; echo "$E"; } > "$T/grown.md"
+  told "echo '$E' >> $I"
+  told "echo '$E' >> $I; false" PostToolUseFailure
+  told "D=2026-12-28; cat >> $I <<EOF"$'\n- $D P-9: x\nEOF'
+  told "python3 -c 'open(\"$I\", \"a\").write(\"$E, see memory/misc.md\\n\")'"
+  told "cp $T/grown.md $I"
+  told "for f in $M17 $I; do echo '$E' >> \$f; done"
+  quiet "echo '| \`deploys.md\` | Deploying |' >> $I"
+  quiet "echo '$E' >> $M17"
+  quiet "grep -c '$E' $I; git commit -m '$E' -- $I"
+done
+# Entries already in the index can be reworded, merged and pruned, and nothing else in it changes.
+cp "$T/start.md" "$T/repo/$I"
+must_allow "reword an entry" Edit "$(edit "$I" "$o1" "- 2026-12-01 P-1: force-push only your own branch")"
+must_allow "merge two entries" Edit "$(edit "$I" "$o1"$'\n'"$o2" "- 2026-12-02 P-2: force-push is fine")"
+must_allow "prune by Write" Write "$(write "$I" "$(index "$o2")")"
+quiet "grep -v '^- 2026-12-01' $I > $T/n.md; mv $T/n.md $I"
+[ "$(cat "$T/repo/$I")" = "$(index "$o2")" ] || { echo "FAIL the prune's result differs"; exit 1; }
+quiet "cat $I"
+cmp -s "$T/start.md" "$T/repo/$I" || { echo "FAIL the hooks changed the index"; exit 1; }
+# A flat memory file takes entries, also beside a memory/ folder with no topic yet; so may a new index.
+mkdir -p "$T/repo/flat/memory/archive" "$T/repo/fresh/memory"; printf '# Project memory\n' > "$T/repo/flat/memory.md"
+must_allow "flat memory" Edit "$(edit flat/memory.md "# Project memory" "# Project memory"$'\n'"$E")"
+quiet "echo '$E' >> flat/memory.md"
+must_allow "new index" Write "$(write fresh/memory.md "$(index "$E")")"
+# An index under another name, from CLAUDE.md's line; a long blank line stays fast (the hook has 10 seconds).
+index > "$T/repo/custom/notes.md"; printf '# Memory: misc\n' > "$T/repo/custom/memory/misc.md"
+must_deny "named index" Edit "$(edit custom/notes.md "## Choices" "$E"$'\n'"## Choices")" "none fits: misc.md" ""
+{ cat "$T/start.md"; printf '%60000s\n' x; } > "$T/repo/$I"; SECONDS=0
+must_allow "60 KB of spaces" Edit "$(edit "$I" "- pushes" "- all pushes")"
+[ "$SECONDS" -lt 9 ] || { echo "FAIL a long blank line took ${SECONDS}s"; exit 1; }
+for e in PostToolUse PostToolUseFailure; do
+  jq -e --arg e $e '.hooks[$e][] | select(.matcher == "Bash") | .hooks[].command | endswith("memory-secret-guard.sh\" after")' "$here/hooks.json" >/dev/null ||
+    { echo "FAIL hooks.json has no $e hook"; exit 1; }
+done
+
 echo ok

@@ -17,6 +17,9 @@ What one Claude Code session learns, the next one knows. Works in any project, w
   memory and friction cases that look like a password, token, API key or private key before reaching disk, naming only
   the secret kind. Direct-edit coverage relies on Claude Code's `PreToolUse` hook and cannot inspect runtime-expanded
   shell variables or indirect filter pipelines.
+- **Index guard** (the same hook): refuses an edit that adds a dated entry to an index with topic files, and tells the
+  session after a (foreground) Bash command that did, naming the topic files to use. Entries already there stay, and can be
+  reworded or pruned.
 - **Deferred tasks** (`defer-task` skill): an out-of-scope bug, feature, refactor or docs/setup gap (coding task or not) noticed mid-task goes to
   `<bugfixes|features|refactorings>/` in the project's tasks folder (`cases tasks`: under `~/.local/state`, outside the
   repo) instead of derailing the task.
