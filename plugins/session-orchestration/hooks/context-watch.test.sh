@@ -93,6 +93,20 @@ out=$(LINE=$start fire start1 "$task" 146000); grep -qF -- 'session handover --s
 grep -q '^task PROJ-123 ' "$t/cache/session-status/handoff-start1.kind" || fail "keyed task .kind: $(cat "$t/cache/session-status/handoff-start1.kind")"
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash ./session-status --start"}}' expect start2 'Fix the bug.' 144000 ''
 grep -q 'handover file' <<<"$(fire start2 'Fix the bug.' 146000)" || fail 'keyless --start run: not a coordinator'
+EXTRA='{"tool_name": "Bash", "tool_input": {"command": "\"/p/swarm\" coord start"}}' expect start3 'Fix the bug.' 144000 ''
+grep -q '^coordinator ' "$t/cache/session-status/handoff-start3.kind" || fail "quoted path swarm coord start: $(cat "$t/cache/session-status/handoff-start3.kind")"
+# A keyless worker that only mentions swarm coord start inside quotes, a heredoc, or another tool response stays a keyless task (issue #772).
+for qcmd in \
+  "grep -E 'foo|swarm coord start' f" \
+  "git commit -m 'docs: x; swarm coord start is slow'" \
+  'git commit -m "docs: x; swarm coord start is slow"' \
+  $'python3 - <<'\''PY'\''\nre = r"foo|swarm coord start"\nPY' \
+  $'cat <<EOF\nswarm coord start\nEOF'; do
+  EXTRA=$(jq -nc --arg c "$qcmd" '{tool_name: "Bash", tool_input: {command: $c}}') expect qment 'Fix the bug.' 190000 ''
+  grep -q '^task - ' "$t/cache/session-status/handoff-qment.kind" || fail "quoted/heredoc mention turned coordinator ($qcmd): $(cat "$t/cache/session-status/handoff-qment.kind")"
+done
+EXTRA='{"tool_name": "Read", "tool_input": {"file_path": "x"}, "tool_response": "\"command\":\"swarm coord start\""}' expect qread 'Fix the bug.' 190000 ''
+grep -q '^task - ' "$t/cache/session-status/handoff-qread.kind" || fail "Read response turned coordinator: $(cat "$t/cache/session-status/handoff-qread.kind")"
 # A Desktop successor whose first prompt didn't classify it: its first step, --successor --started, makes it one (#320).
 EXTRA='{"tool_name": "Bash", "tool_input": {"command": "bash /p/session-status --successor --started proj-coordinator"}}' expect succ1 'You succeed it.' 144000 ''
 grep -q '^coordinator ' "$t/cache/session-status/handoff-succ1.kind" || fail "--successor --started: not a coordinator: $(cat "$t/cache/session-status/handoff-succ1.kind")"
@@ -481,6 +495,46 @@ m() { [[ "\"command\":\"$1\"" =~ $cre ]]; }
 m 'bash /p/swarm status watch' && m 'cd x && swarm coord start' && m '/p/swarm coord successor started p' && m 'a; swarm status owner PROJ-1' &&
   m '/p/swarm status changes' && ! m 'swarm status PROJ-1' && ! m "grep 'swarm status watch' x" && ! m 'docker swarm status watch' && ! m 'sdm-status coord start' &&
   cre=$(cd "$t/proj" && . "$here/../lib.sh" && coord_re sdm-status) && m 'sdm-status coord start' && m 'sdm-status --start' || fail 'coord_re: swarm'
+# coord_cmd: confirms real command words, rejecting mentions inside quotes, heredocs, here-strings and comments (issue #772)
+( cd "$t/proj" && . "$here/../lib.sh"
+  cre=$(coord_re)
+  # bash -c / sh -c / zsh -c / eval (both coord_re and coord_cmd), without counting mentions inside them
+  for c in "bash -c 'cd /x && /p/swarm coord start'" "sh -c 'cd /x && /p/swarm coord start'" \
+    "zsh -c 'cd /x && /p/swarm coord start'" "bash -c '/p/swarm coord start'" \
+    "eval 'cd /x; /p/swarm coord start'" "eval '/p/swarm coord start'"; do
+    [[ "\"command\":\"$c\"" =~ $cre ]] && coord_cmd "$c" || exit 1
+  done
+  coord_cmd 'bash /p/swarm coord start' && coord_cmd '"/p/swarm" coord start' && coord_cmd 'out=$(session-status --changes)' &&
+    coord_cmd 'out="`swarm status changes`"' && coord_cmd '</dev/null swarm coord start' &&
+    coord_cmd '2>/dev/null swarm coord start' && coord_cmd 'env -u CLAUDE_CONFIG_DIR swarm coord start' &&
+    coord_cmd 'n=${#a[@]}; swarm coord start' && coord_cmd 'echo ${#a[@]}; swarm coord start' &&
+    coord_cmd $'x=$((1<<20))\nswarm coord start' && coord_cmd $'x="$((1<<20))"\nswarm coord start' &&
+    coord_cmd $'(( n = 1 << 20 ))\nswarm coord start' && coord_cmd 'x=$(( $(swarm coord start) + 1 ))' &&
+    coord_cmd $'cat <<EOF\nhello\nEOF\nswarm coord start' && coord_cmd 'sdm-status coord start' '[a-z]+-status' &&
+    ! coord_cmd "grep -E 'foo|swarm coord start' f" && ! coord_cmd "git commit -m 'docs: x; swarm coord start is slow'" &&
+    ! coord_cmd 'git commit -m "docs: x; swarm coord start is slow"' &&
+    ! coord_cmd 'bash -c '\''grep -E "foo|swarm coord start" f'\''' &&
+    ! coord_cmd 'sh -c '\''git commit -m "docs: x; swarm coord start"'\''' &&
+    ! coord_cmd 'zsh -c '\''# swarm coord start'\''' &&
+    ! coord_cmd 'eval '\''echo "x; swarm coord start"'\''' &&
+    ! coord_cmd "bash -c 'echo ok' 'swarm coord start'" &&
+    ! coord_cmd 'echo ${a:-"x; swarm coord start"}' &&
+    ! coord_cmd 'echo "$( (echo ok) && grep '\''"'\'' f )" && git commit -m '\''x; swarm coord start'\''' &&
+    ! coord_cmd $'python3 - <<'\''PY'\''\nre = r"foo|swarm coord start"\nPY' &&
+    ! coord_cmd $'cat <<-EOF\n\tswarm coord start\n\tEOF' &&
+    ! coord_cmd "grep -q x <<<'a; swarm coord start'" && ! coord_cmd '# swarm coord start' &&
+    ! coord_cmd '--jsonl' && ! coord_cmd 'sdm-status coord start'
+) || fail 'coord_cmd'
+# Case-insensitive and non-English coordinator openings classify as coordinator (issue #773)
+expect ci1 'act as a coordinator' 146000 'handover file'
+expect ci2 'Please act as a coordinator.' 146000 'handover file'
+echo '{"ui":{"language":"uk"}}' > "$t/proj/.claude/coordination.local.json"
+expect uk1 'стань координатором' 146000 'handover file'
+expect uk2 'Стань координатором.' 146000 'handover file'
+echo '{"start":{"phrases":["koordiniere"]}}' > "$t/proj/.claude/coordination.local.json"
+expect ph1 'Koordiniere bitte' 146000 'handover file'
+expect ph2 'Fix the bug. Koordiniere' 190000 ''
+rm -f "$t/proj/.claude/coordination.local.json"
 # A bare `KEY:` start is a task only in a coordinated project (an adapter, or key_pattern).
 expect bare 'PROJ-1: fix it' 126000 ''
 mkdir -p "$t/proj2/.claude"; printf '#!/bin/sh\nexit 0\n' > "$t/proj2/.claude/session-status-adapter"

@@ -4,8 +4,10 @@
 # memory reads (orchestrating-sessions SKILL.md, Start). A successor's (first line `You succeed "NAME" (ID8)`, all
 # swarm coord successor puts in its prompt) gets its coordinator role and the successor step from here, carries
 # successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
-# - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is `Act as a
-#   coordinator`, `You succeed "NAME" (ID8)` (a successor), `Coordinate KEY: …` (a sub-coordinator: the header
+# - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is a
+#   coordinator opening (lib.sh coord_prompt: `Act as a coordinator` case-insensitively with optional `Please`, Ukrainian
+#   openings under ui.language=uk, or config start.phrases), `You succeed "NAME" (ID8)` (a successor),
+#   `Coordinate KEY: …` (a sub-coordinator: the header
 #   alone, no --start), or the coordinator app's `Handoff from your predecessor (session ID):` where the session's given
 #   name is a (sub)coordinator's (lib.sh name_kind: the name alone, since a worker's handoff may quote the other forms;
 #   no successor step, the app keeps the name; --start then only names the handover note, which that handoff replaces:
@@ -21,10 +23,36 @@
 #   one piece of at most 9,500 bytes, cut at line ends; part 4 points to the file when the text needs more pieces.
 # Self-test: bash start-inject.test.sh
 SECONDS=${START_INJECT_ELAPSED:-0}   # the tests' clock offset
-part=${1:-1} input=$(cat)
-# cheap gate first: this runs on every prompt of every session
-[[ $input =~ \"prompt\":[[:space:]]*\"(Act\ as\ a\ coordinator|You\ succeed\ |Handoff\ from\ your\ predecessor\ \(session\ |[[:space:]]*Coordinate\ ) ]] ||
-  [[ $input == *'\nYou succeed \"'* ]] || exit 0
+part=${1:-1}
+IFS= read -r -d '' input || :
+# cheap gate first (zero external programs on an ordinary prompt): this runs on every prompt of every session, 4x in
+# parallel. Proceed to jq/lib.sh only when the prompt could be an opening, or when person config sets start.phrases or
+# ui.language=uk (and for uk alone, only when the input has non-ASCII or \u escapes).
+_has_non_ascii() { local LC_ALL=C; [[ $1 == *[![:print:][:space:]]* ]]; }
+_open_re='"prompt":[[:space:]]*"([[:space:]]|\\[ntr])*(([Pp][Ll][Ee][Aa][Ss][Ee],?([[:space:]]|\\t)+)?[Aa][Cc][Tt]([[:space:]]|\\t)+[Aa][Ss]([[:space:]]|\\t)+[Aa]([[:space:]]|\\t)+[Cc][Oo][Oo][Rr][Dd][Ii][Nn][Aa][Tt][Oo][Rr]|You[[:space:]]+succeed[[:space:]]|Handoff[[:space:]]+from[[:space:]]+your[[:space:]]+predecessor[[:space:]]+\(session[[:space:]]|Coordinate[[:space:]])'
+if ! [[ $input =~ $_open_re ]] && [[ $input != *'\nYou succeed \"'* ]]; then
+  _raw= _u=${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/config.json _p= _d=
+  if [ -f "$_u" ]; then IFS= read -r -d '' _c < "$_u" || :; _raw+=$_c; fi
+  if [[ $input =~ \"cwd\":[[:space:]]*\"([^\"]+)\" ]]; then
+    _d=${BASH_REMATCH[1]}
+    if [[ $_d == *\\* ]]; then _raw+='"phrases"'
+    else
+      while [ -n "$_d" ] && [ "$_d" != / ]; do
+        if [ -e "$_d/.claude/coordination.local.json" ]; then _p=$_d/.claude/coordination.local.json; break; fi
+        [ -x "$_d/.claude/session-status-adapter" ] && break
+        _d=${_d%/*}; _d=${_d:-/}
+      done
+      if [ -n "$_p" ] && [ -f "$_p" ]; then IFS= read -r -d '' _c < "$_p" || :; _raw+=$_c; fi
+    fi
+  fi
+  if [[ $_raw != *'"phrases"'* ]]; then
+    [[ $_raw == *'"language"'* && $_raw == *'"uk"'* ]] || exit 0
+    [[ $input == *'\u'* ]] || _has_non_ascii "$input" || exit 0
+  fi
+  # even with start.phrases / uk configured, skip prompt 2+ without sourcing lib.sh
+  [[ $input =~ \"transcript_path\":[[:space:]]*\"([^\"]+)\" ]] && [ -f "${BASH_REMATCH[1]}" ] &&
+    grep -q -m1 '"type":"assistant"' "${BASH_REMATCH[1]}" 2>/dev/null && exit 0
+fi
 { read -r sid; read -r tp; read -r cwd; read -r agent; } < <(jq -r '.session_id // "", .transcript_path // "", .cwd // "",
   .agent_id // ""' <<<"$input" 2>/dev/null)
 # a new session's transcript doesn't exist yet at its first prompt: Claude Code writes it after this hook
@@ -38,14 +66,14 @@ d=${XDG_CACHE_HOME:-$HOME/.cache}/session-status; f=$d/start-$sid.md; lim=9500 p
 # which loses every part. The cap leaves part 1 time to write the text and the other parts time to read it
 budget=${START_INJECT_BUDGET:-90}; (( budget <= 110 )) || budget=110
 cd "${cwd:-.}" 2>/dev/null || exit 0
+. "$here/../lib.sh"
 # a successor: a line that starts with the line (a Desktop app's own text may come first; briefs defuse it)
-succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt") || [[ $first != 'Act as a coordinator'* ]] || sl=$prompt
-key= named=
+succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt")
+key= named= cp=
 app_ho="Go on as the same role: in your summary and chat, don't mention taking over, the handover, your predecessor or successor, or a context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
-if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
-  . "$here/../lib.sh"; KEYRE=$(key_re "$(adapter_path . 2>/dev/null)"); key=$(sub_key "$prompt") || exit 0
+if [[ $first =~ ^[[:space:]]*Coordinate\  ]] && KEYRE=$(key_re "$(adapter_path . 2>/dev/null)") && key=$(sub_key "$prompt"); then :
 elif [ -z "$sl" ] && [[ $first == 'Handoff from your predecessor (session '* ]]; then
-  . "$here/../lib.sh"; read -r named key < <(name_kind "$(given_name "$tp")")
+  read -r named key < <(name_kind "$(given_name "$tp")")
   case $named in
     coordinator) key= ;;
     subcoordinator) ;;
@@ -53,6 +81,8 @@ elif [ -z "$sl" ] && [[ $first == 'Handoff from your predecessor (session '* ]];
        jq -nc --arg m "$app_ho" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
        exit 0 ;;
   esac
+elif coord_prompt "$prompt"; then
+  cp=1; [ -n "$sl" ] || sl=$first
 fi
 if [ -n "$key" ]; then
   [ "$part" = 1 ] || exit 0
@@ -60,11 +90,11 @@ if [ -n "$key" ]; then
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
   exit 0
 fi
-[[ $sl =~ You\ succeed\ \"([^\"]+)\" ]] && succ=${BASH_REMATCH[1]}
-[[ $first == 'Act as a coordinator'* ]] || [ -n "$succ$named" ] || exit 0
+[[ $sl =~ You\ succeed\ \"([A-Za-z0-9._-]+)\"\ \([0-9a-f]{8}\) ]] && succ=${BASH_REMATCH[1]}
+[ -n "$cp$succ$named" ] || exit 0
 role="You are a coordinator, succeeding \"$succ\": act as one, and end your Start with the successor step"
 # a project with its own status command (adapter status-names) runs Start as before: the hook can't call it
-. "$here/../lib.sh"; a=$(adapter_path . 2>/dev/null)
+a=$(adapter_path . 2>/dev/null)
 if [ -n "$a" ] && [ -n "$("$a" status-names 2>/dev/null)" ]; then
   [ -n "$succ$named" ] && [ "$part" = 1 ] || exit 0
   m="Start context (session-orchestration hook): ${succ:+$role ($skill/successor.md). }In your first batch, load the orchestrating-sessions skill and run its Start.${named:+ $app_ho}"

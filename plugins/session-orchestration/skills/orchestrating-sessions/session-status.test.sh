@@ -204,6 +204,15 @@ touch "$proj/$tsid.jsonl"; [ "$(run5 --coordinator)" = coord ] &&
   [ "$(run5 --coordinator)" = coord ] &&
   echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__session-orchestration__open_pane"}]}}' >> "$proj/$tsid.jsonl" &&
   [ "$(run5 --coordinator | paste -sd'|' -)" = 'ABC-13-time|coord' ] || { echo "--coordinator, keyed task: $(run5 --coordinator | paste -sd'|' -)"; exit 1; }
+# A keyless worker that only mentions swarm coord start in quotes or a heredoc is no coordinator (issue #772).
+jq -nc '{"type":"user","message":{"content":"Fix the regex"}}' > "$proj/$tsid.jsonl"
+jq -nc '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"grep -E '\''foo|swarm coord start'\'' f"}}]}}' >> "$proj/$tsid.jsonl"
+jq -nc '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 - <<'\''PY'\''\nre = r\"foo|swarm coord start\"\nPY"}}]}}' >> "$proj/$tsid.jsonl"
+[ "$(run5 --coordinator)" = coord ] || { echo "--coordinator, quoted/heredoc mention: $(run5 --coordinator)"; exit 1; }
+# Many coordinator Bash lines in one transcript must not hit SIGPIPE under pipefail
+( set -o pipefail; . "$here/../../lib.sh"
+  for _ in $(seq 500); do printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"swarm status changes # %0200d"}}]}}\n' 0; done > "$tmp/bigcoord.jsonl"
+  transcript_is_coord "$tmp/bigcoord.jsonl" ) || { echo "transcript_is_coord failed under pipefail on large transcript"; exit 1; }
 rm "$proj/$tsid.jsonl"; touch -r "$tmp/cid.mtime" "$proj/$cid.jsonl"
 # Scope-aware: ABC-12's worker gets its sub-coordinator, ABC-12-coordinator, first; no one else sees the sub, the sub
 # itself gets the project's coordinator.
@@ -1539,6 +1548,11 @@ out=$(run --owner ABC-101)
   grep -q '^  f1000002 marker · closed [0-9]*h · first: Session task: rnd-skills (no ticket). Study skills · marks: ABC-101$' <<<"$out" &&
   [ "$(sed -n 2p <<<"$out" | cut -c3-10)" = f1000001 ] && [ "$(run --owner x; echo $?)" = "$(printf 'usage: session-status --owner KEY [KEY…]\n2')" ] ||
   { echo "--owner failed: $out"; exit 1; }
+# A worker that mentions swarm coord start inside quotes/heredoc still owns its key (scan_one must not tag it w, #772).
+tid=f100000c-2222-3333-4444-555555555555 ago=2
+tj "$(up 'Work on ABC-108: fix regex')" "$(ran "grep -E 'foo|swarm coord start' f")" "$(ran 'python3 - <<EOF\nswarm coord start\nEOF')"
+[ "$(run --owner ABC-108 | head -1 | sed 's/ closed [0-9]*h$//')" = 'ABC-108: sess:f100000c' ] ||
+  { echo "--owner, quoted/heredoc swarm coord start mention: $(run --owner ABC-108)"; exit 1; }
 # A sub-coordinator (`Coordinate KEY`) owns KEY though it runs --watch, before its newer chunk sessions.
 tid=f100000b-2222-3333-4444-555555555555 ago=300; tj "$(up 'Coordinate ABC-107: run the plan')" "$(ran 'session-status --watch ABC-107')"
 tid=f100000c-2222-3333-4444-555555555555 ago=1; tj "$(up 'Session task: ABC-107\nChunk: ABC-107/1\nRead the brief.')"
@@ -4069,6 +4083,18 @@ jq '.ui.language = "uk"' "$tmp/cfg.json" > "$a/.claude/coordination/coordination
   [ "$(cfg "$a" ui.language)" = uk ] && jq '.ui.language = "fr"' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
   [ "$(cfg "$a" ui.language 2>&1)" = "$(printf 'warning: config ui.language=fr is not valid: using the default\nen')" ] ||
   { echo "config ui.language: $(cfg "$a" ui.language 2>&1)"; exit 1; }
+mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; mv "$tmp/person.json" "$a/.claude/coordination.local.json"
+# start.phrases (person only): JSON array of non-empty single-line strings, printed one per line (issue #773)
+cp "$a/.claude/coordination/coordination.json" "$tmp/cfg.json"; cp "$a/.claude/coordination.local.json" "$tmp/person.json"
+jq '.start.phrases = ["koordiniere"]' "$tmp/cfg.json" > "$a/.claude/coordination/coordination.json"
+[ -z "$(cfg "$a" start.phrases)" ] &&
+  jq '.start.phrases = ["стань координатором", "koordiniere"]' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
+  [ "$(cfg "$a" start.phrases)" = "$(printf 'стань координатором\nkoordiniere')" ] &&
+  jq '.start.phrases = []' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
+  [ -z "$(cfg "$a" start.phrases 2>&1)" ] &&
+  jq '.start.phrases = [" "]' "$tmp/person.json" > "$a/.claude/coordination.local.json" &&
+  [[ "$(cfg "$a" start.phrases 2>&1)" == *'warning: config start.phrases='*'is not valid: using the default'* ]] ||
+  { echo "config start.phrases: $(cfg "$a" start.phrases 2>&1)"; exit 1; }
 mv "$tmp/cfg.json" "$a/.claude/coordination/coordination.json"; mv "$tmp/person.json" "$a/.claude/coordination.local.json"
 rc=0; cfg "$a" nope 2>/dev/null || rc=$?; [ $rc = 2 ] || { echo "config: an unknown key didn't exit 2"; exit 1; }
 rc=0; init "$a" --write --delegate --no-delegate >/dev/null || rc=$?; [ "$rc" = 2 ] || { echo "init both delegate flags: $rc"; exit 1; }

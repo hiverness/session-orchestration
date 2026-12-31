@@ -587,6 +587,8 @@ if [ "$mode" = check ]; then
                 # The dependency (memory, guards, cases): an install from before the split may not have it.
                 pm_dir >/dev/null 2>>"$wf"
                 no_cli >>"$wf"
+                config start.phrases >/dev/null 2>>"$wf"
+                config ui.language >/dev/null 2>>"$wf"
                 sort -u "$wf"; rm -f "$wf"   # the warnings
                 [ -z "$newer" ] || echo "$newer"
                 [ "${#review[@]}" = 0 ] || echo "committed code new or changed upstream: ${review[*]%@*}: run setup to review it"

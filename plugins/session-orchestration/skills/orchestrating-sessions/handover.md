@@ -12,7 +12,7 @@ A `Cache:` wake is not a handover: it says to re-arm the watcher and end the tur
 for about $0.08 when it arrives in time (before the 1-hour cache expires); a late wake pays the full cache write
 (about $0.82), which is why the watcher skips it past 60 minutes idle or while the account is at its 5-hour limit.
 
-Your handover note is kept fresh at turn ends: past 100K context or 90% of this account's weekly limit, the Stop hook
+Your handover note is kept fresh at turn ends after Start: past 100K context (with at least 25K growth since the Start turn) or 90% of this account's weekly limit, the Stop hook
 asks you to bring it up to date, at most every 30 minutes. At the mark or a `Weekly limit:` line you only top it up.
 
 Read `<replies>/coordinator-handover.md` if it exists (your predecessor's note: Write refuses a file you haven't read), then
