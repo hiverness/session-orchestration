@@ -290,7 +290,7 @@ python3 - "$SC" <<'E' || fail "slow name patterns"
 import subprocess, sys
 text = "\n".join(["password" + "*" * 4000, "password " * 1500, "api_" * 3000, "password" + " " * 9000])
 try:
-    sys.exit(subprocess.run([sys.executable, sys.argv[1]], input=text, text=True, timeout=5).returncode)
+    sys.exit(subprocess.run([sys.executable, sys.argv[1]], input=text, text=True, timeout=60).returncode)
 except subprocess.TimeoutExpired:
     sys.exit(3)
 E

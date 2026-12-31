@@ -18,7 +18,7 @@ if [ -z "${TEST_SECTION:-}" ]; then
   . "$here/../../test-slot.sh"
   out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
   printf '%s\n' "$@" | xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -I{} \
-    bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"' "$0" "$out" {} ||
+    bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"; rc=$?; [ -z "${CI:-}" ] || echo "took $SECONDS s: $2"; exit $rc' "$0" "$out" {} ||
     { echo "xargs failed: a section didn't run (killed?)"; exit 1; }   # each wrapper exits 0, failed or not
   failed=$(cd "$out" && ls | sed -n 's/\.failed$//p')
   for s in $failed; do echo "== section $s failed (alone: bash $0 $s)"; cat "$out/$s.failed"; done
@@ -3415,7 +3415,7 @@ setacct cfg "$(sess "$o" p-coordinator-prev-1 busy 1 interactive),$(sess "$x" p-
 ot=$proj/$o.jsonl; [ ! -e "$ot" ] || mv "$ot" "$ot.bak"
 ago2=$(date -d "-2 min" +%Y%m%d%H%M.%S 2>/dev/null || date -v-2M +%Y%m%d%H%M.%S)
 printf '%s\n' '{"type":"assistant","message":{"stop_reason":"end_turn"}}' '{"type":"system","subtype":"local_command"}' \
-  '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' > "$ot"
+  '{"type":"user","isMeta":true,"message":{"content":"renamed"}}' > "$ot"; touch -t "$(date -d "+5 min" +%Y%m%d%H%M.%S 2>/dev/null || date -v+5M +%Y%m%d%H%M.%S)" "$ot"   # still new on a slow machine
 as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed old one, transcript written just now"; exit 1; }
 printf '%s\n' '{"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"a report"}}' >> "$ot"; touch -t "$ago2" "$ot"
 as "$x" --await done --timeout 1 >/dev/null && { echo "--await done, renamed old one, a peer message after its /rename"; exit 1; }
@@ -6218,7 +6218,7 @@ for a in 'merge acme/app#11 (ABC-17)' 'merge  acme/app#11 (ABC-17).'; do out=$(a
 out=$(ap --start) || :; [[ $out == *$'\nABC-17: Yes. Asked: Land #12? '*$'\nABC-17: Yes. Asked: Land #11? '* ]] ||
   { echo "--start, two asks under one key: $out"; exit 1; }
 # An older ask's "Not yet" isn't one: --relay refuses it as a No.
-pane 0.095 'ABC-17: Not yet. Asked: Land #10? Action: merge acme/app#10 (ABC-17)' >> "$proj/$cid.jsonl"
+pane 0.5 'ABC-17: Not yet. Asked: Land #10? Action: merge acme/app#10 (ABC-17)' >> "$proj/$cid.jsonl"
 out=$(ap --start) || :; [[ $out != *'Land #10?'* ]] || { echo "--start, an older ask's Not yet: $out"; exit 1; }
 grep -vF 'Land #10?' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"
 # A later No under the key stands over the older ask's Yes, a newer Yes after it too (the hook voids that grant).
@@ -6947,7 +6947,7 @@ cat > "$tmp/bin/agy" <<EOF
 #!/bin/bash
 case "\$1 \${2:-}" in
   "login --status") [ ! -f $tmp/agy-out ] && exit 0 || exit 1 ;;
-  "models ") [ ! -f $tmp/agy-list-slow ] || exec sleep 5; cat $tmp/agy-list 2>/dev/null; exit ;;
+  "models ") [ ! -f $tmp/agy-list-slow ] || { echo \$\$ > $tmp/agy-list-pid; exec sleep 60; }; cat $tmp/agy-list 2>/dev/null; exit ;;
   "usage --json") f=\$(cat $tmp/agy-frac 2>/dev/null || echo 0.75)
     t=\$(date -u -r $reset +%FT%TZ 2>/dev/null || date -u -d @$reset +%FT%TZ)
     t5=\$(date -u -r $reset5 +%FT%TZ 2>/dev/null || date -u -d @$reset5 +%FT%TZ)
@@ -7195,9 +7195,11 @@ rc=0; out=$(run --launch ABC-78-suf --kind mechanical -- a b c 2>&1) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *"write agy-gpt-6/high"* ]] || { echo "--launch, a suffixed id: $rc $out"; exit 1; }
 rc=0; out=$(run --launch ABC-79-low --kind design -- a b c 2>&1) || rc=$?
 [ "$rc" = 1 ] && [[ $out == *"with no effort low (it has: high xhigh)"* ]] || { echo "--launch, an effort under the model's lowest: $rc $out"; exit 1; }
-rm "$tmp/.cache/session-status/usage/agy-models"; touch "$tmp/agy-list-slow"; t0=$SECONDS
-out=$(HOME=$tmp AGY=$tmp/bin/agy bash "$here/agy-run" usage 2>&1) && [ $(( SECONDS - t0 )) -lt 4 ] && [[ $out == *weekly* ]] || { echo "agy-run usage waits for the listing: $(( SECONDS - t0 ))s $out"; exit 1; }
-rm -f "$tmp/agy-list" "$tmp/agy-list-slow" "$tmp/.cache/session-status/usage/agy-models"
+rm "$tmp/.cache/session-status/usage/agy-models"; touch "$tmp/agy-list-slow"
+out=$(HOME=$tmp AGY=$tmp/bin/agy bash "$here/agy-run" usage 2>&1) && [[ $out == *weekly* ]] || { echo "agy-run usage with a slow listing: $out"; exit 1; }
+# it answered with the listing still going (or not yet begun): waiting for it would mean agy-run had cut it after 20 s
+lp=$(cat "$tmp/agy-list-pid" 2>/dev/null) || lp=; [ -z "$lp" ] || kill "$lp" 2>/dev/null || { echo "agy-run usage waited for the listing"; exit 1; }
+rm -f "$tmp/agy-list" "$tmp/agy-list-slow" "$tmp/agy-list-pid" "$tmp/.cache/session-status/usage/agy-models"
 # a listing that hangs and ignores SIGALRM, as a Go program does, is killed after 20 s and the start goes on
 printf '#!/bin/bash\n[ "$1" != models ] || { trap "" ALRM; for _ in $(seq 40); do sleep 1; done; : > %s; exit 0; }\nexec %s "$@"\n' "$tmp/agy-outlived" "$tmp/bin/agy" > "$tmp/bin/agy-hung"; chmod +x "$tmp/bin/agy-hung"
 out=$(cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg AGY=$tmp/bin/agy-hung PATH=$tmp/bin:$PATH bash "$here/agy-run" start ABC-80-hung build agy-gpt-6 high "$pd" "Work on a task." 2>&1) && [[ $out == 'started "ABC-80-hung"'* ]] && [ ! -e "$tmp/agy-outlived" ] && wait_end ABC-80-hung ||
@@ -7849,7 +7851,7 @@ fi
 
 if section filter; then
 # The section filter: named sections run alone ("ok: NAMES"); an unknown name runs nothing, lists them and exits 2.
-[ "$(TEST_SECTION= bash "$here/${0##*/}" land)" = "ok: land" ] || { echo "a named section: $(TEST_SECTION= bash "$here/${0##*/}" land)"; exit 1; }
+[ "$(TEST_SECTION= bash "$here/${0##*/}" land | tail -1)" = "ok: land" ] || { echo "a named section: $(TEST_SECTION= bash "$here/${0##*/}" land)"; exit 1; }
 rc=0; out=$(TEST_SECTION= bash "$here/${0##*/}" land nope) || rc=$?
 [ "$rc" = 2 ] && [[ $out == "no section nope; sections: board changes "*" land filter" ]] || { echo "an unknown section: rc=$rc $out"; exit 1; }
 fi

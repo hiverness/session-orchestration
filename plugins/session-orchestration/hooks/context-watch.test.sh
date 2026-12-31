@@ -275,23 +275,29 @@ for ev in PostToolUse UserPromptSubmit; do
     bash "$here/context-watch.sh"); [ -z "$out" ] || fail "coordinator: advisor iterations counted as context ($ev): $out"
 done
 
-# A first prompt on a 30 MB transcript returns at once though classifying takes over 5 s (a slow git: a loaded
-# machine; first_prompt's head stands in), and writes .kind for the next prompt, which reads only the tail: both well
-# under the hook's 5 s timeout.
-mkdir -p "$t/slow"; printf '#!/bin/sh\nsleep 6; exec %s "$@"\n' "$(command -v head)" > "$t/slow/head"; chmod +x "$t/slow/head"
+# A first prompt on a 30 MB transcript returns without waiting for its classifying (a slow git: a loaded machine;
+# first_prompt's head stands in, held until $t/slow/go, 60 s at most, then it leaves $t/slow/end), and writes .kind for
+# the next prompt, which never starts that head. Order, not seconds: a busy machine can't fail it.
+mkdir -p "$t/slow"; cat > "$t/slow/head" <<EOF
+#!/bin/sh
+: > "$t/slow/begun"; i=0
+while [ ! -e "$t/slow/go" ] && [ \$i -lt 300 ]; do sleep 0.2; i=\$((i + 1)); done
+: > "$t/slow/end"; exec $(command -v head) "\$@"
+EOF
+chmod +x "$t/slow/head"
 { jq -nc --arg p "$coord" '{type: "user", message: {role: "user", content: $p}}'
   awk -v l="$(printf '%01000d' 0)" 'BEGIN { for (i = 0; i < 30000; i++) print l }'
   jq -nc '{type: "assistant", message: {usage: {input_tokens: 5, cache_read_input_tokens: 150000, cache_creation_input_tokens: 0}}}'; } > "$t/long.jsonl"
 ups() { jq -nc --arg f "$t/long.jsonl" --arg c "$t/proj" --arg e "${EV:-UserPromptSubmit}" '{session_id: "long", transcript_path: $f, hook_event_name: $e, cwd: $c}' |
   PATH=$t/slow:$PATH bash "$here/context-watch.sh"; }
-s=$SECONDS; out=$(ups); (( SECONDS - s <= 2 )) && [ -z "$out" ] || fail "first prompt took $(( SECONDS - s )) s: $out"
+out=$(ups); [ ! -e "$t/slow/end" ] && [ -z "$out" ] || fail "first prompt waited for its classifying: $out"
 # a tool call while it classifies skips, no second classification inline
-s=$SECONDS; out=$(EV=PostToolUse ups); (( SECONDS - s <= 2 )) && [ -z "$out" ] || fail "tool call while classifying: $out"
-s=$SECONDS; waitkind long; (( SECONDS - s >= 3 )) || fail 'the slow classification was not slow'
+out=$(EV=PostToolUse ups); [ ! -e "$t/slow/end" ] && [ -z "$out" ] || fail "tool call while classifying: $out"
+: > "$t/slow/go"; waitkind long; [ -e "$t/slow/end" ] || fail 'the classification never used the slow head'
 # the detached copy writes .kind, then its EXIT trap drops the stamp: wait for that, as for .kind
 for i in $(seq 50); do [ -e "$XDG_CACHE_HOME/session-status/handoff-long.classifying" ] || break; sleep 0.2; done
 [ ! -e "$XDG_CACHE_HOME/session-status/handoff-long.classifying" ] || fail 'classifying stamp left'
-s=$SECONDS; out=$(ups); (( SECONDS - s <= 2 )) && grep -q 'at 150K: hand off' <<<"$out" || fail "cached prompt took $(( SECONDS - s )) s: $out"
+rm "$t/slow/begun"; out=$(ups); [ ! -e "$t/slow/begun" ] && grep -q 'at 150K: hand off' <<<"$out" || fail "cached prompt classified again: $out"
 
 # The reply card: a keyed task, chunk or review at its first firing, once, its paths filled in; again after a
 # compaction (a chunk's with its compacted text), not after a resume; never a coordinator's. A keyless session gets

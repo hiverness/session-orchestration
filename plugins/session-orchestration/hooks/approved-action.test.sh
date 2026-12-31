@@ -16,7 +16,7 @@ if [ -z "${TEST_SECTION:-}" ]; then
   . "$here/../test-slot.sh"
   out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
   printf '%s\n' "$@" | xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -I{} \
-    bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"' "$0" "$out" {} ||
+    bash -c 'TEST_SECTION=$2 bash "$0" > "$1/$2" 2>&1 || mv "$1/$2" "$1/$2.failed"; rc=$?; [ -z "${CI:-}" ] || echo "took $SECONDS s: $2"; exit $rc' "$0" "$out" {} ||
     { echo "xargs failed: a section didn't run (killed?)"; exit 1; }   # each wrapper exits 0, failed or not
   failed=$(cd "$out" && ls | sed -n 's/\.failed$//p')
   for s in $failed; do echo "== section $s failed (alone: bash $0 $s)"; cat "$out/$s.failed"; done

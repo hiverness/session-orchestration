@@ -32,7 +32,8 @@ text; an empty array under `set -u`.
 
 A new check doesn't compare elapsed seconds with a tight limit, which fails on a busy machine. To show that something
 doesn't wait, check the order: the result is there while the slow stub is still held. To show that a call is cut off,
-let the stub hang for 600 s and allow 300. To show that code isn't slow, compare with a small run beside it.
+let the stub hang for 600 s and allow 300. To show that code isn't slow, limit its
+CPU time, which a busy machine barely moves (`cpu` in `pending.test.sh`), or compare with a small run beside it.
 
 A section whose code calls `gh` stubs it first (`gh_offline`): a real `gh` hung Ubuntu CI for over an hour while macOS passed. While a run is going, don't edit the files it tests (each `run` re-reads `swarm` and `lib.sh`), and keep apostrophes out of comments inside their single-quoted awk programs (one ends the bash quote; `bash -n` catches an odd count only).
 

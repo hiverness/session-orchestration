@@ -347,12 +347,12 @@ o=$(GH_RC=1 GH_PR=MERGED "$FB" sync 2>&1)
 # A slow GitHub: each call is cut at FEEDBACK_GH_S, and sync stops at the first one cut (issue 623).
 s5=$("$FB" add features 'Sync five' --where e.sh --found f --evidence e --new); "$FB" mark "$s5" sent "https://github.com/$r/issues/42"
 : > "$T/gh.log"; t0=$(date +%s)
-o=$(GH_SLEEP=20 FEEDBACK_GH_S=1 "$FB" sync 2>&1)
+o=$(GH_SLEEP=600 FEEDBACK_GH_S=1 "$FB" sync 2>&1)
 [ "$o" = "feedback sync: 2 links not checked (gh timed out after 1 s)" ] && [ "$(wc -l < "$T/gh.log" | tr -d ' ')" = 1 ] &&
-  [ $(( $(date +%s) - t0 )) -lt 10 ] || fail "sync on a slow gh: $o; calls: $(cat "$T/gh.log")"
+  [ $(( $(date +%s) - t0 )) -lt 300 ] || fail "sync on a slow gh: $o; calls: $(cat "$T/gh.log")"
 touch -t 202601010000 "$D/.issues-${r//\//_}"; t0=$(date +%s)
-o=$(GH_SLEEP=20 FEEDBACK_GH_S=1 "$FB" issues)
-[ "$o" = "#70 by z (https://github.com/$r/issues/70)" ] && [ $(( $(date +%s) - t0 )) -lt 10 ] || fail "issues on a slow gh: $o"
+o=$(GH_SLEEP=600 FEEDBACK_GH_S=1 "$FB" issues)
+[ "$o" = "#70 by z (https://github.com/$r/issues/70)" ] && [ $(( $(date +%s) - t0 )) -lt 300 ] || fail "issues on a slow gh: $o"
 
 # A messages module named only in the person-wide file still has its block dropped from the repo file.
 mkdir -p "$HOME/.config/session-orchestration" "$T/other-proj/.claude/coordination"

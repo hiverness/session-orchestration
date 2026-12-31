@@ -34,4 +34,15 @@ rc=0; out=$("$s" run 1 1) || rc=$?
 [ "$rc" = 1 ] && grep -qx 'ran new' <<<"$out" && grep -qx 'ran s: .*' <<<"$out" && grep -qx '== failed in shard 1 of 1: new.test.sh' <<<"$out" ||
   fail "a failing new suite (exit $rc): $out"
 
+# --- weights: a measured unit by its seconds, any other by its lines; two long sections go to two shards
+printf '900\ts.test.sh\tone\n800\ts.test.sh\ttwo\n' > .github.tsv; mkdir .github; mv .github.tsv .github/suites.tsv
+[ "$("$s" list)" = $'1\ta.test.sh\t-\n1\tnew.test.sh\t-\n900\ts.test.sh\tone\n800\ts.test.sh\ttwo' ] || fail "list: $("$s" list)"
+[ "$("$s" estimate 2)" = $'1\t900 s\n2\t802 s' ] || fail "estimate: $("$s" estimate 2)"
+[ "$("$s" estimate 1)" = $'1\t902 s' ] || fail "sections run side by side: $("$s" estimate 1)"
+# --- times reads a macOS job's log lines, not Ubuntu's
+got=$(printf '%s\n' $'ubuntu (1)\tshell suites\t2026-01-01T00:00:00Z == a.test.sh' $'ubuntu (1)\tshell suites\t2026-01-01T00:00:00Z took 1 s: -' \
+  $'macos (2)\tshell suites\t2026-01-01T00:00:00Z == s.test.sh' $'macos (2)\tshell suites\t2026-01-01T00:00:00Z took 9 s: two' \
+  $'macos (2)\tshell suites\t2026-01-01T00:00:00Z == a.test.sh' $'macos (2)\tshell suites\t2026-01-01T00:00:00Z took 7 s: -' | "$s" times)
+[ "$got" = $'7\ta.test.sh\t-\n9\ts.test.sh\ttwo' ] || fail "times: $got"
+
 echo ok
