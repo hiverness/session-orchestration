@@ -92,10 +92,11 @@ every change. Delegation, accounts, terminal and personal memory always stay per
 Installing the plugin adds these to every session, in every project:
 
 - **Approval gate** (`hooks/approved-action.sh`, its header lists each command): a PR merge, review or comment post,
-  a PR or issue opened (`gh stack submit` or `link` too, for every branch of the stack; unless `approvals.pr_create` lets a PR through) and an issue or Jira comment (gh and the
+  a PR or issue opened (`gh stack submit` or `link` too, for every branch of the stack; unless `approvals.pr_create` lets a PR through), and an issue or Jira comment (gh and the
   Bitbucket, Forgejo and Jira CLIs named above), a Teams or mail send, and a
   `swarm link send` to another person's coordinator need your approval, relayed by the coordinator or granted to that
-  session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. So is a call it can't
+  session by your Yes on its pane (a link send: your Yes on the pane); without it an interactive session asks you and a background one is denied. A PR edited or reverted (unless
+  `approvals.pr_create`, which never covers an apply session's) or closed with a comment asks or is denied too, but no relay or grant covers it: a background session hands you the command. So is a call it can't
   name as one action (a writing `gh api` call, but an inline PR comment, which is a post; msgraph calendar, mail rule and file grant writes; a `gh stack` verb but view, push, sync, rebase, submit, link and branch moves: `merge` lands a whole stack; a `gh release` or `gh workflow` verb that isn't a read, and `gh run rerun`), and a read-only gh call
   that could run code: `--web` or `gh browse`, `gh config set`, a variable set in its command (`PATH=…`, `export`),
   git config set beside it (`git -c`, `--config-env`, `git config`, a `GIT_*` variable: an alias or pager can run gh),

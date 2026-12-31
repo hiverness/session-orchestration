@@ -19,6 +19,10 @@
 # verified with KEY (a yes under another task's key that started this session with its landing); a keyless create
 # (no #ID) is verified with this session's task key, then its name, as context-watch.sh's relay check does. Then: allow, once per relay
 # (~/.cache/session-status/approved/; a gh merge again while its PR stays open with no auto-merge).
+# A merge takes no --admin and no text or author of its own (-t, -b, -F, -A): "merge X" names none. A post isn't run
+# after a command that waits (gh run watch, --watch, tail -f). gh pr edit and gh pr revert pass on approvals.pr_create
+# outside an apply session, else they can't be relayed: asked, when attended; so is gh pr close --comment, always.
+# (hand_command's card shows the whole command, so --read takes those merge options and a closing comment.)
 # gh pr merge --disable-auto passes: it only takes a landing back. The command must be that one CLI call alone (a gh one: beside
 # read-only gh calls only, see ghro below). gh stack view|push|sync|rebase and other branch moves pass; gh stack
 # submit|link (they open PRs) pass on approvals.pr_create outside an apply session; any other gh stack verb (merge,
@@ -827,10 +831,11 @@ ghw='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$)'
 # gh, then pr/issue and a merge, comment or review, or api, in the same command (flags may sit between): what a gated
 # gh call looks like (and a gh stack verb that opens, lands or drops PRs, or runs something, and a release, workflow or
 # run verb that writes). gh pr view or gh issue list don't.
-# (new, gh's alias of create, only right after pr/issue or a flag there: after another word it is a common one. What
-# follows such a flag isn't told apart, as a quoted title's words can't be: gh pr -R o/r list --search new counts, as
-# with the word create. That denies it only in a command with a gh mention the walk can't read: bash -c, a path docs/gh/x.)
-ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|(pr|issue)([[:space:]]+artifact)?([[:space:]]+-[^|;&]*)?[[:space:]]+new|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|release([[:space:]][^|;&]*)?[[:space:]](create|new|edit|delete|delete-asset|upload)|workflow([[:space:]][^|;&]*)?[[:space:]](run|enable|disable)|run([[:space:]][^|;&]*)?[[:space:]]rerun|api)([[:space:]]|$)'
+# (new, gh's alias of create, and pr edit, revert and close only right after pr/issue or a flag there: after another
+# word each is a common one. What follows such a flag isn't told apart, as a quoted title's words can't be:
+# gh pr -R o/r list --search new counts, as with the word create. That denies it only in a command with a gh mention
+# the walk can't read: bash -c, a path docs/gh/x.)
+ghops='(^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-][^|;&]*[[:space:]]|[[:space:]]+)((pr|issue)([[:space:]][^|;&]*)?[[:space:]](merge|comment|review|create)|pr([[:space:]]+-[^|;&]*)?[[:space:]]+(edit|revert|close[[:space:]]([^|;&]*[^|;&A-Za-z0-9_./-])?(-(-comment|[A-Za-z]*c)|[{$`])[^|;&]*)|(pr|issue)([[:space:]]+artifact)?([[:space:]]+-[^|;&]*)?[[:space:]]+new|stack([[:space:]][^|;&]*)?[[:space:]](submit|link|merge|unstack|delete|alias|feedback)|release([[:space:]][^|;&]*)?[[:space:]](create|new|edit|delete|delete-asset|upload)|workflow([[:space:]][^|;&]*)?[[:space:]](run|enable|disable)|run([[:space:]][^|;&]*)?[[:space:]]rerun|api)([[:space:]]|$)'
 # gh named through a variable or $(…): x=gh, $(which gh), `command -v gh`, and read as a file: bash <(gh …).
 ghind='(=["'"'"']?|\$\(|`|[<>=]\()[[:space:]]*((which|command[[:space:]]+-v|type[[:space:]]+-p)[[:space:]]+)?([^[:space:]]*/)?gh([^A-Za-z0-9_.-]|$)'
 # A read-only gh call (pr view|checks, run watch, …), as landing a PR polls it: chained with the merge (then it
@@ -1270,7 +1275,11 @@ ghopts() {
   local vs bs vl bl a c
   na=() bad=
   case $1 in
-    'pr merge') vs=AbFtR bs=dmrsh vl=' author-email body body-file subject match-head-commit repo ' bl=' admin auto delete-branch disable-auto merge rebase squash help ' ;;
+    # (Not --admin, which skips the checks, nor -t, -b, -F, -A, the commit's text and author: "merge X" names none. A
+    # card shows the command itself, so --read takes them.)
+    'pr merge') vs=R bs=dmrsh vl=' match-head-commit repo ' bl=' auto delete-branch disable-auto merge rebase squash help '
+      [ -z "$reading" ] || vs=AbFtR vl+='author-email body body-file subject ' bl+='admin ' ;;
+    'pr close') vs=cR bs=dh vl=' comment repo ' bl=' delete-branch help ' ;;
     'pr review') vs=bFR bs=acrh vl=' body body-file repo ' bl=' approve comment request-changes help ' ;;
     'pr create') vs=tbFBHralpmTR bs=dewfh vl=' title body body-file base head reviewer assignee label project milestone recover template repo ' bl=' draft editor web fill fill-first fill-verbose no-maintainer-edit dry-run help ' ;;
     'issue create') vs=tbFalpmTR bs=ewh vl=' title body body-file assignee label project milestone recover template type parent blocked-by blocking repo ' bl=' editor web help ' ;;
@@ -1299,9 +1308,30 @@ ghopts() {
     esac
   done
 }
-calls=0 ghcalls=0 crb= unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= mhc= loc= ilc= il= gargs=
+# waits: names the command before the gated call that goes on until something else happens. It is looked for where a
+# command starts, in a quoted $(…) or a <(…) too. An expansion in gh pr checks may be its --watch.
+# shortcut: a read of a named pipe waits too and isn't seen; look at the files if one is used.
+waits() {
+  local w="${toks[*]:0:before}" n="[^$sep|;&)]" s='[[:space:]]' c tail run watch checks
+  c="(^|[$sep(\`|;&]+)($s*(env|command|rtk|proxy|exec|time|nohup|sudo|xargs|then|do|if|elif|else|while|until|!|[{]|-[^[:space:]]*|[A-Za-z_]+=[^[:space:]]*)$s)*$s*([^[:space:]$sep(]*/)?"
+  tail="${c}tail$s($n*[^$sep|;&)A-Za-z0-9_./-])?(-[^[:space:]]*[fF]|[{])"
+  run="${c}gh$s($n*$s)?run$s+(-$n*$s)?watch([[:space:])]|\$)" watch="${c}gh$s$n*--watch" checks="${c}gh$s$n*checks"
+  if [[ $w =~ $tail ]]; then echo 'tail -f'
+  elif [[ $w =~ $run ]]; then echo 'gh run watch'
+  elif [[ $w =~ $watch ]] || { [[ $w =~ $checks ]] && has_exp; }; then echo 'gh pr checks --watch'; fi
+}
+# opens_pr WHAT INSTEAD: returns when this session may open and change PRs unasked: approvals.pr_create is true, and it
+# is no apply session, whose PR text must be scrubbed (only a create's is, below).
+opens_pr() {
+  { [ -f "$tp" ] && first_prompt "$tp" | head -n 1 | grep -qE '^Work on [^ :]+: Apply plugin feedback: '; } &&
+    attended "Blocked: $1, and an apply session's PR text can't be scrubbed there. Put the text in a file, run feedback scrub on it, and open the PR with gh pr create --title … --body-file …; for a PR already open, hand the user the scrubbed text's command with hand_command."
+  [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" = true ] ||
+    attended "Blocked: $1, and approvals.pr_create isn't true. $2"
+}
+before=0 calls=0 ghcalls=0 crb= unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= mhc= loc= ilc= il= gargs=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
+  [ "$calls" != 0 ] || before=$i   # the words before the first gated call
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
   b=${t%;}; b=${b#\(}; b=${b#\$\(}; b=${b%\)}
   # Where a command starts: first, after a separator, or after a command prefix (env, VAR=x, sudo …) that itself
@@ -1446,7 +1476,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   # verb out and reads every other word, those before them too, by that command's own options: so are args put here.
   gk= bad=
   case "${gv[0]:-} ${gv[1]:-}" in
-    'pr merge'|'pr comment'|'pr review'|'pr create'|'issue comment'|'issue create') gk="${gv[0]} ${gv[1]}" ;;
+    'pr merge'|'pr comment'|'pr review'|'pr create'|'pr close'|'issue comment'|'issue create') gk="${gv[0]} ${gv[1]}" ;;
     'pr new'|'issue new') gk="${gv[0]} create" ;;
     'api '*) gk=api ;;
   esac
@@ -1538,6 +1568,16 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     'release '*|'workflow '*|'run rerun'|'run '*[{*?[]*) { [ -n "$hp" ] && [ "${#args[@]}" -le 3 ]; } ||
       attended "Blocked: gh ${gv[*]:0:2} is reserved for the user (a release, a workflow run or a change to one), and no relay can name it. Hand the user the command with hand_command." ;;
   esac
+  # A closing comment is text the approval can't name (-R $x could hold one). An edit rewrites a PR's text, base or
+  # reviewers and a revert opens a PR: as gh stack submit, they pass on approvals.pr_create. Help only as the whole call.
+  case "${gv[*]:0:2}" in
+    'pr close') [ "$md" != comment ] || [ -n "$reading" ] ||   # (a card shows it)
+        plainer "Blocked: gh pr close --comment posts text the approval can't name. Close the PR without it and post the text with gh pr comment --body-file <absolute path> (its own approval), or hand the user the command with hand_command."
+      case "$reading${args[*]}" in 1*) ;; *[\$\`{*?[~]*)
+        plainer "Blocked: gh pr close with a variable or shell expansion in its words can't be checked by the approval hook. Write it plainly, with no variable, \$(…), glob or brace. $alone" ;; esac ;;
+    'pr edit'|'pr revert') { [ -n "$hp" ] && [ "${#args[@]}" -le 3 ]; } ||
+        opens_pr "gh ${gv[*]:0:2} changes or opens a PR under the user's name" "Hand the user the command with hand_command." ;;
+  esac
   # create's bad option waits for approvals.pr_create, below; an unknown one only makes gh api fail.
   [ -z "$bad" ] || [[ $gk == api || $gk == *create ]] ||
     plainer "Blocked: gh $gk with $bad: the approval hook takes only the options an approval can name, each written plainly (no --, no switch with a =value). Write it without, or hand the user the command with hand_command."
@@ -1600,10 +1640,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
       case "${pos[1]:-}" in
         ''|view|push|sync|rebase|init|add|checkout|switch|up|down|top|bottom) ;;
         submit|link)
-          { [ -f "$tp" ] && first_prompt "$tp" | head -n 1 | grep -qE '^Work on [^ :]+: Apply plugin feedback: '; } &&
-            attended "Blocked: gh stack ${pos[1]} opens PRs with text from their commits, which an apply session can't scrub. Open each with gh pr create --title … --body-file …."
-          [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" = true ] ||
-            attended "Blocked: gh stack ${pos[1]} opens a PR for each branch without one, and approvals.pr_create isn't true. Open each with gh pr create, or hand the user the command with hand_command." ;;
+          opens_pr "gh stack ${pos[1]} opens a PR for each branch without one, with text from its commits" "Open each with gh pr create --title … --body-file …, or hand the user the command with hand_command." ;;
         merge) pinned; attended "Blocked: gh stack merge lands every PR in the stack at once, and an approval names one PR. Merge each with gh pr merge (one relay each), or hand the user the command with hand_command." ;;
         *) attended "Blocked: gh stack ${pos[1]} changes the stack on GitHub or runs something the approval hook can't check. Hand the user the command with hand_command." ;;
       esac
@@ -1763,6 +1800,7 @@ else
       gsub(/npx([ \t]+(-y|--yes))*[ \t]+(-p|--package)[ \t=]+[A-Za-z0-9@._\/-]+[ \t]+((bitbucketdc|forgejo|jiradc|msgraph)-cli|msgraph)[ \t]/, "msgraph ", u)
       print (LQ == "" && (u !~ /[;|&()<>`\n]|\$_/ || safe(u) && u !~ /\$_|\([ \t\n\001]*\)|orchestrating-sessions|(^|[ \t\n;|&()`])(while|until)([ \t\n;|&()`]|$)/)) + 0 }') || exit 1
   [ "$beside" = 1 ] || decide deny "Blocked: a post shares its command only with plain reads (cd, cat, grep, jq, gh pr view, …): anything else could change the body file after its check, or post it twice. $alone"
+  w=$(waits); [ -z "$w" ] || decide deny "Blocked: a post after a command that waits ($w, or one that may): its body file could change meanwhile, after this check. Run the wait on its own first, then the post."
   # An apply session's create on the plugin's own repo, under feedback.send auto (the person's standing yes for plugin
   # feedback) or approvals.pr_create, passes once feedback scrub finds nothing personal in its flags and body. A hit
   # goes the relay way with the scrub's lines, so the user can still pass a false positive.

@@ -198,14 +198,14 @@ lines and test output follow it. An issue filed from a feedback case: that line 
 A PR or issue already open without one (a backfill): write the `TL;DR:` paragraph, a blank line and its current body
 (`gh pr view N -R OWNER/REPO --json body -q .body`) to a file, show the user the TL;DR and ask `edit body of
 OWNER/REPO#N to FILE (sha256 X)`. Only on their yes run `gh pr edit N -R OWNER/REPO --body-file FILE` (`gh issue
-edit` for an issue): it goes out under their name, and the approval hook doesn't gate an edit, so the yes is yours to
-wait for.
+edit` for an issue): it goes out under their name, and the approval hook lets it through (a PR's with
+`approvals.pr_create` on, an issue's always), so the yes is yours to wait for. Refused: hand the user the command.
 
 The approval hook sends this section with its first denial of one of these commands in a context. The commands in the approval hook's list (`hooks/approved-action.sh`'s header: PR and Jira comment posts, reviews and
 PR merges, `gh pr|issue create` and `forgejo-cli`/`bitbucketdc-cli pr create` unless `approvals.pr_create` lets a PR through or `feedback.send` lets plugin feedback through, Teams and mail sends; a mail send from `--body-file`, a forward from `--comment-file`, no attachments) are
 hook-gated: they run only on a relayed approval naming exactly that action, or the user's grant of it on the
 coordinator pane (a go note, above), which the hook verifies itself, one run per relay or grant (a run failed: check whether it landed before asking again). Post from `--body-file <absolute path>`, as the
-only CLI call in its command, and don't edit the file after asking: the approval names its sha256. Any send (a
+only CLI call in its command, never after one that waits (`gh run watch`, `--watch`, `tail -f`), and don't edit the file after asking: the approval names its sha256. Any send (a
 comment, chat message or mail) is drafted whole before you ask: every message's exact text, an attachment's caption
 included (Teams needs one with a file). A word added after the approval isn't approved, and is refused. Denied, the reason
 says how to fix the command, or holds the line to send, `needs your approval: <exact action>`: put that in your
@@ -223,7 +223,7 @@ The gated commands, edits included, and the action the hook names for each (ask 
   -F body=@FILE -f path=P -F line=L -f commit_id=SHA` (optional `start_line`, `side`/`start_side` only `RIGHT`; nothing
   else but `-q`): `post inline comment FILE on OWNER/REPO#ID at P:L on commit SHA (sha256 X)` (`P:START-L` for a range).
 - A review: `post <mode> review FILE on TARGET (sha256 X)`; a bare approval `approve TARGET`.
-- A merge: `merge TARGET`, e.g. `merge OWNER/REPO#ID`. Your task's approval covers landing your own PR: the
+- A merge: `merge TARGET`, e.g. `merge OWNER/REPO#ID`. `--admin`, `-t`, `-b`, `-F` and `-A` are refused, since no approval names them; only a `hand_command` card, which shows the whole command, takes them. Your task's approval covers landing your own PR: the
   coordinator relays it with the Action ending in your session's name, `merge OWNER/REPO#ID (<session name>)` (within 24h of that approval; later, ask for the merge).
   Started by a yes given under another key that approved your landing too: `(<session name>, approved under <that
   key>)`, within 24h of that yes.
@@ -255,6 +255,9 @@ The gated commands, edits included, and the action the hook names for each (ask 
   with `--title` and `--description-file <absolute path>`: `create pr|issue on OWNER/REPO from FILE (sha256 X) <every
   other flag, word for word, in the command's order; a value with a space in double quotes; none may hold a `"`>`, e.g. `create pr on OWNER/REPO from FILE (sha256 X) --from
   feat/x --title "Fix login"`. `bitbucketdc-cli pr create` can't be relayed: hand the user the command.
+- A PR edited or reverted: `gh pr edit|revert` runs with no ask when `approvals.pr_create` is true (not in an apply
+  session). Else, and for `gh pr close --comment` always, no relay can name it: hand the user the command. A plain
+  `gh pr close` isn't gated: post its text as a comment post.
 - A release or a workflow run: `gh release create|edit|delete|delete-asset|upload`, `gh workflow run|enable|disable`,
   `gh run rerun`. None can be relayed, nor does a feature approval pass it: where the hook denies it, hand the user
   the command. (`swarm land` still reruns a job that got no runner itself.)
@@ -308,7 +311,7 @@ the file's path. That is a plain-text ask, not a plan approval, so a relay can a
   you opened from it is open, with no ask: `git push --force-with-lease --force-if-includes origin <branch>`, alone, as
   its own command (the approval hook lets that one form through, on GitHub, where `gh` shows the PR; a commit someone
   else pushed to the branch since makes it fail: rebase onto `origin/<branch>` first). A stacked PR whose base
-  landed: `gh pr edit N --base main` first, then rebase onto `origin/main` and force-push, so the push finds a
+  landed: `gh pr edit N --base main` first (refused: hand it to the user and wait), then rebase onto `origin/main` and force-push, so the push finds a
   mergeable PR (one pushed while its base is still the landed branch gets no CI run). Any other force-push (main,
   another person's branch, `--force`) is Reserved ([Approvals](#approvals)) and no relay covers it: the user approves it
   in this session, or hand them the command with `hand_command`. A PR whose head is in a fork

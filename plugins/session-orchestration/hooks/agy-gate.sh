@@ -43,12 +43,12 @@ denied_prefix() {
     *) deny "agy-gate.sh can't read this command (an unclosed quote or \$(…)? too long?), so it can't check it against the $kind kind's deny rules: run it as plain commands" ;;
   esac
 }
-# own_repo_create: $cmd opens a PR or issue on the plugin's own public repo. A session applying plugin feedback has such
+# own_repo_create: $cmd opens or edits a PR or issue on the plugin's own public repo. A session applying plugin feedback has such
 # text scrubbed of personal data first (approved-action.sh, by the session's first prompt), which --host can't know.
 own_repo_create() {
   local t repo f='(-[^[:space:]]*[[:space:]]+([^-[:space:]][^[:space:]]*[[:space:]]+)?)*'   # flags, each maybe with a value
   t=$(tr -d "\"'\\\\" <<<"$cmd")
-  [[ $t =~ gh[[:space:]]+$f(pr|issue|stack)[[:space:]]+$f(create|new|submit|link)([[:space:]]|$) ]] || return 1
+  [[ $t =~ gh[[:space:]]+$f(pr|issue|stack)[[:space:]]+$f(create|new|submit|link|edit|revert)([[:space:]]|$) ]] || return 1
   repo=$(bash "$here/../skills/orchestrating-sessions/feedback" repo 2>/dev/null) && [ -n "$repo" ] || return 1
   grep -qiF -- "$repo" <<<"$t $(git -C "$cwd" remote -v 2>/dev/null)"
 }
@@ -61,7 +61,7 @@ host_answer() {
     why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // ""' <<<"$r") || deny "approved-action.sh gave no decision agy-gate.sh knows, so this command is blocked"
   fi
   if [ "$d" = allow ] && own_repo_create; then
-    d=ask why="This opens a PR or issue on the plugin's own public repository, and its text wasn't checked for personal data. Read it before you approve."
+    d=ask why="This opens or edits a PR or issue on the plugin's own public repository, and its text wasn't checked for personal data. Read it before you approve."
   elif [ "$d" = ask ] && [[ $why == "Blocked: "*"$mid"*"$mark"*". Then end your turn. When the relay arrives "* ]]; then
     a=${why#*"$mid"} a=${a#*"$mark"} a=${a%". Then end your turn. When the relay arrives "*}
     why=${why#Blocked: }; why="Reserved: ${why%"$mid"*} needs the user's Approve in the coordinator app, naming exactly this: $a."

@@ -93,7 +93,8 @@ worker's: `approved-action.sh`, run as agy's hook on each `run_command` call, th
 - **The check.** agy-gate.sh hands approved-action.sh the command as a Claude Bash call, unattended, with agy-run's
   transcript of the run (`~/.cache/session-status/agy/NAME.transcript.jsonl`: the brief, the name, and each text
   `agy-run send` gave it as a peer message). So a merge, a post, a PR or issue create (unless `approvals.pr_create`)
-  or a force-push needs the user's Yes relayed by the coordinator, exactly as for a Claude worker. A refusal tells
+  or a force-push needs the user's Yes relayed by the coordinator, exactly as for a Claude worker; a PR edit or revert
+  (unless `approvals.pr_create`, which never covers an apply session's) or a closing comment is refused, since no relay covers it. A refusal tells
   the worker to write its report with `blocked` and `needs your approval: ACTION`, and end the run.
 - **A relay.** Send it from the coordinator's session as any message: `swarm session send NAME
   '<relay block>'`. It goes in as a peer message named for the sending session (its name from the host's session
@@ -125,7 +126,7 @@ command, and the app calls the gate itself, once per command, with agy's tool ca
 prints one line, `{"decision": "allow"|"ask"|"deny", "reason": "…"}`, exit 0:
 
 - `ask`: a reserved action, its reason naming it for the user's Approve. No relay or grant is read or spent, so it asks
-  even where a Claude session passes on one, and for a force-push of the role's own branch. A PR or issue on the
+  even where a Claude session passes on one, and for a force-push of the role's own branch. A PR or issue opened or edited, or a PR reverted, on the
   plugin's own public repo asks too, whatever `approvals.pr_create` says: the gate can't tell a role that applies
   plugin feedback, whose text a Claude session has scrubbed. Two more rules ask (`hooks/agy-reach.sh`), for a host
   whose `main` nothing else protects:

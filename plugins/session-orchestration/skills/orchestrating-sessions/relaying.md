@@ -50,7 +50,8 @@ again: …`); the note approves nothing itself, the hook finds the grant. An ans
 words…) grants nothing. The relay block stays for the rest: an ask without `session`, a typed or question-box answer,
 a phone answer ([phone-inbox.md](phone-inbox.md)), no pane, a landing approved under another key. Any other
 force-push (a session's own branch, main) gets neither: the hook takes it from no relay or grant, so `ask_approval`
-and `swarm approval relay` refuse it; its session hands the user the command with `hand_command`. A send by an MCP
+and `swarm approval relay` refuse it; its session hands the user the command with `hand_command`. So does a session refused a `gh pr edit`, `gh pr revert` or
+`gh pr close --comment`: no relay or grant covers one ([worker.md](worker.md), Relayed approvals). A send by an MCP
 tool (a message platform's reply tool) gets neither: the hook gates only commands, so nothing takes its grant, and a
 relay doesn't get it past the auto-mode classifier either; route it to the pane card's Allow this call
 ([worker.md](worker.md), Relayed approvals). A relayed grant never binds the classifier: a worker-local merge it
@@ -87,7 +88,8 @@ under any account the user has set up ([accounts.md](../../features/accounts.md)
   `tasks.branch` with NAME as its `<key>`) merged into the default branch of the root's `origin` since the Yes. So name a
   slice's branch exactly that; only a pattern whose sole placeholder is `<key>` counts (setup's example,
   `feature/PROJ-123-<desc>`, doesn't: use NAME). Without a github.com `origin`, a release keeps its own ask.
-  The hook still denies a slice's `gh release` or `gh workflow` write and `gh run rerun`: it hands the user that command.
+  The hook still denies a slice's `gh release` or `gh workflow` write, `gh run rerun`, `gh pr close --comment`, and
+  (unless `approvals.pr_create`) `gh pr edit|revert`: it hands the user that command.
 - `swarm approval relay KEY` on its answer prints `covered by feature approval KEY (…): no relay; …` and no block: send nothing.
 
 It ends when every slice has landed, at `until`, or on a withdrawal: the pane's Withdraw, or, when the user types

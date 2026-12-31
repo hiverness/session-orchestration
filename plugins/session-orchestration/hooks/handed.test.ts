@@ -4,6 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { bashOutcome, HANDED_DONE_DIR, HANDED_TTL, handedBlocked, handedCall, handedId, handedProblem, nowSteps, onYouOf, orderHanded, ownRelay, parseHanded, parseHandedDone, ranText, relayBlock, retryText, runConsent, runTail, sameCommand, USER_NO } from './register'
 
+declare function setTimeout(fn: (...a: never[]) => void, ms: number): unknown
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
 const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const DIR = '/h/.cache/session-status/commands'
@@ -273,6 +274,9 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
   })
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
+  // A posted file's sha256 is made off this thread, which the mount doesn't wait for: until its card is drawn.
+  const posts = files.find((f): f is { command: string; files: object[] } => 'command' in f && 'files' in f)
+  for (let i = 0; posts && i < 200 && !(await ui.find({ type: 'Text', text: `! ${posts.command}` })); i++) await new Promise(r => setTimeout(r, 10))
   return { ui, rm, calls, prompts, wrote }
 }
 
