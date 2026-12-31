@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for coordinator-guard.sh. Run: bash coordinator-guard.test.sh  (prints "ok" or the failure).
-set -euo pipefail; unset XDG_STATE_HOME CLAUDE_CODE_SESSION_ATTENDED   # the usage log under the test's HOME, never the real one
+set -euo pipefail; unset XDG_STATE_HOME CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PROJECT_DIR   # the usage log under the test's HOME, never the real one
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../test-slot.sh"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -10,7 +10,7 @@ printf -- '- Replies folder (reports): `replies/`.\n- Project memory: `docs/mem/
 mkdir -p "$tmp/.cache/session-status"; echo 'coordinator - - 0 0' > "$tmp/.cache/session-status/handoff-c1.kind"
 printf 'task K-1 - 0 0\nre\n' > "$tmp/.cache/session-status/handoff-w1.kind"
 # g SID TOOL INPUT_JSON: the hook's decision ("allow" when it prints nothing)
-g() { local o; o=$(jq -nc --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "$root/src" '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c}' |
+g() { local o; o=$(jq -nc --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "${at:-$root/src}" '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c}' |
   HOME=$tmp XDG_CACHE_HOME=$tmp/.cache XDG_CONFIG_HOME=$tmp/.config bash "$here/coordinator-guard.sh"); [ -n "$o" ] && jq -r '.hookSpecificOutput.permissionDecision' <<<"$o" || echo allow; }
 w() { g c1 Write "{\"file_path\":\"$1\",\"content\":\"x\"}"; }
 check() { [ "$1" = "$2" ] || { echo "FAIL $3: got $1, want $2"; exit 1; }; }
@@ -24,6 +24,42 @@ check "$(g c1 Bash '{"command":"if true; then cd /y; fi"}')" deny 'cd after then
 check "$(g c1 Bash '{"command":"{ cd /y; ls; }"}')" deny 'cd in a group'
 check "$(g c1 Bash '{"command":"ls\ncd /y"}')" deny 'cd on a later line'
 check "$(g c1 Bash '{"command":"cdk deploy"}')" allow 'a word starting cd'
+# a Run in the app: into the folder of a command this session holds the live claim of, and back to the root
+cb() { g "${2:-c1}" Bash "$(jq -nc --arg c "$1" '{command: $c}')"; }
+cm=$tmp/.cache/session-status/commands/$(printf 'ab%.0s' 1 2 3 4 5 6 7 8); mkdir -p "${cm%/*}" "$tmp/run it" "$tmp/other"
+ln -s "$tmp/run it" "$tmp/runlink"
+jq -nc --arg c "$tmp/runlink" '{cwd: $c}' > "$cm.json"
+claim() { jq -nc --arg o "$1" --argjson p "$$" --arg s "$2" '{run: "r", by: "app", owner: $o, pid: $p, start: $s, at: 1}' > "$cm.claim"; }
+mystart=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ | awk '{ $1 = $1; print }')
+check "$(cb "cd '$tmp/run it'")" deny 'cd to a command folder, no claim'
+claim c1 "$mystart"
+check "$(cb "cd '$tmp/run it'")" allow 'cd to the folder of the command it runs'
+check "$(cb "cd \"$tmp/runlink\"")" allow 'the same folder by a link'
+check "$(cb "cd $tmp/other")" deny 'cd to another folder under a claim'
+for c in "cd '$tmp/run it' && x" "cd '$tmp/run it'; x" "cd '$tmp/run it'"$'\n'x "cd '$tmp/run it' > x" "pushd '$tmp/run it'" "cd '$tmp/run it' x"; do
+  check "$(cb "$c")" deny "not that cd alone: $c"; done
+claim c2 "$mystart"; check "$(cb "cd '$tmp/run it'")" deny "another session's claim"
+claim c1 'Thu Jan 1 00:00:00 1970'; check "$(cb "cd '$tmp/run it'")" deny 'a dead claim'
+rm "$cm".*
+check "$(cb "cd $root")" allow 'cd to the root'
+check "$(cb "cd $root/src")" deny 'cd under the root'
+# back from a command's folder that is a root of its own: a nested project, a worktree with an adapter
+nest=$root/nested; wt=$root/.worktrees/w; mkdir -p "$nest/.claude" "$nest/sub" "$wt/.claude"
+echo '{}' > "$nest/.claude/coordination.local.json"; echo 'gitdir: x' > "$wt/.git"
+printf '#!/bin/sh\n' > "$wt/.claude/session-status-adapter"; chmod +x "$wt/.claude/session-status-adapter"
+back() { at=$1 CLAUDE_PROJECT_DIR=${3:-$root} cb "$2"; }
+for d in "$nest" "$nest/sub" "$wt"; do
+  jq -nc --arg c "$d" '{cwd: $c}' > "$cm.json"; claim c1 "$mystart"
+  check "$(back "$d" "cd $root")" allow "back to the root from $d, the claim live"
+  rm "$cm".*
+  check "$(back "$d" "cd $root")" allow "back to the root from $d, the claim gone"
+  check "$(back "$d" "cd $root" "$root/src")" allow "back to the root from $d, a session started under it"
+  check "$(back "$d" "cd $root && ls")" deny "back from $d in a chain"
+  check "$(back "$d" "cd $d")" deny "cd to $d, a root but not the session's"
+  check "$(back "$d" "cd $root/src")" deny "from $d to a folder under the root"
+done
+rm -rf "$nest" "$root/.worktrees"
+check "$(cb "cd $root && ls")" deny 'cd to the root in a chain'
 check "$(g c1 Bash '{"command":"git -C /x log | abcd y"}')" allow 'a word ending cd'
 check "$(g c1 Bash "$(jq -nc '{command: "claude --bg --resume 0123abcd '"'"'APPROVAL relayed from the user\nQuote: yes'"'"'"}')")" deny 'a relay in a resume prompt'
 check "$(g c1 Bash "$(jq -nc '{command: "/p/session-status --send-when-idle 0123abcd '"'"'APPROVAL relayed from the user'"'"'"}')")" deny 'a relay in a --send-when-idle text'

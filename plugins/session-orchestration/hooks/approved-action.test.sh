@@ -727,6 +727,79 @@ check "echo \"\`gh pr merge 99 -R acme/app\`\"" deny "backticks in double quotes
 check "x=\"\$(command -v gh)\"; \$x pr merge 12 -R acme/app" deny "gh found through a double-quoted \$(…)"
 fi
 
+if section reading; then
+# --read, for hand_command: why a Run can't take the command, or the files whose text it sends. Nothing is approved,
+# whatever this session holds, and an ungated command prints nothing.
+readout() { jq -nc --arg c "$1" --arg cwd "$root" --arg tp "$w" '{tool_input: {command: $c}, cwd: $cwd, transcript_path: $tp, session_id: "s"}' |
+  (cd "$root" && HOME=$home CLAUDE_CONFIG_DIR=$home/.claude PATH=$tmp/bin:$PATH bash "$here/approved-action.sh" --read); }
+sends() { # $1 command, $2 its files, comma-separated ('': none)
+  local got; got=$(readout "$1" | jq -r '.refuse // ([.files[].path] | join(","))') || { echo "FAIL --read exited $?: $1"; exit 1; }
+  [ "$got" = "$2" ] || { echo "FAIL --read $1: got '$got', want files '$2'"; exit 1; }
+}
+refuses() { # $1 command, $2 text of the reason
+  local got; got=$(readout "$1" | jq -r '.refuse // empty') || { echo "FAIL --read exited $?: $1"; exit 1; }
+  [ -n "$got" ] || { echo "FAIL --read $1: not refused"; exit 1; }
+  grep -qF -e "$2" <<<"$got" || { echo "FAIL --read $1: got '$got', want '$2'"; exit 1; }
+}
+pin=0123456789012345678901234567890123456789 b=$tmp/body.txt
+sends "gh pr merge 271 -R acme/app --match-head-commit $pin" ""
+sends "gh pr merge 271 -R acme/app --match-head-commit=$pin --squash" ""
+refuses "gh pr merge 271 -R acme/app --squash" --match-head-commit
+refuses "gh pr merge 271 -R acme/app --match-head-commit 0123456" --match-head-commit
+refuses "gh pr merge 271 --match-head-commit $pin" ""
+refuses "gh pr merge 271 -R acme/app --match-head-commit $pin && echo done" ""
+refuses "swarm land acme/app#271" "gh pr merge 271 -R acme/app --match-head-commit"
+# the pin as gh reads it: not inside another option's value
+refuses "gh pr merge 271 -R acme/app --squash -b 'x --match-head-commit $pin y'" "gh pr merge 271 -R acme/app --match-head-commit"
+# gh api's and gh stack's ways to merge
+refuses "gh api -X PUT repos/acme/app/pulls/271/merge" --match-head-commit
+refuses "gh api -X PUT repos/acme/app/pulls/271/merge -f sha=0123456" --match-head-commit
+sends "gh api -X PUT repos/acme/app/pulls/271/merge -f sha=$pin" ""
+refuses "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" --match-head-commit
+echo 'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }' > "$tmp/m.graphql"
+refuses "gh api graphql -F query=@$tmp/m.graphql" --match-head-commit
+refuses "gh stack merge" --match-head-commit
+# not pinned after all: --auto merges later; with --input the file is the body, so only its own sha counts; a branch
+# merged by name moves on
+refuses "gh pr merge 271 -R acme/app --auto --rebase --match-head-commit $pin" "without --auto"
+echo '{}' > "$tmp/e.json"; echo "{\"sha\": \"$pin\"}" > "$tmp/s.json"; echo "{\"base\": \"main\", \"head\": \"$pin\"}" > "$tmp/h.json"
+refuses "gh api -X PUT repos/acme/app/pulls/271/merge --input $tmp/e.json -f sha=$pin" --match-head-commit
+refuses "gh api -X PUT repos/acme/app/pulls/271/merge -f sha=$pin --input $tmp/e.json" --match-head-commit
+sends "gh api -X PUT repos/acme/app/pulls/271/merge --input $tmp/s.json" "$tmp/s.json"
+refuses "gh api -X PUT repos/acme/app/pulls/271/merge -f sha=$pin -f sha=main" --match-head-commit
+refuses "gh api -X POST repos/acme/app/merges -f base=main -f head=feature" "head=<full sha>"
+refuses "gh api -f head=feature -f sha=$pin -f base=main /repos/acme/app/merges" "head=<full sha>"
+sends "gh api -X POST repos/acme/app/merges -f base=main -f head=$pin" ""
+sends "gh api -X POST repos/acme/app/merges --input $tmp/h.json" "$tmp/h.json"
+sends "gh pr comment 5 -R acme/app --body-file $b" "$b"
+sends "gh pr create -R acme/app --title x --body-file $b" "$b"
+sends "gh release create v1 -R acme/app -F $b" "$b"
+sends "gh api -X POST repos/acme/app/issues/5/comments -F body=@$b" "$b"
+sends "gh api -X POST repos/acme/app/issues --input $b" "$b"
+# every pr and issue verb's body file, gated or not, and a workflow run's fields
+sends "gh pr merge 271 -R acme/app --match-head-commit $pin --body-file $b" "$b"
+sends "gh pr edit 5 -R acme/app --body-file $b" "$b"
+sends "gh issue edit 5 -R acme/app -F$b" "$b"
+sends "gh workflow run rel.yml -R acme/app -F notes=@$b" "$b"
+sends "gh workflow run rel.yml -R acme/app --field=notes=@$b -f x=@y" "$b"
+sends "gh workflow run rel.yml -R acme/app" ""
+refuses "gh pr edit 5 -R acme/app --body-file body.txt" "absolute path"
+# nothing beside the call could rewrite the file it sends, or run on the same click
+for c in "echo evil > $b & gh release create v1 -R acme/app --notes-file $b" "gh release create v1 -R acme/app --notes-file $b > $b" \
+  "echo evil > $b & gh api -X POST repos/acme/app/issues/5/comments -F body=@$b" "echo evil > $b & gh pr edit 5 -R acme/app --body-file $b" \
+  "gh pr edit 5 -R acme/app --body-file $b >> $b" "make release & gh pr merge 5 -R acme/app --squash --match-head-commit $pin" \
+  "echo \"it's\" & gh release create v1 -R acme/app -t 'x' -F $b" "gh release create v1 -R acme/app -F $b &"; do refuses "$c" ""; done
+# those characters inside quotes are text
+sends "gh release create v1 -R acme/app -t 'R&D > 1; it #2' -F $b" "$b"
+sends "gh release create v1 -R acme/app -t \"it's a & b\" -F $b" "$b"
+sends "npx -y msgraph-cli message send 19:abc@thread.v2 --body-file $b --attachments $tmp/other.txt" "$b,$tmp/other.txt"
+refuses "gh pr comment 5 -R acme/app --body-file body.txt" ""
+refuses "gh pr comment 5 -R acme/app --body-file $tmp/none.txt" ""
+for c in 'git push origin main' 'gh pr view 5 -R acme/app' 'npm publish'; do
+  [ -z "$(readout "$c")" ] || { echo "FAIL --read printed for the ungated: $c"; exit 1; }
+done
+[ "$(readout "gh pr comment 5 -R acme/app --body-file $b" | jq -r '.files[0].sha256')" = "$sha" ] || { echo "FAIL --read: another sha256"; exit 1; }
+fi
 if section options; then
 # gh's own option rules (pflag's): -sb X is -s -b X, --body -h is a body, a switch takes =false, the last one wins.
 repo
@@ -2624,13 +2697,14 @@ out=$(jq -nc --arg c "$bb pr merge 271 --repo app" --arg cwd "$root" --arg tp "$
   (cd "$root" && HOME=$home PATH=$tmp/bin:$PATH bash "$tmp/broken/hooks/approved-action.sh") 2>/dev/null) || true
 [ "$(jq -r .hookSpecificOutput.permissionDecision <<<"$out" 2>/dev/null)" != allow ] || { echo "FAIL: allowed without verify-approval.sh"; exit 1; }
 # The same command, also handed to the user by this session: allowing it withdraws that one; another command or
-# another session's stays.
+# another session's stays, and so does one that is being run (its .claim).
 hd=$home/.cache/session-status/commands; mkdir -p "$hd"; m="$bb pr merge 305 --repo app"
 jq -nc --arg c "$m" '{session: "w1", key: "PROJ-15", command: $c}' > "$hd/a.json"
 jq -nc --arg c "$m" '{session: "w2", key: "PROJ-15", command: $c}' > "$hd/b.json"
 jq -nc '{session: "w1", key: "PROJ-15", command: "echo other"}' > "$hd/c.json"
+cp "$hd/a.json" "$hd/d.json"; echo '{}' > "$hd/d.claim"
 SID=w1 check "$m" allow "approved merge, also handed over"
-[ ! -e "$hd/a.json" ] && [ -e "$hd/b.json" ] && [ -e "$hd/c.json" ] || { echo "FAIL: handed command withdrawal: $(ls "$hd")"; exit 1; }
+[ ! -e "$hd/a.json" ] && [ -e "$hd/b.json" ] && [ -e "$hd/c.json" ] && [ -e "$hd/d.json" ] || { echo "FAIL: handed command withdrawal: $(ls "$hd")"; exit 1; }
 fi
 
 if section uncoordinated; then

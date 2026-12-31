@@ -13,9 +13,9 @@ const NESTED_FILE = '/h/.cache/session-status/asks/nested.json'
 const tick = async () => { for (let i = 0; i < 100; i++) await Promise.resolve() }
 
 // A hand-made `$` with a grants folder: rm -f through runBash deletes from `files`, `--root` answers `root`, the name
-// check passes, and `run` answers any other command first.
+// check passes, and `run` answers any other command first (false: exit 1).
 type Init = { cwd?: string; stdin?: string; env?: Record<string, string> }
-function hand(files: Map<string, string>, o: { root?: string; own?: unknown[]; now?: number; run?: (argv: string[], init: Init) => string | undefined } = {}) {
+function hand(files: Map<string, string>, o: { root?: string; own?: unknown[]; now?: number; run?: (argv: string[], init: Init) => string | false | undefined } = {}) {
   const store = new Map<string, { value: unknown; version: number }>([['session-orchestration/asks', { value: o.own ?? [{ id: '9', key: 'OWN-1', question: 'Own?', options: ['Yes', 'No'], at: 0 }], version: 1 }]])
   const submits: string[] = []
   const removed: string[] = []
@@ -49,6 +49,7 @@ function hand(files: Map<string, string>, o: { root?: string; own?: unknown[]; n
         }
         if (argv.includes('rmdir "$1"')) files.delete(p)
         const out = o.run?.(argv, init)
+        if (out === false) return { exitCode: 1, stdout: '', stderr: '' }
         return { exitCode: 0, stdout: out ?? (argv.includes('root') ? o.root ?? ROOT : argv.includes('name-check') ? 'free next' : ''), stderr: '' }
       },
     },
@@ -93,6 +94,103 @@ test('a click on a nested project\'s ask sends the full-key answer and the note,
   expect(grantFiles(files)).toEqual([]) // that project's pane writes the grant when it takes the answer
   // A second click here finds it answered.
   expect(await claimAndSubmit($, ask, 'No', 'x', { edit, key, route })).toBeNull()
+})
+
+// The claim the pane and the hivemind app both take before answering an ask (claim.sh, its rules: claim.test.sh).
+const CLAIMED = { id: '4', key: 'fix-y', question: 'Go on?', options: ['Yes', 'No'], at: 7 }
+const ASK_CLAIM = NESTED_FILE.replace('.json', '-4-7.claim')
+function claims(held: Map<string, { st: string; run: string }>, log: string[]) {
+  return (argv: string[]) => {
+    const i = argv.findIndex(a => a.endsWith('/hooks/claim.sh'))
+    if (i < 0) return
+    const [cmd = '', path = '', run = '', , , , dead] = argv.slice(i + 1)
+    const was = held.get(path)
+    if (cmd === 'state') return argv.slice(i + 2).map(p => `${p}\t${held.get(p)?.st ?? 'none'}\t${held.get(p)?.run ?? ''}\tapp\n`).join('')
+    log.push(cmd)
+    if (cmd === 'take' ? was : cmd === 'takeover' ? was?.run !== dead : was?.run !== run) return false
+    if (cmd === 'release') held.delete(path)
+    else held.set(path, { st: 'own', run })
+    return ''
+  }
+}
+const answerClaimed = ($: ReturnType<typeof hand>['$'], more: object = {}) =>
+  claimAndSubmit($, CLAIMED, 'Yes', 'x', { grant: false, checked: true, edit: f => editStore($, NESTED_FILE, f), key: 'fix-y', id: 'nabc-4', rootId: 'nested', ...more })
+
+test('an ask the app is answering is not answered here; a dead claim is taken over by the click, held while it sends and freed after', async () => {
+  const files = new Map([[NESTED_FILE, JSON.stringify([CLAIMED])]]), held = new Map([[ASK_CLAIM, { st: 'live', run: 'r-app' }]]), log: string[] = []
+  const { $, submits } = hand(files, { run: claims(held, log) })
+  expect(await answerClaimed($)).toBeNull()
+  void sendHeld($)
+  await tick()
+  expect(submits).toEqual([])
+  expect(files.get(NESTED_FILE)).toBe(JSON.stringify([CLAIMED])) // not marked as sending either
+  expect(held.get(ASK_CLAIM)?.run).toBe('r-app')
+  held.set(ASK_CLAIM, { st: 'dead', run: 'r-app' })
+  const c = await answerClaimed($)
+  expect(c).not.toBeNull()
+  expect(held.get(ASK_CLAIM)?.st).toBe('own')
+  void sendHeld($)
+  await c!.sent
+  await tick()
+  expect(submits).toHaveLength(1)
+  expect(log).toEqual(['take', 'takeover', 'release'])
+  expect(held.size).toBe(0)
+})
+
+test('an ask put back because its answer was dropped frees the claim', async () => {
+  const files = new Map([[NESTED_FILE, JSON.stringify([CLAIMED])]]), held = new Map<string, { st: string; run: string }>(), log: string[] = []
+  const { $ } = hand(files, { run: claims(held, log) })
+  Object.assign($.prompt, { submit: async () => ({ drop: 'no' }) })
+  const c = await answerClaimed($)
+  void sendHeld($)
+  await c!.sent.catch(() => undefined)
+  await tick()
+  expect(log).toEqual(['take', 'release'])
+  expect((JSON.parse(files.get(NESTED_FILE) ?? '[]') as { sending?: number }[]).map(a => a.sending)).toEqual([undefined])
+})
+
+test('an ask gone by the time it is claimed sends nothing and frees the claim', async () => {
+  const files = new Map([[NESTED_FILE, '[]']]), held = new Map<string, { st: string; run: string }>(), log: string[] = []
+  const { $, submits } = hand(files, { run: claims(held, log) })
+  expect(await answerClaimed($)).toBeNull()
+  expect(log).toEqual(['take', 'release'])
+  expect(held.size).toBe(0)
+  expect(submits).toEqual([])
+})
+
+test('a click answers a nested ask whose earlier send died: its claim dead, or none and 10 minutes gone; a newer send with no claim is left alone', async () => {
+  const now = 60 * 60_000
+  const click = async (sending: number, dead: boolean) => {
+    const files = new Map([[NESTED_FILE, JSON.stringify([{ ...CLAIMED, sending }])]])
+    const held = new Map(dead ? [[ASK_CLAIM, { st: 'dead', run: 'r-gone' }]] : [])
+    const { $, submits } = hand(files, { now, run: claims(held, []) })
+    const c = await answerClaimed($)
+    void sendHeld($)
+    await c?.sent
+    await tick()
+    expect(held.size).toBe(0)
+    return submits.length
+  }
+  expect(await click(now - 60_000, true)).toBe(1)
+  expect(await click(now - 30 * 60_000, false)).toBe(1)
+  expect(await click(now - 60_000, false)).toBe(0)
+})
+
+test('an ask being sent stays so while its claim is live, however long; a dead claim makes it answerable, and with none 10 minutes do', async () => {
+  const now = 60 * 60_000, held = new Map([[ASK_CLAIM, { st: 'live', run: 'r-app' }]])
+  const after = async (sending: number) => {
+    const files = new Map([[NESTED_FILE, JSON.stringify([{ ...CLAIMED, sending }])]])
+    const { $ } = hand(files, { now, run: claims(held, []) })
+    let seen: { sending?: number }[] = []
+    await editStore($, NESTED_FILE, l => { seen = l; return l })
+    return seen[0]?.sending
+  }
+  expect(await after(1)).toBe(1)
+  held.set(ASK_CLAIM, { st: 'dead', run: 'r-app' })
+  expect(await after(now - 1)).toBeUndefined()
+  held.clear()
+  expect(await after(now - 1)).toBe(now - 1)
+  expect(await after(1)).toBeUndefined()
 })
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const

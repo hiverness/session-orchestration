@@ -19,7 +19,7 @@ import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register, RenderElement, RenderNode, SessionRateLimit, ToolCallResult, ToolSpec, UiPressArgument } from 'claude-code'
 
 import { phoneMirror, phoneOff, phoneSection, phoneSetup, phoneSweep } from './phone'
-import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, AskFeature, AskKind, Board, FeatureCover, FeatureGrant, Handed, HandedDone, PaneAction, Peek, Perm, SectionState, Snooze } from '../types'
+import type { ActionResult, Actions, Answer, Ask, AskAnswered, AskBody, HandedBody, AskFeature, AskKind, Board, FeatureCover, FeatureGrant, Handed, HandedDone, PaneAction, Peek, Perm, SectionState, SentFile, Snooze } from '../types'
 
 const PANE = 'coordinator'
 // An ask stays until answered or cancelled; past OLD_MS it is drawn as old (check it still applies). Its answer
@@ -119,8 +119,11 @@ const pruneOpen = async ($: EngineInterface) => {
 }
 // A comment body file as it is now: its sha256 (of the bytes, as `shasum -a 256` prints it) and its text.
 export async function readBody($: EngineInterface, path: string): Promise<AskBody> {
-  const { base64 } = await $.fs.read(path, { as: 'bytes' })
-  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+  return bodyOf(path, await readBytes($, path))
+}
+const readBytes = async ($: EngineInterface, path: string) =>
+  Uint8Array.from(atob((await $.fs.read(path, { as: 'bytes' })).base64), c => c.charCodeAt(0))
+async function bodyOf(path: string, bytes: Uint8Array<ArrayBuffer>): Promise<AskBody> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   const text = clean(new TextDecoder().decode(bytes))
   return {
@@ -729,7 +732,8 @@ export const UK: Record<string, string> = {
   'Answer ask': 'Відповісти на запит', 'Reply to': 'Відповісти', 'Decide:': 'Вирішити:',
   // asks and handed commands
   NEW: 'НОВЕ', OLD: 'СТАРЕ', STALE: 'ЗАСТАРІЛЕ', APPROVE: 'СХВАЛИТИ', RUN: 'ЗАПУСТИТИ', 'Running…': 'Виконується…', Run: 'Запустити', Copy: 'Копіювати',
-  'Run (waiting)': 'Запустити (чекає)', 'Send now': 'Надіслати зараз', Cancel: 'Скасувати', Withdraw: 'Відкликати',
+  'Run (waiting)': 'Запустити (чекає)', 'Copy only': 'Лише копіювання', 'Running in the app': 'Виконується в застосунку', 'Running elsewhere': 'Виконується деінде',
+  'outcome unknown: its last run may have finished or still be running. Check before you press Run': 'результат невідомий: останній запуск міг завершитися або ще триває. Перевірте, перш ніж натиснути «Запустити»', 'Send now': 'Надіслати зараз', Cancel: 'Скасувати', Withdraw: 'Відкликати',
   'In your own words…': 'Своїми словами…', 'Clean up all': 'Прибрати все',
   'commands sessions handed you; Run is your approval: it runs here, no second prompt': 'команди від сесій; «Запустити» і є ваш дозвіл: без другого запиту',
 }
@@ -874,7 +878,7 @@ export function nowSteps(list: Ask[], hs: Handed[], waits: { name: string; key?:
   const asked = (k?: string) => !!k && list.some(a => a.key === k)
   const k = (key: string) => shortKey(key, project)
   const steps = [...list.map(a => ['Answer ask', `#${a.id} (${k(a.key)})`]),
-    ...hs.filter(h => !handedBlocked(h, hs, done)).map(h => ['Run', `"${h.what}" (${k(h.key)})`]),
+    ...hs.filter(h => !h.claim && !handedBlocked(h, hs, done)).map(h => [h.run === false ? 'Copy' : 'Run', `"${h.what}" (${k(h.key)})`]),
     ...waits.filter(w => !asked(w.key)).map(w => ['Reply to', `"${w.name}"`]), ...decisions.map(p => ['Decide:', p.label]),
     ...tasks.filter(t => !asked(t.key) && !waits.some(w => w.key === t.key)).map(t => ['', `${k(t.key)}: ${l(t.fact)}`])].slice(0, 3)
   return steps.map(([verb = '', what = ''], i) => (verb && verb !== steps[i - 1]?.[0] ? `${l(verb)} ${what}` : what))
@@ -927,18 +931,33 @@ async function runAction($: EngineInterface, a: PaneAction) {
   await refresh($)
 }
 
-// The asks still answerable: one being sent isn't. A send that hasn't ended in SENDING_MS (its session died
-// mid-submit, or restarted while the submit waited for idle) is answerable again at the next store read: an answer
-// that did land then shows twice to the coordinator, which beats one never seen.
+// The asks still answerable: one being sent isn't. A send whose claim is dead (its session died mid-submit, or
+// restarted while the submit waited for idle), or with no claim one that hasn't ended in SENDING_MS, is answerable
+// again at the next store read: an answer that did land then shows twice to the coordinator, which beats one never seen.
 const SENDING_MS = 10 * 60_000
 const liveAsks = async ($: EngineInterface) => (await read($, asks)).filter(a => a.sending === undefined)
 const unsent = ({ sending, ...a }: Ask): Ask => a
 const withoutAnswer = ({ answered, bounced, ...a }: Ask): Ask => a
-// The list with its stuck sends answerable again (the same list when none is).
-const unstick = (l: Ask[], now: number) => {
-  const stuck = (a: Ask) => a.sending !== undefined && now - a.sending >= SENDING_MS
-  return l.some(stuck) ? l.map(a => (stuck(a) ? unsent(a) : a)) : l
+// An ask's claim, beside its store.
+const askClaim = (file: string, a: Ask) => `${file.replace(/\.json$/, '')}-${a.id}-${a.at}.claim`
+// Tells the stuck sends of the store `file` (none: this session's own list) read as `l`.
+async function stuckIn($: EngineInterface, file: string | undefined, l: Ask[]) {
+  const now = await $.clock.now()
+  const claims = file ? await claimStates($, l.filter(a => a.sending !== undefined).map(a => askClaim(file, a))) : undefined
+  return {
+    stuck: (a: Ask) => {
+      if (a.sending === undefined) return false
+      const c = file && claims?.get(askClaim(file, a))
+      return c ? c.state === 'dead' : now - a.sending >= SENDING_MS
+    },
+    // Their dead claims, once the store no longer says `sending`: before that they are what tells a send is stuck.
+    clear: async () => {
+      for (const [path, c] of claims ?? []) if (c.state === 'dead') await claimSh($, ['clear', path, c.run])
+    },
+  }
 }
+// The list with its stuck sends answerable again (the same list when none is).
+const unstick = (l: Ask[], stuck: (a: Ask) => boolean) => (l.some(stuck) ? l.map(a => (stuck(a) ? unsent(a) : a)) : l)
 export const isOld = (a: Ask, now: number) => now - a.at >= OLD_MS
 // Drops the asks `hit` matches, then the open choices and status count they leave; resolves to the ones dropped.
 async function dropAsks($: EngineInterface, hit: (a: Ask) => boolean) {
@@ -1084,7 +1103,33 @@ async function noteAnswered($: EngineInterface, key: string, at: number, now: nu
 // grant with it. Voids cover the short and the full key, and this project's own answers void its full key too: a later
 // answer on either pane stands. Delivered, it stays in its store with `answered` (`route` and the option and click
 // time), for the nested project's own pane to take (takeAnswered).
-export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: { grant?: boolean; checked?: boolean; answeredAt?: number; root?: string; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string; route?: Omit<AskAnswered, 'option' | 'at'> } = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+// The app answers asks too: the claim file (claim.sh) is taken first and released once the ask is gone or put back, so
+// only one of them sends. A dead claim is taken over: this is the user's new click. An ask only this session holds has none.
+type SubmitOpts = { grant?: boolean; checked?: boolean; answeredAt?: number; root?: string; edit?: (f: (l: Ask[]) => Ask[]) => Promise<unknown>; key?: string; note?: string; id?: string; rootId?: string; route?: Omit<AskAnswered, 'option' | 'at'> }
+export async function claimAndSubmit($: EngineInterface, a: Ask, option: string, label: string, opts: SubmitOpts = {}): Promise<{ sent: Promise<string | undefined> } | null> {
+  const file = !opts.edit ? (storeError ? undefined : asksFile) : opts.rootId && `${await homePath($, ASKS_DIR)}/${opts.rootId}.json`
+  if (!file) return submitAnswer($, a, option, label, opts)
+  const path = askClaim(file, a)
+  const dead = (await claimStates($, [path])).get(path)
+  const run = await takeClaim($, path, dead?.state === 'dead' ? dead.run : undefined, a)
+  if (!run) return null
+  try {
+    const c = await submitAnswer($, a, option, label, opts, dead?.state === 'dead' ? 0 : SENDING_MS)
+    if (c) {
+      const sent = c.sent.finally(() => releaseClaim($, path, run))
+      sent.catch(() => undefined) // as submitAnswer's: a caller may never await it
+      return { sent }
+    }
+  } catch (err) {
+    await releaseClaim($, path, run)
+    throw err
+  }
+  await releaseClaim($, path, run)
+  return null
+}
+// `stuckAfter`: with the ask's claim held here, how old another send's `sending` must be to be a dead one (0: its claim
+// was dead). The store can't tell any more: the claim it reads is this call's.
+async function submitAnswer($: EngineInterface, a: Ask, option: string, label: string, opts: SubmitOpts, stuckAfter = Infinity): Promise<{ sent: Promise<string | undefined> } | null> {
   // Claim it in one write: a second click, or a click on a removed ask's stale drawing, finds nothing to answer.
   // The store's list: another coordinator's pane may have answered or withdrawn it. Key, question and time too: an id
   // freed by a cancel can be given to another coordinator's later ask. Everything else the pane and the phone draw
@@ -1100,7 +1145,7 @@ export async function claimAndSubmit($: EngineInterface, a: Ask, option: string,
   let claimed = false
   await store(l => {
     // An ancestor's click is one per ask: answered there already, it waits for this project's pane.
-    claimed = l.some(x => same(x) && x.sending === undefined && !(opts.route && x.answered))
+    claimed = l.some(x => same(x) && (x.sending === undefined || now - x.sending >= stuckAfter) && !(opts.route && x.answered))
     return claimed ? l.map((x): Ask => (same(x) ? { ...x, sending: now } : x)) : l
   })
   if (!claimed) return null
@@ -1239,11 +1284,11 @@ async function setAsksNow($: EngineInterface, f: (l: Ask[]) => Ask[]) {
   // Unchanged since this session last read or wrote it: this session's list is the store (no new array, no redraw).
   const fresh = !!file && text !== storeText
   const disk = fresh ? parseAsks(text) : undefined
-  const now = await $.clock.now()
+  const { stuck, clear } = await stuckIn($, file, disk ?? await read($, asks))
   let src: Ask[] = []
   const next = await update($, asks, l => {
     src = disk ?? l
-    return f(unstick(src, now))
+    return f(unstick(src, stuck))
   })
   if (next !== src && phoneOn) void phoneMirror($) // the phone inbox shows the list as it changed
   if (!file) return next
@@ -1255,6 +1300,7 @@ async function setAsksNow($: EngineInterface, f: (l: Ask[]) => Ask[]) {
       await $.fs.write(file, out)
       storeText = out
       storeError = ''
+      await clear()
     } catch (err) {
       storeError = err instanceof Error ? err.message : String(err)
     }
@@ -1337,7 +1383,8 @@ async function loadNested($: EngineInterface) {
   const next: Nested[] = await Promise.all(nestedRoots.map(async n => {
     const hex = await hex16(n.root)
     const file = `${dir}/${hex}.json`
-    const l = unstick(parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? [], now)
+    const all = parseAsks(String(await $.fs.read(file).catch(() => ''))) ?? []
+    const l = unstick(all, (await stuckIn($, file, all)).stuck)
     return { ...n, hex, file, asks: l.filter(a => nestedListed(a, n.all)), waiting: nestedWaiting(l) }
   }))
   const text = JSON.stringify(next)
@@ -1354,10 +1401,12 @@ export function editStore($: EngineInterface, file: string, f: (l: Ask[]) => Ask
   const run = asksQueue.then(async () => {
     const l = parseAsks(String(await $.fs.read(file).catch(() => '')))
     if (!l) return []
-    const u = unstick(l, await $.clock.now())
+    const { stuck, clear } = await stuckIn($, file, l)
+    const u = unstick(l, stuck)
     const next = f(u)
     if (next === u) return l
     await $.fs.write(file, JSON.stringify(next))
+    await clear()
     await update($, nested, ns => ns.map(n => (n.file === file ? { ...n, asks: next.filter(a => nestedListed(a, n.all)), waiting: nestedWaiting(next) } : n)))
     return next
   })
@@ -1591,6 +1640,7 @@ const HAND_SCHEMA = {
     command: { type: 'string', maxLength: COMMAND_MAX, description: 'The command, one line, exactly as the user would type it after `!`, e.g. make release' },
     what: { type: 'string', maxLength: 200, description: 'One line on what it does and why you can\'t run it, e.g. "Pushes main and publishes the release"' },
     after: { type: 'string', maxLength: COMMAND_MAX, description: 'Optional: the id or exact command of an earlier handed command under the same key that must succeed before the pane lets Run run this one' },
+    run: { type: 'boolean', description: 'false: Copy only, no Run, for a command that needs a terminal or a password, or that stops or restarts the hivemind app. Left out: Run is offered (but for an interactive command in the app, which is always Copy only)' },
     withdraw: { type: 'boolean', description: 'true: take back the command handed over with this key and command (what may be left out) once its action is done any other way (you did it on a relayed approval, the user ran it with `!`, it happened by another route), so the pane stops offering it; what as handed. A session withdraws its own; the coordinator, its pane open, any its pane lists, once it has checked the outcome' },
   },
   required: ['key', 'command', 'what'],
@@ -2192,8 +2242,9 @@ export function weeklyLine(limits: SessionRateLimit[], kind = 'seven_day'): stri
   return w && Number.isFinite(resets) ? `${w.percentUsed}\t${Math.floor(resets / 1000)}\n` : undefined
 }
 // What's wrong with a hand_command call, or undefined. One line, no control or bidi character: the pane shows it
-// whole and Run runs exactly what it shows.
-export function handedProblem(key: unknown, command: unknown, what: unknown, after?: unknown): string | undefined {
+// whole and Run runs exactly what it shows. An interactive one passes only where no Run is offered (noRun).
+const INTERACTIVE = 'an interactive command (claude attach, a bare or resumed claude, an editor, pager or tmux) would hang Run inside a tool call: hand the user the `! ` line in your report instead'
+export function handedProblem(key: unknown, command: unknown, what: unknown, after?: unknown, noRun = false): string | undefined {
   if (typeof key !== 'string' || !/^\S{1,64}$/.test(key)) return 'key is the task key (or a 3-5 word name joined by -), no spaces'
   if (typeof command !== 'string' || !command.trim()) return 'command is the command the user would run after `!`'
   if (typeof what !== 'string' || !what.trim()) return 'what says in one line what the command does'
@@ -2201,7 +2252,7 @@ export function handedProblem(key: unknown, command: unknown, what: unknown, aft
   if (command.length > COMMAND_MAX) return `command is at most ${COMMAND_MAX} characters`
   if (/^\s*(cd|pushd)(\s|$)/.test(command)) return 'Run starts in your folder already: drop the cd and use absolute paths'
   if (what.length > 200) return 'what is at most 200 characters'
-  if (interactive(command)) return 'an interactive command (claude attach, a bare or resumed claude, an editor, pager or tmux) would hang Run inside a tool call: hand the user the `! ` line in your report instead'
+  if (!noRun && interactive(command)) return INTERACTIVE
   if (after !== undefined) {
     if (typeof after !== 'string' || !after.trim()) return 'after is the id or exact command of an earlier handed command under the same key'
     if (clean(after) !== after || /[\t\n\u061c\u200b-\u200f\u2028\u2029\ufeff]/.test(after)) return 'after is one line, with no control, bidi or zero-width characters'
@@ -2209,46 +2260,24 @@ export function handedProblem(key: unknown, command: unknown, what: unknown, aft
     if (after === command) return 'after cannot name this command itself'
   }
 }
-// The files whose text a command posts (by flag, gh's -F, gh api's name=@FILE), for the card to show. undefined: a post
-// whose text it can't: a path that isn't literal and absolute, text from $(…), `…` or <(…), a file the command itself
-// touches first.
-// shortcut: by flag name, not what a script it runs or gh api --input posts; add a flag when a handed post hides its text.
-export function bodyFiles(command: string): string[] | undefined {
-  const files: (string | undefined)[] = [], before: string[] = []
-  let seg: string[] = [], post = false
-  const scan = () => {
-    const at = seg.findIndex(w => /(?:^|\/)gh$/.test(w))
-    const sub = at < 0 ? undefined : seg.slice(at + 1).find(w => /^(?:api|pr|issue|release|workflow)$/.test(w))
-    post ||= sub !== undefined
-    const add = (f: string | undefined) => files.push(f !== undefined && before.some(w => w.includes(f)) ? undefined : f)
-    seg.forEach((w, i) => {
-      const m = /^--(?:body|comments?|notes|description)-file(?:=(.*))?$/.exec(w) ??
-        (sub && /^(?:pr|issue|release)$/.test(sub) ? /^-[acdefhmprsw]*F=?(.*)$/.exec(w) : null)
-      const field = sub === 'api' ? /^(?:-F|--field=)?[^=\s]+=@(.*)$/.exec(w) : null
-      if (m) add(m[1] || seg[i + 1])
-      if (field) add(field[1])
-      if (seg[i - 1] === 'eval' || (/^-\w*c$/.test(seg[i - 1] ?? '') && seg.some(x => /(?:^|\/)(?:ba|z|da)?sh$/.test(x)))) (bodyFiles(w) ?? [undefined]).forEach(add)
-    })
-    before.push(...seg)
-    seg = []
-  }
-  for (const [w] of command.matchAll(/[;|&<>()`]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&<>()`])+/g)) {
-    if (!/^[;|&<>()`]/.test(w)) seg.push(w.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_, one?: string, two?: string, esc?: string) => one ?? two?.replace(/\\(["\\$`])/g, '$1') ?? esc ?? ''))
-    else if (!/[<>]/.test(w)) scan() // a redirection stays in its command
-  }
-  scan()
-  if ((post || files.length) && /\$\(|`|<\(/.test(command)) return
-  const literal = files.filter((f): f is string => f !== undefined && /^\/(?!dev\/|proc\/)[^$`*?[\]{}]+$/.test(f) && !/\/\.{0,2}\//.test(f))
-  return literal.length === files.length ? [...new Set(literal)] : undefined
-}
-// Their text now; sha256 '' for one that can't be read.
-const handedBodies = async ($: EngineInterface, command: string): Promise<AskBody[]> => {
-  const files = bodyFiles(command)
-  if (!files) return [{ path: '(not a literal absolute path)', sha256: '', text: '', cut: 0 }]
+// Invalid UTF-8 decodes to U+FFFD.
+const isText = (bytes: Uint8Array<ArrayBuffer>) => !bytes.includes(0) && !new TextDecoder().decode(bytes).includes('\ufffd')
+// The files a command posts (`files`, the approval hook's reading) as they are now: sha256 '' for one that can't be read,
+// `size` and no text for one that isn't text.
+const handedBodies = async ($: EngineInterface, files: SentFile[] = []): Promise<HandedBody[]> => {
   if (!files.length) return []
   const win = await onWindows($)
-  return Promise.all(files.map(path => readBody($, nativePath(path, win)).catch(() => ({ path, sha256: '', text: '', cut: 0 }))))
+  return Promise.all(files.map(async ({ path }): Promise<HandedBody> => {
+    try {
+      const bytes = await readBytes($, nativePath(path, win)), body = await bodyOf(path, bytes)
+      return isText(bytes) ? body : { ...body, text: '', cut: 0, size: bytes.length }
+    } catch {
+      return { path, sha256: '', text: '', cut: 0 }
+    }
+  }))
 }
+// The card's bodies are the files as they were handed over.
+const asHanded = (h: Handed, bodies: HandedBody[] | undefined) => (h.files ?? []).every((f, i) => bodies?.[i]?.sha256 === f.sha256)
 // A full-screen or interactive program: Run makes a Bash tool call, which has no terminal for it.
 // shortcut: the common TUIs by name only, add one when a handed command hangs Run.
 // claude is interactive unless printing (-p), starting in the background (--bg) or running a batch subcommand.
@@ -2258,6 +2287,25 @@ export const interactive = (command: string) => command.split(/&&|\|\||;|\|/).so
     (/^claude(?:\s|$)/.test(c) && !/\s(?:-p|--print|--bg|--background|-v|--version|-h|--help)(?:[\s=]|$)/.test(c) &&
       !/^claude\s+(?:plugin|mcp|agents|stop|update|config|doctor|install|logs|ps|kill)(?:\s|$)/.test(c))
 })
+// What the approval hook makes of a command that gets a Run (approved-action.sh --read): why one click can't cover it, or
+// the files whose text it sends. A hook that fails or prints something else refuses.
+async function hookReading($: EngineInterface, command: string, cwd: string): Promise<{ refuse?: string; files?: SentFile[] }> {
+  const r = await runBash($, [`${$.plugin.root}/hooks/approved-action.sh`, '--read'], {
+    cwd, stdin: JSON.stringify({ tool_input: { command }, cwd }), timeoutMs: 60_000,
+  }).catch(() => undefined)
+  if (r?.exitCode === 0 && !r.stdout.trim()) return {}
+  try {
+    const o: unknown = r?.exitCode === 0 ? JSON.parse(r.stdout) : undefined
+    if (typeof o === 'object' && o !== null) {
+      if ('refuse' in o && typeof o.refuse === 'string') return { refuse: o.refuse.replace(/^Blocked: /, '').replace(/,? or hand the user the command with hand_command| Hand the user the command with hand_command\./g, '') }
+      if ('files' in o && isSentFiles(o.files)) return o.files.length ? { files: o.files } : {}
+    }
+  } catch { /* refused below */ }
+  return { refuse: "the approval hook couldn't read this command. Try again, or write it more plainly." }
+}
+const isSentFiles = (x: unknown): x is SentFile[] => Array.isArray(x) && x.every((f: unknown) =>
+  typeof f === 'object' && f !== null && 'path' in f && typeof f.path === 'string' && f.path.startsWith('/') &&
+  'sha256' in f && typeof f.sha256 === 'string' && /^[0-9a-f]{64}$/.test(f.sha256))
 // A handed-over command's file, checked as hand_command checks its input (the file is anyone's to write).
 export function parseHanded(text: string): Handed | undefined {
   let o: Record<string, unknown>
@@ -2266,13 +2314,15 @@ export function parseHanded(text: string): Handed | undefined {
   } catch {
     return
   }
-  const { id, key, session, cwd, account, command, what, at, after } = o ?? {}
+  const { id, key, session, cwd, account, command, what, at, after, host, run, files } = o ?? {}
   if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || typeof session !== 'string' || typeof cwd !== 'string' || !cwd ||
-      typeof account !== 'string' || typeof at !== 'number' || handedProblem(key, command, what, after) ||
-      (after !== undefined && after === id)) return
+      typeof account !== 'string' || typeof at !== 'number' || handedProblem(key, command, what, after, run === false) ||
+      (after !== undefined && after === id) || (host !== undefined && host !== 'app') || (run !== undefined && run !== false) ||
+      (files !== undefined && !isSentFiles(files))) return
   return {
     id, key: String(key), session, cwd, account, command: String(command), what: String(what), at,
-    ...(typeof after === 'string' ? { after } : {}),
+    ...(typeof after === 'string' ? { after } : {}), ...(host === 'app' ? { host } : {}), ...(run === false ? { run } : {}),
+    ...(isSentFiles(files) ? { files: files.map(({ path, sha256 }) => ({ path, sha256 })) } : {}),
   }
 }
 export function parseHandedDone(text: string): HandedDone | undefined {
@@ -2322,10 +2372,8 @@ export const hex16 = async (text: string) =>
     .slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 export const handedId = (session: string, command: string) => hex16(`${session}\n${command}`)
 const inFolder = (dir: string, command: string) => `(cd '${dir.replaceAll("'", `'\\''`)}' && {\n${command}\n})`
-// approved-action.sh takes a landing or a link send only alone, never wrapped, so Run can't set its folder: it runs in
-// the coordinator's, and a landing by branch, which the folder decides, isn't handed over.
-const ALONE = /^\s*(?:bash\s+)?(?:[^\s;&|<>`$]*\/)?(?:swarm\s+|session-status\s+--)(?:land\s+[\w.-]+\/[\w.-]+#\d+|link(?:\s+|-)(?:send|renew)\s[^;&|<>`$()]*)\s*$/
-const LAND_BRANCH = /^\s*(?:bash\s+)?(?:\S*\/)?(?:swarm\s+|session-status\s+--)land\s+[^\s#]+\s*$/
+// approved-action.sh takes a link send only alone, never wrapped, so Run can't set its folder: it runs in the coordinator's.
+const ALONE = /^\s*(?:bash\s+)?(?:[^\s;&|<>`$]*\/)?(?:swarm\s+|session-status\s+--)link(?:\s+|-)(?:send|renew)\s[^;&|<>`$()]*$/
 // What Run runs: the command in the folder its card shows, that of the session which handed it over.
 export const handedCall = (h: Pick<Handed, 'cwd' | 'command'>) => (ALONE.test(h.command) ? h.command : inFolder(h.cwd, h.command))
 // The press, in the user's words, as the Bash call's consent: what the permission path reads as their request. Only
@@ -2351,11 +2399,14 @@ export const retryText = (h: Handed, line: string) =>
   `Coordinator pane: the user pressed Run on the command session ${h.session.slice(0, 8)} handed over for ${h.key} (${h.what}), and the pane's own call was ${line}. Make that Bash call yourself now, this exact command, so your permission prompt asks the user: ${handedCall(h)}. Then per pane.md (Handed-over commands); withdraw it as: ${h.command}`
 
 // A pane Bash call's outcome: refused (retry unless it was the user's own No), or its result with runTail's line.
-export function bashOutcome(r: ToolCallResult<'Bash'>) {
-  if (r.deny !== undefined) return { ok: false, line: `refused: ${oneLine(r.deny)}`, retry: !USER_NO.test(r.deny), block: '' }
+// `task`: it isn't over, but moved to the background as that task.
+// `refused`: it never ran.
+export function bashOutcome(r: ToolCallResult<'Bash'>): { ok: boolean; line: string; retry: boolean; block: string; task?: string; refused?: true } {
+  if (r.deny !== undefined) return { ok: false, line: `refused: ${oneLine(r.deny)}`, retry: !USER_NO.test(r.deny), block: '', refused: true }
   const res = r.result
   const stderr = typeof res === 'object' && res !== null && 'stderr' in res && typeof res.stderr === 'string' ? res.stderr : ''
-  return { ok: !r.isError, line: runTail(r.text ?? '', stderr, !r.isError), retry: false, block: r.isError ? '' : relayBlock(r.text ?? '') }
+  const task = typeof res === 'object' && res !== null && 'backgroundTaskId' in res && typeof res.backgroundTaskId === 'string' ? { task: res.backgroundTaskId } : {}
+  return { ...task, ok: !r.isError, line: runTail(r.text ?? '', stderr, !r.isError), retry: false, block: r.isError ? '' : relayBlock(r.text ?? '') }
 }
 // A pane button's Bash call: the press approves the command it showed, so nothing asks again. The engine runs a plugin's
 // call past the permission prompt, a hook's `ask`, the permission rules and the classifier; a hook's `deny` stops it.
@@ -2365,7 +2416,7 @@ async function paneBash($: EngineInterface, call: { command: string; description
   for (const command of new Set([call.command, shown])) {
     const c = await $.tool.check({ tool: 'Bash', input: { command } })
     if (c.decision === 'deny')
-      return { ok: false, line: `refused: ${oneLine(c.rule !== undefined ? `the deny rule ${c.rule}` : c.reason ?? 'a permission check')}`, retry: false, block: '' }
+      return { ok: false, line: `refused: ${oneLine(c.rule !== undefined ? `the deny rule ${c.rule}` : c.reason ?? 'a permission check')}`, retry: false, block: '', refused: true }
   }
   return bashOutcome(await $.tool.call({ tool: 'Bash', ...call }))
 }
@@ -2376,8 +2427,70 @@ export const actionRetryText = (command: string, line: string) =>
 // Handed commands this pane removed, with when it handed them: a read that raced the removal can't bring one back,
 // while the same command handed again later (a newer `at`) shows.
 const droppedHanded = new Map<string, number>()
+// The claim that keeps the pane and the hivemind app from both running a command or answering an ask (claim.sh,
+// interfaces/app.md): exit 0 is yes. A script that can't run is no, so nothing starts unclaimed.
+const claimSh = async ($: EngineInterface, args: string[]) =>
+  runBash($, [`${$.plugin.root}/hooks/claim.sh`, ...args]).catch(() => ({ exitCode: 1, stdout: '', stderr: '' }))
+const outcomePath = async ($: EngineInterface, id: string) => `${await handedDir($)}/${id}.outcome`
+const claimPath = async ($: EngineInterface, id: string) => `${await handedDir($)}/${id}.claim`
+const myRuns = new Set<string>() // the runs this process knows; a claim of its own with another run was lost in a reload
+// Each claim among `paths` that is held: live, or dead (its process is gone, or lost the run): outcome unknown. `aged`:
+// live, but it has no start time to check by and is over 10 minutes old, so Dismiss may drop it (app.md, The claim).
+async function claimStates($: EngineInterface, paths: string[]) {
+  const out = paths.length ? (await claimSh($, ['state', ...paths])).stdout : ''
+  return new Map(out.split('\n').flatMap((l): [string, NonNullable<Handed['claim']>][] => {
+    const [path = '', st = '', run = '', by = ''] = l.split('\t')
+    if (!['live', 'aged', 'own', 'dead'].includes(st)) return []
+    const live = myRuns.has(run) || st === 'live' || st === 'aged'
+    return [[path, { state: live ? 'live' : 'dead', run, by, ...(st === 'aged' ? { aged: true as const } : {}) }]]
+  }))
+}
+// Takes the claim at `path` (`dead`: that run's, whose process is gone) and resolves to its run, or undefined.
+async function takeClaim($: EngineInterface, path: string, dead?: string, ask?: Ask) {
+  const run = crypto.randomUUID()
+  myRuns.add(run) // before the file: a read between would call it lost
+  const args = [path, run, 'pane', String(await $.session.id()), String(await $.clock.now())]
+  const tail = ask ? [ask.key, String(ask.at)] : []
+  const r = await claimSh($, dead === undefined ? ['take', ...args, ...tail] : ['takeover', ...args, dead, ...tail])
+  if (r.exitCode === 0) return run
+  myRuns.delete(run)
+}
+async function releaseClaim($: EngineInterface, path: string, run: string) {
+  await claimSh($, ['release', path, run])
+  myRuns.delete(run)
+}
+const claimOf = async ($: EngineInterface, id: string) => {
+  const path = await claimPath($, id)
+  return (await claimStates($, [path])).get(path)
+}
+// Takes a command off the pane and the app (withdrawn, dismissed), under its claim, so no Run starts meanwhile.
+// Resolves to why it can't be now, or undefined once it is gone. `done`: as done, which unlocks the ones after it.
+async function removeHanded($: EngineInterface, h: Handed, done: boolean) {
+  const path = await claimPath($, h.id)
+  const c = await claimOf($, h.id), aged = !done && c?.aged
+  // A dead claim and what a dead takeover left go first; one another run has taken since stays, and `take` then fails.
+  if (c?.state !== 'live' || aged) await claimSh($, [aged ? 'dismiss' : 'clear', path, c?.run ?? ''])
+  const run = c?.state === 'live' && !aged ? undefined : await takeClaim($, path)
+  if (!run) return `it is running${c?.by === 'app' ? ' in the app' : ''}: wait until it ends`
+  try {
+    if (done) await markHandedDone($, h)
+    await dropHanded($, h)
+  } finally {
+    await releaseClaim($, path, run)
+  }
+  if (aged) await showHandedResult($, h, false, 'dismissed, outcome unknown: it may have run, or still be running')
+}
+async function dismissHanded($: EngineInterface, h: Handed) {
+  const why = await removeHanded($, h, false)
+  if (why) await showHandedResult($, h, false, `not dismissed: ${why}`)
+}
+async function showHandedResult($: EngineInterface, h: Handed, ok: boolean, line: string) {
+  const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
+  await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok, line, at }))
+}
 // Reads this pane's handed-over commands (each sweep and each minute), oldest first; one past HANDED_TTL is
-// removed. A command being run, or whose last Run failed, keeps that. This pane's: its session is one the sweep
+// removed, but not one handed in the app (host): its card stays until the user or a withdraw ends it.
+// A command being run, or whose last Run failed, keeps that. This pane's: its session is one the sweep
 // lists (`agents`: a plugin session it runs works in another repo's worktree, which 0.36.0's folder-only filter
 // hid), or its folder is under the root; with all projects on, every one. Before the first sweep, every one.
 async function loadHanded($: EngineInterface) {
@@ -2397,10 +2510,21 @@ async function loadHanded($: EngineInterface) {
   const claimsRead = claimsFile ? await $.fs.read(claimsFile).then(String, async () => ((await $.fs.exists(claimsFile).catch(() => true)) ? null : '')) : ''
   const claimed = new Set((claimsRead ?? '').split('\n').filter(Boolean))
   const mine = (h: Handed) => all || here.has(h.session) || under(root, h.cwd) || claimed.has(h.id)
-  const files = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.json')) : []
+  const listed = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file') : []
+  const names = new Set(listed.map(f => f.name))
+  const files = listed.filter(f => f.name.endsWith('.json'))
+  // What a crash left with no command (its run ended as the file went): dead claims, takeover locks and outcomes.
+  const left = [...new Set(listed.flatMap(f => /^([0-9a-f]{16})\.(?:claim|claim\.takeover|outcome)$/.exec(f.name)?.[1] ?? []))].filter(id => !names.has(`${id}.json`))
+  const leftStates = await claimStates($, left.map(id => `${dir}/${id}.claim`))
+  for (const id of left) {
+    const c = leftStates.get(`${dir}/${id}.claim`)
+    if (c?.state === 'live') continue
+    await claimSh($, ['clear', `${dir}/${id}.claim`, c?.run ?? ''])
+    if (names.has(`${id}.outcome`)) await runBash($, ['-c', 'rm -f "$@"', '_', `${dir}/${id}.outcome`]).catch(() => undefined)
+  }
   const read_ = await Promise.all(files.map(async f => {
     const h = parseHanded(String(await $.fs.read(`${dir}/${f.name}`).catch(() => '')))
-    if (h && now - h.at > HANDED_TTL) {
+    if (h && !h.host && now - h.at > HANDED_TTL && !names.has(`${h.id}.claim`)) {
       await runBash($, ['-c', 'rm -f "$@"', '_', `${dir}/${f.name}`]).catch(() => undefined)
       return
     }
@@ -2425,22 +2549,37 @@ async function loadHanded($: EngineInterface) {
     return d && f.name === `${d.id}.json` ? d : undefined
   }))).filter((d): d is HandedDone => !!d) : null
   const liveIds = new Set(found.map(h => h.id))
+  const claims = await claimStates($, found.filter(h => names.has(`${h.id}.claim`)).map(h => `${dir}/${h.id}.claim`))
+  const outcomes = new Map(await Promise.all(found.filter(h => names.has(`${h.id}.outcome`)).map(async (h): Promise<[string, string]> =>
+    [h.id, outcomeLine(String(await $.fs.read(`${dir}/${h.id}.outcome`).catch(() => '')), h.at)])))
   await update($, handedDone, cur => (doneDisk ?? cur.filter(d => now - d.at <= HANDED_TTL || needed(d))).filter(d => !liveIds.has(d.id)))
   // A body's text stays as first shown until Run finds the file changed: a sweep never swaps it under the user's press.
   const same = (cur: Handed[], h: Handed) => cur.find(c => c.id === h.id && c.command === h.command)
   const kept = (cur: Handed[], h: Handed) => {
     const was = same(cur, h)
-    return was?.at === h.at && was.bodies?.every(x => x.sha256) ? was.bodies : undefined
+    return was?.at === h.at && asHanded(h, was.bodies) ? was.bodies : undefined
   }
   const before = await read($, handed)
-  const bodies = new Map(await Promise.all(found.map(async h => [h.id, kept(before, h) ?? await handedBodies($, h.command)] as const)))
+  const bodies = new Map(await Promise.all(found.map(async h => [h.id, kept(before, h) ?? await handedBodies($, h.files)] as const)))
   await update($, handed, cur => found.map(h => {
     const was = same(cur, h)
     const shown = kept(cur, h) ?? bodies.get(h.id)
-    return { ...h, ...(shown?.length ? { bodies: shown } : {}), ...(was?.running ? { running: true as const } : {}), ...(was?.outcome ? { outcome: was.outcome } : {}) }
+    const claim = claims.get(`${dir}/${h.id}.claim`), outcome = outcomes.get(h.id) || (h.at === was?.at ? was?.outcome : '')
+    return { ...h, ...(shown?.length ? { bodies: shown } : {}), ...(pressed.has(h.id) ? { running: true as const } : {}), ...(outcome ? { outcome } : {}), ...(claim ? { claim } : {}) }
   }))
   if (!found.length) await update($, handedResult, () => null) // the last Run's line shows until the next read
   await syncStatus($)
+}
+// The last run's end from a <id>.outcome file; '' for a broken one, or one from before the command was handed again.
+const outcomeLine = (text: string, since: number) => {
+  try {
+    const o: unknown = JSON.parse(text)
+    if (typeof o !== 'object' || o === null || !('line' in o) || !('at' in o) || !('status' in o)) return ''
+    if (typeof o.line !== 'string' || typeof o.at !== 'number' || o.at < since) return ''
+    return oneLine(`${o.status === 'not-run' ? 'not run: ' : ''}${o.line}`)
+  } catch {
+    return ''
+  }
 }
 async function markHandedDone($: EngineInterface, h: Handed) {
   const d: HandedDone = { id: h.id, key: h.key, command: h.command, at: await $.clock.now() }
@@ -2462,7 +2601,8 @@ async function clearHandedDone($: EngineInterface, h: Pick<Handed, 'id' | 'key' 
 }
 async function dropHanded($: EngineInterface, h: Handed) {
   droppedHanded.set(h.id, h.at)
-  await runBash($, ['-c', 'rm -f "$@"', '_', `${await handedDir($)}/${h.id}.json`])
+  const f = `${await handedDir($)}/${h.id}`
+  await runBash($, ['-c', 'rm -f "$@"', '_', `${f}.json`, `${f}.outcome`])
   await update($, handed, l => l.filter(x => x.id !== h.id))
   await syncStatus($)
 }
@@ -2474,19 +2614,22 @@ export function runTail(text: string, stderr: string, ok: boolean) {
   const lines = ok ? out : [...out, ...stderr.split('\n').map(l => l.trim()).filter(l => l && !seen.has(l))]
   return oneLine(lines.slice(ok ? -1 : -4).join(' | '))
 }
-// Run: the Bash call in this session, with the press as consent. Succeeded: the file goes; refused or failed: it
-// stays with the outcome, for another Run or Copy. One Run per command at a time. A file gone since the last read
-// was withdrawn (by its session or a coordinator, once its action was done) or run from another pane: not run, so
-// nothing is done twice. Nor is one whose command or body file changed since it was shown: the card shows the new one.
-// Refused by a hook's deny: the coordinator is asked to make the call itself, where a permission prompt can show.
+// Run: the Bash call in this session, with the press as consent, under the command's claim, so the app or another pane
+// never runs it too. Succeeded: the file goes; refused or failed: it stays with the outcome, for another Run or Copy.
+// A file gone since the last read was withdrawn (by its session or a coordinator, once its action was done) or run
+// elsewhere: not run, so nothing is done twice. Nor is one whose command or folder changed since it was shown (the card
+// shows the new one), or whose posted files did since it was handed over. Moved to the background (past the timeout): it is still running, so the claim stays until
+// its notification (endBackground). Refused by a hook's deny: the coordinator is asked to make the call itself, where a
+// permission prompt can show, and the claim stays until that call ends (retryHanded), or the turn it was asked in does
+// without one (endRetries).
+type Wait = { h: Handed; run: string; line: string; asked?: true }
+const retries = new Map<string, Wait[]>() // by the call Run makes (handedCall): two sessions may hand the same one
+const inBackground = new Map<string, { h: Handed; run: string }>() // by background task id
+const pressed = new Set<string>() // the ids this process runs: a card's `running` alone would outlive a reload
 async function runHanded($: EngineInterface, h: Handed) {
   if (h.after) {
     const wait = handedBlocked(h, await read($, handed), await read($, handedDone))
-    if (wait) {
-      const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
-      await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: `not run: waiting on ${wait}`, at }))
-      return
-    }
+    if (wait) return showHandedResult($, h, false, `not run: waiting on ${wait}`)
   }
   let free = false
   await update($, handed, l => l.map((x): Handed => {
@@ -2495,44 +2638,137 @@ async function runHanded($: EngineInterface, h: Handed) {
     return { ...x, running: true }
   }))
   if (!free) return
-  if (!(await $.fs.exists(`${await handedDir($)}/${h.id}.json`).catch(() => true))) {
-    const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
-    await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: 'not run: it is gone (withdrawn once done, or another pane ran it)', at }))
-    return dropHanded($, h)
+  pressed.add(h.id)
+  const file = `${await handedDir($)}/${h.id}.json`, claim = await claimPath($, h.id)
+  // `now`: the command as it is, when it isn't as the button showed it.
+  const notRun = async (line: string, now: Handed = h) => {
+    pressed.delete(h.id)
+    await showHandedResult($, h, false, `not run: ${line}`)
+    await update($, handed, l => l.map(x => (x.id === h.id ? now : x)))
   }
-  // Only what the card showed runs: the command and folder its file still holds, and body files with the text shown.
-  // shortcut: a file rewritten between this read and the command's own is posted as rewritten; a private copy would close it.
-  const onDisk = parseHanded(String(await $.fs.read(`${await handedDir($)}/${h.id}.json`).catch(() => '')))
-  const bodies = await handedBodies($, h.command)
-  const unread = bodies.find(x => !x.sha256), edited = bodies.find((x, i) => x.sha256 !== h.bodies?.[i]?.sha256)
-  const stop = onDisk?.command !== h.command || onDisk.cwd !== h.cwd ? 'not run: the command or its folder changed since it was shown'
-    : unread ? `not run: can't read ${unread.path}`
-    : edited ? `not run: ${edited.path} changed since it was shown; its new text is here, press Run again to post it` : ''
-  if (stop) {
-    const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
-    await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: stop, at }))
-    await update($, handed, l => l.map((x): Handed => {
-      if (x.id !== h.id) return x
-      const { running, ...rest } = x
-      return { ...rest, bodies, outcome: stop }
-    }))
-    return loadHanded($)
+  // Only a press on a card that says the last run's outcome is unknown takes a dead claim over.
+  const run = await takeClaim($, claim, h.claim?.state === 'dead' ? h.claim.run : undefined)
+  if (!run) {
+    const held = await claimOf($, h.id)
+    return notRun(!held ? 'the claim on it could not be taken, press Run again'
+      : held.state === 'dead' ? 'its last run ended with no outcome, so it may have run already: check, then press Run again'
+      : `it is running${held.by === 'app' ? ' in the app' : ' in another pane'}`, held && { ...h, claim: held })
   }
-  let ok = false, line = '', retry = false, block = ''
+  let going = false // the call was made: its end releases the claim
   try {
-    ;({ ok, line, retry, block } = await paneBash($, { command: handedCall(h), description: h.what, timeout: 600_000, consent: runConsent(h) }, h.command))
-    if (block && !ownRelay(h, await $.session.id())) block = ''
+    const cur = await $.fs.read(file).then(parseHanded, () => undefined)
+    if (!cur && !(await $.fs.exists(file).catch(() => true))) {
+      await notRun('it is gone (withdrawn once done, or run in the app or another pane)')
+      return await dropHanded($, h)
+    }
+    // Handed again since the last read (same id): the button is stale.
+    if (!cur || cur.at !== h.at || cur.run === false)
+      return await notRun(!cur ? 'its file could not be read' : `it was handed over again${cur.run === false ? ' as copy only' : ': check it, then press Run again'}`, cur && { ...cur, bodies: await handedBodies($, cur.files) })
+    // Only what the card showed runs: the command and folder its file still holds, and the files it posts as the card shows
+    // them. The hook reads the command again: a file handed over before `files` names none.
+    // shortcut: a file rewritten between this read and the command's own is posted as rewritten; a private copy would close it.
+    const same = cur.command === h.command && cur.cwd === h.cwd
+    const { refuse, files = [] } = same ? await hookReading($, cur.command, cur.cwd) : {}
+    const edited = files.find(f => !h.files?.some(x => x.path === f.path && x.sha256 === f.sha256))
+    const stop = !same ? 'the command or its folder changed since it was shown'
+      : refuse ?? (edited ? `${edited.path} is not as it was handed over: have the command handed over again`
+      : asHanded(h, h.bodies) ? '' : 'the text it posts was not shown')
+    if (stop) return await notRun(stop, { ...cur, bodies: await handedBodies($, cur.files), outcome: `not run: ${stop}` })
+    await runBash($, ['-c', 'rm -f "$@"', '_', await outcomePath($, h.id)]).catch(() => undefined)
+    going = true
+  } finally {
+    if (!going) {
+      pressed.delete(h.id)
+      await releaseClaim($, claim, run)
+    }
+  }
+  let end: ReturnType<typeof bashOutcome>
+  try {
+    end = await paneBash($, { command: handedCall(h), description: h.what, timeout: 600_000, consent: runConsent(h) }, h.command)
   } catch (err) {
-    line = err instanceof Error ? err.message : String(err)
+    end = { ok: false, line: err instanceof Error ? err.message : String(err), retry: false, block: '' }
   }
-  const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
-  await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok, line, at }))
-  if (ok) {
-    await markHandedDone($, h)
-    await dropHanded($, h)
+  if (end.task) {
+    inBackground.set(end.task, { h, run })
+    return showHandedResult($, h, true, 'still running, in the background')
   }
-  else await update($, handed, l => l.map(({ running, ...x }): Handed => (x.id === h.id ? { ...x, outcome: line || 'failed' } : { ...x, ...(running ? { running } : {}) })))
-  await $.prompt.submit({ text: retry ? retryText(h, line) : ranText(h, ok, line, block) })
+  if (end.block && !ownRelay(h, await $.session.id())) end.block = ''
+  if (!end.retry) return endHanded($, h, run, end)
+  const wait: Wait = { h, run, line: end.line }, call = handedCall(h)
+  retries.set(call, [...(retries.get(call) ?? []), wait])
+  await showHandedResult($, h, false, end.line)
+  // Resolves when the turn that reads it starts; dropped or failed, no call will come.
+  const sent = await $.prompt.submit({ text: retryText(h, end.line) }).then(x => x.drop === undefined, () => false)
+  wait.asked = true
+  if (!sent) await endRetries($)
+}
+const dropRetry = (command: string, w: Wait) => {
+  const rest = (retries.get(command) ?? []).filter(x => x !== w)
+  if (rest.length) retries.set(command, rest)
+  else retries.delete(command)
+}
+// The coordinator's own call of a command whose Run was refused: it ends that Run.
+async function retryHanded($: EngineInterface, command: string, end: ReturnType<typeof bashOutcome>) {
+  const w = retries.get(command)?.[0]
+  if (!w) return
+  dropRetry(command, w)
+  if (end.task) inBackground.set(end.task, w)
+  else await endHanded($, w.h, w.run, end, false)
+}
+// The turn a refused Run was handed to ended with no such call: not run.
+async function endRetries($: EngineInterface) {
+  for (const [command, l] of [...retries]) {
+    for (const w of l.filter(x => x.asked)) {
+      dropRetry(command, w)
+      await endHanded($, w.h, w.run, { ok: false, line: w.line, retry: false, block: '', refused: true }, false)
+    }
+  }
+}
+// A run's end: what it leaves on the pane and on disk, its claim released, and the coordinator told (`tell`: it didn't make the call itself).
+// Its claim gone, or another run's (a Dismiss dropped it while nothing told it was alive): it changes nothing.
+async function endHanded($: EngineInterface, h: Handed, run: string, { ok, line, block, refused }: ReturnType<typeof bashOutcome>, tell = true) {
+  const path = await claimPath($, h.id)
+  const [, st, held] = (await claimSh($, ['state', path])).stdout.split('\t')
+  pressed.delete(h.id)
+  const idle = (outcome?: string) => update($, handed, l => l.map((x): Handed => {
+    if (x.id !== h.id) return x
+    const { running, claim, ...rest } = x
+    return { ...rest, ...(outcome ? { outcome } : {}) }
+  }))
+  if (st === 'none' || (held && held !== run)) {
+    myRuns.delete(run)
+    await idle()
+    return
+  }
+  try {
+    await showHandedResult($, h, ok, line)
+    if (ok) {
+      await markHandedDone($, h)
+      // Handed again while it ran (a version that knows no claims): that newer one stays.
+      const cur = await $.fs.read(`${await handedDir($)}/${h.id}.json`).then(parseHanded, () => undefined)
+      if (cur && cur.at !== h.at) await update($, handed, l => l.map(x => (x.id === h.id ? cur : x)))
+      else await dropHanded($, h)
+    } else {
+      const o = { run, by: 'pane', status: refused ? 'not-run' : 'failed', line: line || 'failed', at: await $.clock.now() }
+      await $.fs.write(await outcomePath($, h.id), JSON.stringify(o)).catch(() => undefined)
+      await idle(o.line)
+    }
+  } finally {
+    await releaseClaim($, path, run)
+  }
+  if (tell) await $.prompt.submit({ text: ranText(h, ok, line, block) })
+}
+// The notifications of background tasks in a prompt's text: a Run's that moved to the background ends with its own.
+async function endBackground($: EngineInterface, text: string) {
+  for (const [n] of text.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)) {
+    const tag = (t: string) => new RegExp(`<${t}>([^<]*)</${t}>`).exec(n)?.[1] ?? ''
+    const r = inBackground.get(tag('task-id')), status = tag('status')
+    if (!r || !status) continue
+    inBackground.delete(tag('task-id'))
+    const out = await runBash($, ['-c', 'tail -n 20 "$1"', '_', tag('output-file')]).then(x => x.stdout, () => '')
+    const ok = status === 'completed'
+    await endHanded($, r.h, r.run, { ok, line: runTail(out, ok ? '' : tag('summary'), ok), retry: false, block: '' })
+  }
 }
 
 // Makes an idle background session run /compact (swarm session compact: stop, then resume it with /compact),
@@ -2965,7 +3201,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'hand_command',
-    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in this session\'s folder (the card shows it), under the coordinator\'s account, so make it independent of your cwd (absolute paths). Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call. In the hivemind app it is refused: give the `! <command>` line in chat.',
+    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in this session\'s current folder (the card shows it), under the coordinator\'s account; give files by absolute path. The user\'s press on Run is the approval, so one that press can\'t safely cover is refused, with the form to use: a merge without its repo and `--match-head-commit <full sha>`, or a gated command (a merge, post, release) that is chained or that the approval hook can\'t read; `run: false` hands it over as copy only. Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call. In the hivemind app the command shows as an Inbox card (Copy, Run, Done, Dismiss), an interactive one without Run; an app that shows no command cards refuses the call: give the `! <command>` line in chat.',
     inputSchema: HAND_SCHEMA,
   },
   {
@@ -3152,7 +3388,7 @@ export const register: Register = on => {
 
   // A session's `!` command for the user, into HANDED_DIR for the coordinator pane (any session, any account).
   on('tool.call', { tool: 'mcp__session-orchestration__hand_command' }, async ($, e) => {
-    const { key, command, what, after, withdraw } = e
+    const { key, command, what, after, run, withdraw } = e
     const session = await $.session.id()
     if (withdraw === true) {
       // Only this session's own file: the id is its session and the command.
@@ -3160,9 +3396,8 @@ export const register: Register = on => {
       const file = `${await handedDir($)}/${id}.json`
       const h = await $.fs.read(file).then(parseHanded, () => undefined)
       if (h && h.session === session && h.key === key) {
-        await markHandedDone($, h)
-        if (timer) await dropHanded($, h)
-        else await runBash($, ['-c', 'rm -f "$@"', '_', file])
+        const why = await removeHanded($, h, true)
+        if (why) return { deny: `hand_command: not withdrawn, ${why}.` }
         return { result: `Withdrawn (id ${id}): the pane no longer offers it.` }
       }
       // The coordinator, its pane open: every command its pane lists under key whose action it saw done another way (the
@@ -3172,29 +3407,51 @@ export const register: Register = on => {
       const now = (await Promise.all(listed.map(x => $.fs.read(`${dir}/${x.id}.json`).then(parseHanded, () => undefined))))
         .filter((x): x is Handed => !!x && x.key === key && x.command === command)
       for (const x of now) {
-        await markHandedDone($, x)
-        await dropHanded($, x)
+        const why = await removeHanded($, x, true)
+        if (why) return { deny: `hand_command: not withdrawn, ${why}.` }
       }
       if (now.length) return { result: `Withdrawn from the pane (handed over by ${now.map(x => x.session.slice(0, 8)).join(', ')}): tell ${now.length > 1 ? 'those sessions' : 'that session'} it is done.` }
       return { result: `Nothing to withdraw: you have no handed command "${String(command)}" under ${String(key)}${timer ? ', and the pane lists none' : ''}.` }
     }
-    if (await inApp($)) return { deny: 'hand_command: the hivemind app has no pane to run it from. Put the command in chat (a worker: in its report) as a `! <command>` line, for the user to run.' }
-    const bad = handedProblem(key, command, what, after)
+    const app = await inApp($)
+    if (app && (await $.env.get('SO_APP_COMMANDS').catch(() => undefined)) !== '1') return { deny: 'hand_command: this version of the hivemind app shows no command cards. Put the command in chat (a worker: in its report) as a `! <command>` line, for the user to run.' }
+    const tui = typeof command === 'string' && interactive(command), noRun = run === false || (app && tui)
+    const bad = handedProblem(key, command, what, after, noRun) ?? (tui && !app ? INTERACTIVE : undefined) ?? (run !== undefined && typeof run !== 'boolean' ? 'run is true or false' : undefined)
     if (bad) return { deny: `hand_command: ${bad}.` }
-    if (!bodyFiles(String(command))) return { deny: 'hand_command: the pane shows the text a command posts before Run: write it to a file first, not in this command, and give that file as a literal absolute path (no ~, $, glob or stdin), with no $(…), backtick or <(…) in the command.' }
-    if (LAND_BRANCH.test(String(command))) return { deny: 'hand_command: name the PR (swarm land OWNER/REPO#N): a branch means another PR in another folder.' }
-    const act = await paneActionFor($, String(command)).catch(() => undefined)
+    const act = app ? undefined : await paneActionFor($, String(command)).catch(() => undefined) // the app shows no action buttons
     if (act) return { deny: `hand_command: this is the pane's "${act.label}" action${act.hotkey ? ` (key ${act.hotkey})` : ''}, shown whenever it is needed. Don't hand it over or ask: say in your report that it waits on that button, and carry on with what doesn't need it.` }
     const id = await handedId(session, String(command))
     if (typeof after === 'string' && after === id) return { deny: 'hand_command: after cannot name this command itself.' }
+    const cwd = await $.session.cwd()
+    const { refuse, files } = noRun ? {} : await hookReading($, String(command), cwd)
+    if (refuse) return { deny: `hand_command: Run can't take this command as it is: ${refuse} Hand it over in that form, or pass run: false for a card with Copy and no Run.` }
     const h: Handed = {
-      id, key: String(key), session, cwd: await $.session.cwd(),
+      id, key: String(key), session, cwd,
       account: await accountOf($), command: String(command), what: String(what), at: await $.clock.now(),
-      ...(typeof after === 'string' ? { after } : {}),
+      ...(typeof after === 'string' ? { after } : {}), ...(app ? { host: 'app' as const } : {}),
+      ...(noRun ? { run: false as const } : {}), ...(files ? { files } : {}),
     }
-    await clearHandedDone($, h)
-    await $.fs.write(`${await handedDir($)}/${h.id}.json`, JSON.stringify(h))
+    const file = `${await handedDir($)}/${id}.json`
+    const claimFile = await claimPath($, id)
+    let claim = await claimOf($, id)
+    if (claim && !(await $.fs.exists(file).catch(() => true))) {
+      // Its run is over and only the claim is left: gone before the new file is there, so never one taken for it.
+      await claimSh($, ['release', claimFile, claim.run])
+      claim = undefined
+    }
+    if (claim?.state === 'live') return { deny: `hand_command: it is running${claim.by === 'app' ? ' in the app' : ''}, from when you handed it over before. Wait for its outcome.` }
+    if (claim) return { deny: 'hand_command: its last run left no outcome, so it may have run already or still be running. Check: if it did, withdraw it (withdraw: true); if not, the user presses Run on the card it still has, or Dismiss before you hand it over again.' }
+    // Written under the claim, so no Run starts on the old one meanwhile.
+    const held = await takeClaim($, claimFile)
+    if (!held) return { deny: 'hand_command: it was just started, or its claim could not be taken. Try again in a moment.' }
+    try {
+      await clearHandedDone($, h)
+      await $.fs.write(file, JSON.stringify(h))
+    } finally {
+      await releaseClaim($, claimFile, held)
+    }
     const afterNote = h.after ? ` Run stays disabled until "${h.after}" succeeds under ${h.key}.` : ''
+    if (app) return { result: `Handed to the user as a card in the app's Inbox under ${h.key} (id ${h.id})${h.run === false ? ', with Copy and Done but no Run' : ''}.${afterNote} Don't wait on it or run it yourself: the outcome arrives as a message (app.md, Handed-over commands). Once you see its action done any way, withdraw it (withdraw: true).` }
     return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}); Run runs it in ${h.cwd}.${afterNote} Also give them \`! ${h.command}\` and that folder in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
   })
 
@@ -3259,6 +3516,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId) return done
+    await endRetries($).catch(() => undefined)
     const names = await $.tool.list().then(ts => new Set(ts.map(t => t.name))).catch(() => undefined)
     // Once per retraction: one still missing after that (a deny rule's) isn't registered every turn.
     const gone = names ? TOOLS.filter(t => !names.has(`mcp__session-orchestration__${t.name}`)) : []
@@ -3334,6 +3592,24 @@ export const register: Register = on => {
   // nothing. Before the turn, so a No is in force when it starts; a failure never holds the prompt up.
   on('prompt.submit', { origin: { kind: 'sdk' } }, async ($, e, next) => {
     await voidAppAnswer($, e.text).catch(() => undefined)
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (!retries.has(e.command)) return next(e)
+    try {
+      const r = await next(e)
+      await retryHanded($, e.command, bashOutcome(r)).catch(() => undefined)
+      return r
+    } catch (err) {
+      await retryHanded($, e.command, { ok: false, line: err instanceof Error ? err.message : String(err), retry: false, block: '' }).catch(() => undefined)
+      throw err
+    }
+  })
+
+  // Not awaited: its prompt to the coordinator would wait on this one.
+  on('prompt.submit', { origin: { kind: 'task-notification' } }, async ($, e, next) => {
+    void endBackground($, e.text).catch(() => undefined)
     return next(e)
   })
 
@@ -4584,24 +4860,29 @@ export const register: Register = on => {
                 {items.map(c => {
                   const wait = handedBlocked(c, hs, hDone)
                   // Drawn whole, or no Run: a press approves only text the user could read.
-                  const whole = (c.bodies ?? []).every(x => x.cut === 0) && (c.bodies ?? []).reduce((n, x) => n + x.text.length, 0) <= mdLeft
+                  const whole = asHanded(c, c.bodies) && (c.bodies ?? []).every(x => x.cut === 0) && (c.bodies ?? []).reduce((n, x) => n + x.text.length, 0) <= mdLeft
                   return (
                     <Box key={`h-${c.id}`} flexDirection="column" paddingLeft={2}>
                       <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {L(ago(now - c.at))}</Text></Text>
                       <Text wrap="wrap" color="claude">! {c.command}</Text>
-                      {c.bodies?.map((x, i) => (x.sha256 ? bodyView(`hbody-${c.id}-${i}`, x)
-                        : <Text key={`hbody-${c.id}-${i}`} color="warning" wrap="wrap">body {clean(x.path)} can't be read: Run won't run this until it can</Text>))}
+                      {c.bodies?.map((x, i) => (!x.sha256 ? <Text key={`hbody-${c.id}-${i}`} color="warning" wrap="wrap">body {clean(x.path)} can't be read: no Run until it can</Text>
+                        : x.sha256 !== c.files?.[i]?.sha256 ? <Text key={`hbody-${c.id}-${i}`} color="warning" wrap="wrap">body {clean(x.path)} changed since it was handed over: no Run until the command is handed over again</Text>
+                        : x.size !== undefined ? <Text key={`hbody-${c.id}-${i}`} dimColor wrap="wrap">file {clean(x.path)} · not text · {x.size} bytes · sha256 {x.sha256}</Text>
+                        : bodyView(`hbody-${c.id}-${i}`, x)))}
                       {wait && <Text dimColor wrap="wrap">after: {wait}</Text>}
                       {c.account !== myAccount && <Text dimColor wrap="wrap">handed over under {c.account || 'the default account'}; it runs under this session's</Text>}
                       <Text dimColor wrap="wrap">runs in {handedCall(c) === c.command ? "the coordinator's current folder" : clean(c.cwd)}</Text>
+                      {c.claim?.aged && <Text dimColor wrap="wrap">{L('nothing tells whether it still runs: check, and Dismiss drops it')}</Text>}
+                      {c.claim?.state === 'dead' && <Text color="error" wrap="wrap">{L('outcome unknown: its last run may have finished or still be running. Check before you press Run')}</Text>}
                       {c.outcome && <Text color="error" wrap="wrap">last run: {c.outcome}</Text>}
                       <Box columnGap={2}>
-                        {wait
+                        {c.claim?.state === 'live' && !c.running ? <Text dimColor>{L(c.claim.by === 'app' ? 'Running in the app' : 'Running elsewhere')}</Text>
+                          : c.run === false ? <Text dimColor>{L('Copy only')}</Text> : wait
                           ? <Text dimColor>{L('Run (waiting)')}</Text>
                           : !whole ? <Text color="warning">No Run: the text it posts is not shown whole here</Text>
                           : <Button key={`hrun-${c.id}`} label={L(c.running ? 'Running…' : 'Run')} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />}
                         <Button key={`hcopy-${c.id}`} plain label={L('Copy')} onPress={p => (logPress($, 'Copy handed'), copy(handedCall(c))(p))} />
-                        <Button key={`hdrop-${c.id}`} plain dimColor label={L('Dismiss')} onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
+                        <Button key={`hdrop-${c.id}`} plain dimColor label={L('Dismiss')} onPress={() => (logPress($, 'Dismiss handed'), dismissHanded($, c))} />
                       </Box>
                     </Box>
                   )

@@ -3,7 +3,8 @@
 # on its first prompt and given name): three of SKILL.md's Rules as checks. In a task, chunk or review session: worker.md's
 # rule that it starts no session (the last bullet).
 # - Bash with a `cd` or `pushd` command word (at the start, or after `;`, `&`, `|`, `(` or a newline): refused (the
-#   Bash tool keeps it, and `claude --bg` then starts outside the project). A quoted `; cd` is refused too.
+#   Bash tool keeps it, and `claude --bg` then starts outside the project). A quoted `; cd` is refused too. Two pass, each
+#   alone in its call: `cd` to a handed command's folder while this session holds its live claim, and to the root.
 # - Bash holding a relay block (`APPROVAL relayed from the user`) with `--resume`, `-r` or `--send-when-idle`: refused
 #   (relaying.md: a relay is a SendMessage once the session is reachable; the worker's hook can't verify it otherwise).
 # - Bash that is only this plugin's `session-status --relay KEY [ACTION]` by its full path: allowed, past the classifier.
@@ -412,10 +413,28 @@ if [ -n "$task" ]; then
     jq -e '.tool_input | (.initiation == "own_initiative" or .initiation == "offer") and (.proposal_id // "" | tostring | test("^\\s*$"))' <<<"$input" >/dev/null && exit 0
   deny "Worker rule: a task session starts no session (worker.md, Work a message gives you), by start_session or hand_off_to_session. Say in your report what needs one (what, why, whether it only reads): your coordinator starts it by the user's start mode. If the user asked you for it here, show them a card to start themselves: start_session with initiation \"own_initiative\" and no proposal_id." task-start
 fi
+# cd_ok: the two moves a Run needs (interfaces/app.md, Run clicked), each the whole command, its folder absolute and
+# written out: into the folder of a handed command whose live claim this session holds, and back to the root this session
+# started in. Not the root around cwd: after the first cd that is the command's folder, maybe a root of its own.
+cd_ok() {
+  local q=$'\'([^\'\n]+)\'|"([^"$`\\\n]+)"' d r f c sid
+  local cre="^[[:blank:]]*cd[[:blank:]]+($q|([A-Za-z0-9._/@%+,:-]+))[[:blank:]]*\$"
+  [[ $cmd =~ $cre ]] || return 1
+  d=${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}
+  [[ $d == /* ]] && d=$(cd "$d" 2>/dev/null && pwd -P) || return 1
+  r=$(cd "${CLAUDE_PROJECT_DIR:-${cwd:-.}}" 2>/dev/null && . "${0%/*}/../lib.sh" && find_root 2>/dev/null) && [ -n "$r" ] && [ "$d" = "$(cd "$r" && pwd -P)" ] && return 0
+  sid=$(jq -r '.session_id // empty' <<<"$input"); [ -n "$sid" ] || return 1
+  for f in "$HOME"/.cache/session-status/commands/*.claim; do
+    [ -f "$f" ] && [ "$(jq -r '.owner // empty' "$f" 2>/dev/null)" = "$sid" ] || continue
+    c=$(jq -r '.cwd // empty' "${f%.claim}.json" 2>/dev/null) && [[ $c == /* ]] && [ "$(cd "$c" 2>/dev/null && pwd -P)" = "$d" ] || continue
+    case $(bash "${0%/*}/claim.sh" state "$f" | cut -f2) in live|own) return 0 ;; esac
+  done
+  return 1
+}
 if [ "$tool" = Bash ]; then
   # a command start that persists: not ( or $(…), a subshell's cd stays in it
   re=$'(^|[;&|{\n]|(^|[;&|{\n[:space:]])(then|do|else))[[:space:]]*(cd|pushd)([[:space:]]|$)'
-  [ -n "$sa" ] || [[ ! $cmd =~ $re ]] ||
+  [ -n "$sa" ] || [[ ! $cmd =~ $re ]] || cd_ok ||
     deny "Coordinator rule: never cd in your shell, not later in a chain either; use absolute paths or git -C. The Bash tool keeps a cd across calls, and claude --bg then starts the new session in that folder, outside the project's settings. Run it again without the cd." cd
   # except --send-when-idle to a Gemini run (agy-run's record of NAME): that is how its relay goes (features/gemini.md)
   sws='[^[:space:];&|][[:space:]]+session[[:space:]]+send[[:space:]]'   # swarm (or a project's wrapper) session send, read with quotes dropped and lines joined
