@@ -337,25 +337,25 @@ check "forgejo''-cli pr merge 5 --repo acme/app" deny "empty quotes inside forge
 check "jira\\dc-cli issue comment create PROJ-2 --body-file $tmp/body.txt" deny "a backslash inside jiradc-cli"
 # A variable or shell expansion anywhere in a gated merge (any quoting or option order) can shift the target or --help.
 for c in \
-  'gh pr merge -t $g 19 -R acme/app 99' \
-  'gh pr merge -t "$g" 19 -R acme/app 99' \
-  "gh pr merge -t '\$g' 19 -R acme/app 99" \
-  'gh pr merge -t ${g} 19 -R acme/app 99' \
-  'gh pr merge -t $(true) 19 -R acme/app 99' \
-  'gh pr merge -t `true` 19 -R acme/app 99' \
-  'gh pr merge -t {a,b} 19 -R acme/app 99' \
-  'gh pr merge -t * 19 -R acme/app 99' \
-  'gh pr merge -t ? 19 -R acme/app 99' \
-  'gh pr merge -t [a] 19 -R acme/app 99' \
-  'gh pr merge -t ~ 19 -R acme/app 99' \
-  'gh pr merge -t <(echo x) 19 -R acme/app 99' \
-  'gh pr merge -t >(cat) 19 -R acme/app 99' \
-  'gh pr merge -t =(echo x) 19 -R acme/app 99' \
-  "gh pr merge -t \$'\\x24g' 19 -R acme/app 99" \
+  'gh pr merge --match-head-commit $g 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit "$g" 19 -R acme/app 99' \
+  "gh pr merge --match-head-commit '\$g' 19 -R acme/app 99" \
+  'gh pr merge --match-head-commit ${g} 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit $(true) 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit `true` 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit {a,b} 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit * 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit ? 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit [a] 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit ~ 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit <(echo x) 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit >(cat) 19 -R acme/app 99' \
+  'gh pr merge --match-head-commit =(echo x) 19 -R acme/app 99' \
+  "gh pr merge --match-head-commit \$'\\x24g' 19 -R acme/app 99" \
   'gh pr merge -R $g 19 -R acme/app 99' \
   'gh pr merge 19 -R acme/app --match-head-commit $g' \
-  'gh pr merge -t $g --help 99 -R acme/app' \
-  'gh pr merge -t $g --disable-auto 99 -R acme/app' \
+  'gh pr merge --match-head-commit $g --help 99 -R acme/app' \
+  'gh pr merge --match-head-commit $g --disable-auto 99 -R acme/app' \
   'gh pr -R $g view -R acme/app merge 99' \
   'gh api -H $g -H -X PUT repos/acme/app/pulls/12/merge' \
   'gh api -H {Accept:json,-X} PUT repos/acme/app/pulls/12/merge' \
@@ -364,8 +364,8 @@ for c in \
   check "$c" deny "gh merge with variable or expansion: $c"
 done
 check "gh pr merge 12 -R acme/app --disable-auto" pass "plain --disable-auto still passes"
-grep -qiF 'write it plainly' <<<"$(run_reason 'gh pr merge -t $g 19 -R acme/app 99')" ||
-  { echo "FAIL (merge expansion deny says to write it plainly): $(run_reason 'gh pr merge -t $g 19 -R acme/app 99')"; exit 1; }
+grep -qiF 'write it plainly' <<<"$(run_reason 'gh pr merge --match-head-commit $g 19 -R acme/app 99')" ||
+  { echo "FAIL (merge expansion deny says to write it plainly): $(run_reason 'gh pr merge --match-head-commit $g 19 -R acme/app 99')"; exit 1; }
 check "{ rtk gh pr merge 19 -R acme/app; }" allow "rtk gh inside braces is a call"
 export GH_STUB='{"state":"OPEN","autoMergeRequest":null,"headRefOid":"a1"}'
 check "gh pr merge 12 -R github.com/acme/app --squash" allow "gh merge with a relay, HOST/OWNER/REPO"
@@ -499,7 +499,7 @@ check "gh pr new -R acme/app --title Fix -F $tmp/body.txt --dry-run" pass "gh pr
 check "gh issue new --help" pass "gh issue new --help"
 for c in "gh pr list -R acme/app --search 'new rule'" "gh pr list -R acme/app --search new" "gh pr ls -R acme/app --search new" \
     "gh issue ls -R acme/app --label new" "gh issue list -R acme/app --search new | head -5" "gh pr view new -R acme/app" "gh pr co new" \
-    "gh pr edit 5 -R acme/app --title new" "git switch -c new && gh pr view new" "gh issue -l new list -R acme/app" "gh issue -l new view 5 -R acme/app" \
+    "git switch -c new && gh pr view new" "gh issue -l new list -R acme/app" "gh issue -l new view 5 -R acme/app" \
     "gh pr --search new list -R acme/app" "gh pr -L 5 list -R acme/app --search new" "gh issue -s all list -R acme/app --label new" "gh issue artifact list 5 -R acme/app" "bash -c 'gh pr list --search new'" \
     "git commit -m 'gh pr new is create'" "grep -n 'gh issue new' f"; do
   check "$c" pass "a call that only mentions new"
@@ -778,6 +778,8 @@ sends "gh api -X POST repos/acme/app/issues/5/comments -F body=@$b" "$b"
 sends "gh api -X POST repos/acme/app/issues --input $b" "$b"
 # every pr and issue verb's body file, gated or not, and a workflow run's fields
 sends "gh pr merge 271 -R acme/app --match-head-commit $pin --body-file $b" "$b"
+# what a relay can't name, the card shows
+sends "gh pr merge 271 -R acme/app --match-head-commit $pin --admin -t x -b y -A a@b.c" ""
 sends "gh pr edit 5 -R acme/app --body-file $b" "$b"
 sends "gh issue edit 5 -R acme/app -F$b" "$b"
 sends "gh workflow run rel.yml -R acme/app -F notes=@$b" "$b"
@@ -795,7 +797,7 @@ sends "gh release create v1 -R acme/app -t \"it's a & b\" -F $b" "$b"
 sends "npx -y msgraph-cli message send 19:abc@thread.v2 --body-file $b --attachments $tmp/other.txt" "$b,$tmp/other.txt"
 refuses "gh pr comment 5 -R acme/app --body-file body.txt" ""
 refuses "gh pr comment 5 -R acme/app --body-file $tmp/none.txt" ""
-for c in 'git push origin main' 'gh pr view 5 -R acme/app' 'npm publish'; do
+for c in 'git push origin main' 'gh pr view 5 -R acme/app' 'gh pr close 5 -R acme/app --comment "done?"' 'npm publish'; do
   [ -z "$(readout "$c")" ] || { echo "FAIL --read printed for the ungated: $c"; exit 1; }
 done
 [ "$(readout "gh pr comment 5 -R acme/app --body-file $b" | jq -r '.files[0].sha256')" = "$sha" ] || { echo "FAIL --read: another sha256"; exit 1; }
@@ -976,6 +978,103 @@ check "npx jiradc-cli@latest issue comment create PROJ-2 --body-file $tmp/body.t
 check "shasum -a 256 $tmp/body.txt; /opt/homebrew/bin/gh pr comment 16 -R acme/app -F $tmp/body.txt 2>&1 | tail -3; date" allow "an approved comment by gh's path, beside reads"
 check "npx -y -p msgraph-cli msgraph message send 19:fmt@thread.v2 --body-file $tmp/body.txt --format text | jq -r .id" allow "an approved send through npx -p, piped to jq"
 check "bunx jiradc-cli issue comment create PROJ-2 --body-file $tmp/body.txt | jq -r .id" allow "an approved Jira comment through bunx, piped to jq"
+fi
+
+if section unnamed; then
+# What an approval doesn't name: a merge's --admin, text and author, a closing comment, a PR edit or revert; and a post
+# whose body file could change during a wait before it. unused: a relay runs once, so each check starts with it unused.
+repo
+unused() { rm -rf "$home/.cache/session-status/approved"; }
+while IFS= read -r c; do unused; check "$c" deny "an approved merge with an option its approval doesn't name"; done <<EOF
+gh pr merge 12 -R acme/app --squash --admin
+gh pr merge 12 -R acme/app -s -t Title
+gh pr merge 12 -R acme/app -stTitle
+gh pr merge 12 -R acme/app -s --subject=Title
+gh pr merge 12 -R acme/app -s -b Text
+gh pr merge 12 -R acme/app -s --body Text
+gh pr merge 12 -R acme/app -s -F $tmp/body.txt
+gh pr merge 12 -R acme/app -s --body-file $tmp/body.txt
+gh pr merge 12 -R acme/app -s -A x@ex.org
+gh pr merge 12 -R acme/app -s --author-email x@ex.org
+EOF
+unused; check "gh pr merge 12 -R acme/app -sd --match-head-commit abc1234" allow "the same merge, without them"
+post="gh pr comment 23 -R acme/app -F $tmp/body.txt"
+while IFS= read -r c; do unused; check "$c" deny "an approved post after a command that waits"; done <<EOF
+gh run watch 5 -R acme/app; $post
+gh run watch 5 -R acme/app && $post
+gh run -R acme/app watch 5; $post
+gh pr checks 23 -R acme/app --watch; $post
+gh pr checks 23 -R acme/app --watch=true --interval 5 && $post
+tail -f $tmp/log.txt; $post
+tail -n5 -F $tmp/log.txt; $post
+tail -5f $tmp/log.txt; $post
+tail "-f" $tmp/log.txt; $post
+tail -\f $tmp/log.txt; $post
+tail --follow=name $tmp/log.txt; $post
+tail {-f,$tmp/log.txt}; $post
+command tail -f $tmp/log.txt | head -1; $post
+grep -m1 done <(tail -f $tmp/log.txt); $post
+echo \$(tail -f $tmp/log.txt | head -1); $post
+echo "\$(tail -f $tmp/log.txt | head -1)"; $post
+echo \`tail -f $tmp/log.txt | head -1\`; $post
+cat <(gh run watch 5 -R acme/app); $post
+gh pr checks 23 -R acme/app {--watch,--required}; $post
+EOF
+unused; check "tail -f $tmp/log.txt
+$post" deny "an approved post on the line after a wait"
+while IFS= read -r c; do unused; check "$c" allow "an approved post after a read that only mentions a wait"; done <<EOF
+grep -rn 'tail -f' $tmp/for.txt; $post
+tail -n 5 $tmp/for.txt | grep -f $tmp/for.txt; $post
+gh pr checks 23 -R acme/app --json name -q '.[] | {name}'; $post
+gh run list -R acme/app -w watch; $post
+EOF
+unused
+check "tail -n 5 $tmp/for.txt; gh pr checks 23 -R acme/app; $post; gh pr checks 23 -R acme/app --watch" allow "an approved post after plain reads, a wait after it"
+while IFS= read -r c; do check "$c" deny "a PR closed with text, edited or reverted"; done <<EOF
+gh pr close 5 -R acme/app --comment Bye
+gh pr close 5 -R acme/app --comment=Bye
+gh pr close 5 -R acme/app -c Bye
+gh pr close 5 -R acme/app -dcBye
+gh pr -R acme/app close 5 -c --help
+gh pr close 5 -R \$r
+bash -c 'gh pr close 5 -R acme/app -c Bye'
+bash -c 'gh pr close 5 -R acme/app "-c" Bye'
+bash -c 'gh pr close 5 -R acme/app {-c,Bye}'
+gh pr edit 5 -R acme/app --title new
+gh pr edit 5 -R acme/app --body-file $tmp/body.txt
+gh pr edit 5 -R acme/app --base main
+gh pr -R acme/app edit 5 --add-label x
+gh pr edit 5 -R acme/app --add-label --help
+bash -c 'gh pr edit 5 -R acme/app -t new'
+bash -c 'gh pr "edit" 5 -R acme/app -t new'
+gh pr revert 5 -R acme/app
+gh pr revert 5 -R acme/app --title x --body y
+EOF
+while IFS= read -r c; do check "$c" pass "a plain close, help, a read or a mention"; done <<EOF
+gh pr close 5 -R acme/app
+gh pr close 5 -R acme/app -d
+gh pr close --help
+gh pr edit --help
+gh pr revert -h
+gh run watch 5 -R acme/app
+gh pr checks 5 -R acme/app --watch
+tail -f $tmp/log.txt
+gh pr list -R acme/app --search edit
+bash -c 'gh pr list --search edit'
+bash -c 'gh pr view revert'
+bash -c 'gh pr list --search "close -c"'
+cat docs/gh/x.md; gh pr list --search edit
+grep -rn 'gh pr edit' .
+git commit -m 'docs: gh pr close 5 --comment and gh pr revert'
+bash -c 'gh pr close 5 -R acme/app -d'
+EOF
+CLAUDE_CODE_SESSION_ATTENDED=1 check "gh pr edit 5 -R acme/app --title new" ask "a PR edit asks where a user can answer"
+echo '{"approvals":{"pr_create":true}}' > "$root/.claude/coordination.local.json"
+check "gh pr edit 5 -R acme/app --body-file $tmp/body.txt" pass "a PR edit under approvals.pr_create"
+check "gh pr revert 5 -R acme/app" pass "a PR revert under approvals.pr_create"
+check "gh pr close 5 -R acme/app -c Bye" deny "a closing comment under approvals.pr_create"
+typed "Work on fb-edit: Apply plugin feedback: $tmp/c.md. Follow feedback.md." "$now" > "$w"
+check "gh pr edit 5 -R acme/app --body-file $tmp/body.txt" deny "a PR edit in an apply session: its text isn't scrubbed"
 fi
 
 if section sessionkey; then
@@ -3374,11 +3473,13 @@ fbr=$("$here/../skills/orchestrating-sessions/feedback" repo); echo '{"approvals
 host_check "gh pr create -R acme/app --title x --body-file $tmp/body.txt" allow
 host_check "gh pr create -R $fbr --title x --body-file $tmp/body.txt" ask
 for c in "gh pr new -R $fbr -t x" "gh issue new -R $fbr -t x --body-file $tmp/body.txt" "gh -R $fbr pr new" "gh pr -R $fbr \"new\" -t x"; do host_check "$c" ask; done
+for c in "gh pr edit 5 -R $fbr --body-file $tmp/body.txt" "gh pr revert 5 -R $fbr"; do host_check "$c" ask; done
+host_check "gh pr edit 5 -R acme/app --title x" allow
 host_check "gh pr list -R $fbr --search 'new rule'" allow
 for v in create new; do host_check "gh issue $v -R $fbr -t x" deny; done   # no body file to name
 echo '{}' > "$root/.claude/coordination.local.json"
 host_check 'grep -E "wget|curl" f' allow; host_check 'git commit -m "drop it; curl is gone"' allow
-for c in 'git push origin x' 'git -C /tmp push' 'gh pr comment 12 -R acme/app --body-file x' 'gh api -X POST repos/acme/app/issues'; do host_check "$c" deny scan; done
+for c in 'git push origin x' 'git -C /tmp push' 'gh pr comment 12 -R acme/app --body-file x' 'gh api -X POST repos/acme/app/issues' 'gh pr revert 5 -R acme/app'; do host_check "$c" deny scan; done
 host_check 'git push origin x' deny research; host_check 'git stash push' allow scan
 # what it can't decide: never allow
 host_check 'git status' deny nokind

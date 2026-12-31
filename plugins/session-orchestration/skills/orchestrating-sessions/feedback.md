@@ -169,4 +169,4 @@ default, or `auto`: the standing yes in step 4), `feedback.repo_dir`
 outranks that file. `feedback.project_dir` (Project cases) is per project: set it in that project's
 `.claude/coordination.local.json`, since an absolute path set for every project would put all their cases in one store.
 `approvals.pr_create` (`true` by default in the plugin coordinator's project, `false` elsewhere) lets a session open
-its own PR there without an ask; set it to `false` in that project's `.claude/coordination.local.json` to ask again.
+its own PR there, and edit or revert one, without an ask (it never covers an apply session's edit or revert); set it to `false` in that project's `.claude/coordination.local.json` to ask again.

@@ -31,7 +31,7 @@ DENY='{"permissions":{"deny":["command(curl)","command(wget)","command(ssh)"]}}'
 # A read-only kind's run (scan, research: deny_of) also may not push or write through gh, by the same prefix rules
 # (probe P0 held them, with gh reads still working). A prefix rule can't stop an interpreter (python3 -c, node -e) or a
 # gh api write whose method comes after its path; approved-action.sh still refuses gh api writes (features/gemini.md).
-RO_DENY=$(jq -c '.permissions.deny += (["git push", "gh pr comment", "gh pr create", "gh pr new", "gh pr merge", "gh pr edit", "gh pr close",
+RO_DENY=$(jq -c '.permissions.deny += (["git push", "gh pr comment", "gh pr create", "gh pr new", "gh pr merge", "gh pr edit", "gh pr revert", "gh pr close",
   "gh pr reopen", "gh pr ready", "gh pr review", "gh issue comment", "gh issue create", "gh issue new", "gh issue edit", "gh issue close",
   "gh issue reopen", "gh issue delete", "gh release create", "gh release new", "gh release edit", "gh release delete", "gh release upload",
   "gh workflow run", "gh run rerun", "gh run cancel", "gh label create", "gh repo create", "gh repo new", "gh repo delete", "gh repo edit"]
