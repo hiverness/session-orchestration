@@ -41,17 +41,23 @@ export type Actions = { root: string; shown: PaneAction[]; owned: string[]; erro
 // The last action run's outcome: its label, whether it exited 0, and its last output line.
 export type ActionResult = { label: string; ok: boolean; line: string; at: string }
 
+export type SentFile = { path: string; sha256: string }
+export type HandedBody = AskBody & { size?: number } // size: it isn't text, so no text here
 // A command a session handed the user (hand_command), as kept in ~/.cache/session-status/commands/<id>.json: the
 // task key, the session's id, folder (where Run runs it) and CLAUDE_CONFIG_DIR ('' = the default account), the command (one line, run
 // exactly as written) and what it does, when it was handed (ms), and an optional `after` (the id or exact command of
-// an earlier handed command under the same key that must succeed first). The pane adds `running` while its Run press
+// an earlier handed command under the same key that must succeed first). `host: 'app'`: handed in the hivemind app,
+// so no sweep drops it for its age. `run: false`: Copy only, no Run (it needs a terminal or a password, or stops or
+// restarts the app). `files`: the files whose text it sends, with their sha256 when handed (approved-action.sh --read); none known: no field.
+// The app reads these files too (interfaces/app.md): agree a format change with hivemind. The pane adds `running` while its Run press
 // works, the outcome of the last Run that didn't remove it (refused or failed), and `bodies`, the files whose text it posts
 // as the card shows them (sha256 '': unreadable).
 export type Handed = {
   id: string; key: string; session: string; cwd: string; account: string; command: string; what: string; at: number
-  after?: string; running?: true; outcome?: string; bodies?: AskBody[]
+  after?: string; host?: 'app'; run?: false; files?: SentFile[]; running?: true; outcome?: string; bodies?: HandedBody[]
+  claim?: { state: 'live' | 'dead'; run: string; by: string; aged?: true } // who runs it, from <id>.claim (never in the command file)
 }
-// A handed command that succeeded (Run exited 0, or withdrawn as done), kept in ~/.cache/session-status/handed-done/
+// A handed command that succeeded (Run exited 0, marked done in the app, or withdrawn as done), kept in ~/.cache/session-status/handed-done/
 // for HANDED_TTL so dependent commands (`after`) unlock across sweeps and restarts.
 export type HandedDone = { id: string; key: string; command: string; at: number }
 // A permission prompt hooks/blocked.sh request waits on for the pane's Allow this call, from

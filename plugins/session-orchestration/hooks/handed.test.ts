@@ -2,7 +2,7 @@ import type { On, ToolCallResult } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { bashOutcome, bodyFiles, HANDED_DONE_DIR, HANDED_TTL, handedBlocked, handedCall, handedId, handedProblem, nowSteps, onYouOf, orderHanded, ownRelay, parseHanded, parseHandedDone, ranText, relayBlock, retryText, runConsent, runTail, sameCommand, USER_NO } from './register'
+import { bashOutcome, HANDED_DONE_DIR, HANDED_TTL, handedBlocked, handedCall, handedId, handedProblem, nowSteps, onYouOf, orderHanded, ownRelay, parseHanded, parseHandedDone, ranText, relayBlock, retryText, runConsent, runTail, sameCommand, USER_NO } from './register'
 
 const PANE = { plugin: 'session-orchestration', component: 'Pane', requestId: 'coordinator' } as const
 const PROPS = { title: 'Coordinator', isFocused: false, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
@@ -74,8 +74,6 @@ test('hand_command writes the command for the pane, with who handed it', async (
   })
   const bad = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'a\nb', what: 'x' })
   expect(bad.deny).toContain('one line')
-  for (const [command, why] of [['gh pr comment 5 --body-file b.md', 'literal absolute path'], ['swarm land my-branch', 'name the PR']] as const)
-    expect((await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command, what: 'x' })).deny).toContain(why)
   const r = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'plugin-release rnd-x', what: 'Releases the plugin' })
   const id = await handedId('sess-1', 'plugin-release rnd-x')
   expect(String(r.result)).toContain('! plugin-release rnd-x')
@@ -90,6 +88,88 @@ test('hand_command writes the command for the pane, with who handed it', async (
   expect(rm).toEqual([])
   expect(String((await call('PROJ-1', 'plugin-release rnd-x')).result)).toContain(`Withdrawn (id ${id})`)
   expect(rm).toEqual([`${DIR}/${id}.json`])
+})
+
+test('in the hivemind app with SO_APP_COMMANDS=1 a command becomes a card: host app, run false when it is interactive or the caller says so', async ($, on) => {
+  mock.clock(on, { now: 5000 })
+  const env: Record<string, string> = { HOME: '/h', SO_HOST: 'app' }
+  on('env.get', async (_, e) => ({ value: env[e.name] })) // live: the test changes env
+  on('session.id', async () => ({ value: 'sess-1' }))
+  on('session.cwd', async () => ({ value: '/w' }))
+  // The project has `make login` as a pane action, which the app shows no button for.
+  on('fs.exists', async (_, e) => ({ value: e.path === '/w/.claude/coordinator-actions.json' }))
+  const files = new Map<string, string>()
+  on('fs.read', async (_, e) => ({ value: e.path.endsWith('coordinator-actions.json') ? JSON.stringify([{ label: 'Login', hotkey: 'g', command: 'make login' }]) : files.get(e.path) ?? '' }))
+  on('fs.write', async (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('process.run', async (_, e) => {
+    if (e.argv[2] === 'rm -f "$@"') for (const p of e.argv.slice(4)) files.delete(String(p))
+    return { value: { ...ok, stdout: e.argv.includes('root') ? '/w\n' : '' } }
+  })
+  const hand = (command: string, extra = {}) => $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command, what: 'Does it', ...extra })
+  const file = async (command: string) => JSON.parse(files.get(`${DIR}/${await handedId('sess-1', command)}.json`) ?? 'null')
+  expect((await hand('make x')).deny).toContain('`! <command>` line')
+  expect((await hand('claude attach a648efd2')).deny).toContain('`! <command>` line')
+  expect(files.size).toBe(0)
+  env.SO_APP_COMMANDS = '1'
+  expect(String((await hand('make x')).result)).toStartWith("Handed to the user as a card in the app's Inbox under PROJ-1 (id ")
+  expect(await file('make x')).toEqual({ id: await handedId('sess-1', 'make x'), key: 'PROJ-1', session: 'sess-1', cwd: '/w', account: '', command: 'make x', what: 'Does it', at: 5000, host: 'app' })
+  expect(String((await hand('claude attach a648efd2')).result)).toContain('no Run')
+  expect(await file('claude attach a648efd2')).toMatchObject({ host: 'app', run: false })
+  await hand('sudo make y', { run: false })
+  expect(await file('sudo make y')).toMatchObject({ host: 'app', run: false })
+  await hand('vim f', { run: true }) // the caller can't turn Run on for one that would hang it
+  expect(await file('vim f')).toMatchObject({ run: false })
+  expect((await hand('make login')).deny).toBeUndefined()
+  expect((await hand('make z', { run: 'no' })).deny).toBeDefined()
+  expect((await hand('a\nb')).deny).toContain('one line')
+  // withdraw takes back an interactive one too, and works without the variable.
+  delete env.SO_APP_COMMANDS
+  expect(String((await hand('claude attach a648efd2', { withdraw: true })).result)).toContain('Withdrawn')
+  expect(await file('claude attach a648efd2')).toBeNull()
+  // Outside the app the variable changes nothing: interactive refused, run: false kept, no host.
+  delete env.SO_HOST
+  env.SO_APP_COMMANDS = '1'
+  expect((await hand('claude attach a648efd2', { run: false })).deny).toContain('interactive')
+  await hand('make z', { run: false })
+  expect(await file('make z')).toMatchObject({ run: false })
+  expect(await file('make z')).not.toHaveProperty('host')
+  expect((await hand('make login')).deny).toContain('"Login" action')
+})
+
+test('a command file\'s host is only app and its run only false; an interactive command needs run false', async () => {
+  const h = { id: 'a'.repeat(16), key: 'PROJ-1', session: 's1', cwd: '/w', account: '', command: 'ls', what: 'Lists', at: 1 }
+  const parse = (extra: object) => parseHanded(JSON.stringify({ ...h, ...extra }))
+  expect(parse({ host: 'app', run: false, more: 1 })).toEqual({ ...h, host: 'app', run: false })
+  for (const bad of [{ host: 'cli' }, { host: '' }, { host: null }, { host: true }, { run: true }, { run: 'false' }, { run: 0 }, { run: null }]) expect(parse(bad)).toBeUndefined()
+  expect(parse({ command: 'vim f', host: 'app' })).toBeUndefined()
+  expect(parse({ command: 'vim f', host: 'app', run: false })).toMatchObject({ command: 'vim f', run: false })
+  expect(parse({ command: 'a\nb', host: 'app', run: false })).toBeUndefined()
+  const f = { path: '/b/c.md', sha256: 'a'.repeat(64) }
+  expect(parse({ files: [{ ...f, more: 1 }] })).toEqual({ ...h, files: [f] })
+  for (const files of [null, {}, 'x', [null], [{ ...f, path: 'c.md' }], [{ ...f, sha256: 'A' }], [{ path: '/b/c.md' }]]) expect(parse({ files })).toBeUndefined()
+})
+
+test('a command handed in the app outlives the 3 days, gets no Run with run false, and one marked done in the app unlocks its dependent', async ($, on) => {
+  const now = 2 * HANDED_TTL
+  // ids no other test dropped: the module remembers those
+  const h = { id: '0a'.repeat(8), key: 'PROJ-1', session: 'sess-1', cwd: '/w', account: '', command: 'claude attach a648efd2', what: 'Attaches', at: now - HANDED_TTL - 1, host: 'app', run: false }
+  const old = { ...h, id: '0b'.repeat(8), command: 'echo old', host: undefined, run: undefined }
+  const dep = { ...h, id: '0c'.repeat(8), command: 'make install', after: 'make release', run: undefined }
+  const last = { ...dep, id: '0d'.repeat(8), command: 'make tidy', after: 'make install' }
+  // The app wrote make release's done record and removed its command file.
+  const { ui, rm } = await pane($, on, [h, old, dep, last], () => ({ result: '' }), '', [{ id: '0e'.repeat(8), key: 'PROJ-1', command: 'make release', at: now - 1 }], { now })
+  expect([...new Set(rm)]).toEqual([`${DIR}/${old.id}.json`])
+  expect(await ui.find({ type: 'Text', text: '! claude attach a648efd2' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${h.id}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Copy only' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hcopy-${h.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hdrop-${h.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${dep.id}` })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${last.id}` })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('a command the pane has as an action (a sign-in button) is refused, pointing at the button', async ($, on) => {
@@ -121,18 +201,32 @@ test('a command the pane has as an action (a sign-in button) is refused, pointin
   expect(wrote).toHaveLength(1)
 })
 
+// The claims claim.sh would keep on disk (its own rules: claim.test.sh), and the outcome files, by name.
+type Held = Map<string, { st: 'live' | 'aged' | 'own' | 'dead'; run: string; by: string }>
+function claimSh(held: Held, argv: readonly string[]) {
+  const [, cmd, path = '', run = '', by = '', , , dead] = argv
+  const at = held.get(path)
+  if (cmd === 'state') return { ...ok, stdout: argv.slice(2).map(p => { const c = held.get(p); return `${p}\t${c?.st ?? 'none'}\t${c?.run ?? ''}\t${c?.by ?? ''}\n` }).join('') }
+  const can = cmd === 'take' ? !at : cmd === 'takeover' ? at?.st === 'dead' && at.run === dead : cmd === 'clear' || cmd === 'dismiss' ? !at || (at.st !== 'live' && (at.st !== 'aged' || cmd === 'dismiss') && at.run === run) : at?.run === run
+  if (can && (cmd === 'take' || cmd === 'takeover')) held.set(path, { st: 'own', run, by })
+  else if (can) held.delete(path)
+  return { ...ok, exitCode: can || cmd === 'release' ? 0 : 1 }
+}
 // The pane open, with these command files in DIR (and optional completed records in DONE); records Bash calls, removals and prompts.
 async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResult, claims = '', doneFiles?: object[],
   // texts: body files by path; rules: what $.tool.check answers for a command holding the key (the query alone: the
   // engine runs a plugin's own call past a settings rule, which a hook here can't stand in for)
-  { texts = {}, rules = {} }: { texts?: Record<string, string>; rules?: Record<string, { decision: 'ask' | 'deny'; rule?: string }> } = {}) {
+  { texts = {}, rules = {}, now = 10_000, held = new Map(), outcomes = {}, reading = () => ({ stdout: '', exitCode: 0 }) }: { texts?: Record<string, string>; rules?: Record<string, { decision: 'ask' | 'deny'; rule?: string }>
+    now?: number; held?: Held; outcomes?: Record<string, object>
+    reading?: (script: string, stdin: string) => { stdout: string; exitCode: number } } = {}) { // reading: approved-action.sh --read
   on('tool.check', { tool: 'Bash' }, async (_, e) => {
     const command = String((e.input as { command?: unknown }).command)
     if (e.tool_use_id !== undefined) return { decision: 'allow' as const }
     return Object.entries(rules).find(([k]) => command.includes(k))?.[1] ?? { decision: 'allow' as const }
   })
-  mock.clock(on, { now: 10_000 })
+  mock.clock(on, { now })
   mock.env(on, { HOME: '/h' })
+  on('session.cwd', async () => ({ value: '/w' }))
   on('session.id', async () => ({ value: 'sess-c' }))
   const rm: string[] = [], calls: { command: string; consent?: string }[] = [], prompts: string[] = [], wrote: string[] = []
   on('fs.write', async (_, e) => {
@@ -140,7 +234,10 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
     return { value: undefined }
   })
   on('process.run', async (_, e) => {
-    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String))
+    const script = e.argv.findIndex(a => a.endsWith('/hooks/claim.sh'))
+    if (script >= 0) return { value: claimSh(held, e.argv.slice(script)) }
+    if (e.argv.at(-1) === '--read') return { value: { ...ok, ...reading(String(e.argv.at(-2)), String(e.init?.stdin ?? '')) } }
+    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String).filter(f => !f.endsWith('.outcome')))
     const out = e.argv.includes('root') ? '/w\n' : e.argv.includes('agents') ? 'sess-9\tplugin-x\tworking\tclaude\t1\t/repo\tbackground\n' : ''
     return { value: { ...ok, stdout: out } }
   })
@@ -151,15 +248,18 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
   }))
   on('fs.list', async (_, e) => ({
     value: (e.path === DONE ? (doneFiles ?? []) : files)
-      .map((f, i) => ({ name: `${(f as { id?: string }).id ?? i}.json`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+      .map((f, i) => `${(f as { id?: string }).id ?? i}.json`)
+      .concat(e.path === DIR ? [...[...held.keys()].map(k => k.slice(DIR.length + 1)), ...Object.keys(outcomes)] : [])
+      .map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
   }))
   on('fs.read', async (_, e) => {
     if (e.path.startsWith('/body/')) {
       const text = texts[e.path]
       if (text === undefined) throw new Error('ENOENT')
-      return { value: { base64: btoa(text) } }
+      return { value: { base64: btoa(text) } } // each char is a byte
     }
     return { value: e.path.startsWith(CLAIMS) ? claims
+      : e.path.endsWith('.outcome') ? JSON.stringify(outcomes[e.path.slice(DIR.length + 1)] ?? '')
       : e.path.startsWith(`${DONE}/`) ? JSON.stringify((doneFiles ?? []).find(f => e.path.endsWith(`/${(f as { id?: string }).id}.json`)) ?? {})
       : JSON.stringify(files.find(f => e.path.endsWith(`/${(f as { id?: string }).id}.json`)) ?? {}) }
   })
@@ -232,6 +332,20 @@ test('a command its session withdrew (its file gone) is not run when Run is pres
   await ui.unmount()
 })
 
+test('a command handed again with run: false is not run when a stale Run is pressed, and turns copy only', async ($, on) => {
+  const h = { id: '0f'.repeat(8), key: 'PROJ-4', session: 'sess-4', cwd: '/w', account: '', command: 'make restart', what: 'Restarts it', at: 9000 }
+  const files: object[] = [h]
+  const { ui, calls, prompts, rm } = await pane($, on, files, () => ({ result: '' }))
+  files[0] = { ...h, run: false, at: 9500 }
+  await ui.press({ key: `hrun-${h.id}` })
+  expect(calls).toEqual([])
+  expect(prompts).toEqual([])
+  expect(rm).toEqual([])
+  expect(await ui.find({ type: 'Button', key: `hrun-${h.id}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Copy only' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a refused Run keeps the command with what happened, for another try or Copy', async ($, on) => {
   const h = { id: 'c'.repeat(16), key: 'PROJ-2', session: 'sess-5678', cwd: '/w', account: '/h/.claude-work', command: 'git push origin main', what: 'Pushes main', at: 9000 }
   const { ui, rm, prompts } = await pane($, on, [h], () => ({ deny: 'Permission denied by the user' }))
@@ -297,6 +411,7 @@ test('after validation, ordering, handedBlocked and nowSteps', async () => {
   expect(handedBlocked(s3, [s2, s3], [d1])).toBe(s2.command) // id-based after resolves to pending command's text
   // Now: excludes blocked commands until their predecessor succeeds.
   expect(nowSteps([], [s1, s2], [], [], [], [])).toEqual(['Run "Releases" (PROJ-1)'])
+  expect(nowSteps([], [{ ...s1, run: false }], [], [], [], [])).toEqual(['Copy "Releases" (PROJ-1)']) // Copy only: no Run to press
   expect(nowSteps([], [s2], [], [], [], [d1])).toEqual(['Run "Installs" (PROJ-1)'])
   // two of a kind: the verb once
   expect(nowSteps([], [s1, { ...s1, id: 'c'.repeat(16), key: 'app-x', what: 'Tags' }], [], [], [], [], 'app')).toEqual(['Run "Releases" (PROJ-1)', '"Tags" (x)'])
@@ -319,7 +434,7 @@ test('hand_command stores after, refuses self-reference, and clears stale done o
     return { value: undefined }
   })
   on('process.run', async (_, e) => {
-    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String))
+    if (e.argv[2] === 'rm -f "$@"') rm.push(...e.argv.slice(4).map(String).filter(f => !f.endsWith('.outcome')))
     return { value: ok }
   })
   const selfCmd = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'install-agent', what: 'Installs', after: 'install-agent' })
@@ -410,7 +525,11 @@ test('a fresh pane unlocks a dependent from persisted handed-done, keeps expired
   await ui.unmount()
 })
 
-const POST = { id: 'e'.repeat(16), key: 'PROJ-6', session: 'sess-6', cwd: '/w', account: '', command: 'gh pr comment 5 -R o/r --body-file /body/c.md', what: 'Posts it', at: 9000 }
+const sha = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(text, c => c.charCodeAt(0))))].map(b => b.toString(16).padStart(2, '0')).join('')
+const FILE = '/body/c.md'
+const POST = { id: 'e'.repeat(16), key: 'PROJ-6', session: 'sess-6', cwd: '/w', account: '', command: `gh pr comment 5 -R o/r --body-file ${FILE}`, what: 'Posts it', at: 9000 }
+// POST as handed over with `text` in its file, and the hook's reading of that file as `texts` has it now.
+const posting = async (text: string) => ({ ...POST, files: [{ path: FILE, sha256: await sha(text) }] })
 const DONE_OK = () => ({ result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' })
 
 test('a deny rule refuses a press and is named, with no retry; an ask rule is what the press answered', async ($, on) => {
@@ -426,59 +545,52 @@ test('a deny rule refuses a press and is named, with no retry; an ask rule is wh
   await ui.unmount()
 })
 
-test('the files a command posts are found by flag; one whose path is not literal and absolute refuses the command', () => {
-  expect(bodyFiles('gh pr comment 5 -R o/r --body-file /b/a.md')).toEqual(['/b/a.md'])
-  expect(bodyFiles("gh pr review 5 -cF '/b/a b.md' && msgraph mail forward 1 --comment-file=/b/c.md")).toEqual(['/b/a b.md', '/b/c.md'])
-  expect(bodyFiles('gh release create v1 -F/b/n.md 2>&1')).toEqual(['/b/n.md'])
-  expect(bodyFiles('gh api repos/o/r/pulls/1/comments -F body=@/b/a.md -F line=3')).toEqual(['/b/a.md'])
-  expect(bodyFiles('bash -c "gh pr comment 5 --body-file /b/a.md"')).toEqual(['/b/a.md'])
-  expect(['make release', 'gh workflow run x -F a=b', 'grep -F x y', 'gh pr merge 5 -R o/r'].map(bodyFiles)).toEqual([[], [], [], []])
-  expect(['--body-file b.md', '--body-file ~/b.md', '--body-file "$F"', '--body-file -', '-F /b/*.md', '--body-file /dev/stdin', '--body-file']
-    .map(f => bodyFiles(`gh pr comment 5 ${f}`))).toEqual(Array(7).fill(undefined))
-  // The rest the card can't show: text from a substitution, a file the command writes first, a path spelled round /dev.
-  expect(['gh pr comment 5 --body "$(cat /b/a.md)"', 'gh pr comment 5 --body-file <(/b/gen.sh)', 'gh pr comment 5 --body `cat /b/a.md`',
-    'gen > /b/n.md && gh release create v1 --notes-file /b/n.md', 'gh pr comment 5 --body-file //dev/stdin', 'gh pr comment 5 -F /b/../dev/stdin']
-    .map(bodyFiles)).toEqual(Array(6).fill(undefined))
-  expect(bodyFiles('gh pr comment 5 --body-file /b/a.md && rm /b/a.md')).toEqual(['/b/a.md'])
-  expect(bodyFiles('gh issue create -R o/r -l api --title X -F /b/a.md')).toEqual(['/b/a.md'])
-  expect(bodyFiles('forgejo-cli pr create --title T --description-file /b/a.md')).toEqual(['/b/a.md'])
-  expect(bodyFiles('gh api graphql -F query=@/b/q.txt')).toEqual(['/b/q.txt'])
-  expect(bodyFiles('echo $(date) `x`')).toEqual([]) // no post
-})
-
-test('the card shows the text a command posts; Run posts it only as shown, else shows the new text', async ($, on) => {
-  const texts: Record<string, string> = { '/body/c.md': 'first words' }
-  const { ui, calls, prompts } = await pane($, on, [POST], DONE_OK, '', undefined, { texts })
+test('the card shows the text a command posts; one changed since it was handed over gets no Run, on the press and after', async ($, on) => {
+  const texts: Record<string, string> = { [FILE]: 'first words' }, h = await posting('first words')
+  let now = h.files
+  const { ui, calls, prompts } = await pane($, on, [h], DONE_OK, '', undefined, { texts, reading: () => ({ stdout: JSON.stringify({ files: now }), exitCode: 0 }) })
   expect(await ui.find({ type: 'Markdown', text: /first words/ })).toBeDefined()
-  texts['/body/c.md'] = 'other words'
-  await ui.press({ key: 'refresh' })
-  expect(await ui.find({ type: 'Markdown', text: /first words/ })).toBeDefined() // not swapped under the user
-  await ui.press({ key: `hrun-${POST.id}` })
+  texts[FILE] = 'other words'
+  now = (await posting('other words')).files
+  await ui.press({ key: `hrun-${h.id}` })
   expect(calls).toEqual([])
   expect(prompts).toEqual([])
-  expect(await ui.find({ type: 'Text', text: /last run: not run: \/body\/c\.md changed since it was shown/ })).toBeDefined()
-  expect(await ui.find({ type: 'Markdown', text: /other words/ })).toBeDefined()
-  await ui.press({ key: `hrun-${POST.id}` })
-  expect(calls.map(c => c.command)).toEqual([handedCall(POST)])
+  expect(await ui.find({ type: 'Text', text: /last run: not run: \/body\/c\.md is not as it was handed over/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /changed since it was handed over: no Run/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: `hrun-${h.id}` })).toBeUndefined()
+  texts[FILE] = 'first words' // put back
+  now = h.files
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: `hrun-${h.id}` })
+  expect(calls.map(c => c.command)).toEqual([handedCall(h)])
   await ui.unmount()
 })
 
-test('a body too long to show whole gets no Run; one handed with a relative path stays listed, not run', async ($, on) => {
-  const old = { ...POST, id: 'f'.repeat(16), command: 'gh pr comment 5 -R o/r --body-file c.md' }
-  const { ui, calls } = await pane($, on, [POST, old], DONE_OK, '', undefined, { texts: { '/body/c.md': 'x'.repeat(20_001) } })
-  expect(await ui.find({ type: 'Button', key: `hrun-${POST.id}` })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /No Run: the text it posts/ })).toBeDefined()
-  await ui.press({ key: `hrun-${old.id}` })
-  expect(calls).toEqual([])
+test('a posted file that is too long, unreadable or not text: no Run for the first two, path and size for the third', async ($, on) => {
+  const long = 'x'.repeat(20_001), bin = '\0\xff\x01'
+  const file = async (id: string, path: string, text: string) => ({ ...POST, id: id.repeat(16), command: `gh release upload ${path}`, files: [{ path, sha256: await sha(text) }] })
+  const hs = [await file('1', '/body/long', long), await file('2', '/body/gone', 'x'), await file('3', '/body/bin', bin)]
+  const { ui, calls } = await pane($, on, hs, DONE_OK, '', undefined, { texts: { '/body/long': long, '/body/bin': bin },
+    reading: (_, stdin) => ({ stdout: JSON.stringify({ files: hs.find(h => stdin.includes(h.command))?.files }), exitCode: 0 }) })
+  for (const h of hs.slice(0, 2)) expect(await ui.find({ type: 'Button', key: `hrun-${h.id}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /body \/body\/gone can't be read/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /file \/body\/bin · not text · 3 bytes · sha256 [0-9a-f]{64}/ })).toBeDefined()
+  await ui.press({ key: `hrun-${'3'.repeat(16)}` })
+  expect(calls).toHaveLength(1)
   await ui.unmount()
 })
 
-test('a body file that cannot be read is named and never posted', async ($, on) => {
-  const { ui, calls } = await pane($, on, [POST], DONE_OK)
-  expect(await ui.find({ type: 'Text', text: /body \/body\/c\.md can't be read/ })).toBeDefined()
+test('a press asks the approval hook again: a file the card never named, or a form it refuses, is not run', async ($, on) => {
+  let answer = JSON.stringify({ files: [{ path: FILE, sha256: await sha('words') }] })
+  const held: Held = new Map()
+  const { ui, calls } = await pane($, on, [POST], DONE_OK, '', undefined, { held, texts: { [FILE]: 'words' }, reading: () => ({ stdout: answer, exitCode: 0 }) })
+  await ui.press({ key: `hrun-${POST.id}` }) // handed over by a version that kept no files
+  expect(await ui.find({ type: 'Text', text: /last run: not run: \/body\/c\.md is not as it was handed over/ })).toBeDefined()
+  answer = JSON.stringify({ refuse: 'Blocked: a merge names the commit.' })
   await ui.press({ key: `hrun-${POST.id}` })
+  expect(await ui.find({ type: 'Text', text: 'last run: not run: a merge names the commit.' })).toBeDefined()
   expect(calls).toEqual([])
-  expect(await ui.find({ type: 'Text', text: "last run: not run: can't read /body/c.md" })).toBeDefined()
+  expect(held.size).toBe(0)
   await ui.unmount()
 })
 
@@ -498,9 +610,269 @@ test('a command or folder rewritten in its file since it was shown is not run; t
   await ui.unmount()
 })
 
-test('a landing or link send runs as it is, since the approval hook refuses it wrapped', () => {
+test('a link send runs as it is, since the approval hook refuses it wrapped', () => {
   expect(handedCall({ cwd: '/w', command: 'bash /p/swarm link renew bob 14' })).toBe('bash /p/swarm link renew bob 14')
-  expect(handedCall({ cwd: '/w', command: 'swarm land o/r#5' })).toBe('swarm land o/r#5')
   expect(handedCall({ cwd: "/w's", command: 'make x' })).toBe("(cd '/w'\\''s' && {\nmake x\n})")
-  expect(handedCall({ cwd: '/w', command: 'swarm land o/r#5 && rm x' })).toContain('cd ')
+  for (const command of ['swarm link renew bob && rm x', 'swarm land o/r#5']) expect(handedCall({ cwd: '/w', command })).toContain('cd ')
+})
+
+test('hand_command keeps the files the approval hook read, and refuses a command whose Run could not go through', async ($, on) => {
+  const reads: string[] = [], sha256 = 'a'.repeat(64)
+  let answer = { stdout: '', exitCode: 0 }
+  const { ui, wrote } = await pane($, on, [], DONE_OK, '', undefined, { reading: (script, stdin) => (reads.push(`${script} ${stdin}`), answer) })
+  const give = async (stdout: string, more: object = {}, exitCode = 0) => {
+    answer = { stdout, exitCode }
+    wrote.length = 0
+    const r = await $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'gh pr merge 5', what: 'Merges it', ...more })
+    const file = wrote.find(w => w.startsWith(`${DIR}/`))?.split('\t')[1]
+    return { deny: r.deny, file: file === undefined ? undefined : JSON.parse(file) as object }
+  }
+  expect((await give(JSON.stringify({ files: [{ path: '/b/c.md', sha256 }] }))).file).toMatchObject({ files: [{ path: '/b/c.md', sha256 }] })
+  expect(reads).toHaveLength(1)
+  expect(reads[0]).toContain('/hooks/approved-action.sh')
+  expect(reads[0]).toContain(JSON.stringify({ tool_input: { command: 'gh pr merge 5' }, cwd: '/w' }))
+  for (const none of ['', '{"files":[]}']) expect((await give(none)).file).not.toHaveProperty('files')
+  const no = await give(JSON.stringify({ refuse: 'Blocked: name the repo with -R.' }))
+  expect(no.deny).toContain("Run can't take this command as it is: name the repo with -R.")
+  expect(no.deny).toContain('run: false')
+  expect(no.file).toBeUndefined()
+  // A hook that fails, or says something else, is no yes.
+  for (const [out, code] of [['', 1], ['{"files":[]}', 1], ['oops', 0], ['{"files":[{"path":"b.md","sha256":"x"}]}', 0]] as const) {
+    const bad = await give(out, {}, code)
+    expect(bad.deny).toContain("couldn't read this command")
+    expect(bad.file).toBeUndefined()
+  }
+  // Copy only: no Run, so nothing to read, and a relative body file may stay.
+  const before = reads.length
+  expect((await give('{"refuse":"x"}', { run: false, command: 'gh pr comment 5 --body-file b.md' })).file).toMatchObject({ run: false })
+  expect(reads).toHaveLength(before)
+  await ui.unmount()
+})
+
+// The claim: the pane and the app never both run a command.
+const CMD = { id: 'ab'.repeat(8), key: 'PROJ-6', session: 'sess-6', cwd: '/w', account: '', command: 'make land-6', what: 'Lands it', at: 9000 }
+const CLAIM = `${DIR}/${CMD.id}.claim`
+const done = () => ({ result: { stdout: 'landed', stderr: '', interrupted: false }, text: 'landed' })
+const hand = ($: Engine, more: object = {}) => $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: CMD.key, command: CMD.command, what: CMD.what, ...more })
+
+test('a Run holds the claim while the command runs and frees it after; one that loses it to the app starts nothing and says where it runs', async ($, on) => {
+  const held: Held = new Map(), files: object[] = [CMD]
+  let during: string | undefined
+  const { ui, calls, rm, prompts } = await pane($, on, files, () => { during = held.get(CLAIM)?.by; return { deny: 'Permission denied by the user' } }, '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(during).toBe('pane')
+  expect(held.size).toBe(0)
+  held.set(CLAIM, { st: 'live', run: 'r-app', by: 'app' }) // the app's Run, since this pane last read
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toHaveLength(1)
+  expect(prompts).toHaveLength(1)
+  expect(held.get(CLAIM)?.run).toBe('r-app')
+  expect(await ui.find({ type: 'Button', key: `hrun-${CMD.id}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Running in the app' })).toBeDefined()
+  await ui.press({ key: `hdrop-${CMD.id}` })
+  expect(rm).toEqual([])
+  expect(await ui.find({ type: 'Text', text: '! make land-6' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a dead claim shows the outcome as unknown and never reruns by itself; only the next press takes it over', async ($, on) => {
+  const held: Held = new Map([[CLAIM, { st: 'dead', run: 'r-gone', by: 'app' }]])
+  const { ui, calls, rm } = await pane($, on, [CMD], done, `${CMD.id}\n`, undefined, { now: 10_000 + HANDED_TTL, held })
+  expect(await ui.find({ type: 'Text', text: 'outcome unknown: its last run may have finished or still be running. Check before you press Run' })).toBeDefined()
+  expect(calls).toEqual([])
+  expect(rm).toEqual([]) // past its 3 days, but claimed
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toHaveLength(1)
+  expect(held.size).toBe(0)
+  await ui.unmount()
+})
+
+test('a run that died since the pane last read is not taken over by a press on the old card', async ($, on) => {
+  const held: Held = new Map()
+  const { ui, calls } = await pane($, on, [CMD], done, '', undefined, { held })
+  held.set(CLAIM, { st: 'dead', run: 'r-gone', by: 'app' })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toEqual([])
+  expect(held.get(CLAIM)?.run).toBe('r-gone')
+  await ui.unmount()
+})
+
+test('a command handed again since the pane read it is not run by the old button, and its claim is freed', async ($, on) => {
+  const held: Held = new Map(), files: object[] = [CMD]
+  const { ui, calls } = await pane($, on, files, done, '', undefined, { held })
+  files[0] = { ...CMD, at: 9500 }
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toEqual([])
+  expect(held.size).toBe(0)
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('a failed Run leaves its outcome for the app; the app\'s own shows here', async ($, on) => {
+  const other = { ...CMD, id: 'cd'.repeat(8), command: 'make other' }
+  const { ui, wrote } = await pane($, on, [CMD, other], () => ({ deny: 'Permission denied by the user' }), '', undefined,
+    { outcomes: { [`${other.id}.outcome`]: { run: 'r', by: 'app', status: 'failed', line: 'exit 2', at: 9900 }, [`${CMD.id}.outcome`]: { run: 'r', by: 'app', status: 'failed', line: 'before it was handed again', at: 1 } } })
+  expect(await ui.find({ type: 'Text', text: 'last run: exit 2' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'last run: before it was handed again' })).toBeUndefined()
+  await ui.press({ key: `hrun-${CMD.id}` })
+  const [, text = ''] = wrote.find(w => w.startsWith(`${DIR}/${CMD.id}.outcome`))?.split('\t') ?? []
+  expect(JSON.parse(text)).toMatchObject({ by: 'pane', status: 'not-run', line: 'refused: Permission denied by the user', at: 10_000 })
+  await ui.unmount()
+})
+
+test('a Run moved to the background keeps its claim and shows as running until its task ends', async ($, on) => {
+  const held: Held = new Map()
+  const { ui, rm, prompts, calls } = await pane($, on, [CMD], () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }, text: 'moved' }), '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(held.get(CLAIM)?.by).toBe('pane')
+  expect(rm).toEqual([])
+  expect(prompts).toEqual([])
+  expect(await ui.find({ type: 'Button', key: `hrun-${CMD.id}`, text: 'Running…' })).toBeDefined()
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toHaveLength(1)
+  const note = (id: string, status: string) => $.prompt.submit({ text: `<task-notification>\n<task-id>${id}</task-id>\n<output-file>/t/${id}</output-file>\n<status>${status}</status>\n<summary>Background command "x" ${status}</summary>\n</task-notification>`, origin: { kind: 'task-notification' } } as Parameters<typeof $.prompt.submit>[0])
+  await note('b2', 'completed') // another task's
+  expect(held.size).toBe(1)
+  await note('b1', 'failed')
+  for (let i = 0; i < 200 && held.size; i++) await ui.find({ type: 'Text' }) // the end runs beside the prompt
+  expect(held.size).toBe(0)
+  expect(rm).toEqual([])
+  expect(prompts.at(-1)).toContain('it failed: Background command "x" failed')
+  await ui.unmount()
+})
+
+test('a refused Run keeps its claim until the coordinator\'s own call of it ends', async ($, on) => {
+  const held: Held = new Map(), during: (string | undefined)[] = []
+  let first = true
+  const { ui, rm, prompts, calls } = await pane($, on, [CMD], () => {
+    during.push(held.get(CLAIM)?.by)
+    if (!first) return done()
+    first = false
+    return { deny: 'needs a person approval, which a mod\'s own call cannot ask for' }
+  }, '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(held.get(CLAIM)?.by).toBe('pane') // nobody else can start it before the coordinator does
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(calls).toHaveLength(1)
+  await $.tool.call({ tool: 'Bash', command: handedCall(CMD) })
+  expect(during).toEqual(['pane', 'pane'])
+  expect(held.size).toBe(0)
+  expect(rm).toEqual([`${DIR}/${CMD.id}.json`])
+  expect(prompts).toHaveLength(1) // it saw its own call's result
+  await ui.unmount()
+})
+
+test('a refused Run ends as not run when the turn it was handed to ends without the call', async ($, on) => {
+  on('turn.complete', async () => ({ text: '' }))
+  const held: Held = new Map()
+  const { ui, rm, prompts, wrote } = await pane($, on, [CMD], () => ({ deny: 'needs a person approval, which a mod\'s own call cannot ask for' }), '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(held.get(CLAIM)?.by).toBe('pane')
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect(held.size).toBe(0)
+  expect(rm).toEqual([])
+  const [, text = ''] = wrote.find(w => w.startsWith(`${DIR}/${CMD.id}.outcome`))?.split('\t') ?? []
+  expect(JSON.parse(text)).toMatchObject({ by: 'pane', status: 'not-run' })
+  expect(prompts).toHaveLength(1)
+  expect(await ui.find({ type: 'Button', key: `hrun-${CMD.id}`, text: 'Run' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('withdraw and handing it over again are refused while it runs; with a dead claim withdraw clears it', async ($, on) => {
+  const id = await handedId('sess-c', CMD.command), mine = { ...CMD, id, session: 'sess-c' }, claim = `${DIR}/${id}.claim`
+  const held: Held = new Map([[claim, { st: 'live', run: 'r-app', by: 'app' }]])
+  const { ui, rm, wrote } = await pane($, on, [mine], done, '', undefined, { held })
+  const writes = () => wrote.filter(w => w.startsWith(DIR) || w.startsWith(DONE))
+  expect((await hand($, { withdraw: true })).deny).toContain('it is running in the app')
+  expect((await hand($)).deny).toContain('it is running in the app')
+  expect(rm).toEqual([])
+  expect(writes()).toEqual([])
+  held.set(claim, { st: 'dead', run: 'r-app', by: 'app' })
+  expect((await hand($, { withdraw: true })).deny).toBeUndefined()
+  expect(rm).toEqual([`${DIR}/${id}.json`])
+  expect(held.size).toBe(0)
+  await ui.unmount()
+})
+
+test('a claim whose command is gone is over: handing it again frees it, and the pane sweeps a dead one', async ($, on) => {
+  const claim = `${DIR}/${await handedId('sess-c', CMD.command)}.claim`, gone = `${DIR}/${'ef'.repeat(8)}.claim`, live = `${DIR}/${'fe'.repeat(8)}.claim`
+  const held: Held = new Map([[gone, { st: 'dead', run: 'r1', by: 'app' }], [live, { st: 'live', run: 'r2', by: 'app' }]])
+  const { ui, wrote } = await pane($, on, [], done, '', undefined, { held })
+  expect([...held.keys()]).toEqual([live])
+  held.set(claim, { st: 'live', run: 'r3', by: 'app' })
+  expect((await hand($)).deny).toBeUndefined()
+  expect([...held.keys()]).toEqual([live])
+  expect(wrote.some(w => w.startsWith(claim.replace('.claim', '.json')))).toBe(true)
+  await ui.unmount()
+})
+
+test('Dismiss drops a command whose claim nothing can check and that is over 10 minutes old; Run, a second hand-over and withdraw stay refused', async ($, on) => {
+  const id = await handedId('sess-c', CMD.command), mine = { ...CMD, id, session: 'sess-c' }, claim = `${DIR}/${id}.claim`
+  const held: Held = new Map([[claim, { st: 'aged', run: 'r-app', by: 'app' }]])
+  const { ui, rm, calls, wrote } = await pane($, on, [mine], done, '', undefined, { held })
+  expect(await ui.find({ type: 'Button', key: `hrun-${id}` })).toBeUndefined()
+  expect((await hand($)).deny).toContain('it is running in the app')
+  expect((await hand($, { withdraw: true })).deny).toContain('it is running in the app')
+  expect(rm).toEqual([])
+  await ui.press({ key: `hdrop-${id}` })
+  expect(rm).toEqual([`${DIR}/${id}.json`])
+  expect(held.size).toBe(0)
+  expect(calls).toEqual([])
+  expect(wrote.filter(w => w.startsWith(DONE))).toEqual([]) // not done: what comes after it stays locked
+  await ui.unmount()
+})
+
+test('a run whose command was dismissed meanwhile changes nothing when it ends', async ($, on) => {
+  const held: Held = new Map()
+  const { ui, rm, prompts, wrote } = await pane($, on, [CMD], () => { held.delete(CLAIM); return done() }, '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  expect(rm).toEqual([])
+  expect(prompts).toEqual([])
+  expect(wrote.filter(w => w.startsWith(DIR) || w.startsWith(DONE))).toEqual([])
+  expect(await ui.find({ type: 'Button', key: `hrun-${CMD.id}`, text: 'Run' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a failed command whose own output starts with "refused" is a failure, not a run that never was', async ($, on) => {
+  const { ui, wrote } = await pane($, on, [CMD], () => ({ isError: true, text: 'refused by the server', result: { stdout: '', stderr: 'refused by the server', interrupted: false } }))
+  await ui.press({ key: `hrun-${CMD.id}` })
+  const [, text = ''] = wrote.find(w => w.startsWith(`${DIR}/${CMD.id}.outcome`))?.split('\t') ?? []
+  expect(JSON.parse(text)).toMatchObject({ status: 'failed' })
+  await ui.unmount()
+})
+
+test('two sessions\' same command, both refused, each free their claim', async ($, on) => {
+  on('turn.complete', async () => ({ text: '' }))
+  const twin = { ...CMD, id: 'cd'.repeat(8), session: 'sess-7' }, held: Held = new Map()
+  const { ui } = await pane($, on, [CMD, twin], () => ({ deny: 'needs a person approval, which a mod\'s own call cannot ask for' }), '', undefined, { held })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  await ui.press({ key: `hrun-${twin.id}` })
+  expect(held.size).toBe(2)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect(held.size).toBe(0)
+  await ui.unmount()
+})
+
+test('handing a command over again is refused while its last outcome is unknown, and writes under the claim', async ($, on) => {
+  const id = await handedId('sess-c', CMD.command), mine = { ...CMD, id, session: 'sess-c' }, claim = `${DIR}/${id}.claim`
+  let freedAfterWrite = false
+  const held: Held = new (class extends Map<string, { st: 'live' | 'aged' | 'own' | 'dead'; run: string; by: string }> {
+    delete(k: string) {
+      freedAfterWrite = wrote.some(w => w.startsWith(`${DIR}/${id}.json`))
+      return super.delete(k)
+    }
+  })([[claim, { st: 'dead', run: 'r-gone', by: 'app' }]])
+  const { ui, wrote } = await pane($, on, [mine], done, '', undefined, { held })
+  expect((await hand($)).deny).toContain('it may have run already')
+  expect(held.get(claim)?.run).toBe('r-gone')
+  held.clear()
+  expect((await hand($)).deny).toBeUndefined()
+  expect(freedAfterWrite).toBe(true)
+  expect(held.size).toBe(0)
+  await ui.unmount()
+})
+
+test('the Now line leaves out a claimed command', () => {
+  expect(nowSteps([], [CMD, { ...CMD, id: 'x', what: 'Runs', claim: { state: 'live', run: 'r', by: 'app' } }], [], [], [])).toEqual(['Run "Lands it" (PROJ-6)'])
 })

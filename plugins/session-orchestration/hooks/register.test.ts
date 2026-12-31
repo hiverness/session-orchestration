@@ -2726,6 +2726,8 @@ test('in the hivemind app: ask_approval queues a card only with SO_APP_ASKS=1, f
   expect((await ask({ key: 'settings-12345678' })).deny).toContain('start_session') // --set needs a pane click's grant
   const hand = () => $.tool.call({ tool: 'mcp__session-orchestration__hand_command', key: 'PROJ-1', command: 'plugin-release x', what: 'Releases it' })
   expect((await hand()).deny).toContain('`! <command>` line')
+  env.SO_APP_COMMANDS = '0'
+  expect((await hand()).deny).toContain('`! <command>` line')
   expect(wrote).toEqual([]) // every refusal stored nothing
   hosted = false // a claude an app session started from Bash inherits the variables: it isn't the app's
   expect((await hand()).result).toStartWith('Handed to the user in the coordinator pane')

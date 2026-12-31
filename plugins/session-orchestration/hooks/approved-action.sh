@@ -73,6 +73,10 @@
 # app session the request asks first (below, before coordinated || pass).
 # The other gated way to post: skills/orchestrating-sessions/review-inbox/post-approved.sh, whose CLI call this hook
 # doesn't see. It posts only review-inbox rows the user approved on the page, each checked by verify-row.sh.
+# --read (hand_command, before it stores a command): prints what this hook makes of it for a card whose one click on Run
+# approves it, as {"refuse": REASON} or {"files": [{"path", "sha256"}]}, those whose text it sends; nothing when it isn't
+# gated and sends none. The app's verdict, with no session behind it: no relay is read or used, nothing is written.
+reading=; [ "${1:-}" != --read ] || { reading=1 CLAUDE_CODE_SESSION_ATTENDED=; }
 input=$(cat)
 # (The raw JSON: a newline before gh is the two characters \n.)
 pre='git[^A-Za-z0-9_].*push|--land|--link|bitbucketdc-cli|forgejo-cli|jiradc-cli|msgraph|\$[^[:space:]]*[[:space:]]+(message|mail|calendar|file)[[:space:]]|(^|[^A-Za-z0-9_.-]|\\[nrt])gh([^A-Za-z0-9_.-]|$)'
@@ -106,19 +110,59 @@ set -uo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/grants.sh" || exit 1   # pane_def and upstream's pane grants (grant_lines, grant_backed)
-pass() { done=1; exit 0; }
+pass() { [ ${#rf[@]} = 0 ] || decide files; done=1; exit 0; }   # (rf: under --read, what an ungated call sends)
 hit= apply= prc= postdoc=
 # fault NAME KIND [N [AT]]: lib.sh usage, a telemetry=full fault line (never fails, prints nothing).
 fault() { ( l=${here:-${0%/*}}/../lib.sh; cd "${cwd:-.}" 2>/dev/null; . "$l" && usage "$@" ) >/dev/null 2>&1; }
+rf=()   # --read: path, sha256, path, …
+mgq='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch'
 decide() {
+  if [ -n "$reading" ]; then
+    [ "$1" = deny ] || ! shares || set -- deny "Blocked: one click covers this call alone, and anything beside it (a chain, a pipe, &, a redirection, a second line, a # comment) could change what it sends. Give the call by itself."
+    done=1
+    if [ "$1" = deny ]; then jq -nc --arg r "$2" '{refuse: $r}'
+    else jq -nc '$ARGS.positional as $p | {files: ([range(0; $p | length; 2) | {path: $p[.], sha256: $p[. + 1]}] | unique_by(.path))}' --args ${rf[@]+"${rf[@]}"}; fi
+    exit 0
+  fi
   local r=$2; [ "$1" != deny ] || [ -z "$postdoc" ] || r+=$(posting_rules)
   done=1; jq -nc --arg d "$1" --arg r "$r" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
   [ "$1" = allow ] || fault "approved-action-$1" block "" "hooks/approved-action.sh:${BASH_LINENO[${#BASH_LINENO[@]}-2]}"   # the top-level line whose call decided
   exit 0
 }
+# shares: the command as typed is more than one plain call: an operator, a redirection, a newline, $(…) or a comment the
+# shell reads, or a quote this can't follow ($'…', one left open). For --read alone: stricter than chained(), below.
+shares() {
+  printf '%s' "$raw" | awk -v q="'" '{ s = s (NR > 1 ? "\n" : "") $0 } END { n = length(s)
+    for (j = 1; j <= n; j++) { c = substr(s, j, 1); p = j > 1 ? substr(s, j - 1, 1) : " "
+      if (iq == q) { if (c == q) iq = ""; continue }
+      if (c == "\\") { j++; continue }
+      if (c == "`" || c == "$" && substr(s, j + 1, 1) == "(") exit 0
+      if (iq != "") { if (c == iq) iq = ""; continue }
+      if (c == q && p == "$" || index(";|&<>()\n", c) || c == "#" && p ~ /[ \t]/) exit 0
+      if (c == q || c == "\"") iq = c }
+    exit iq == "" }'
+  [ $? != 1 ]
+}
 # app: this hook runs for a session the coordinator app hosts (grants.sh app_hosted); a claude a session starts from its
 # Bash, whose ask may have no one to click it, is denied as before.
-app() { app_hosted; }
+app() { [ -n "$reading" ] || app_hosted; }
+# pinned: --read takes only a merge of the commit the card was made for: it may wait for days while new commits arrive.
+# mhc, mfl: gh pr merge's --match-head-commit and its flags, as gh reads them. --auto merges later, maybe a later commit.
+pinned() {
+  local n=N r=OWNER/REPO
+  [ -n "$reading" ] && [[ ! ${mhc:-} =~ ^[0-9a-f]{40}$ || " ${mfl:-}" == *' --auto '* ]] || return 0
+  [[ ! ${what:-} =~ ^([^#[:space:]]+/[^#[:space:]]+)#([0-9]+)$ ]] || r=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  decide deny "Blocked: a merge waits on its card while new commits may arrive, so it names the one it merges: gh pr merge $n -R $r --match-head-commit <full sha>, with its merge method and without --auto."
+}
+# reads FILE: --read names it as one whose text the command sends.
+reads() {
+  local h
+  [ -n "$reading" ] || return 0
+  case "$1" in /*) ;; *) decide deny "Blocked: give the file whose text it sends as an absolute path, written out: $1" ;; esac
+  [ -f "$1" ] || decide deny "Blocked: no such file: $1"
+  h=$(sha256_of "$1"); [ "${#h}" = 64 ] || exit 1
+  rf+=("$1" "$h")
+}
 # posting_rules: worker.md's Posting and merging, for a denial of a gated post, merge or create (postdoc set below), once
 # per context (the stamp .postdoc, which context-watch.sh clears at a compaction): 79-85% of the sessions that merged
 # or posted hadn't read it. Not on an ask (the user reads that reason), nor for a coordinator (not its doc) or a
@@ -200,6 +244,7 @@ own_key() {
 cmd=$(jq -r '.tool_input.command // ""' <<<"$input") || exit 1
 raw=$cmd sid=$(jq -r '.session_id // ""' <<<"$input") || exit 1
 cwd=$(jq -r '.cwd // ""' <<<"$input") tp=$(jq -r '.transcript_path // ""' <<<"$input") || exit 1
+[ -z "$reading" ] || sid= tp=
 # Each $'…' as bash decodes it, rewritten as '…' (a ' in it as '\''), so an escape hides no word from the reading
 # below ($'echo\ngh …' is two commands, $'\x67h' is gh). Only where it is code: not inside '…' or "…", but in a $(…)
 # or `…` there. A byte other than a tab, newline or printable ASCII becomes _: no gated word holds one, and lex()
@@ -302,6 +347,7 @@ sraw=$(sa "$raw") && sjoined=$(sa "$joined") && ojoined=$(sw "$joined" "$own" se
 # relay, a message. A yes is cached per session; a no records how far it read, so the next call reads only what's new.
 coordinated() {
   local d=${cwd:-$PWD} c n=0 sz
+  [ -z "$reading" ] || return 0
   while [ "${d:-/}" != / ] && [ "$d" != . ]; do
     [ -e "$d/.claude/session-status-adapter" ] || [ -e "$d/.claude/coordination.local.json" ] || [ -d "$d/.claude/coordination" ] && return 0
     d=$(dirname "$d")
@@ -346,6 +392,7 @@ if [[ $raw =~ $kpre || $raw =~ $kspre || $sjoined =~ ${cpre}session-status[[:spa
     [ "$(cd "${cwd:-.}" 2>/dev/null && "$here/../skills/orchestrating-sessions/swarm" link kind "$peer" 2>/dev/null)" != self ] || pass
     [ -f "$file" ] || decide deny "Blocked: no file $file."
     lsha=$(sha256_of "$file"); [ "${#lsha}" = 64 ] || exit 1
+    reads "$file"
     action="send link message $file to $peer (sha256 $lsha)"
     how="ask your user on your pane: ask_approval with key link-$peer, body_file $file, the question naming exactly \"$action\" (swarm link send … --check prints it) and a first option starting Yes; on their Yes, run the same command again"
   elif [[ $sraw =~ $rone ]]; then
@@ -1252,7 +1299,7 @@ ghopts() {
     esac
   done
 }
-calls=0 ghcalls=0 crb= unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= loc= ilc= il= gargs=
+calls=0 ghcalls=0 crb= unread= apiw= kind= target= repo= bodyfile= body= help= host= mode= modes=0 fj= cm= crk= crf= crt= crx=() crn= bbc= mfl= mhc= loc= ilc= il= gargs=
 i=0 st=1
 while [ "$i" -lt "${#toks[@]}" ]; do
   t=${toks[$i]}; i=$((i + 1)); prev=; [ "$i" -lt 2 ] || prev=${toks[$((i - 2))]}
@@ -1313,6 +1360,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
               case "$x" in /*) ;; *) decide deny "Blocked: give each attachment as an absolute path, so the approval can name its sha256." ;; esac
               [ -f "$x" ] || decide deny "Blocked: no such attachment: $x"
               asha=$(sha256_of "$x"); [ "${#asha}" = 64 ] || exit 1
+              reads "$x"
               x="$x (sha256 $asha)"
             fi
             v="$v $x"; shift; done; msx+=("$v") ;;
@@ -1408,6 +1456,45 @@ while [ "$i" -lt "${#toks[@]}" ]; do
     ghopts "$gk" ${gr[@]+"${gr[@]}"}
     args=($gk ${na[@]+"${na[@]}"})
   fi
+  # --read: the files a gh api call's fields and --input, a release's notes, a workflow run's fields, a merge and an
+  # ungated pr or issue verb (edit) send. The other gated ones' body file: below.
+  # shortcut: a release's assets aren't named; add them if a card must show them.
+  if [ -n "$reading" ] && [[ $gk == api || $gk == 'pr merge' || -z $gk && ${gv[0]:-} =~ ^(release|workflow|pr|issue)$ ]]; then
+    for ((j = 1; j < ${#args[@]}; j++)); do
+      a=${args[j]} n=${args[j+1]:-}
+      if [ "$gk" = api ]; then
+        case $a in --input) reads "$n" ;; -F|--field) [[ $n != *=@* ]] || reads "${n#*=@}" ;; esac
+      elif [ "${gv[0]}" = workflow ]; then
+        [[ ! $a =~ ^--field(=(.*))?$ && ! $a =~ ^-F(=?(.+))?$ ]] || { x=${BASH_REMATCH[2]:-$n}; [[ $x != *=@* ]] || reads "${x#*=@}"; }
+      elif [[ $a =~ ^--(notes|body)-file(=(.*))?$ ]]; then reads "${BASH_REMATCH[3]:-$n}"
+      elif [[ $a =~ ^-[dp]*F(=?(.+))?$ ]]; then reads "${BASH_REMATCH[2]:-$n}"; fi
+    done
+  fi
+  # --read: gh api's own ways to merge pin the commit too: a PR's REST call by its sha field, a branch's (repos/O/R/merges)
+  # by its head; a mutation has no plain one. With --input the file is the body (gh moves the fields to the URL), so only
+  # its value counts; of a field given twice, the last.
+  # shortcut: a mutation in a file a -F or --input names is read by its text; one written with escapes in JSON isn't found.
+  if [ -n "$reading" ] && [ "$gk" = api ]; then
+    mt= ms= mk=sha mi=
+    for a in "${args[@]}"; do
+      [[ ! $a =~ pulls/([^/]+)/merge/?([?#]|$) ]] || mt=1
+      [[ ! $a =~ (^|/)repos/[^/[:space:]]+/[^/[:space:]]+/merges/?([?#]|$) ]] || mt=1 mk=head
+    done
+    for ((j = 1; j < ${#args[@]}; j++)); do
+      a=${args[j]} n=${args[j+1]:-}
+      case $a in
+        --input) mi=1 ms=; [ ! -f "$n" ] || { ms=$(jq -r --arg k "$mk" '.[$k]? // empty' "$n" 2>/dev/null); ! grep -qiE "$mgq" "$n" || mt=2; } ;;
+        -f|-F|--field|--raw-field) [ -n "$mi" ] || [[ $n != "$mk="* ]] || ms=${n#*=}
+          [[ $a == -f || $a == --raw-field || $n != *=@* ]] || [ ! -f "${n#*=@}" ] || ! grep -qiE "$mgq" "${n#*=@}" || mt=2
+          ! grep -qiE "$mgq" <<<"$n" || mt=2 ;;
+      esac
+      [ "$mt" != 2 ] || break
+    done
+    [ "$mt" != 2 ] || [[ " ${args[*]} " == *' graphql '* ]] || mt=
+    [ -z "$mt" ] || { [ "$mt" = 1 ] && [[ $ms =~ ^[0-9a-f]{40}$ ]]; } || {
+      [ "$mt$mk" != 1head ] || decide deny "Blocked: a merge waits on its card while the branch may get new commits, so its head is the full sha of the one it merges: head=<full sha>."
+      pinned; }
+  fi
   pos=() r= bf= bd= hp= md= mc=0 meth= fields= il=
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
@@ -1466,7 +1553,8 @@ while [ "$i" -lt "${#toks[@]}" ]; do
   case "${pos[*]:0:2}" in
     # mfl: its flags but -R/--repo, sorted (a land grant takes only --auto --rebase); ? with an expansion among its
     # words, which could add a flag (-R $X -R OWNER/REPO)
-    'pr merge') k=merge mfl=$(printf '%s\n' ${args[@]+"${args[@]}"} | grep -E '^-' | grep -vE '^(-R|--repo)(=.*)?$' | LC_ALL=C sort | tr '\n' ' ')
+    'pr merge') k=merge mhc=; for ((j = 0; j < ${#args[@]}; j++)); do [ "${args[j]}" != --match-head-commit ] || mhc=${args[j+1]:-}; done
+      mfl=$(printf '%s\n' ${args[@]+"${args[@]}"} | grep -E '^-' | grep -vE '^(-R|--repo)(=.*)?$' | LC_ALL=C sort | tr '\n' ' ')
       [[ "${args[*]}" != *[\$\`{*?[]* ]] || mfl='?' ;;
     'pr comment'|'issue comment') k=prpost ;;
     'pr review') k=review ;;
@@ -1516,7 +1604,7 @@ while [ "$i" -lt "${#toks[@]}" ]; do
             attended "Blocked: gh stack ${pos[1]} opens PRs with text from their commits, which an apply session can't scrub. Open each with gh pr create --title … --body-file …."
           [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" = true ] ||
             attended "Blocked: gh stack ${pos[1]} opens a PR for each branch without one, and approvals.pr_create isn't true. Open each with gh pr create, or hand the user the command with hand_command." ;;
-        merge) attended "Blocked: gh stack merge lands every PR in the stack at once, and an approval names one PR. Merge each with gh pr merge (one relay each), or hand the user the command with hand_command." ;;
+        merge) pinned; attended "Blocked: gh stack merge lands every PR in the stack at once, and an approval names one PR. Merge each with gh pr merge (one relay each), or hand the user the command with hand_command." ;;
         *) attended "Blocked: gh stack ${pos[1]} changes the stack on GitHub or runs something the approval hook can't check. Hand the user the command with hand_command." ;;
       esac
       continue ;;
@@ -1595,7 +1683,7 @@ if [ "$kind" = create ]; then
   apply= fbkey= fp1=; [ -n "$fbr" ] && [ -f "$tp" ] && fp1=$(first_prompt "$tp" | head -n 1) && fbkey=$(sed -nE 's/^Work on ([^ :]+): Apply plugin feedback: .*/\1/p' <<<"$fp1") &&
     [ -n "$fbkey" ] && [[ -z $repo || $(tr A-Z a-z <<<"$repo") == *"$fbr"* ]] && apply=1
   # approvals.pr_create: the session opens its own task's PR without an ask (an issue still asks).
-  prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || prc=1
+  prc=; [ "$crk" != pr ] || [ "$(cd "$cwd" 2>/dev/null && . "$here/../lib.sh" >/dev/null 2>&1 && config approvals.pr_create 2>/dev/null)" != true ] || [ -n "$reading" ] || prc=1
   [ -z "$prc" ] || [ -n "$apply" ] || pass
   [ -z "$crb" ] || plainer "Blocked: $crn with $crb: the approval hook takes only the options an approval can name, each written plainly (no --, no switch with a =value). Write it without, or hand the user the command with hand_command."
   [ -z "$bbc" ] || attended "Blocked: $crn can't be named as an approved action (the approval hook doesn't read its flags). Hand the user the command with hand_command."
@@ -1658,6 +1746,7 @@ fi
 
 if [ "$kind" = merge ] || [ "$kind" = approve ]; then
   action="$kind $what"
+  [ "$kind" != merge ] || pinned
 else
   bf='--body-file <absolute path>'; [ "$kind" != send ] || bf="$bf (mail forward: --comment-file)"
   [ "$kind$fj" != create1 ] || bf='--description-file <absolute path>'
@@ -1725,6 +1814,7 @@ Reword it and run it again. Only if every line is a false positive (a commit SHA
   fi
   [ "$kind" != create ] || [ -z "$prc" ] || [ -n "$hit" ] || pass
   sha=$(sha256_of "$bodyfile"); [ "${#sha}" = 64 ] || exit 1
+  reads "$bodyfile"
   if [ "$kind" = review ]; then action="post $mode review $bodyfile on $what (sha256 $sha)"
   elif [ "$kind" = send ]; then action="$mv $bodyfile to $what (sha256 $sha)"
   elif [ "$kind" = create ]; then
@@ -1740,6 +1830,7 @@ elif [ -n "$fpush" ]; then
   kind=force-push repo=$fbase target=$fpush what="$fbase#$fpush" short="${fbase##*/}#$fpush" host= fj= action="force-push $fbase#$fpush with $fsrc"
 else
   kind=merge what=$landing target=$landing short= host= fj= action="merge $landing"
+  pinned
   # session-status --land OWNER/REPO#N (the same regex it uses) merges a GitHub PR: gated as gh pr merge N -R OWNER/REPO,
   # so one relay covers either command, used once over both.
   if [[ $landing =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]+)$ ]]; then
@@ -2065,7 +2156,8 @@ ${v%%$'\n'*}"; } ||
                # This exact command, also handed to the user (hand_command): withdrawn, or the pane's Run posts it again.
                w=
                [ -z "$sid" ] || for c in ~/.cache/session-status/commands/*.json; do
-                 [ -f "$c" ] && jq -e --arg s "$sid" --arg c "$raw" '.session == $s and .command == $c' "$c" >/dev/null 2>&1 || continue
+                 # (under a claim it is being run, maybe by this very call: whoever holds the claim ends it)
+                 [ -f "$c" ] && [ ! -e "${c%.json}.claim" ] && jq -e --arg s "$sid" --arg c "$raw" '.session == $s and .command == $c' "$c" >/dev/null 2>&1 || continue
                  rm -f "$c" && w=" (the same command you handed the user is withdrawn from the pane)"
                done
                decide allow "Relayed approval for $action (good for this one run)$w: $v" ;;

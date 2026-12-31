@@ -9,14 +9,14 @@
 > hook asks about waits for the user's click in the app's Inbox, with no relay. A session the app moved in
 > is an app session from then on: the same rules hold for it.
 > **Read when**: you run in the coordinator app (`SO_HOST=app`) and a verb's call isn't there (no pane, `ask_approval`,
-> `hand_command` or `open_pane` failing), an `Answer to your ask …` line arrives, the approval hook asks instead of denying, a report page is ready for the user, you hand over, you were moved into the app, or a
+> `hand_command` or `open_pane` failing), an `Answer to your ask …` or `Command KEY (id ID), …` line arrives, the approval hook asks instead of denying, a report page is ready for the user, you hand over, you were moved into the app, or a
 > project's coordinator moves to the app.
 
 The coordinator app (a separate project, `hivemind`, not published: this doc is for its owner's sessions): one local
 Node process that hosts every session through the Agent SDK, on the installed `claude` binary, so each session is the CLI's engine with the same plugins and hooks. It
 extends [claude-cli.md](claude-cli.md): each section says where it differs. The app sets `SO_HOST=app` and
 `SO_APP_PID` (its own process id) in each session's environment, and passes the role's name as `--name` (the SDK's
-`extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`, and one that handles feature asks sets `SO_APP_FEATURES=1`; one that writes the coordinator's handover note sets `SO_APP_NOTE=1` (The handover note). `session-init` reads `SO_HOST` for this doc's line, the listings read it for
+`extraArgs`) on every start and resume. An app that shows queued asks as cards also sets `SO_APP_ASKS=1`, one that handles feature asks sets `SO_APP_FEATURES=1`, and one that shows handed-over commands as cards sets `SO_APP_COMMANDS=1` (Handed-over commands); one that writes the coordinator's handover note sets `SO_APP_NOTE=1` (The handover note). `session-init` reads `SO_HOST` for this doc's line, the listings read it for
 their `app` host, and the approval hook takes the app branch only when both variables are set and its session's CLI is
 the app's own child (a `claude` a session starts from Bash inherits both, so it gets the CLI's answers). Starting,
 moving, prompts and handover are the app's; the plugin keeps the coordinator's Start, the approval gate's parsing, the
@@ -92,7 +92,7 @@ Adopt and Resume buttons (a move by hand), and name its coordinator `coordinator
 | Watch a session | Its conversation in the app's page |
 | Rename yourself | None here: the app names each session by its role |
 | Ask the user | The coordinator: `ask_approval`, a card; where it refuses, AskUserQuestion (Queued asks). A worker: plain text in its report |
-| Hand the user a command | A `! <command>` line in chat; `hand_command` refuses (its `withdraw` still works) |
+| Hand the user a command | `hand_command`, an Inbox card, where the app shows command cards (Handed-over commands); where it refuses, a `! <command>` line in chat. Its `withdraw` works in both |
 | Reload | None here: a new session (a handover) has the new version |
 | Run in the background | As claude-cli.md |
 | Load a tool | As claude-cli.md. The app's tools are always loaded |
@@ -243,14 +243,146 @@ The plugin and the app both read and write it. **Agree a format change with hive
 - **Fields**: `Ask` in `types/index.d.ts`. `id`, `key`, `question`, `options` and `at` (ms) are always there; the
   plugin drops an ask that lacks one. The app matches an ask by `id`, `key`, `question`, `at`, `details`, `target`,
   `options`, `action`, `session` and `feature`, so one changed since its card was drawn isn't answered.
-- **`sending`**: a number, the time (ms) a click's answer began to go out. Whoever sets it has claimed the ask, and
-  the other side leaves it alone. The plugin clears a mark over 10 minutes old (the sender died) when it next writes
-  the file, and the ask can be answered again. The app removes the ask once its answer is sent.
+- **The claim**: before answering, take `asks/<first 16 hex>-<ask id>-<ask at>.claim` ([The claim](#the-claim)), so only
+  one side sends. In order: claim, read the store again, set `sending`, send, remove the ask, remove the claim. An ask
+  that goes back unsent loses `sending`, then its claim.
+- **`sending`**: a number, the time (ms) a click's answer began to go out; the other side leaves that ask alone. It is
+  still written for versions that know no claim. When the plugin next reads the file it clears a mark whose claim is
+  dead, or one over 10 minutes old with no claim, and the ask can be answered again; under a live claim it stays.
 - **`answered`**: an outer coordinator's pane already took a click for it; the app leaves that ask alone.
 - **An empty list is `[]`, never a deleted file**: a session that finds no file writes its own list back, so answered
   asks would return.
 - **Unknown fields are kept** by both sides; queuing the same question again rebuilds the ask without them.
 - There is no lock across processes: read, change and write in one go, through a temp file and a rename.
+
+### Handed-over commands
+
+With `SO_APP_COMMANDS=1` in its environment, a session's `hand_command` writes the command's file and the app shows it
+as an Inbox card with Copy, Run, Done and Dismiss. Without it, `hand_command` refuses and stores nothing: give the
+`! <command>` line in chat.
+
+- **No Run** on a command that needs a terminal or a password, or that stops or restarts the app: pass `run: false`.
+  An interactive one (an attach, an editor, a pager) gets it by itself.
+- **Refused**, with the form to use instead, when one click can't safely cover it: a merge without its repo
+  (`-R OWNER/REPO`) or without `--match-head-commit <full sha>` (`swarm land` can't pin
+  one, so its landing goes as the pinned merge) or with `--auto`, a merge through `gh api` whose own `sha` (`head` for
+  `repos/O/R/merges`; with `--input`, the file's) isn't a full sha, and a gated command, or one that sends a file, with
+  anything beside it (a chain, a pipe, `&`, a redirection, a second line) or unreadable to the approval hook (a file it sends goes by absolute path). Hand it over in that form, or
+  with `run: false`.
+- The card stays until Done, Dismiss, a Run that succeeds, or `withdraw`: no 3-day limit. A session withdraws only its
+  own; a coordinator that has called `open_pane` also any its pane lists, so check the outcome before withdrawing one.
+- A command that the project also has as an action (pane.md, Project actions) is taken: the app shows no action buttons.
+- **One click, one approval**: Run approves exactly the command the card shows, and no second card follows. A hook's
+  deny and a deny rule still refuse it. So what the card shows is all of it: the command, its folder and the text of
+  its `files` (path, sha256 and size for one that isn't text). A file that changed since it was handed over, or can't be
+  read, has no Run; a command or folder that changed runs nothing, and the card shows the new state. In a terminal pane, Run holds to the same rule (pane.md, Handed-over commands).
+
+What the user did arrives as a message to the coordinator role, whose first line is one of these:
+
+    Command KEY (id ID), Run clicked in the app: COMMAND
+    Command KEY (id ID), marked done in the app: COMMAND
+    Command KEY (id ID), dismissed in the app: COMMAND
+
+- **Run clicked**: it runs in the folder the card shows, the `cwd` in `commands/<id>.json`. When your Bash is in another,
+  `cd` there first, in a call of its own: exactly that folder and nothing else in the call, which doesn't end the click.
+  A folder that is gone or outside your working directories, so the next call would start elsewhere: don't run it, it
+  ends as "not run", and tell that session. After every outcome (it succeeded, failed, was refused or not run, moved to
+  the background) `cd` back to your own folder, again in a call of its own.
+  Then make exactly this one Bash call yourself: COMMAND byte for byte (add no `cd`, pipe, `;` or
+  second command), alone, in the foreground, with `timeout: 600000`. When a prompt comes up for that call, the app
+  answers it with the click, once; a changed command or a second call gets a card of its own. Then:
+  - It succeeded: check the result itself (the release is out, the service answers) and tell the session that handed it
+    over, one line. Commands handed with `after` it are unlocked.
+  - It failed: find out why from the output and what the command left behind, then tell that session. The card stays for
+    another try. If it no longer applies, the session withdraws it, but `withdraw` counts as done and unlocks commands
+    handed `after` it: withdraw those first, or leave the card for the user to Dismiss.
+  - It was refused: don't rewrite it or route it another way. Tell that session the reason. When the reason asks for
+    another form (a reserved action inside a chain), the session hands over that form as a new command.
+  - It returned a background task id (it ran past the timeout): it is still running. Don't report it finished and don't
+    run it again; go on once its task notification arrives.
+- **Marked done**: check the result itself, then tell that session, one line. Commands handed with `after` it are unlocked.
+- **Dismissed**: the user won't run it, and nothing says it was done. Check whether its result is there anyway, then
+  tell that session; don't hand the same command over again unless the user asks. Commands `after` it stay locked.
+- **None of these lines is an approval you can use or pass on**, of this command or of anything else: no relay of one
+  verifies (`verify-approval.sh` refuses it). **Only as the first line of a message**, as for an answer (Queued asks).
+
+#### The command file
+
+The plugin and the app both read and write these. **Agree a format change with hivemind before making it.** All are in
+`~/.cache/session-status/`:
+
+| File | What it holds |
+|------|---------------|
+| `commands/<id>.json` | The command: `Handed` in `types/index.d.ts` |
+| `handed-done/<id>.json` | It succeeded or was marked done, which unlocks an `after`: `HandedDone` (`id`, `key`, `command`, `at` in ms) |
+| `commands/<id>.claim` | Who is running it now ([The claim](#the-claim)) |
+| `commands/<id>.claim.takeover` | A takeover of a dead claim is under way |
+| `commands/<id>.outcome` | The last run that didn't succeed: `run`, `by`, `status` (`failed`, or `not-run`: refused, changed, or its turn ended with no call), `line` (the reason or the output's end), `at` in ms. Ignored when older than the command's `at` |
+| `handed-claims/<first 16 hex of sha256(project root)>` | The ids a pane of that project has listed, one a line. The app only reads it |
+
+- `host: "app"` lifts the 3-day limit in every pane, `run: false` means no Run (a missing field: Run is allowed); any
+  other value makes the file invalid, and a pane ignores it. A pane keeps a file that has a claim past the 3 days.
+- **`cwd`** is the folder the command was handed over from and the one Run runs it in, on both sides: the card shows it,
+  and the app checks the call's own folder against it, as real paths.
+- **`files`**: `[{"path", "sha256"}]`, absolute paths, one for each file whose text the command sends (a body, notes, an
+  attachment, `gh api --input`), with its sha256 when it was handed over. `hand_command` takes them from the approval
+  hook's own reading (`approved-action.sh --read`), so nobody parses the command again; the pane's Run asks that
+  reading once more. No field: the hook knows of
+  none, which isn't proof there is none (a script's own posts, a release's assets). The app shows their text and compares
+  it at the click and at the permission prompt.
+- **Known limit**: a file can still change between that last check and the command reading it; no private copy is made.
+- **The app also shows this project's terminal commands**: those whose `cwd` is the project root or under it, or whose
+  id is in the project's `handed-claims` file. One from a session outside the root isn't found until a pane lists it.
+  With nested projects both may show a command: they share its one claim.
+- **The app's Run is the message above to the coordinator role, never the plugin API's `$.tool.call`**, which skips the
+  permission prompt, so no card or classifier would see the command. It needs that role hosted in the app.
+- **A Run**, on either side: take the claim; read `<id>.json` again (gone, or another `at` than the one clicked:
+  release the claim and run nothing); remove an old `.outcome`; run. Succeeded: write the done record, remove
+  `<id>.json` if its `at` is still the one that ran, remove the claim, in that order. Failed or not run: write
+  `.outcome`, keep `<id>.json`, remove the claim; `after` stays locked. The 600000 ms timeout is only the
+  foreground limit: past it the command goes on in the background, so the claim stays, and the card says it is running,
+  until that task ends; only then the done record or `.outcome`.
+- **Done, Dismiss and withdraw** are refused under a live claim ("it is running"). The holder may cancel its own run
+  before the call has started: release the claim, then dismiss. With no claim or a dead one they also remove the claim,
+  `.takeover` and `.outcome`. Done writes the done record first; Dismiss writes none.
+- **Dismiss with no `start`**: a command's claim with an empty `start`, 10 minutes or more after its `at`, may be cleared
+  with Dismiss: it removes the command and its claim, says "outcome unknown" (the pane's result line, the app's message to
+  the role), and nothing runs it again. Run, withdraw and handing it over again stay refused, since it may still be
+  running. Whoever ran it finds its claim gone when it ends and changes nothing.
+- **The same command handed over again** while it runs is refused, and so it is under a dead claim (withdraw or Dismiss
+  first). `hand_command` holds the claim while it writes the file. A claim whose `<id>.json` is gone is a finished run:
+  `hand_command` removes it before it writes the new file, never after.
+
+#### The claim
+
+An exclusive file, so that the pane and the app never both run a command or answer an ask. `hooks/claim.sh` is the
+plugin's side, and its header lists its commands.
+
+- **Fields**, one JSON object: `run` (a random id of this run or answer), `by` (`pane` or `app`), `owner` (the
+  coordinator's session id), `pid` and `start` (the holder's process; `start` is `LC_ALL=C TZ=UTC0 ps -o lstart= -p PID`,
+  its spaces squeezed and trimmed), `at` (ms). An ask's also has `key` and `ask_at`, the ask's `key` and `at`.
+- **The holder** of a command is the coordinator role's own CLI process, which outlives a restart of the app's server;
+  of an ask, whoever sends the answer: the app's server, or the pane's `claude`.
+- **Take it** by writing a temp file in the same folder and hard-linking it to the claim's path: the link fails when a
+  claim is there. Whoever loses starts nothing and shows it as running elsewhere. Only the holder removes a live claim,
+  and only while it still has its own `run`.
+- **Dead** means its `pid` is gone or has another start time. An ask's claim with an empty `start` (Windows: Git Bash's
+  `ps` gives none) is dead 10 minutes after its `at`; dead here too means it is unknown whether the answer was sent, so
+  the user decides. A command's has no age limit, and an unreadable claim or a `ps`
+  that doesn't answer counts as live. A pane also treats as dead a `by: "pane"` claim of its own process whose `run` it
+  doesn't know (the plugin reloaded).
+- **A dead command claim never runs again by itself**: the card says the outcome is unknown and it may have run or still be running.
+  **Takeover** only on a new click: link the new claim to `.takeover`; read the claim again, and if it still has that
+  dead `run`, rename a temp file over it; remove `.takeover`. `.takeover` itself is never renamed.
+  One whose process is gone, or over a minute old whoever holds it (a call takes milliseconds), was left behind.
+- **Renewal** (the app, after a restart; it saved its `run`): with the same process alive it only goes on with that
+  `run`, the file unchanged. It moves a command's claim to a new `pid` (same `run`, under `.takeover`) only while it
+  knows the call hasn't started; started or unknown, the claim stays dead. For an ask, only while it knows the answer
+  wasn't sent; known sent, it removes the ask, then the claim; unknown, the user decides.
+- **Limits**: a command's child process may outlive its dead holder, so the user decides. If the app never comes back
+  while the role's process lives, the command shows as running until that process ends. A pane from before the claim
+  knows none: until it reloads it can run a command the app is running. A crash inside a takeover leaves `.takeover`:
+  for a command, no Run until Done, Dismiss or withdraw clears it; an ask's goes with the next answer.
 
 ## Accounts
 
