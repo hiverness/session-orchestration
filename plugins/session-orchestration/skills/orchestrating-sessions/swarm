@@ -1333,7 +1333,7 @@ defuse() { sed -E 's/^(Act as a coordinator|Chunk:)/ \1/; s/(Session task|Supers
 #   --successor [--account DIR]   the old coordinator starts NAME-next, interactive, in a split of its own tab
 #                                 (split_tty), else a tab, of the configured terminal under DIR (default its own account), first prompt `You succeed "NAME" (ID8).`,
 #                                 on the model and effort the caller runs on (lib.sh last_model), else config
-#                                 plan.models.coordinator;
+#                                 plan.models.coordinator, whose effort also wins when it is set for the caller's model;
 #                                 its own tab is titled NAME first (title_tty), so a NAME-next title left from its
 #                                 own start as a successor doesn't pass for a successor's open tab; refused
 #                                 (exit 3) while <replies>/coordinator-handover.md is missing or older than its start;
@@ -1511,7 +1511,11 @@ if [ "${1:-}" = --successor ]; then
   # for the account the successor starts under (fable only where fable.accounts lists it)
   read -r sm se < <(last_model "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id".jsonl 2>/dev/null | head -1)")
   [[ ${sm:-} != *fable* ]] || ! fable_no "$acct" || sm=   # no fable there (or its Fable limit is hit): config's
-  [ -n "${sm:-}" ] || { cm=$(FABLE_ACCT=$acct config plan.models.coordinator 2>/dev/null); sm=${cm%%/*}; se=${cm#*/}; }   # never config's effort on another model
+  cm=$(FABLE_ACCT=$acct config plan.models.coordinator 2>/dev/null); c=${cm%%/*} c=${c%'[1m]'}
+  if [ -z "${sm:-}" ]; then sm=${cm%%/*} se=${cm#*/}
+  # set in a config file (the default isn't) and naming this model: config's effort, or one raised by hand would pass
+  # from coordinator to coordinator (issue 679); never config's effort on another model
+  elif [[ ${sm%'[1m]'} == "$c" || $sm == claude-"$c"-* ]] && [ "$cm" = "$(coord_json 2>/dev/null | jq -r '.plan.models.coordinator? // ""')" ]; then se=${cm#*/}; fi
   # its advisor too, where it still pairs with that model and, for fable, the account has it (the terminal line only)
   sa=$(last_advisor "$(ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id".jsonl 2>/dev/null | head -1)")
   [ -z "$sa" ] || { FABLE_OK=1 advisor_ok "$sm" "$sa" && { [ "$sa" != fable ] || ! fable_no "$acct"; }; } || sa=
