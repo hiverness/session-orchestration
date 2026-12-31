@@ -40,7 +40,7 @@ Every coordinator session, first, unasked.
    status shows finished, out with `swarm pending done`; the recheck of each ask `open_pane` lists as OLD ([asking.md](asking.md)); last, the watcher (Watching)
    and a successor's `swarm coord await name` ([successor.md](successor.md)). Leftovers are the watcher's: run none of theirs.
 4. Summarize what needs the user, including open handoff entries (rechecked: memory-rules.md, Handoff file), then end
-   the turn.
+   the turn. In the app, open with the state of the work: not that you took over, nor that the start check runs.
 
 ## Status: tools first, sessions last
 
@@ -104,7 +104,9 @@ gives you: [memory-rules.md](memory-rules.md), Project memory.
 
 Arm the status command with `swarm status watch`, as a background Bash command with a long `timeout` (e.g. `7200000`). It
 retries blips and ignores working↔idle flips itself: never wrap it in a loop or filter, nor `/loop` the status
-command (each tick re-sends your whole context). Report what changed, then re-arm it; one watcher at a time. Each
+command (each tick re-sends your whole context). Report what changed, then re-arm it; one watcher at a time. In the app,
+re-arming is never news: with no change in the work, end the turn with one line on what waits on the user, and don't
+name the watcher. Each
 section of a wake names what to do; `PR events`: [sessions.md](sessions.md), PR events; `Red main`: start its
 fix at once, ahead of the feedback batch (every PR and release runs into it), as `start.mode` lets you, unless a
 session (the one whose landing broke it) is on it already. What wakes it and what it does

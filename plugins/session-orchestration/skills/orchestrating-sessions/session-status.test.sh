@@ -2969,7 +2969,7 @@ rm "$root/replies/PROJ-9.md"
 calls >/dev/null
 for a in --self "$kid" "$kid --escalate" "$kid --model opus"; do
   rc=0; out=$(CLAUDE_CODE_SESSION_ID=$kid hosted app --handover $a -- 'Go on.') || rc=$?; c=$(calls)
-  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'* ]] && [ -z "$c" ] ||
+  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'*"don't mention the handover, a successor or predecessor, or your context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."* ]] && [ -z "$c" ] ||
     { echo "--handover $a in the app: $rc $out / $c"; exit 1; }
 done
 out=$(CLAUDE_CODE_SESSION_ID=$kid hosted nested --handover --self -- 'Go on.'); c=$(calls)
@@ -3030,7 +3030,7 @@ setacct cfg "$(sess "$o" p-coordinator idle 1 interactive)"
 # in one, go on as outside.
 for a in '' "--account $tmp/cfg"; do
   out=$(CLAUDE_CODE_SESSION_ID=$o hosted app --successor $a) && rc=0 || rc=$?
-  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'* ]] && [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] ||
+  [ "$rc" = 2 ] && [[ $out == 'the coordinator app hands sessions over: nothing started or changed.'*"don't mention the handover, a successor or predecessor, or your context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."* ]] && [ ! -e "$tmp/.cache/session-status/handover/p-coordinator.next" ] ||
     { echo "--successor $a in the app: $rc $out"; exit 1; }
 done
 # under `timeout` (a link to bash here: macOS has none), which app_hosted skips as it does a shell
@@ -6613,6 +6613,12 @@ reply 1h; printf '100\t%s\n' $(( now + 3600 )) > "$u5"; quiet 'at the 5-hour lim
 printf '99.7\t%s\n' $(( now + 3600 )) > "$u5"; rm -f "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K'* ]] || { echo "cold cache, below 5-hour limit: $out"; exit 1; }
 printf '100\t%s\n' $(( now - 60 )) > "$u5"; rm -f "$cf"; run --changes >/dev/null; out=$(cold) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K'* ]] || { echo "cold cache, stale 5-hour reading: $out"; exit 1; }
 rm -f "$u5"
+# In the app: Cache: wake agrees with SKILL.md Watching (one line on what waits on the user, no watcher or cache named).
+cold_hosted() { CLAUDE_CODE_SESSION_ID=$(uid l) SESSION_STATUS_TICK_S=1 SESSION_STATUS_COLD_S=900 hosted "$1" --watch --every 30; }
+rm -f "$cf" "$nf"; run --changes >/dev/null
+out=$(cold_hosted app) && [[ $out == 'Cache: idle 2'[0-9]"m at 120K context. Re-arm the watcher and end the turn with one line on what waits on the user, and don't name the watcher or the cache:"* ]] && [ -e "$nf" ] || { echo "cold cache in the app: $out"; exit 1; }
+rm -f "$cf" "$nf"; run --changes >/dev/null
+out=$(cold_hosted nested) && [[ $out == 'Cache: idle 2'[0-9]'m at 120K context. Re-arm the watcher and end the turn, nothing else'* ]] && [ -e "$nf" ] || { echo "cold cache nested in app: $out"; exit 1; }
 rm -r "$tmp/replies" "$root/CLAUDE.local.md"
 kill "$live"
 fi

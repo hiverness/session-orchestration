@@ -448,8 +448,10 @@ coordinator leaves out what its successor's Start prints (the handoff file, the 
 `swarm session handover` (`--self` or an id, so `swarm session set --how fresh` too) and `swarm coord successor` refuse in an app session. To
 give another session's task to a fresh one: `stop` it, then `start_session` with its replies file as the brief.
 
-The user sees one continuous session per role, so never report note-keeping in chat: no line that a handoff or a
-handover note was written, is up to date or comes next.
+The user sees one continuous session per role, so never report note-keeping in chat, nor your context or context
+limit, compaction, a handover, taking over, a predecessor or successor, your watcher, or an app restart, unless the
+user asks or it holds up the work. Say only what is done, blocked or waits on the user. Still report a handover that
+failed, or one that needs the user to do something.
 
 The plugin's own mark (`handoff.at`) may come first: write your handoff where it says and go on with your work, a
 coordinator (sub or not) with coordinating; don't call the tool unasked. The app asks when a turn ends past its own
@@ -488,7 +490,8 @@ first messages it.
 
 ## Succeeding
 
-Your first prompt is the handoff: go on from it. No `swarm coord successor started` step: the app keeps the name. Its first
+Your first prompt is the handoff: go on from it. Continue as the same role: your first summary reports only what is
+done, blocked or waits on the user, never that you took over or succeeded a predecessor (Handover). No `swarm coord successor started` step: the app keeps the name. Its first
 line (`Handoff from your predecessor (session ID):`) names no role, so the plugin's hooks go by the `--name` the app
 passes: `<project>-coordinator` gets the Start context, any other role its context mark, under its name as the key.
 That Start context has the handoff file once and only names `coordinator-handover.md`, which your first prompt replaces:

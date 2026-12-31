@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for start-inject.sh. Run: bash start-inject.test.sh  (prints "ok" or the failure).
-set -euo pipefail
+set -euo pipefail; unset SO_HOST SO_APP_PID
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export CLAUDE_CONFIG_DIR=$tmp/claude; mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
@@ -18,10 +18,17 @@ printf '{"type":"user"}\n{"type":"assistant"}\n' > "$tmp/old.jsonl"
 fail() { echo "FAIL $1"; exit 1; }
 # run SID TRANSCRIPT PROMPT: parts 1-4 in parallel, as hooks.json runs them; each part's context in $tmp/out.N. Each
 # part's stdout is read to its end, as Claude Code does, so a process still holding it keeps run waiting
+host=(env)
+app=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
+  python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
+nested=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
+  bash -c '"$@"; exit $?' _ python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
 run() {
   local i; for i in 1 2 3 4; do
     jq -nc --arg s "$1" --arg t "$tmp/$2" --arg p "$3" --arg c "$root" '{session_id: $s, transcript_path: $t, prompt: $p, cwd: $c, hook_event_name: "UserPromptSubmit"}' |
-      XDG_CACHE_HOME=$tmp/.cache START_INJECT_SS=$tmp/ss bash "$here/start-inject.sh" "$i" | cat > "$tmp/raw.$i" &
+      XDG_CACHE_HOME=$tmp/.cache START_INJECT_SS=$tmp/ss "${host[@]}" bash "$here/start-inject.sh" "$i" | cat > "$tmp/raw.$i" &
   done; wait
   for i in 1 2 3 4; do jq -r '.hookSpecificOutput.additionalContext // empty' "$tmp/raw.$i" > "$tmp/out.$i" 2>/dev/null || : > "$tmp/out.$i"; done
 }
@@ -32,7 +39,7 @@ grep -q 'part 1 of 1' "$tmp/out.1" || fail 'one part when it fits'
 grep -qx 'in-prompt=' "$tmp/out.1" && grep -qx 'progress=0' "$tmp/out.1" && grep -q 'the handoff file and the handover note: Read neither' "$tmp/out.1" ||
   fail 'a CLI Start: --start prints the note, progress is off, and nothing is Read again'
 [ ! -s "$tmp/out.2" ] && [ ! -s "$tmp/out.3" ] && [ ! -s "$tmp/out.4" ] || fail 'parts 2 to 4 silent when one fits'
-! grep -q -e 'successor.md' -e 'name_session' "$tmp/out.1" || fail 'a plain coordinator gets no successor text'
+! grep -q -e 'successor.md' -e 'name_session' -e 'Go on as the same role' "$tmp/out.1" || fail 'a plain coordinator gets no successor or app-handover text'
 run s9 missing.jsonl 'Act as a coordinator.'
 grep -q 'sid=s9' "$tmp/out.1" || fail 'a new session: no transcript file yet at its first prompt'
 run s2 new.jsonl 'Fix the bug. Act as a coordinator.'
@@ -46,7 +53,7 @@ for i in 1 2; do grep -q "part $i of 2" "$tmp/out.$i" || fail "two parts: part $
 grep -q 'select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session' "$tmp/out.1" &&
   grep -q 'You are a coordinator, succeeding "c": act as one, and end your Start with the successor step: successor.md is below' "$tmp/out.1" && grep -q '^# Succeeding a coordinator' "$tmp/out.1" ||
   fail 'a successor: name_session in the first ToolSearch, successor.md in part 1'
-grep -qx 'in-prompt=' "$tmp/out.1" || fail 'a CLI successor: its note comes from --start'
+grep -qx 'in-prompt=' "$tmp/out.1" && ! grep -q 'Go on as the same role' "$tmp/out.1" || fail 'a CLI successor: its note comes from --start, no app-handover text'
 run s10 new.jsonl 'Act as a coordinator. You succeed "c" (12345678): end your Start with the successor step.'
 grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s10' "$tmp/out.1" || fail 'the old long successor prompt'
 run s14 new.jsonl $'Background: the app\'s text.\nYou succeed "c" (12345678). First run `x --successor --started c`.'
@@ -55,16 +62,27 @@ grep -q 'succeeding "c"' "$tmp/out.1" && grep -q 'sid=s14' "$tmp/out.1" || fail 
 handoff=$'Handoff from your predecessor (session 12345678-1234-1234-1234-123456789abc):\n\nYou are proj-coordinator, running in the hivemind app (SO_HOST=app). Run the plugin\'s coordinator Start as usual, with no --successor step.'
 named() { printf '{"type":"agent-name","agentName":"%s"}\n{"type":"user","message":{"content":"x"}}\n' "$2" > "$tmp/$1.jsonl"; }
 reg() { jq -nc --arg s "$1" --arg n "$2" --arg o "$3" '{sessionId: $s, name: $n, nameSource: $o}' > "$CLAUDE_CONFIG_DIR/sessions/$1.json"; }
+app_ho="Go on as the same role: in your summary and chat, don't mention taking over, the handover, your predecessor or successor, or a context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
 named h1 proj-coordinator; run h1 h1.jsonl "$handoff"
-grep -q 'sid=h1' "$tmp/out.1" && grep -qx 'in-prompt=1' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail "an app coordinator's handoff, named in the transcript"
+grep -q 'sid=h1' "$tmp/out.1" && grep -qx 'in-prompt=1' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" &&
+  grep -qF "$app_ho" "$tmp/out.1" || fail "an app coordinator's handoff, named in the transcript"
 reg h2 proj-coordinator user; run h2 h2.jsonl "$handoff"
-grep -q 'sid=h2' "$tmp/out.1" || fail "an app coordinator's handoff, named in the registry alone"
+grep -q 'sid=h2' "$tmp/out.1" && grep -qF "$app_ho" "$tmp/out.1" || fail "an app coordinator's handoff, named in the registry alone"
 named h3 PROJ-12-coordinator; run h3 h3.jsonl "$handoff"
-grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" || fail "an app sub-coordinator's handoff"
+grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" &&
+  grep -qF "$app_ho" "$tmp/out.1" || fail "an app sub-coordinator's handoff"
 named h4 proj-fix; reg h5 proj-coordinator auto
 for i in h4 h5 h6; do   # h6: no name at all. A worker's text may quote a coordinator's first line
   run "$i" "$i.jsonl" "$handoff"$'\nAct as a coordinator.'; [ ! -s "$tmp/out.1" ] || fail "a handoff with no coordinator's name: $i"
 done
+# In the coordinator app, a worker's handoff still gets the silent-handover line on part 1 alone, no Start context; a nested CLI doesn't.
+host=("${app[@]}")
+run h4 h4.jsonl "$handoff"$'\nAct as a coordinator.'
+grep -qxF "$app_ho" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" && [ ! -s "$tmp/out.2" ] || fail "an app worker's handoff: $(cat "$tmp/out.1")"
+host=("${nested[@]}")
+run h4 h4.jsonl "$handoff"$'\nAct as a coordinator.'
+[ ! -s "$tmp/out.1" ] || fail "a nested CLI worker handoff: $(cat "$tmp/out.1")"
+host=(env)
 run s11 new.jsonl 'You succeed at this task. Fix it.'
 [ ! -s "$tmp/out.1" ] || fail 'a task prompt starting with You succeed'
 # a project with its own status command: a successor gets its role and step only, no --start
@@ -73,6 +91,9 @@ run s12 new.jsonl 'You succeed "c" (12345678).'
 grep -q 'succeeding "c"' "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" && [ ! -s "$tmp/out.2" ] || fail 'a successor where an adapter runs Start'
 run s13 new.jsonl 'Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a coordinator where an adapter runs Start'
+named h7 proj-coordinator; run h7 h7.jsonl "$handoff"
+grep -qF 'In your first batch, load the orchestrating-sessions skill and run its Start.' "$tmp/out.1" &&
+  grep -qF "$app_ho" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" && [ ! -s "$tmp/out.2" ] || fail 'an app coordinator handoff where an adapter runs Start'
 rm "$root/.claude/session-status-adapter"
 LINES_N=500 run s5 new.jsonl 'Act as a coordinator.'
 grep -q 'Read .*start-s5.md from line [0-9]' "$tmp/out.4" || fail 'part 4 points to the file when more pieces are needed'
@@ -88,7 +109,8 @@ mkdir -p "$tmp/.cache/session-status"; echo STALE > "$tmp/.cache/session-status/
 LINES_N=150 run s8 new.jsonl 'Act as a coordinator.'
 ! grep -q STALE "$tmp/out.1" "$tmp/out.2" && grep -q 'part 2 of 2' "$tmp/out.2" || fail 'a stale text from an earlier try'
 run s7 new.jsonl 'Coordinate PROJ-12: run the plan.'
-grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" || fail 'a sub-coordinator: header, no --start'
+grep -q "PROJ-12's sub-coordinator" "$tmp/out.1" && ! grep -q 'sid=' "$tmp/out.1" &&
+  ! grep -q 'Go on as the same role' "$tmp/out.1" || fail 'a sub-coordinator: header, no --start, no app-handover text'
 # a loaded machine: every sleep takes 2 s longer. The budget is clock time, in part 1 and in the parts that wait for it
 mkdir "$tmp/slow"; printf '#!/bin/sh\n/bin/sleep 2; exec /bin/sleep "$@"\n' > "$tmp/slow/sleep"; chmod +x "$tmp/slow/sleep"
 t=$SECONDS; PATH=$tmp/slow:$PATH SLEEP=20 START_INJECT_BUDGET=4 LINES_N=1 run s15 new.jsonl 'Act as a coordinator.'
@@ -101,15 +123,19 @@ t=$SECONDS; START_INJECT_ELAPSED=107 START_INJECT_BUDGET=9999 SLEEP=12 run s16 n
 grep -q 'still running after 110 s' "$tmp/out.1" || fail 'a budget over the cap is capped'
 [ "$(cat "$tmp"/out.[1234] | grep -c '^mem ')" = 200 ] || fail 'a capped budget: no piece dropped'
 mv "$tmp/memory.bak" "$root/mem/memory.md"
-# part SID ELAPSED: part 2 alone, its part 1 never writing; killed after 12 s
+# part SID ELAPSED [TRANSCRIPT [PROMPT]]: part 2 alone, its part 1 never writing; killed after 12 s
 part() {
-  jq -nc --arg s "$1" --arg t "$tmp/new.jsonl" --arg c "$root" '{session_id: $s, transcript_path: $t, prompt: "Act as a coordinator.", cwd: $c}' > "$tmp/in"
+  jq -nc --arg s "$1" --arg t "$tmp/${3:-new.jsonl}" --arg p "${4:-Act as a coordinator.}" --arg c "$root" '{session_id: $s, transcript_path: $t, prompt: $p, cwd: $c}' > "$tmp/in"
   XDG_CACHE_HOME=$tmp/.cache START_INJECT_ELAPSED=$2 START_INJECT_BUDGET=9999 bash "$here/start-inject.sh" 2 < "$tmp/in" > "$tmp/raw.2" & ends_in 12 $!
 }
 # ends_in SECONDS PID: whether PID ends by then (killed if not)
 ends_in() { local e=$((SECONDS + $1)); while kill -0 "$2" 2>/dev/null; do (( SECONDS < e )) || { kill "$2"; return 1; }; sleep 0.2; done; }
 part s17 137 && (( 140 < timeout )) || fail 'a part with no text from part 1 ends before the hook timeout'
 grep -q 'part 2: not ready after 14[0-9] s.*you have no Start context' "$tmp/raw.2" || fail 'a part with no text from part 1 says so'
+named h8 proj-coordinator
+part h8 137 h8.jsonl "$handoff" || fail 'an app handoff part 2 timeout ends before the hook timeout'
+m=$(jq -r '.hookSpecificOutput.additionalContext' "$tmp/raw.2")
+[[ $m == *"$app_ho" && $m != *'..' ]] || fail "app handoff part 2 timeout: $m"
 # --start dies with its shell before it writes .rc: the wait the text gives ends all the same
 echo 'echo partial; kill -9 "$PPID"' > "$tmp/ss"
 START_INJECT_BUDGET=1 run s18 new.jsonl 'Act as a coordinator.'

@@ -6,7 +6,7 @@ Repeats and reloads). The successor's side: [successor.md](successor.md). The st
 `swarm`; each step prints the next. Flags in detail: [status-reference.md](status-reference.md#commands-in-detail).
 
 In the coordinator app the handoff text replaces all of this, the note too (one that sets `SO_APP_NOTE=1` writes it from that text): the app starts your successor when it asks
-for it ([app.md](../../interfaces/app.md), Handover), and `swarm coord successor` refuses.
+for it, and handovers, successors, predecessors and context limits stay out of chat unless a handover failed or needs the user ([app.md](../../interfaces/app.md), Handover); `swarm coord successor` refuses.
 
 A `Cache:` wake is not a handover: it says to re-arm the watcher and end the turn, which keeps the prompt cache warm
 for about $0.08 when it arrives in time (before the 1-hour cache expires); a late wake pays the full cache write
