@@ -459,7 +459,10 @@ for e in 'plain-a: on you' 'plain-b-c: on you' 'nested-a: on you' "$(basename "$
   echo "- 2026-12-23 $e" >> "$P"; out=$(note); [ -z "$out" ] || fail "a note for '$e': $out"; done
 rm "$reg"
 
-# a long file: the first look and a one-line change stay inside the hook's timeout (hooks.json)
+# cpu: CPU, the CPU milliseconds of what this shell ran and waited for: unlike elapsed time, a busy machine barely moves it
+cpu() { times > "$tmp/times"; CPU=$(awk 'NR == 2 { gsub(",", "."); for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); s += a[1] * 60 + a[2] } printf "%d", s * 1000 }' "$tmp/times"); }
+# a long file: the first look and a one-line change take 5 s of CPU at most (1.6 s on CI's macOS), well inside the hook's timeout (hooks.json)
 { echo '# Pending'; for i in $(seq 1 260); do echo "- 2026-10-01 long-$i: waits on ops"; done; } > "$P"
-SECONDS=0; hook; a=$SECONDS; echo '- 2026-10-01 long-261: x' >> "$P"; hook; [ -f "$S/pending/long-260.history.md" ] && [ "$SECONDS" -lt 20 ] || fail "260 entries took $a s, then $SECONDS s"
-echo "ok (260 entries: $a s, one more: $((SECONDS - a)) s)"
+cpu; c0=$CPU; hook; cpu; c1=$CPU; echo '- 2026-10-01 long-261: x' >> "$P"; hook; cpu
+[ -f "$S/pending/long-260.history.md" ] && [ $(( CPU - c0 )) -lt 5000 ] || fail "260 entries took $(( c1 - c0 )) ms of CPU, one more $(( CPU - c1 )) ms"
+echo "ok (260 entries: $(( c1 - c0 )) ms of CPU, one more: $(( CPU - c1 )) ms)"

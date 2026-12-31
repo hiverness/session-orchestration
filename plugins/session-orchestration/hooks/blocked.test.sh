@@ -79,9 +79,9 @@ kill -0 "$p9" 2>/dev/null || { echo "FAIL a queue-operation line ended the wait"
 echo '{"parentUuid":"x","type":"user"}' >> "$tmp/t9.jsonl"; wait
 [ "$SECONDS" -lt 12 ] && [ ! -s "$tmp/out-s9" ] || { echo "FAIL transcript moved: ${SECONDS}s, $(cat "$tmp/out-s9")"; exit 1; }
 # request, then notify: the record the pane reads carries the call, its hash and the end of the wait.
-run s14 3; h14=$(hash_of s14)
+echo '{}' > "$tmp/t14.jsonl"; run s14 30 Bash "$tmp/t14.jsonl"; h14=$(hash_of s14)
 jq -nc '{session_id: "s14", notification_type: "permission_prompt", message: "Claude needs your permission"}' | h notify
 got=$(jq -c --arg h "$h14" '{call, hash: (.hash == $h and ($h | test("^[0-9a-f]{64}$"))), wait: (.until > .time)}' "$b/s14.json")
 [ "$got" = '{"call":"mkfifo f","hash":true,"wait":true}' ] || { echo "FAIL request then notify: $got"; exit 1; }
-wait
+echo '{"parentUuid":"x","type":"user"}' >> "$tmp/t14.jsonl"; wait
 echo ok

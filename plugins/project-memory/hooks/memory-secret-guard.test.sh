@@ -418,12 +418,14 @@ mkdir -p "$T/repo/flat/memory/archive" "$T/repo/fresh/memory"; printf '# Project
 must_allow "flat memory" Edit "$(edit flat/memory.md "# Project memory" "# Project memory"$'\n'"$E")"
 quiet "echo '$E' >> flat/memory.md"
 must_allow "new index" Write "$(write fresh/memory.md "$(index "$E")")"
+# cpu: CPU, the CPU milliseconds of what this shell ran and waited for: unlike elapsed time, a busy machine barely moves it
+cpu() { times > "$T/times"; CPU=$(awk 'NR == 2 { gsub(",", "."); for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); s += a[1] * 60 + a[2] } printf "%d", s * 1000 }' "$T/times"); }
 # An index under another name, from CLAUDE.md's line; a long blank line stays fast (the hook has 10 seconds).
 index > "$T/repo/custom/notes.md"; printf '# Memory: misc\n' > "$T/repo/custom/memory/misc.md"
 must_deny "named index" Edit "$(edit custom/notes.md "## Choices" "$E"$'\n'"## Choices")" "none fits: misc.md" ""
-{ cat "$T/start.md"; printf '%60000s\n' x; } > "$T/repo/$I"; SECONDS=0
+{ cat "$T/start.md"; printf '%60000s\n' x; } > "$T/repo/$I"; cpu; c0=$CPU
 must_allow "60 KB of spaces" Edit "$(edit "$I" "- pushes" "- all pushes")"
-[ "$SECONDS" -lt 9 ] || { echo "FAIL a long blank line took ${SECONDS}s"; exit 1; }
+cpu; [ $(( CPU - c0 )) -lt 9000 ] || { echo "FAIL a long blank line took $(( CPU - c0 )) ms of CPU"; exit 1; }
 for e in PostToolUse PostToolUseFailure; do
   jq -e --arg e $e '.hooks[$e][] | select(.matcher == "Bash") | .hooks[].command | endswith("memory-secret-guard.sh\" after")' "$here/hooks.json" >/dev/null ||
     { echo "FAIL hooks.json has no $e hook"; exit 1; }

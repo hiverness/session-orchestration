@@ -314,13 +314,13 @@ test('a new ask mirrors; an unchanged list writes nothing', async ($, on) => {
   await phoneSetupMove($)
   expect(h.calls).toHaveLength(1) // the empty list
   await h.ask('PROJ-1', 'merge app#1')
-  await new Promise(r => setTimeout(r, 60))
+  await settle()
   expect(h.calls).toHaveLength(2)
   expect(h.calls[1]!.if_version).toBe(1) // pinned to the version the first write returned
   expect((h.calls[1]!.data as { asks: unknown[] }).asks).toHaveLength(1)
   // Queueing the same ask again changes nothing in the document: no write.
   await h.ask('PROJ-1', 'merge app#1')
-  await new Promise(r => setTimeout(r, 60))
+  await settle()
   expect(h.calls).toHaveLength(2)
 })
 
@@ -348,7 +348,7 @@ test('no url: nothing is written', async ($, on) => {
   const h = harness($, on, (_, n) => written(n))
   await $.tool.call({ tool: `${TOOL}open_pane` })
   await h.ask('PROJ-1', 'merge app#1')
-  await new Promise(r => setTimeout(r, 60))
+  await settle()
   expect(h.calls).toEqual([])
 })
 
@@ -372,7 +372,7 @@ test('phone_setup with "" turns it off', async ($, on) => {
   expect(h.calls.at(-1)).toMatchObject({ action: 'set', url: URL1, collection: 'coordinators', data: { asks: [], off: true } })
   const n = h.calls.length
   await h.ask('PROJ-1', 'merge app#1')
-  await new Promise(r => setTimeout(r, 60))
+  await settle()
   expect(h.calls).toHaveLength(n)
 })
 
@@ -384,13 +384,15 @@ test('a -p session (no ArtifactData tool) does not throw and retries on the next
   expect(h.calls).toHaveLength(1)
   // The failure is kept as the view's error and nothing is remembered as written: the next change tries again.
   await h.ask('PROJ-1', 'merge app#1')
-  await new Promise(r => setTimeout(r, 60))
+  await settle()
   expect(h.calls).toHaveLength(2)
 })
 
 const got = (version: number) => ({ result: { db_read: { op: 'get', collection: 'coordinators', doc_id: 'x', found: true, docs: [{ id: 'x', data: {}, version }] } } })
 const mismatch = { result: 'Error: db write failed (version_mismatch): … now at version 7 …', text: 'Error: db write failed (version_mismatch): … now at version 7 …', isError: true }
-const settle = () => new Promise(r => setTimeout(r, 60))
+// Lets the calls under way finish: 30 short waits, not one of 60 ms. On a loaded machine a single timer can be due
+// before the work queued beside it ran; each wait here gives that work another turn.
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setTimeout(r, 2)) }
 
 test('a version refusal re-reads (docs[0].version) and retries once', async ($, on) => {
   const h = harness($, on, (c, n) => (c.action === 'get' ? got(7) : n === 2 ? mismatch : written(n === 1 ? 1 : 8)))

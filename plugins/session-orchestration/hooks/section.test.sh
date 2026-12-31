@@ -150,9 +150,10 @@ grep -qE -- "^- Limits: this account's use: weekly 50% \([^)]*\), as of its last
   fail "a reset 5-hour window left out, the configured mark without .kind: $o"
 o=$(CLAUDE_CONFIG_DIR=$tmp/none fire SessionStart l3 compact "$work")
 grep -q -- '^- Limits: handoff mark: ' <<<"$o" || fail "no reading: the mark alone: $o"
-# it runs inside a compaction's wait (5 s hook timeout): 2 s, plus 4 × what 10 bare jq starts take here, since an
-# on-access scanner slows each process start (about 40, classifying included: no session-status, which starts hundreds)
-ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
-t0=$(ms); for _ in 1 2 3 4 5 6 7 8 9 10; do jq -n 1 >/dev/null; done; t=$(ms); b=$(( 2000 + 4 * (t - t0) ))
-fire SessionStart t1 compact "$work" >/dev/null; t0=$(ms); (( t0 - t < b )) || fail "took $((t0 - t)) ms (budget $b)"
+# it runs inside a compaction's wait (5 s hook timeout): it never runs a session-status. Classifying included,
+# it takes about two thirds of one run's CPU, and with a run inside about five thirds: the limit is six fifths
+# cpu: CPU, the CPU milliseconds of what this shell ran and waited for: unlike elapsed time, a busy machine barely moves it
+cpu() { times > "$tmp/times"; CPU=$(awk 'NR == 2 { gsub(",", "."); for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); s += a[1] * 60 + a[2] } printf "%d", s * 1000 }' "$tmp/times"); }
+cpu; c0=$CPU; (cd "$root" && bash "$here/../skills/orchestrating-sessions/session-status" >/dev/null) || fail "the session-status run to compare with failed"; cpu; b=$(( (CPU - c0) * 6 / 5 )) c0=$CPU
+fire SessionStart t1 compact "$work" >/dev/null; cpu; (( CPU - c0 < b )) || fail "took $(( CPU - c0 )) ms of CPU (budget $b)"
 echo ok

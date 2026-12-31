@@ -1512,7 +1512,8 @@ test('a stale prompt is listed apart, not counted on you, with Stop', async ($, 
   await ui.unmount()
 })
 
-test('Later puts a Waiting on you row off, dimmed and not on you, until its time; Back now and the sweep return it', async ($, on) => {
+// 62 sweeps: past the default 5 s on a loaded machine.
+test('Later puts a Waiting on you row off, dimmed and not on you, until its time; Back now and the sweep return it', { timeoutMs: 20_000 }, async ($, on) => {
   const clock = mock.clock(on)
   const kv = new Map<string, unknown>()
   on('store.get', async (_, e) => ({ value: kv.get(e.key) }))
