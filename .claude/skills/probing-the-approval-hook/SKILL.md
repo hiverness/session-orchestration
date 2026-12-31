@@ -27,4 +27,4 @@ The hook only decides; it never runs the command, so probing it is safe.
    `check`) plus your `check "<cmd>" deny|pass "<label>"` lines, written to a temp test beside it, run, then
    deleted.
 6. **Keep what mattered:** each case that showed the bug or the boundary becomes a `check` line in
-   `approved-action.test.sh`; run the suite (prove the new checks as in proving-a-test-catches-the-bug).
+   `approved-action.test.sh`; run the section it is in (prove the new checks as in proving-a-test-catches-the-bug).

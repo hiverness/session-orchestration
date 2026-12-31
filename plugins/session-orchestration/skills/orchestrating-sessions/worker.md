@@ -26,7 +26,9 @@ and continue when it wakes you); or when you're blocked (report `blocked`).
 Once your PR is open, end the turn (with your done report, if that is due) and never watch its CI (`gh pr checks
 --watch`, `gh run watch`, a loop): the coordinator's watcher wakes you once when a check goes red, naming it, on a
 conflict, and when the PR is merged or closed; pending and green wake no one. With no watcher running, the next one
-started sends you what it finds; prompted before that, look once with `gh pr checks N`.
+started sends you what it finds; prompted before that, look once with `gh pr checks N`. The one exception: a draft PR
+in a project whose docs say to mark it ready once CI is green. Nothing wakes you on green, so wait for it with
+`gh pr checks N -R OWNER/REPO --watch --interval 60`, alone, in the background, then `gh pr ready` and the done report.
 
 Status report, at most 5 lines:
 

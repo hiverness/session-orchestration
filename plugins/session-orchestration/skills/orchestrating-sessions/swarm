@@ -322,16 +322,17 @@ if [ "${1:-}" = --land ] && [ $# = 2 ] && [[ $2 =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9.
   bad='"FAILURE","CANCELLED","TIMED_OUT","STARTUP_FAILURE","ACTION_REQUIRED","ERROR"'
   while :; do
     for try in 1 2 3; do
-      st=$(gh pr view "$n" -R "$repo" --json state,mergeStateStatus,mergeCommit,autoMergeRequest,statusCheckRollup \
-        --jq "[.state, .mergeStateStatus, (.mergeCommit.oid // \"-\"), (.autoMergeRequest != null), ([.statusCheckRollup[]? | .conclusion // .state] | any(IN($bad)))] | map(tostring) | join(\" \")" 2>/dev/null) && break
+      st=$(gh pr view "$n" -R "$repo" --json state,mergeStateStatus,mergeCommit,autoMergeRequest,statusCheckRollup,isDraft \
+        --jq "[.state, .mergeStateStatus, (.mergeCommit.oid // \"-\"), (.autoMergeRequest != null), ([.statusCheckRollup[]? | .conclusion // .state] | any(IN($bad))), .isDraft] | map(tostring) | join(\" \")" 2>/dev/null) && break
       [ "$try" = 3 ] && { echo "gh pr view $repo#$n failed 3 times; the merge may be queued: $(on)"; exit 1; }
       sleep $((poll / 12))
     done
-    read -r s m sha auto red <<<"$st"
+    read -r s m sha auto red draft <<<"$st"
     [ "$s" != MERGED ] || break
     [ "$s" = OPEN ] || { say "$repo#$n is $s, not merged"; exit 1; }
     [ "$m" != DIRTY ] || { echo "conflict: rebase on origin/main and push --force-with-lease; auto-merge stays on (gh pr view $n -R $repo --json state shows when it merged)"; exit 1; }
     [ "$red" != true ] || { echo "a check failed on $repo#$n: gh pr checks $n -R $repo; fix and push, auto-merge stays on"; exit 1; }
+    [ "$draft" != true ] || { echo "$repo#$n is a draft, which GitHub never merges: once its review is done and CI is green, gh pr ready $n -R $repo$([ "$auto" = true ] && echo ' (auto-merge stays on and merges it then)' || echo ", then ${o_land:-swarm land} again")"; exit 1; }
     [ "$auto" = true ] || [ -n "$plain" ] || { echo "$repo#$n is open with no auto-merge queued: the relay still covers it at that head or a rebase of it with the same diff: run ${o_land:-swarm land} again once it can merge"; exit 1; }
     [ "$SECONDS" -lt "$deadline" ] || { echo "$repo#$n not merged yet, auto-merge stays on: $(on)"; exit 1; }
     sleep "$poll"

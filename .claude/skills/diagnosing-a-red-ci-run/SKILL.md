@@ -36,10 +36,11 @@ coordinator). This is how sessions found out. Run each `gh` command alone in its
    - A runner-less cancel on `main`: `rerun-runnerless.yml` reruns it by itself, up to 3 times: look again in a minute.
    - A flake, or a runner-less cancel nothing reran: `gh run rerun <RUN> -R OWNER/REPO --failed` (denied in a background
      session: hand the user the command with `hand_command`), then
-     end the turn: on a PR the watcher wakes you if it fails again. A flake seen a second time is a bug: file it as a
+     end the turn: on a PR the watcher wakes you if it fails again (a draft: wait for green, as below). A flake seen a second time is a bug: file it as a
      feedback case (`feedback add bugfixes …`, the section and the failing line) rather than rerunning again.
    - Yours: reproduce with only that section (`bash <suite>.test.sh SECTION`), fix, commit, `git fetch -q origin &&
      git rebase origin/main`, then `git push --force-with-lease --force-if-includes origin <branch>` alone, and end
-     the turn: the watcher wakes you if a check goes red.
+     the turn: the watcher wakes you if a check goes red. Your PR is still a draft: nothing wakes you on green, so go
+     back to LANDING.md step 2's wait for green instead.
 5. Say in your report which it was and the line that showed it (the FAIL line, or the earlier run that failed the
    same way).
