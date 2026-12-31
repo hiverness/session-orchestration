@@ -55,7 +55,7 @@ test('an action shows while its when passes and the fix line is there; pressing 
     }
     if (arg === 'config root') return out('/proj\n')
     if (arg === 'pending show' || arg === 'status urls' || arg === 'status agents') return out('')
-    return out(signedOut ? 'Tracker search failed (signed out? try: gh auth login):\n  timeout\nfix: Sign in → gh auth login\nfix: Broken → false-cmd\nfix: Denied → denied-cmd' : 'PROJ-1    Open           no-wt | sess:—')
+    return out(signedOut ? 'Tracker search failed (signed out? try: gh auth login):\n  timeout\nfix: Sign in → gh auth login\nfix: Broken → false-cmd\nfix: Denied → denied-cmd\nfix: Ruled → ruled-cmd' : 'PROJ-1    Open           no-wt | sess:—')
   })
   on('fs.exists', async (_, e) => ({ value: e.path === '/proj/.claude/coordinator-actions.json' }))
   on('fs.read', async () => ({ value: JSON.stringify([
@@ -80,13 +80,17 @@ test('an action shows while its when passes and the fix line is there; pressing 
     return { result: { stdout: 'nope', stderr: '', interrupted: false }, text: 'nope\nExit code 3', isError: true }
   })
 
+  // A rule names the bare command, not the wrapped one.
+  on('tool.check', { tool: 'Bash' }, async (_, e) => ((e.input as { command?: string }).command === 'ruled-cmd' ? { decision: 'deny' as const, rule: 'Bash(ruled-cmd)' } : { decision: 'allow' as const }))
   await $.tool.call({ tool: 'mcp__session-orchestration__open_pane' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: PROPS })
   await ui.press({ key: 'refresh' })
-  expect((await ui.find({ type: 'Button', key: 'sec-Actions' }))?.text).toMatch(/ACTIONS 3 /)
+  expect((await ui.find({ type: 'Button', key: 'sec-Actions' }))?.text).toMatch(/ACTIONS 4 /)
   expect(await ui.find({ type: 'Button', key: 'action-Sign in' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /hotkey "r" is the pane's own \(Refresh\)/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^fix:/ })).toBeUndefined() // shown as actions, not as warnings
+
+  expect((await ui.find({ type: 'Text', text: 'gh auth login' }))?.props).toMatchObject({ wrap: 'wrap' }) // never cut
 
   await ui.press({ key: 'action-Broken' })
   expect(await ui.find({ type: 'Text', text: /✗ Broken/ })).toBeDefined()
@@ -96,6 +100,12 @@ test('an action shows while its when passes and the fix line is there; pressing 
   expect(await ui.find({ type: 'Text', text: /refused: Permission to use Bash has been denied/ })).toBeDefined()
   // Not the user's own No: the coordinator makes the call itself, where its permission prompt can ask.
   expect(prompts.at(-1)).toMatch(/project action, and the pane's own call was refused: .*Make that Bash call yourself now, this exact command, so your permission prompt asks the user: \(cd '\/proj' && \{\ndenied-cmd\n\}\)$/s)
+
+  const before = calls.length
+  await ui.press({ key: 'action-Ruled' })
+  expect(calls).toHaveLength(before)
+  expect(await ui.find({ type: 'Text', text: /refused: the deny rule Bash\(ruled-cmd\)/ })).toBeDefined()
+  expect(prompts.at(-1)).toContain('denied-cmd') // no retry: the coordinator's own call meets the same rule
 
   await ui.press({ key: 'action-Sign in' })
   expect(calls.at(-1)).toEqual({ command: "(cd '/proj' && {\ngh auth login\n})",

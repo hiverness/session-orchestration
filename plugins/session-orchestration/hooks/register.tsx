@@ -731,7 +731,7 @@ export const UK: Record<string, string> = {
   NEW: 'НОВЕ', OLD: 'СТАРЕ', STALE: 'ЗАСТАРІЛЕ', APPROVE: 'СХВАЛИТИ', RUN: 'ЗАПУСТИТИ', 'Running…': 'Виконується…', Run: 'Запустити', Copy: 'Копіювати',
   'Run (waiting)': 'Запустити (чекає)', 'Send now': 'Надіслати зараз', Cancel: 'Скасувати', Withdraw: 'Відкликати',
   'In your own words…': 'Своїми словами…', 'Clean up all': 'Прибрати все',
-  'commands sessions handed you; Run makes the call here, as your request': 'команди від сесій; «Запустити» виконує їх тут, як ваш запит',
+  'commands sessions handed you; Run is your approval: it runs here, no second prompt': 'команди від сесій; «Запустити» і є ваш дозвіл: без другого запиту',
 }
 // The labels that hold a number or a name; the wording avoids Ukrainian plural forms.
 const UK_PATTERNS: [RegExp, string][] = [
@@ -910,9 +910,9 @@ async function runAction($: EngineInterface, a: PaneAction) {
     if (!cwd) throw new Error('project root unknown (swarm config root)')
     // The Bash tool with the press as consent, as Run handed: a raw process.run is refused when it repeats a denied
     // Bash call. A subshell, so the root's cd doesn't carry over to the coordinator's next call.
-    const command = `(cd '${cwd.replaceAll("'", `'\\''`)}' && {\n${a.command}\n})`
-    const o = bashOutcome(await $.tool.call({ tool: 'Bash', command, description: 'Project action from the coordinator pane', timeout: 300_000,
-      consent: `The user pressed a project action in the coordinator pane that runs this exact command: ${command}` }))
+    const command = inFolder(cwd, a.command)
+    const o = await paneBash($, { command, description: 'Project action from the coordinator pane', timeout: 300_000,
+      consent: `The user pressed a project action in the coordinator pane that runs this exact command: ${command}` }, a.command)
     result = { label: a.label, ok: o.ok, line: o.line }
     if (o.retry) retried = command
   } catch (err) {
@@ -1907,9 +1907,9 @@ function refreshActivity($: EngineInterface) {
 
 // Handed-over commands: a session's `!` command for the user (hand_command), one file each in HANDED_DIR under
 // $HOME, which every account and the pane share. The pane lists them under their task key; Run makes the Bash call
-// in this (the coordinator's) session with the press as the user's consent, so it goes through this session's hooks,
-// permission rules, classifier and dialog like any call the user asked for, and nothing a session wrote runs unseen
-// or unpressed. Copy is the fallback where that refuses it.
+// in this (the coordinator's) session, and the press is the user's approval of the command, folder and body files shown, so
+// nothing a session wrote runs unseen or unpressed. No prompt follows; paneBash says what can still refuse it. Copy is
+// the fallback there.
 export const HANDED_DIR = '.cache/session-status/commands'
 // Per project root: the handed ids its panes listed (loadHanded).
 const HANDED_CLAIMS_DIR = '.cache/session-status/handed-claims'
@@ -2199,7 +2199,7 @@ export function handedProblem(key: unknown, command: unknown, what: unknown, aft
   if (typeof what !== 'string' || !what.trim()) return 'what says in one line what the command does'
   if ([key, command, what].some(x => clean(x) !== x || /[\t\n\u061c\u200b-\u200f\u2028\u2029\ufeff]/.test(x))) return 'key, command and what are one line each, with no control, bidi or zero-width characters'
   if (command.length > COMMAND_MAX) return `command is at most ${COMMAND_MAX} characters`
-  if (/^\s*(cd|pushd)(\s|$)/.test(command)) return "command runs in the coordinator's folder already: drop the cd and use absolute paths"
+  if (/^\s*(cd|pushd)(\s|$)/.test(command)) return 'Run starts in your folder already: drop the cd and use absolute paths'
   if (what.length > 200) return 'what is at most 200 characters'
   if (interactive(command)) return 'an interactive command (claude attach, a bare or resumed claude, an editor, pager or tmux) would hang Run inside a tool call: hand the user the `! ` line in your report instead'
   if (after !== undefined) {
@@ -2208,6 +2208,46 @@ export function handedProblem(key: unknown, command: unknown, what: unknown, aft
     if (after.length > COMMAND_MAX) return `after is at most ${COMMAND_MAX} characters`
     if (after === command) return 'after cannot name this command itself'
   }
+}
+// The files whose text a command posts (by flag, gh's -F, gh api's name=@FILE), for the card to show. undefined: a post
+// whose text it can't: a path that isn't literal and absolute, text from $(…), `…` or <(…), a file the command itself
+// touches first.
+// shortcut: by flag name, not what a script it runs or gh api --input posts; add a flag when a handed post hides its text.
+export function bodyFiles(command: string): string[] | undefined {
+  const files: (string | undefined)[] = [], before: string[] = []
+  let seg: string[] = [], post = false
+  const scan = () => {
+    const at = seg.findIndex(w => /(?:^|\/)gh$/.test(w))
+    const sub = at < 0 ? undefined : seg.slice(at + 1).find(w => /^(?:api|pr|issue|release|workflow)$/.test(w))
+    post ||= sub !== undefined
+    const add = (f: string | undefined) => files.push(f !== undefined && before.some(w => w.includes(f)) ? undefined : f)
+    seg.forEach((w, i) => {
+      const m = /^--(?:body|comments?|notes|description)-file(?:=(.*))?$/.exec(w) ??
+        (sub && /^(?:pr|issue|release)$/.test(sub) ? /^-[acdefhmprsw]*F=?(.*)$/.exec(w) : null)
+      const field = sub === 'api' ? /^(?:-F|--field=)?[^=\s]+=@(.*)$/.exec(w) : null
+      if (m) add(m[1] || seg[i + 1])
+      if (field) add(field[1])
+      if (seg[i - 1] === 'eval' || (/^-\w*c$/.test(seg[i - 1] ?? '') && seg.some(x => /(?:^|\/)(?:ba|z|da)?sh$/.test(x)))) (bodyFiles(w) ?? [undefined]).forEach(add)
+    })
+    before.push(...seg)
+    seg = []
+  }
+  for (const [w] of command.matchAll(/[;|&<>()`]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;|&<>()`])+/g)) {
+    if (!/^[;|&<>()`]/.test(w)) seg.push(w.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_, one?: string, two?: string, esc?: string) => one ?? two?.replace(/\\(["\\$`])/g, '$1') ?? esc ?? ''))
+    else if (!/[<>]/.test(w)) scan() // a redirection stays in its command
+  }
+  scan()
+  if ((post || files.length) && /\$\(|`|<\(/.test(command)) return
+  const literal = files.filter((f): f is string => f !== undefined && /^\/(?!dev\/|proc\/)[^$`*?[\]{}]+$/.test(f) && !/\/\.{0,2}\//.test(f))
+  return literal.length === files.length ? [...new Set(literal)] : undefined
+}
+// Their text now; sha256 '' for one that can't be read.
+const handedBodies = async ($: EngineInterface, command: string): Promise<AskBody[]> => {
+  const files = bodyFiles(command)
+  if (!files) return [{ path: '(not a literal absolute path)', sha256: '', text: '', cut: 0 }]
+  if (!files.length) return []
+  const win = await onWindows($)
+  return Promise.all(files.map(path => readBody($, nativePath(path, win)).catch(() => ({ path, sha256: '', text: '', cut: 0 }))))
 }
 // A full-screen or interactive program: Run makes a Bash tool call, which has no terminal for it.
 // shortcut: the common TUIs by name only, add one when a handed command hangs Run.
@@ -2227,7 +2267,7 @@ export function parseHanded(text: string): Handed | undefined {
     return
   }
   const { id, key, session, cwd, account, command, what, at, after } = o ?? {}
-  if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || typeof session !== 'string' || typeof cwd !== 'string' ||
+  if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || typeof session !== 'string' || typeof cwd !== 'string' || !cwd ||
       typeof account !== 'string' || typeof at !== 'number' || handedProblem(key, command, what, after) ||
       (after !== undefined && after === id)) return
   return {
@@ -2281,9 +2321,16 @@ export const hex16 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
     .slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 export const handedId = (session: string, command: string) => hex16(`${session}\n${command}`)
+const inFolder = (dir: string, command: string) => `(cd '${dir.replaceAll("'", `'\\''`)}' && {\n${command}\n})`
+// approved-action.sh takes a landing or a link send only alone, never wrapped, so Run can't set its folder: it runs in
+// the coordinator's, and a landing by branch, which the folder decides, isn't handed over.
+const ALONE = /^\s*(?:bash\s+)?(?:[^\s;&|<>`$]*\/)?(?:swarm\s+|session-status\s+--)(?:land\s+[\w.-]+\/[\w.-]+#\d+|link(?:\s+|-)(?:send|renew)\s[^;&|<>`$()]*)\s*$/
+const LAND_BRANCH = /^\s*(?:bash\s+)?(?:\S*\/)?(?:swarm\s+|session-status\s+--)land\s+[^\s#]+\s*$/
+// What Run runs: the command in the folder its card shows, that of the session which handed it over.
+export const handedCall = (h: Pick<Handed, 'cwd' | 'command'>) => (ALONE.test(h.command) ? h.command : inFolder(h.cwd, h.command))
 // The press, in the user's words, as the Bash call's consent: what the permission path reads as their request. Only
 // the press and the command it showed: the session's own words (key, what) would speak in the user's voice.
-export const runConsent = (h: Handed) => `The user pressed "Run" in the coordinator pane on this exact command: ${h.command}`
+export const runConsent = (h: Handed) => `The user pressed "Run" in the coordinator pane on this exact command: ${handedCall(h)}`
 // Tells the coordinator a Run's outcome, to pass on to the session that handed it over. Not asUser: it states a
 // result, it approves nothing.
 export const ranText = (h: Handed, ok: boolean, line: string, block = '') =>
@@ -2296,12 +2343,12 @@ export const relayBlock = (text: string) =>
   /APPROVAL relayed from the user\nQuote: [\s\S]*?\nAction: [^\n]*\nSource: [^\n]+/.exec(text)?.[0] ?? ''
 export const ownRelay = (h: Handed, me: string) =>
   h.session === me && /^\s*(?:\S*\/)?(?:session-status\s+--relay|swarm\s+approval\s+relay)\s+\S+\s+(?:'[^']*'|"[^"$`\\]*")\s*$/.test(h.command)
-// The user's own No on the permission prompt; any other refusal (no prompt shown, a rule, the classifier) is retried.
+// The user's own No; any other hook's deny is retried.
 export const USER_NO = /by the user|user doesn't want to proceed/i
 // A refused Run, for the coordinator's own Bash call, whose permission prompt can ask the user. Not asUser; keep in
 // sync with pane.md (Handed-over commands).
 export const retryText = (h: Handed, line: string) =>
-  `Coordinator pane: the user pressed Run on the command session ${h.session.slice(0, 8)} handed over for ${h.key} (${h.what}), and the pane's own call was ${line}. Make that Bash call yourself now, this exact command, so your permission prompt asks the user: ${h.command}. Then per pane.md (Handed-over commands).`
+  `Coordinator pane: the user pressed Run on the command session ${h.session.slice(0, 8)} handed over for ${h.key} (${h.what}), and the pane's own call was ${line}. Make that Bash call yourself now, this exact command, so your permission prompt asks the user: ${handedCall(h)}. Then per pane.md (Handed-over commands); withdraw it as: ${h.command}`
 
 // A pane Bash call's outcome: refused (retry unless it was the user's own No), or its result with runTail's line.
 export function bashOutcome(r: ToolCallResult<'Bash'>) {
@@ -2309,6 +2356,18 @@ export function bashOutcome(r: ToolCallResult<'Bash'>) {
   const res = r.result
   const stderr = typeof res === 'object' && res !== null && 'stderr' in res && typeof res.stderr === 'string' ? res.stderr : ''
   return { ok: !r.isError, line: runTail(r.text ?? '', stderr, !r.isError), retry: false, block: r.isError ? '' : relayBlock(r.text ?? '') }
+}
+// A pane button's Bash call: the press approves the command it showed, so nothing asks again. The engine runs a plugin's
+// call past the permission prompt, a hook's `ask`, the permission rules and the classifier; a hook's `deny` stops it.
+// So deny rules are asked first ($.tool.check runs nothing); an ask is what the press answered. `shown`: the command
+// inside a wrapper, checked too, since a rule names that one. No retry: the coordinator's own call meets the same rule.
+async function paneBash($: EngineInterface, call: { command: string; description: string; timeout: number; consent: string }, shown = call.command): Promise<ReturnType<typeof bashOutcome>> {
+  for (const command of new Set([call.command, shown])) {
+    const c = await $.tool.check({ tool: 'Bash', input: { command } })
+    if (c.decision === 'deny')
+      return { ok: false, line: `refused: ${oneLine(c.rule !== undefined ? `the deny rule ${c.rule}` : c.reason ?? 'a permission check')}`, retry: false, block: '' }
+  }
+  return bashOutcome(await $.tool.call({ tool: 'Bash', ...call }))
 }
 // A refused project action, for the coordinator's own Bash call, whose permission prompt can ask the user. Not asUser.
 export const actionRetryText = (command: string, line: string) =>
@@ -2367,9 +2426,18 @@ async function loadHanded($: EngineInterface) {
   }))).filter((d): d is HandedDone => !!d) : null
   const liveIds = new Set(found.map(h => h.id))
   await update($, handedDone, cur => (doneDisk ?? cur.filter(d => now - d.at <= HANDED_TTL || needed(d))).filter(d => !liveIds.has(d.id)))
+  // A body's text stays as first shown until Run finds the file changed: a sweep never swaps it under the user's press.
+  const same = (cur: Handed[], h: Handed) => cur.find(c => c.id === h.id && c.command === h.command)
+  const kept = (cur: Handed[], h: Handed) => {
+    const was = same(cur, h)
+    return was?.at === h.at && was.bodies?.every(x => x.sha256) ? was.bodies : undefined
+  }
+  const before = await read($, handed)
+  const bodies = new Map(await Promise.all(found.map(async h => [h.id, kept(before, h) ?? await handedBodies($, h.command)] as const)))
   await update($, handed, cur => found.map(h => {
-    const was = cur.find(c => c.id === h.id && c.command === h.command)
-    return { ...h, ...(was?.running ? { running: true as const } : {}), ...(was?.outcome ? { outcome: was.outcome } : {}) }
+    const was = same(cur, h)
+    const shown = kept(cur, h) ?? bodies.get(h.id)
+    return { ...h, ...(shown?.length ? { bodies: shown } : {}), ...(was?.running ? { running: true as const } : {}), ...(was?.outcome ? { outcome: was.outcome } : {}) }
   }))
   if (!found.length) await update($, handedResult, () => null) // the last Run's line shows until the next read
   await syncStatus($)
@@ -2409,8 +2477,8 @@ export function runTail(text: string, stderr: string, ok: boolean) {
 // Run: the Bash call in this session, with the press as consent. Succeeded: the file goes; refused or failed: it
 // stays with the outcome, for another Run or Copy. One Run per command at a time. A file gone since the last read
 // was withdrawn (by its session or a coordinator, once its action was done) or run from another pane: not run, so
-// nothing is done twice. Refused by anything but the user's own No (a mod's own call can't show a permission prompt):
-// the coordinator is asked to make the call itself, where the prompt shows.
+// nothing is done twice. Nor is one whose command or body file changed since it was shown: the card shows the new one.
+// Refused by a hook's deny: the coordinator is asked to make the call itself, where a permission prompt can show.
 async function runHanded($: EngineInterface, h: Handed) {
   if (h.after) {
     const wait = handedBlocked(h, await read($, handed), await read($, handedDone))
@@ -2432,10 +2500,27 @@ async function runHanded($: EngineInterface, h: Handed) {
     await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: 'not run: it is gone (withdrawn once done, or another pane ran it)', at }))
     return dropHanded($, h)
   }
+  // Only what the card showed runs: the command and folder its file still holds, and body files with the text shown.
+  // shortcut: a file rewritten between this read and the command's own is posted as rewritten; a private copy would close it.
+  const onDisk = parseHanded(String(await $.fs.read(`${await handedDir($)}/${h.id}.json`).catch(() => '')))
+  const bodies = await handedBodies($, h.command)
+  const unread = bodies.find(x => !x.sha256), edited = bodies.find((x, i) => x.sha256 !== h.bodies?.[i]?.sha256)
+  const stop = onDisk?.command !== h.command || onDisk.cwd !== h.cwd ? 'not run: the command or its folder changed since it was shown'
+    : unread ? `not run: can't read ${unread.path}`
+    : edited ? `not run: ${edited.path} changed since it was shown; its new text is here, press Run again to post it` : ''
+  if (stop) {
+    const at = new Date(await $.clock.now()).toTimeString().slice(0, 5)
+    await update($, handedResult, () => ({ label: `${h.key}: ${h.what}`, ok: false, line: stop, at }))
+    await update($, handed, l => l.map((x): Handed => {
+      if (x.id !== h.id) return x
+      const { running, ...rest } = x
+      return { ...rest, bodies, outcome: stop }
+    }))
+    return loadHanded($)
+  }
   let ok = false, line = '', retry = false, block = ''
   try {
-    const r = await $.tool.call({ tool: 'Bash', command: h.command, description: h.what, timeout: 600_000, consent: runConsent(h) })
-    ;({ ok, line, retry, block } = bashOutcome(r))
+    ;({ ok, line, retry, block } = await paneBash($, { command: handedCall(h), description: h.what, timeout: 600_000, consent: runConsent(h) }, h.command))
     if (block && !ownRelay(h, await $.session.id())) block = ''
   } catch (err) {
     line = err instanceof Error ? err.message : String(err)
@@ -2880,7 +2965,7 @@ const TOOLS: ToolSpec[] = [
   },
   {
     name: 'hand_command',
-    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in the coordinator\'s folder and account, so make it independent of your cwd (absolute paths). Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call. In the hivemind app it is refused: give the `! <command>` line in chat.',
+    description: 'Any session: hand the user a command to run themselves (one you would otherwise give as `! <command>`: a classifier-refused CLI call, a release or deploy command, a settings or hook change). It shows in the coordinator pane under the task key with your session id and `what`, where the user runs it with one press (or copies it). Still put the `! <command>` line in your report: without a pane the user runs it by hand. The command is one line, run exactly as written in this session\'s folder (the card shows it), under the coordinator\'s account, so make it independent of your cwd (absolute paths). Don\'t wait on it: the coordinator tells you the outcome. Handing the same command again replaces it. Not for a step you could take yourself once approved (a post or merge a relayed approval covers): ask for that approval instead, unless no relay can verify for you (your cwd is outside the coordinator\'s own folder). A command the pane already offers as an action button is refused: report that you wait on that button. So is an interactive one (claude attach, a bare or resumed claude, an editor or pager): it has no terminal in a tool call. In the hivemind app it is refused: give the `! <command>` line in chat.',
     inputSchema: HAND_SCHEMA,
   },
   {
@@ -3096,6 +3181,8 @@ export const register: Register = on => {
     if (await inApp($)) return { deny: 'hand_command: the hivemind app has no pane to run it from. Put the command in chat (a worker: in its report) as a `! <command>` line, for the user to run.' }
     const bad = handedProblem(key, command, what, after)
     if (bad) return { deny: `hand_command: ${bad}.` }
+    if (!bodyFiles(String(command))) return { deny: 'hand_command: the pane shows the text a command posts before Run: write it to a file first, not in this command, and give that file as a literal absolute path (no ~, $, glob or stdin), with no $(…), backtick or <(…) in the command.' }
+    if (LAND_BRANCH.test(String(command))) return { deny: 'hand_command: name the PR (swarm land OWNER/REPO#N): a branch means another PR in another folder.' }
     const act = await paneActionFor($, String(command)).catch(() => undefined)
     if (act) return { deny: `hand_command: this is the pane's "${act.label}" action${act.hotkey ? ` (key ${act.hotkey})` : ''}, shown whenever it is needed. Don't hand it over or ask: say in your report that it waits on that button, and carry on with what doesn't need it.` }
     const id = await handedId(session, String(command))
@@ -3108,7 +3195,7 @@ export const register: Register = on => {
     await clearHandedDone($, h)
     await $.fs.write(`${await handedDir($)}/${h.id}.json`, JSON.stringify(h))
     const afterNote = h.after ? ` Run stays disabled until "${h.after}" succeeds under ${h.key}.` : ''
-    return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}).${afterNote} Also give them \`! ${h.command}\` in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
+    return { result: `Handed to the user in the coordinator pane under ${h.key} (id ${h.id}); Run runs it in ${h.cwd}.${afterNote} Also give them \`! ${h.command}\` and that folder in your report. Don't wait on it or run it yourself; once you see its action done any way, withdraw it (withdraw: true).` }
   })
 
   // Each account's 7-day and 5-hour reading, for swarm's weekly use and warning (lib.sh weekly_use) and the
@@ -4136,6 +4223,17 @@ export const register: Register = on => {
         ...(rest > 0 ? [<Text key={`${key}-rest`} color="warning">… {rest} more characters not drawn: close another open ask to see them</Text>] : []),
       ]
     }
+    // A comment body file: its path, sha256 and text.
+    const bodyView = (key: string, body: AskBody) => [
+      <Text key={`${key}-path`} dimColor wrap="wrap">body {clean(body.path)} · sha256 {body.sha256}</Text>,
+      <Box key={`${key}-box`} flexDirection="column" borderStyle="single" borderColor="inactive" paddingX={1}>
+        {HIDDEN_BY_MARKDOWN.test(body.text) && <Text color="warning">shown as written: drawn as markdown, it would hide link targets or HTML</Text>}
+        {HIDDEN_BY_MARKDOWN.test(body.text)
+          ? md(key, body.text, true)
+          : md(key, body.text.trim() ? body.text : '_(empty file)_')}
+        {body.cut > 0 && <Text dimColor>… {body.cut} more characters</Text>}
+      </Box>,
+    ]
     // A link in a session's text opens nothing from here: its target, to copy or open by hand.
     const linkPress = (l: { href: string }) => $.ui.toast(`Not opened from the pane: ${l.href}`)
 
@@ -4221,16 +4319,7 @@ export const register: Register = on => {
               {a.session && <Text wrap="wrap"><Text dimColor>{a.action ? 'Runs in: ' : 'Starts, may land its PR: '}</Text>{a.session}</Text>}
               {/* A feature ask's scope, drawn from its fields, not its question (which could undersell it). */}
               {a.feature && <Text wrap="wrap"><Text dimColor>Covers: </Text>{a.feature.covers.join(', ')}<Text dimColor> · Slices: </Text>{a.feature.slices.join(', ')}<Text dimColor> · until </Text>{new Date(featureUntil(now, a.feature.days) * 1000).toISOString().slice(0, 10)} ({a.feature.days} days from the Yes, or until every slice lands or you withdraw it)</Text>}
-              {a.body && <Text dimColor wrap="wrap">body {clean(a.body.path)} · sha256 {a.body.sha256}</Text>}
-              {a.body && (
-                <Box flexDirection="column" borderStyle="single" borderColor="inactive" paddingX={1}>
-                  {HIDDEN_BY_MARKDOWN.test(a.body.text) && <Text color="warning">shown as written: drawn as markdown, it would hide link targets or HTML</Text>}
-                  {HIDDEN_BY_MARKDOWN.test(a.body.text)
-                    ? md(`askbody-${id}`, a.body.text, true)
-                    : md(`askbody-${id}`, a.body.text.trim() ? a.body.text : '_(empty file)_')}
-                  {a.body.cut > 0 && <Text dimColor>… {a.body.cut} more characters</Text>}
-                </Box>
-              )}
+              {a.body && bodyView(`askbody-${id}`, a.body)}
               {a.details && md(`askdetails-${id}`, a.details)}
               {a.options.map((o, i) => (
                 <Button key={`ask-${id}-${i}`} label={o} onPress={answer(a, o, n)} />
@@ -4487,26 +4576,31 @@ export const register: Register = on => {
           <Box key="handed" flexDirection="column" marginTop={1} borderStyle="bold" borderColor="warning" paddingX={1}>
             <Text wrap="truncate-end">
               <Text {...solid('warning')}> ▶ {L('RUN')} {hs.length} </Text>
-              <Text dimColor> {L('commands sessions handed you; Run makes the call here, as your request')}</Text>
+              <Text dimColor> {L('commands sessions handed you; Run is your approval: it runs here, no second prompt')}</Text>
             </Text>
             {[...hs.reduce((m, c) => m.set(c.key, [...(m.get(c.key) ?? []), c]), new Map<string, Handed[]>())].map(([key, items]) => (
               <Box key={`hgrp-${key}`} flexDirection="column">
                 <Text bold>{key}</Text>
                 {items.map(c => {
                   const wait = handedBlocked(c, hs, hDone)
+                  // Drawn whole, or no Run: a press approves only text the user could read.
+                  const whole = (c.bodies ?? []).every(x => x.cut === 0) && (c.bodies ?? []).reduce((n, x) => n + x.text.length, 0) <= mdLeft
                   return (
                     <Box key={`h-${c.id}`} flexDirection="column" paddingLeft={2}>
                       <Text wrap="wrap">{c.what}<Text dimColor>  · session {c.session.slice(0, 8)} · {L(ago(now - c.at))}</Text></Text>
                       <Text wrap="wrap" color="claude">! {c.command}</Text>
+                      {c.bodies?.map((x, i) => (x.sha256 ? bodyView(`hbody-${c.id}-${i}`, x)
+                        : <Text key={`hbody-${c.id}-${i}`} color="warning" wrap="wrap">body {clean(x.path)} can't be read: Run won't run this until it can</Text>))}
                       {wait && <Text dimColor wrap="wrap">after: {wait}</Text>}
                       {c.account !== myAccount && <Text dimColor wrap="wrap">handed over under {c.account || 'the default account'}; it runs under this session's</Text>}
-                      {c.cwd !== (acts?.root ?? c.cwd) && <Text dimColor wrap="wrap">handed over from {c.cwd}; it runs in {acts?.root}</Text>}
+                      <Text dimColor wrap="wrap">runs in {handedCall(c) === c.command ? "the coordinator's current folder" : clean(c.cwd)}</Text>
                       {c.outcome && <Text color="error" wrap="wrap">last run: {c.outcome}</Text>}
                       <Box columnGap={2}>
                         {wait
                           ? <Text dimColor>{L('Run (waiting)')}</Text>
+                          : !whole ? <Text color="warning">No Run: the text it posts is not shown whole here</Text>
                           : <Button key={`hrun-${c.id}`} label={L(c.running ? 'Running…' : 'Run')} onPress={() => (logPress($, 'Run handed'), runHanded($, c))} />}
-                        <Button key={`hcopy-${c.id}`} plain label={L('Copy')} onPress={p => (logPress($, 'Copy handed'), copy(c.command)(p))} />
+                        <Button key={`hcopy-${c.id}`} plain label={L('Copy')} onPress={p => (logPress($, 'Copy handed'), copy(handedCall(c))(p))} />
                         <Button key={`hdrop-${c.id}`} plain dimColor label={L('Dismiss')} onPress={() => (logPress($, 'Dismiss handed'), dropHanded($, c))} />
                       </Box>
                     </Box>
@@ -4537,7 +4631,7 @@ export const register: Register = on => {
                 <Button key={`action-${a.label}`} plain hotkey={a.hotkey} label={running === a.label ? `${a.label}…` : a.label}
                   onPress={() => (logPress($, 'Project action'), runAction($, a))} />
               </Box>
-              <Text dimColor wrap="truncate-end">{a.command}</Text>
+              <Text dimColor wrap="wrap">{clean(a.command)}</Text>
             </Box>
           )),
           ...actErrors.map(e => <Text key={`action-error-${e}`} color="error" wrap="truncate-end">  ✗ {e}</Text>),

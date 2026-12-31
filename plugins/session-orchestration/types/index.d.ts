@@ -42,13 +42,14 @@ export type Actions = { root: string; shown: PaneAction[]; owned: string[]; erro
 export type ActionResult = { label: string; ok: boolean; line: string; at: string }
 
 // A command a session handed the user (hand_command), as kept in ~/.cache/session-status/commands/<id>.json: the
-// task key, the session's id, folder and CLAUDE_CONFIG_DIR ('' = the default account), the command (one line, run
+// task key, the session's id, folder (where Run runs it) and CLAUDE_CONFIG_DIR ('' = the default account), the command (one line, run
 // exactly as written) and what it does, when it was handed (ms), and an optional `after` (the id or exact command of
 // an earlier handed command under the same key that must succeed first). The pane adds `running` while its Run press
-// works, and the outcome of the last Run that didn't remove it (refused or failed).
+// works, the outcome of the last Run that didn't remove it (refused or failed), and `bodies`, the files whose text it posts
+// as the card shows them (sha256 '': unreadable).
 export type Handed = {
   id: string; key: string; session: string; cwd: string; account: string; command: string; what: string; at: number
-  after?: string; running?: true; outcome?: string
+  after?: string; running?: true; outcome?: string; bodies?: AskBody[]
 }
 // A handed command that succeeded (Run exited 0, or withdrawn as done), kept in ~/.cache/session-status/handed-done/
 // for HANDED_TTL so dependent commands (`after`) unlock across sweeps and restarts.

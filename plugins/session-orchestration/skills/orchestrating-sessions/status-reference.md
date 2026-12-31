@@ -552,10 +552,10 @@ same way (**Stop all N**), each listed in the card.
 ## Project actions in detail
 
 A project names its own pane actions, with no UI code, from two places. Each shows as a button under
-**Actions** beside the command it runs (its hotkey works while the pane has focus); pressing it runs
-it as the coordinator's own Bash call (the press as the user's consent, in a subshell that `cd`s to the project root,
+**Actions** beside the full command it runs (its hotkey works while the pane has focus); pressing it runs
+it as a Bash call in the coordinator's session (the press is the approval, with no prompt after it: [pane.md](pane.md#handed-over-commands); in a subshell that `cd`s to the project root,
 `swarm config root`), shows `✓`/`✗`, the label and the
-last line it printed, then refreshes the pane. One runs at a time, for up to 5 minutes. A refused one goes to the coordinator to run itself ([pane.md](pane.md#project-actions)).
+last line it printed, then refreshes the pane. One runs at a time, for up to 5 minutes. One a hook's `deny` refuses goes to the coordinator to run itself ([pane.md](pane.md#project-actions)).
 
 1. **`.claude/coordinator-actions.json`** in the project root, a list:
    ```json
