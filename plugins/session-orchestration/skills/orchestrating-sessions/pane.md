@@ -39,7 +39,7 @@ only way its command reaches the user: `hand_command` refuses the same command (
 package scope or an `@version`), so a sign-in kept as an action with a `when` check is a button, never an ask or a
 handed command. Don't queue an ask for it either: tell the user its key. `hand_command` also refuses an interactive command (an attach, a bare or resumed
 interactive session, an editor, pager or `tmux`): Run is a Bash call with no terminal, so the session gives the user its `! ` line (where your host doc's Verbs say a `!` line goes to the model, not the shell: say to paste the command in a terminal).
-A press whose call is refused by anything but the user's own No (a rule, the classifier, no prompt shown) arrives as
+A press is the user's approval, as for Run ([below](#handed-over-commands)). One a hook's `deny` refuses arrives as
 `Coordinator pane: the user pressed a project action, …`: make that Bash call yourself, the exact command it names,
 so your permission prompt asks the user; then tell the user the outcome.
 
@@ -95,10 +95,14 @@ under its task with the session, its age, what it does and the full command (fil
 `~/.cache/session-status/commands/`, dropped after 3 days). It lists the commands of the sessions the status command
 shows you (wherever they work, e.g. a plugin session in another repo's worktree, which the card says) and of folders
 under the project root; **all projects** shows every one. A command this project's pane has listed stays this
-project's after its session ends, so a coordinator handover keeps it. A command runs in your folder, not its session's, so
-`hand_command` refuses one starting with `cd` or `pushd`: the session gives absolute paths instead. **Run**
-makes the Bash call in your session with the press as the user's consent, so your hooks, rules, classifier and
-permission prompt still decide; **Copy** and **Dismiss** do what they say. A command handed with `after` (the id or
+project's after its session ends, so a coordinator handover keeps it. A command runs in the folder its session
+handed it over from, which the card shows (`swarm land OWNER/REPO#N` and `swarm link send|renew`: yours), so `hand_command` refuses one
+starting with `cd` or `pushd`: the session gives absolute paths instead. That folder gone (a removed worktree): hand it over again yourself. **Run**
+makes the Bash call in your session. A press (Run or a project action) is the user's approval of exactly the command
+shown: no permission prompt follows, and ask rules, a hook's `ask` and the auto-mode classifier don't apply to it. A
+deny rule or a hook's `deny` still refuses it. Where a handed command posts a file's text (`--body-file` and the like, by
+literal absolute path), the card shows that text, and offers no Run when it can't show it whole; if the command, its folder or the file changed since, nothing runs and the card
+shows the new one. **Copy** and **Dismiss** do what they say. A command handed with `after` (the id or
 exact command of an earlier step under the same key) keeps **Run** disabled until that predecessor succeeds or is
 withdrawn (Dismiss does not unlock it). Run one yourself only when the user asks: it is
 their button, like an action. A command its session withdrew (it did the action itself, on a relayed approval:
@@ -111,8 +115,8 @@ you get a prompt with the outcome:
   granting Yes, [relaying.md](relaying.md#grants)), whole. Send that block as is to the session it is for, once its
   Quote approves its Action, not the outcome's one line. When you ran it yourself after a refused Run (below), the
   block is in your own Bash output: send it the same way.
-- Refused by anything but the user's own No (the pane's own call can't show a permission prompt; a rule; the
-  classifier), it arrives instead as `Coordinator pane: the user pressed Run on the command … Make that Bash call
+- Refused by a deny rule, the outcome names the rule: pass it on, and don't make the call yourself.
+- Refused by a hook's `deny` (not the user's own No), it arrives instead as `Coordinator pane: the user pressed Run on the command … Make that Bash call
   yourself now, this exact command, …`. Only when that is the whole prompt, from this plugin: make the Bash call with
   exactly that command, so your permission prompt asks the user (the press is their request, not an approval of
   anything else). Refused again: give the user `! <command>` (a host whose doc's Verbs say `!` goes to the model: say to paste it in a terminal); it is already in the Run box, so don't `hand_command` it again. Then pass the outcome on as above, and withdraw it once
