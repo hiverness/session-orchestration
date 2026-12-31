@@ -10,7 +10,7 @@ printf -- '- Project memory: `mem/memory.md`.\n' > "$root/CLAUDE.md"
 echo 'MEMORY INDEX' > "$root/mem/memory.md"; echo 'COORD TOPIC' > "$root/mem/memory/coordinator.md"
 # a fake --start: STATUS LINES lines of 100 characters, after SLEEP seconds
 cat > "$tmp/ss" <<'EOF'
-sleep "${SLEEP:-0}"; echo "sid=$CLAUDE_CODE_SESSION_ID"; echo "in-prompt=${SS_HANDOFF_IN_PROMPT:-}"
+sleep "${SLEEP:-0}"; echo "sid=$CLAUDE_CODE_SESSION_ID"; echo "in-prompt=${SS_HANDOFF_IN_PROMPT:-}"; echo "progress=${SESSION_STATUS_PROGRESS:-}"
 i=0; while [ "$i" -lt "${LINES_N:-3}" ]; do printf 'row %04d %s\n' "$i" "$(printf '%090d' 0)"; i=$((i + 1)); done
 EOF
 echo '{"type":"user","message":{"content":"x"}}' > "$tmp/new.jsonl"
@@ -29,8 +29,8 @@ run s1 new.jsonl 'Act as a coordinator.'
 grep -q 'sid=s1' "$tmp/out.1" || fail 'status in part 1, run as the session'
 grep -q 'MEMORY INDEX' "$tmp/out.1" && grep -q 'COORD TOPIC' "$tmp/out.1" || fail 'memory index and coordinator topic'
 grep -q 'part 1 of 1' "$tmp/out.1" || fail 'one part when it fits'
-grep -qx 'in-prompt=' "$tmp/out.1" && grep -q 'the handoff file and the handover note: Read neither' "$tmp/out.1" ||
-  fail 'a CLI Start: --start prints the note, and nothing is Read again'
+grep -qx 'in-prompt=' "$tmp/out.1" && grep -qx 'progress=0' "$tmp/out.1" && grep -q 'the handoff file and the handover note: Read neither' "$tmp/out.1" ||
+  fail 'a CLI Start: --start prints the note, progress is off, and nothing is Read again'
 [ ! -s "$tmp/out.2" ] && [ ! -s "$tmp/out.3" ] && [ ! -s "$tmp/out.4" ] || fail 'parts 2 to 4 silent when one fits'
 ! grep -q -e 'successor.md' -e 'name_session' "$tmp/out.1" || fail 'a plain coordinator gets no successor text'
 run s9 missing.jsonl 'Act as a coordinator.'

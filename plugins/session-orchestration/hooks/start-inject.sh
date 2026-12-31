@@ -68,7 +68,7 @@ if [ "$part" = 1 ]; then
   find "$d" -maxdepth 1 -name 'start-*' -mtime +3 -delete 2>/dev/null
   set -m   # its own process group: a run past the budget (or the hook's end) goes on; --start may be migrating files
   # off the hook's stdout and stderr: Claude Code reads them to their end, so a run holding them times out every part
-  (CLAUDE_CODE_SESSION_ID=$sid SS_HANDOFF_IN_PROMPT=${named:+1} bash "$ss" coord start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
+  (CLAUDE_CODE_SESSION_ID=$sid SESSION_STATUS_PROGRESS=0 SS_HANDOFF_IN_PROMPT=${named:+1} bash "$ss" coord start > "$out" 2>&1; echo "$?" > "$out.rc.tmp"; mv -f "$out.rc.tmp" "$out.rc") </dev/null >/dev/null 2>&1 & set +m
   while [ ! -e "$out.rc" ] && (( SECONDS < budget )); do sleep 0.5; done
   root=$(find_root)
   mem=$(memory_path "$root")

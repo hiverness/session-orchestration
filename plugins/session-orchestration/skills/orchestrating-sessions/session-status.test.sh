@@ -650,6 +650,16 @@ out=$(run); [ "$(head -1 <<<"$out")" = "adapter tasks failed (exit 2): oops: bad
 printf '#!/bin/sh\necho "fix: Sign in → gh auth login"; exit 2\n' > "$root/.claude/session-status-adapter"
 [ "$(run ABC-12 | tail -1)" = "fix: Sign in → gh auth login" ] || { echo "exit 2 fix line: $(run ABC-12)"; exit 1; }
 mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
+# Parallel full sweeps never race on shared cache temp files (.rows, .owners, .agents; issue 775).
+e=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
+for i in 1 2 3 4 5 6; do
+  run >/dev/null 2>"$tmp/par1.$i" & p1=$!
+  run >/dev/null 2>"$tmp/par2.$i" & p2=$!
+  wait "$p1" && wait "$p2" || { echo "parallel status exit ($i): $(cat "$tmp/par1.$i" "$tmp/par2.$i")"; exit 1; }
+  [ ! -s "$tmp/par1.$i" ] && [ ! -s "$tmp/par2.$i" ] || { echo "parallel status stderr ($i): $(cat "$tmp/par1.$i" "$tmp/par2.$i")"; exit 1; }
+done
+[ -f "$e.rows" ] && [ -f "$e.owners" ] && [ -f "$e.agents" ] && [ -z "$(ls "$e".rows.* "$e".owners.* "$e".agents.* 2>/dev/null)" ] ||
+  { echo "parallel status cache files: $(ls "$e".* 2>/dev/null)"; exit 1; }
 fi
 
 if section changes; then
@@ -2449,7 +2459,7 @@ rm -r "$u" "$root/.claude/coordination.local.json"; run --changes >/dev/null
 p=$(pof "$(cd "$root" && pwd -P)"); mkdir -p "$p"; echo "{\"layout\": $(sed -n 's/^LAYOUT=//p' "$here/../../lib.sh")}" > "$p/setup.json"
 echo old > "$root/replies/ABC-48.md"; echo 'Live: none.' > "$root/replies/coordinator-handover.md"
 touch -t 202601010000 "$root/replies/ABC-48.md"; sleep 1; printf 'ABC-49 · proj · done\nmore\n' > "$root/replies/ABC-49.md"
-out=$(run --start ABC-12) && [ "$(grep '^## ' <<<"$out" | sed 's/ (.*//')" = "$(printf '## Status\n## Handoff file\n## Handover\n## Purpose\n## Replies written since the handover\n## Coordination config')" ] &&
+out=$(run --start ABC-12) && [ "$(grep '^## ' <<<"$out" | sed 's/ (.*//')" = "$(printf '## Handover\n## Handoff file\n## Purpose\n## Replies written since the handover\n## Coordination config\n## Status')" ] &&
   grep -q '^ABC-12 ' <<<"$out" && grep -qx '(none: the adapter gives no pending text)' <<<"$out" && [ "$(grep -cx 'Live: none.' <<<"$out")" = 1 ] &&
   [ "$(grep -A9 '^## Replies' <<<"$out" | grep -c '\.md: ')" = 1 ] && grep -qx '[0-9-]* [0-9:]*  ABC-49.md: ABC-49 · proj · done' <<<"$out" &&
   grep -A1 '^## Coordination config' <<<"$out" | grep -q '^active: ' || { echo "--start: $out"; exit 1; }
@@ -2496,17 +2506,18 @@ out=$(run --start)
 [ "$(sed -n '/^## Ended while/,/^## /p' <<<"$out" | grep -v '^## \|^$')" = "$(printf '  "one" (e1e1e1e1) · status row ABC-60\n  "ABC-62-x" (e2e2e2e2) · handoff file (ABC-62)\nOne ask for them all, key resume-after-restart (resuming.md, After a restart); on its yes: session-status --resume-ended e1e1e1e1 e2e2e2e2')" ] ||
   { echo "--start, ended sessions: $out"; exit 1; }
 setacct cfg "$(failed "$e3" three)"; [ -z "$(run --start | grep '^## Ended')" ] || { echo "--start listed an ended session with no open task row"; exit 1; }
-# --start flags a handoff entry marked done (any case), over 300 bytes or run onto an indented line. These pass: a
-# short one, "not done yet", an indented line after a plain one (it ends the entry), one under a heading after them.
-long=$(printf 'x%.0s' $(seq 310))
-printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "- 2026-12-01 ABC-63 (abc): merged. Done." "- ABC-68: merged, done" "- ABC-64: waits on you" "- ABC-70: not done yet" "- ABC-65: log" "  step two" "- ABC-71: waits" "Notes:" "  detail" "- ABC-66: %s" "## Rules" "- ABC-67: Done" ;; *) exit 2 ;; esac\n' "$long" > "$root/.claude/session-status-adapter"
+# --start flags a handoff entry marked done (any case), over 300 characters or run onto an indented line. These pass: a
+# short one, 200 Cyrillic letters (>400 bytes, <=300 characters), "not done yet", an indented line after a plain one (it ends the entry), one under a heading after them.
+long=$(printf 'x%.0s' $(seq 310)); cyr=$(printf 'щ%.0s' $(seq 200))
+printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "- 2026-12-01 ABC-63 (abc): merged. Done." "- ABC-68: merged, done" "- ABC-64: waits on you" "- ABC-70: not done yet" "- ABC-72: %s" "- ABC-65: log" "  step two" "- ABC-71: waits" "Notes:" "  detail" "- ABC-66: %s" "## Rules" "- ABC-67: Done" ;; *) exit 2 ;; esac\n' "$cyr" "$long" > "$root/.claude/session-status-adapter"
 out=$(run --start)
-[ "$(sed -n '/^Handoff entries past one short line/,/^$/p' <<<"$out" | grep '^  \* ')" = "$(printf '  * "ABC-63": says done\n  * "ABC-68": says done\n  * "ABC-65": 2 lines\n  * "ABC-66": 320 bytes')" ] &&
+[ "$(sed -n '/^Handoff entries past one short line/,/^$/p' <<<"$out" | grep '^  \* ')" = "$(printf '  * "ABC-63": says done\n  * "ABC-68": says done\n  * "ABC-65": 2 lines\n  * "ABC-66": 320 characters')" ] &&
+  grep -qF -- "- ABC-72: $cyr" <<<"$out" &&
   grep -q '^Handoff entries past one short line (delete a finished one; ' <<<"$out" || { echo "--start, long handoff entries: $out"; exit 1; }
 # (The log is under a heading with no entry above it: no entries, so nothing is flagged.)
 keep=$out; printf '#!/bin/sh\ncase $1 in pending) printf "%%s\\n" "## Log" "- ABC-1: Done." ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
 out=$(run --start); grep -q 'no entry, under "Log"' <<<"$out" && ! grep -q '^Handoff entries past one short line' <<<"$out" || { echo "--start flagged a log line: $out"; exit 1; }; out=$keep
-# Each entry prints once, cut at 300 bytes; past 10 flagged ones, a count.
+# Each entry prints once, cut at 300 characters; past 10 flagged ones, a count.
 [ "$(grep -c '^- ABC-64: waits on you' <<<"$out")" = 1 ] && [ "$(grep -c 'x\{200\}' <<<"$out")" = 1 ] && [[ $out != *"${long:0:301}"* ]] || { echo "--start, an entry twice or whole: $out"; exit 1; }
 printf '#!/bin/sh\ncase $1 in pending) for i in $(seq 12); do echo "- 2026-12-01 E-$i: x. Done."; done ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
 out=$(run --start); [ "$(grep -c '^  \* "E-.*": says done$' <<<"$out")" = 10 ] && grep -qx '  (and 2 more)' <<<"$out" || { echo "--start, 12 flagged entries: $out"; exit 1; }
@@ -2515,6 +2526,32 @@ echo '{"pending": {"file": "pend.md"}}' > "$root/.claude/coordination.local.json
 grep -q '^Handoff entries past one short line (archive a finished one: session-status --pending-done LABEL -- REASON; ' <<<"$(run --start)" ||
   { echo "--start, long handoff entries with pending.file: $(run --start)"; exit 1; }
 rm "$root/.claude/coordination.local.json" "$root/pend.md"
+# --start prints cheap sections and the last saved rows before a slow sweep finishes, and reports cold-scan progress (issue 774).
+e=$tmp/.cache/session-status/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
+mkdir -p "${e%/*}"; echo 'ABC-99    Open           no-wt | sess:— | Saved task' > "$e.rows"
+echo 'Carry on.' > "$root/replies/coordinator-handover.md"
+rm -f "$tmp/start.go"
+printf '#!/bin/sh\ncase $1 in tasks) n=0; while [ ! -e "%s/start.go" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n+1)); done; printf "ABC-12\\tOpen\\tFresh\\t\\n" ;; pending) echo "- ABC-12: waits" ;; *) exit 2 ;; esac\n' "$tmp" > "$root/.claude/session-status-adapter"
+run --start > "$tmp/start.live" 2>&1 & spid=$!
+for _ in $(seq 1 100); do grep -q '^## Status$' "$tmp/start.live" 2>/dev/null && break; sleep 0.1; done
+mid=$(cat "$tmp/start.live"); still=0; kill -0 "$spid" 2>/dev/null && still=1
+: > "$tmp/start.go"
+wait "$spid"; fin=$(cat "$tmp/start.live")
+[ "$still" = 1 ] && grep -q '^## Handover (' <<<"$mid" && grep -q 'Carry on\.' <<<"$mid" && grep -q '^## Handoff file$' <<<"$mid" &&
+  grep -q '^## Saved status (as of ' <<<"$mid" && grep -q '^ABC-99 ' <<<"$mid" && ! grep -q '^ABC-12 ' <<<"$mid" &&
+  grep -q '^ABC-12 ' <<<"$fin" || { echo "--start streaming before sweep (still=$still): $mid"; exit 1; }
+rm -f "$root/replies/coordinator-handover.md" "$tmp/start.live" "$tmp/start.go"
+# Cold transcript scan prints scanning N/M to stderr; warm rerun and SESSION_STATUS_PROGRESS=0 print none.
+for i in 1 2 3 4 5 6 7 8 9; do echo "{\"type\":\"user\",\"message\":{\"content\":\"Work on ABC-8$i\"}}" > "$proj/aa00000$i-1111-2222-3333-444444444444.jsonl"; done
+rm -rf "$e.scan"
+printf '#!/bin/sh\ncase $1 in tasks) printf "ABC-12\\tOpen\\tFresh\\t\\n" ;; *) exit 2 ;; esac\n' > "$root/.claude/session-status-adapter"
+SESSION_STATUS_PROGRESS=0 SESSION_STATUS_PROGRESS_S=0 run --start >/dev/null 2>"$tmp/prog0"
+rm -rf "$e.scan"
+SESSION_STATUS_PROGRESS_S=0 run --start >/dev/null 2>"$tmp/prog1"
+SESSION_STATUS_PROGRESS_S=0 run --start >/dev/null 2>"$tmp/prog2"
+! grep -q '^scanning ' "$tmp/prog0" && grep -qE '^scanning 8/[0-9]+$' "$tmp/prog1" && ! grep -q '^scanning ' "$tmp/prog2" ||
+  { echo "--start scan progress: off=$(cat "$tmp/prog0") cold=$(cat "$tmp/prog1") warm=$(cat "$tmp/prog2")"; exit 1; }
+rm -f "$proj"/aa00000[1-9]-1111-2222-3333-444444444444.jsonl "$tmp/prog0" "$tmp/prog1" "$tmp/prog2"
 mv "$tmp/adapter.keep" "$root/.claude/session-status-adapter"
 # e2's name is taken by a copy resumed by hand that has retired since (no process): still a duplicate.
 setacct cfg "$(failed "$e1" one),$(failed "$e2" ABC-62-x),$(sess "$e5" ABC-62-x '' null),$(sess "$e3" three idle 1)"; calls >/dev/null
@@ -4913,7 +4950,7 @@ rr=$here/../retro/retro-run; rr=$(cd "${rr%/*}" && pwd)/retro-run
   { echo "migrate (g5) list: $out"; exit 1; }
 # --start runs it first and shows the open asks above the status
 out=$(cd "$m" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH "$here/session-status" --start 2>&1) || :
-[ "$(grep '^## ' <<<"$out" | head -2 | sed 's/ (.*//' | paste -sd, -)" = '## Migration,## Status' ] && grep -q '^\[m1 ask\]' <<<"$out" &&
+[ "$(grep '^## ' <<<"$out" | head -2 | sed 's/ (.*//' | paste -sd, -)" = '## Migration,## Handover' ] && grep -q '^\[m1 ask\]' <<<"$out" &&
   [ "$(lst "$m"; lst "$pm"; cat "$tmp/crontab")" = "$before" ] || { echo "migrate (g5) --start: $out"; exit 1; }
 # --apply: an open id only, never a hand one; --dry-run writes nothing
 rc=0; out=$(init "$m" --migrate --apply=h1) || rc=$?; [ "$rc" = 2 ] && grep -q '^h1: no --apply' <<<"$out" || { echo "migrate (g5) apply hand: $rc $out"; exit 1; }
@@ -6097,7 +6134,7 @@ cp "$proj/$cid.jsonl" "$tmp/cid.jsonl"; sed 's/(aaaaaaaa)/(bbbbbbbb)/' "$tmp/cid
 [ "$(ap --approvals)" = "${want%%$'\n'*}" ] || { echo "--approvals, chain stopped: $(ap --approvals 2>&1)"; exit 1; }
 cp "$tmp/cid.jsonl" "$proj/$cid.jsonl"
 # --start: only the newest answer on a key, not relayed
-out=$(ap --start) || :; [[ $out == *$'\n## Approvals still to act on (relay one: session-status --relay KEY ACTION)\nABC-11: Yes, merge ABC-11. Asked: Merge PR #5? · 21h left\n(3 done or stale: session-status --approvals lists them all)\n'* ]] ||
+out=$(ap --start) || :; [[ $out$'\n' == *$'\n## Approvals still to act on (relay one: session-status --relay KEY ACTION)\nABC-11: Yes, merge ABC-11. Asked: Merge PR #5? · 21h left\n(3 done or stale: session-status --approvals lists them all)\n'* ]] ||
   { echo "--start, approvals: $out"; exit 1; }
 # The newest live answer, an answer in the predecessor: verified, then relayed as is.
 out=$(ap --relay ABC-11 'merge PR #5' 2>"$tmp/err") && [ "$out" = "$(blk 'ABC-11: Yes, merge ABC-11. Asked: Merge PR #5?' 'merge PR #5' "$cid")" ] &&

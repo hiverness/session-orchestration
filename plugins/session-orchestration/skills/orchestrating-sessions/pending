@@ -7,7 +7,7 @@
 # Entries: the `- ` lines up to the first heading after them, or to a log's heading (ends, below) with none above it; a
 # plain line between them is skipped (the pane's rule); an indented line continues the entry above: it is part of its
 # LINE, joined by a space. LABEL: the entry after its date, up to the first ` (` or `:`; SLUG: LABEL with each run of anything but A-Za-z0-9._- as one `-`, at most
-# 60 characters (pending-diff.jq has the same rules).
+# 60 characters, or `entry-<8 hex>` from a hash of LABEL when no A-Za-z0-9 is left (pending-diff.jq has the same rules).
 #   pending hook                 PostToolUse, every tool: when FILE changed since the last look (its mtime and
 #                                size), appends each new entry line to its history, archives each entry gone from FILE
 #                                with reason unknown, then tidies. A stat and nothing more when it didn't change. A new
@@ -16,13 +16,13 @@
 #                                entry's text): its files to the archive, the index line, the line out of FILE, each a
 #                                copy swapped in with mv, in that order.
 #   pending add [--replace] 'LABEL: TEXT'   a new entry dated today, after the last one, with no Read of FILE. Refused
-#                                (exit 2): no LABEL, over 300 bytes, or a LABEL an entry has. --replace archives that
+#                                (exit 2): no LABEL, over 298 characters, or a LABEL an entry has. --replace archives that
 #                                one (reason: replaced) and puts the new one in its place.
 #   pending tidy [--net]         archives the entries that say themselves they are over (over): `Drop after DATE` at
 #                                the end, DATE past; `done` with nothing else to do in the text; with --net also
 #                                `Drop once [OWNER/REPO]#N merged` at the end, once gh says so. Only an entry of one line; any other stays.
 #   pending brief [SKIP]         stdin, a handoff text, for a context: the entries on the user first, then the newest,
-#                                each cut at 300 bytes, 10,000 in all, and how to print the rest. Changes nothing. It is
+#                                each cut at 300 characters, 10,000 bytes in all, and how to print the rest. Changes nothing. It is
 #                                printed in place of FILE, so `- ` lines under a later heading that is no log's show
 #                                too, headed [HEADING], with a word that no command here takes them; it names the
 #                                headings of what it leaves out.
@@ -47,9 +47,15 @@ case $0 in /*) here=${0%/*} ;; *) here=$(cd "$(dirname "$0")" && pwd) ;; esac
 if [ "${1:-}" = brief ]; then
   show='swarm pending show' drop='swarm pending done'; [ -z "${SWARM_OLD:-}" ] || show='session-status --pending' drop=--pending-done   # lib.sh, not sourced yet
   LC_ALL=C exec awk -v show="$show" -v drop="$drop" -v ends="$ends" -v skip="${2:-0}" -v each=300 -v max=10000 '
+    function ulen(s,  t) { t = s; gsub(/[\200-\277]/, "", t); return length(t) }
+    # at most n characters, UTF-8 safe (non-continuation bytes)
+    function clip(s, n,  i, c, L) { if (ulen(s) <= n) return s
+      L = length(s); c = 0
+      for (i = 1; i <= L; i++) if (substr(s, i, 1) !~ /^[\200-\277]/) if (++c > n) break
+      cuts++; return substr(s, 1, i - 1) "…" }
     # at most n bytes, back to a character start (no UTF-8 continuation byte after the cut)
-    function clip(s, n) { if (length(s) <= n) return s
-      while (n > 0 && substr(s, n + 1, 1) ~ /^[\200-\277]/) n--; cuts++; return substr(s, 1, n) "…" }
+    function bclip(s, n) { if (length(s) <= n) return s
+      while (n > 0 && substr(s, n + 1, 1) ~ /^[\200-\277]/) n--; return substr(s, 1, n) }
     { all = all $0 "\n"; gsub(/\t/, " ") }   # a tab reads as a space, as in entries()
     # h: in a log, by its heading level; a deeper heading is still that log
     /^#/ { c = 0; match($0, /^#+/); v = RLENGTH; if (h && v > h) next
@@ -61,13 +67,13 @@ if [ "${1:-}" = brief ]; then
     { c = 0 } /^[[:space:]]*$/ { next }
     !n && !h && pre < 5 { P[++pre] = $0; next } { other++; if (!(top in T)) { T[top]; under = under (under == "" ? "" : ", ") "\"" clip(top, 60) "\"" } }
     END {
-      if (!n && !logs) { printf "%s", substr(all, 1, max); if (length(all) > max) print "\n(cut at " max " bytes: " show " prints it whole)"; exit }
+      if (!n && !logs) { printf "%s", bclip(all, max); if (length(all) > max) print "\n(cut at " max " bytes: " show " prints it whole)"; exit }
       for (i = 1; i <= n; i++) K[i] = (tolower(E[i]) ~ /(^|[^a-z0-9_])(the user|on you|your call)([^a-z0-9_]|$)/ ? "1" : "0") K[i]
       for (i = 1; i <= n; i++) { for (j = i; j > 1 && K[O[j - 1]] <= K[i]; j--) O[j] = O[j - 1]; O[j] = i }
       if (!skip) for (i = 1; i <= pre; i++) print clip(P[i], each)
       for (i = skip + 1; i <= n; i++) { s = clip(E[O[i]], each); if (sum && sum + length(s) > max) break; print s; sum += length(s) + 1 }
       if (i <= n) printf "(%d of %d entries not shown: %s --brief %d prints the next)\n", n - i + 1, n, show, i - 1
-      if (cuts) print "(… ends a line cut at " each " bytes: grep its label in the file when you need the rest)"
+      if (cuts) print "(… ends a line cut at " each " characters: grep its label in the file when you need the rest)"
       if (below && !skip) print "(an entry headed [HEADING] is below a later heading, where " drop ", its Drop words and the pane miss it: move it up to the others)"
       if (other) printf "(%d more lines that are no entry, under %s: a log or notes in the file)\n", other, clip(under, each) }'
 fi
@@ -114,19 +120,87 @@ mkdir -p "$C"
 now() { date '+%Y-%m-%d %H:%M'; }
 who=${sid:-${CLAUDE_CODE_SESSION_ID:-}}; who=${who:0:8}; who=${who:-user}
 
+# slug LABEL: each run outside A-Za-z0-9._- as -, up to 60 characters; with no A-Za-z0-9 left, entry-<8 hex> from
+# a 32-bit DJB2 hash of LABEL bytes (pending-diff.jq computes the same).
+slug_awk='function slug(l,  s, i, h) {
+    if (l == "") l = "entry"
+    s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); s = substr(s, 1, 60)
+    if (s ~ /[A-Za-z0-9]/) return s
+    if (!ord_ready) { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; ord_ready = 1 }
+    h = 5381; for (i = 1; i <= length(l); i++) h = (h * 33 + ord[substr(l, i, 1)]) % 4294967296
+    return sprintf("entry-%08x", h)
+  }'
+slug_of() { S=$1 LC_ALL=C awk "$slug_awk"' BEGIN { print slug(ENVIRON["S"]) }'; }
+
 # entries FILE: LABEL<TAB>SLUG<TAB>LINE (LINE without its `- `, its continuation lines joined on) per entry. LABEL is
-# the first line's; one with no A-Za-z0-9._- (another script) has the SLUG `entry`. entries FILE whole: one-line entries
+# the first line's; one with no A-Za-z0-9 gets a hashed `entry-<8 hex>` SLUG. entries FILE whole: one-line entries
 # only: a line below, up to the next entry or heading, may say what is still to do, or the mark may be that line's alone.
 entries() {
-  awk -v ends="$ends" -v whole="${2:-}" 'function flush() { if (c && !(o && whole != "")) print (l == "" ? "entry" : l) "\t" (s == "" ? "entry" : substr(s, 1, 60)) "\t" line; c = b = o = 0 }
-    { gsub(/\t/, " ") }   # a tab separates the output; so `-<TAB>` starts an entry too, in every reader of FILE
+  LC_ALL=C awk -v ends="$ends" -v whole="${2:-}" "$slug_awk"'
+    function flush() { if (c && !(o && whole != "")) print (l == "" ? "entry" : l) "\t" slug(l) "\t" line; c = b = o = 0 }
+    { gsub(/\t/, " ") }   # a tab separates the output; so -<TAB> starts an entry too, in every reader of FILE
     /^- / { flush(); c = e = 1; line = substr($0, 3); l = line; sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
-      i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1)
-      s = l; gsub(/[^A-Za-z0-9._-]+/, "-", s); gsub(/^-+|-+$/, "", s); next }
+      i = index(l, " ("); j = index(l, ":"); k = (i && (!j || i < j)) ? i : j; if (k) l = substr(l, 1, k - 1); next }
     c && /^[[:space:]]*$/ { b = 1; next }
     c && !/^#/ && (b || !/^[[:space:]]/) { b = o = 1; next }   # a plain line (the Rules: line under a new entry) is skipped, as parsePending does
     c && /^[[:space:]]+[^[:space:]]/ { x = $0; sub(/^[[:space:]]+/, "", x); line = line " " x; o = 1; next }
     { flush() } /^#/ && (e || $0 ~ ends) { exit } END { flush() }' "$1" 2>/dev/null
+}
+# legacy_history_sole SLUG: 0 when $D/entry.history.md doesn't exist or every header/entry line in it hashes to SLUG
+# (never shared with another pre-upgrade non-Latin label).
+legacy_history_sole() {
+  [ -f "$D/entry.history.md" ] || return 0
+  LC_ALL=C awk -v want="$1" "$slug_awk"'
+    { gsub(/\t/, " ") }
+    /^# .*: history$/ { l = substr($0, 3, length($0) - 11); if (slug(l) != want) bad = 1; next }
+    /^- [0-9-]+ [0-9:]+ \([^)]*\) / {
+      t = $0; sub(/^- [0-9-]+ [0-9:]+ \([^)]*\) /, "", t)
+      if (t ~ /^resolved: /) next
+      sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", t)
+      i = index(t, " ("); j = index(t, ":"); k = (i && (!j || i < j)) ? i : j; if (k) t = substr(t, 1, k - 1)
+      if (slug(t) != want) bad = 1
+    }
+    END { exit bad + 0 }' "$D/entry.history.md"
+}
+# legacy_entry SLUG: 0 when SLUG is a hashed slug (entry-<8 hex>), no open entry has literal slug "entry", and a
+# pre-upgrade $D/entry.{md,history.md} exists. Sets legacy_sole=1 when SLUG is the sole open hashed slug (and any
+# $D/entry.history.md holds only SLUG's lines), else 0; sets legacy_paths to the present $DN/entry.* files.
+legacy_entry() {
+  local sl=$1 slugs hashed
+  legacy_sole=0 legacy_paths=
+  [[ $sl =~ ^entry-[0-9a-f]{8}$ ]] || return 1
+  [ -f "$D/entry.md" ] && legacy_paths="$DN/entry.md"
+  [ -f "$D/entry.history.md" ] && legacy_paths="${legacy_paths:+$legacy_paths, }$DN/entry.history.md"
+  [ -n "$legacy_paths" ] || return 1
+  slugs=$(entries "$P" | cut -f2)
+  [ "$(grep -cixF -- entry <<<"$slugs")" = 0 ] || return 1
+  hashed=$(grep -E '^entry-[0-9a-f]{8}$' <<<"$slugs" | sort -u)
+  if [ "$hashed" = "$sl" ] && legacy_history_sole "$sl"; then legacy_sole=1; fi
+  return 0
+}
+# adopt_legacy CUR [OLD]: under lock, moves pre-upgrade $D/entry.{md,history.md} to $D/$sl.* when one hashed slug owns
+# them exclusively (no literal "entry" slug, no second hashed slug in CUR or OLD, and entry.history.md isn't shared).
+adopt_legacy() {
+  local cur=$1 old=${2:-} slugs hashed old_slugs old_hashed sl
+  [ -f "$D/entry.md" ] || [ -f "$D/entry.history.md" ] || return 0
+  slugs=$(cut -f2 "$cur" 2>/dev/null)
+  [ "$(grep -cixF -- entry <<<"$slugs")" = 0 ] || return 0
+  hashed=$(grep -E '^entry-[0-9a-f]{8}$' <<<"$slugs" | sort -u)
+  if [ -n "$old" ] && [ -f "$old" ]; then
+    old_slugs=$(cut -f2 "$old" 2>/dev/null)
+    [ "$(grep -cixF -- entry <<<"$old_slugs")" = 0 ] || return 0
+    old_hashed=$(grep -E '^entry-[0-9a-f]{8}$' <<<"$old_slugs" | sort -u)
+    if [ -z "$hashed" ]; then hashed=$old_hashed
+    elif [ -n "$old_hashed" ] && [ "$old_hashed" != "$hashed" ]; then return 0
+    fi
+  fi
+  [ "$(grep -c . <<<"$hashed")" = 1 ] || return 0
+  sl=$hashed
+  legacy_history_sole "$sl" || return 0
+  [ ! -f "$D/entry.history.md" ] || [ -f "$D/$sl.history.md" ] || mv "$D/entry.history.md" "$D/$sl.history.md"
+  if [ -f "$D/entry.md" ] && [ ! -f "$D/$sl.md" ]; then
+    mv "$D/entry.md" "$D/$sl.md" && pointer "$sl"
+  fi
 }
 # The lock FILE's writers share (this hook in every session, done, seed). ponytail: one lock per FILE, stale after a minute.
 lock() {
@@ -287,6 +361,7 @@ update() {
   local k l sl line f t; t=$(now)
   look || return 0   # FILE gone for a moment (an editor's save): nothing left it
   entries "$s.snap.$$" > "$s.cur"; entries "$s.snap" > "$s.old"
+  adopt_legacy "$s.cur" "$s.old"
   # A SLUG with one entry before and one now, of the same LABEL, was reworded (its history has both). Under one several entries share, which
   # one left can't be told from a rewording, so every gone line is archived, before the new ones start the next history.
   awk -F'\t' -v cur="$s.cur" -v old="$s.old" 'BEGIN {
@@ -331,8 +406,8 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
     new=${1:-}; new=${new#- }; [[ $new =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\  ]] || new="$(date +%Y-%m-%d) $new"
     [ $# = 1 ] && [[ $new != *$'\n'* && $new != *$'\t'* && ${new:11} =~ ^[^:\ ][^:]*:\ *[^\ ] ]] ||
       { echo "usage: ${O_pending_add:-swarm pending add} [--replace] 'LABEL: what waits, on whom' (one line)"; exit 2; }
-    b=$(printf %s "$new" | wc -c | tr -d ' ')
-    [ "$b" -le 298 ] || { echo "not added: $b bytes, over 298: cut it to what waits and on whom (detail goes in a replies file it names)"; exit 2; }
+    c=$(S=$new LC_ALL=C awk 'BEGIN { s = ENVIRON["S"]; gsub(/[\200-\277]/, "", s); print length(s) }')
+    [ "$c" -le 298 ] || { echo "not added: $c characters, over 298: cut it to what waits and on whom (detail goes in a replies file it names)"; exit 2; }
     l=$(entries <(printf -- '- %s\n' "$new") | cut -f1)
     lock || { echo "$rel is locked by another writer; try again"; exit 1; }
     update
@@ -357,7 +432,7 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
     [ -n "$label" ] && [ -n "$reason" ] || { echo "usage: ${O_pending_done:-swarm pending done} LABEL [--] REASON"; exit 2; }
     lock || { echo "$rel is locked by another writer; try again"; exit 1; }
     update   # catch up first, so the history has the current wording
-    sl=$(sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g' <<<"$label" | cut -c1-60)
+    sl=$(slug_of "$label")
     hits=$(entries "$P" | L=$label awk -F'\t' '$1 == ENVIRON["L"]')
     # before the prefix: "ABC-1", archived by its own mark, is not "ABC-1 follow-up"
     [ -n "$hits" ] || [ -f "$D/$sl.history.md" ] || [ ! -f "$A/$sl.history.md" ] ||
@@ -375,9 +450,12 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
       *) echo "$label matches several entries in $rel; give one label exactly, or the start of its text:"; cut -f3- <<<"$hits" | sed 's/^/  /'; exit 2 ;;
     esac
     IFS=$'\t' read -r l sl line <<<"$hits"
+    shared_leg=
+    if legacy_entry "$sl" && [ "$legacy_sole" = 0 ]; then shared_leg=$legacy_paths; fi
     retire "$l" "$sl" "$line" "$reason" || { echo "couldn't archive $l, so it stays in $rel"; exit 1; }
     update
-    echo "archived $l → ${AI#"$ROOT"/} ($AN/$sl.history.md)" ;;
+    echo "archived $l → ${AI#"$ROOT"/} ($AN/$sl.history.md)"
+    [ -z "$shared_leg" ] || echo "shared pre-upgrade file left in place: $shared_leg" ;;
   detail)
     [ -n "${2:-}" ] || { echo "usage: ${O_pending_detail:-swarm pending detail} LABEL|TEXT"; exit 2; }
     # spaces don't count: the pane's own reading of an entry (parsePending) trims it differently
@@ -388,7 +466,13 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
     IFS=$'\t' read -r _ sl line <<<"$hit"
     # Files named by a SLUG another entry has too (in any case: one file on a Mac) may be that one's: left out.
     out= from=$DN/$sl.history.md own=; [ "$(entries "$P" | cut -f2 | grep -cixF -- "$sl")" != 1 ] || own=1
-    if [ -n "$own" ] && [ -f "$D/$sl.md" ]; then out=$(grep -v '^History: ' "$D/$sl.md") || :; from=$DN/$sl.md
+    leg_sole=0 leg_paths=
+    if [ -n "$own" ] && { [ ! -f "$D/$sl.md" ] || [ ! -f "$D/$sl.history.md" ]; }; then
+      if legacy_entry "$sl"; then leg_sole=$legacy_sole; leg_paths=$legacy_paths; fi
+    fi
+    df=$D/$sl.md df_from=$DN/$sl.md
+    if [ ! -f "$df" ] && [ "$leg_sole" = 1 ] && [ -f "$D/entry.md" ]; then df=$D/entry.md; df_from=$DN/entry.md; fi
+    if [ -n "$own" ] && [ -f "$df" ]; then out=$(grep -v '^History: ' "$df") || :; from=$df_from
     else
       # the first report the line names, else the one filed under its label; only inside the project's state folder
       for f in $(grep -oE '(replies|answers)/[A-Za-z0-9._/-]+\.md' <<<"$line") ${own:+"replies/$sl.md"}; do
@@ -401,8 +485,13 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
       done
     fi
     if [ -n "$own" ]; then
-      w=$(wordings "$D/$sl.history.md" | grep -vxF -- "$line" | tail -3) || :
+      hf=$D/$sl.history.md
+      if [ ! -f "$hf" ] && [ "$leg_sole" = 1 ] && [ -f "$D/entry.history.md" ]; then hf=$D/entry.history.md; fi
+      w=$(wordings "$hf" | grep -vxF -- "$line" | tail -3) || :
       [ -z "$w" ] || out="${out:+$out$'\n\n'}Earlier wordings:"$'\n'"$(sed 's/^/- /' <<<"$w")"
+      if [ "$leg_sole" = 0 ] && [ -n "$leg_paths" ] && [ ! -f "$D/$sl.md" ] && [ ! -f "$D/$sl.history.md" ]; then
+        out="${out:+$out$'\n\n'}Shared pre-upgrade file (several non-Latin entries): $leg_paths"
+      fi
     fi
     [ -n "$out" ] || exit 1
     [ "${#out}" -gt 4095 ] || { printf '%s\n' "$out"; exit 0; }
@@ -464,8 +553,13 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
         [ "$gaps" = 0 ] || echo "$gaps Bash write(s) to $rel seen only through later versions: --scan lists them as gap" ;;
       ''|--*) echo "usage: ${O_pending_history:-swarm pending history} LABEL [--last N] | --find KEY | --scan | --seed"; exit 2 ;;
       *)
-        sl=$(sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g' <<<"$1" | cut -c1-60)
+        sl=$(slug_of "$1")
         f=$D/$sl.history.md; [ -f "$f" ] || f=$A/$sl.history.md
+        shared_leg=
+        if [ ! -f "$f" ] && legacy_entry "$sl" && [ -f "$D/entry.history.md" ]; then
+          if [ "$legacy_sole" = 1 ]; then f=$D/entry.history.md
+          else shared_leg=$DN/entry.history.md; fi
+        fi
         # with a git history (history-git), its versions of FILE merged in: what the hook missed shows too
         trap 'rm -f "$s.git.$$"' EXIT
         if bash "$here/history-git" versions "$P" > "$s.git.$$" 2>/dev/null; then
@@ -478,13 +572,21 @@ $m" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}
           fi
           rm -f "$s.one.$$"
         fi
+        if [ ! -f "$f" ] && [ -n "$shared_leg" ]; then
+          echo "shared pre-upgrade history (several non-Latin entries): $shared_leg"; exit 0
+        fi
+        if [ ! -f "$f" ] && [[ $sl =~ ^entry-[0-9a-f]{8}$ ]] && [ -f "$A/entry.history.md" ] && grep -qF -- "$1" "$A/entry.history.md"; then
+          echo "pre-upgrade archived history: $AN/entry.history.md"; exit 0
+        fi
         [ -f "$f" ] || { echo "no history for $1 (looked for $DN/$sl.history.md and $AN/$sl.history.md)"; exit 2; }
         if [ "${2:-}" = --last ] && [[ ${3:-} =~ ^[0-9]+$ ]]; then head -1 "$f"; grep '^- ' "$f" | tail -n "$3"
         else cat "$f"; fi ;;
     esac ;;
   entries)   # LABEL<TAB>SLUG<TAB>LINE<TAB>LAST: LAST the history's last change (YYYY-MM-DD HH:MM), for stale.jq
     entries "$P" | while IFS=$'\t' read -r l sl line; do
-      printf '%s\t%s\t%s\t%s\n' "$l" "$sl" "$line" "$(grep '^- ' "$D/$sl.history.md" 2>/dev/null | tail -1 | cut -c3-18)"
+      hf=$D/$sl.history.md
+      if [ ! -f "$hf" ] && legacy_entry "$sl" && [ "$legacy_sole" = 1 ] && [ -f "$D/entry.history.md" ]; then hf=$D/entry.history.md; fi
+      printf '%s\t%s\t%s\t%s\n' "$l" "$sl" "$line" "$(grep '^- ' "$hf" 2>/dev/null | tail -1 | cut -c3-18)"
     done ;;
   notices)
     for f in "$D"/*.md; do

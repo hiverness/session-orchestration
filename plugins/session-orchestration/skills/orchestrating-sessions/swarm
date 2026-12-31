@@ -1691,11 +1691,12 @@ if [ "${1:-}" = --await ]; then
   done
 fi
 
-# --start [args]: what a coordinator reads at Start, in one run, so it needn't pick files: the status (args as for a
-# sweep), the handoff file (the adapter's pending, tidied and bounded; its entries past one short line flagged), the last handover note
-# (named only, when the first prompt is the app's handoff: SS_HANDOFF_IN_PROMPT), the replies written since that note (else
-# in the last day; 20 at most, newest first, each with its first line) and the coordination config (setup's check:
-# the config in effect, its warnings, each enabled feature's start step). Exits with the status's code.
+# --start [args]: what a coordinator reads at Start, in one run, so it needn't pick files: cheap sections first (the
+# last handover note — named only when the first prompt is the app's handoff: SS_HANDOFF_IN_PROMPT — unread inbox, the
+# handoff file tidied and bounded with entries past one short line flagged, feature approvals, answers, purpose, the
+# replies written since that note else in the last day, feedback/issues when plugin coordinator, and the coordination
+# config), then on an unfiltered run the last saved status rows, then the fresh status sweep (args as for a sweep),
+# ended sessions and approvals still to act on. Exits with the status's code.
 # --start and --resume-ended (before the sweep's helpers): a session that ended while the background service was off.
 # ended_transcript ID: its transcript, in any project folder (one started in a worktree has its own).
 ended_transcript() { ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl 2>/dev/null | head -1; }
@@ -1977,14 +1978,18 @@ if [ "${1:-}" = --start ]; then
   mg=$("$SELF" ${o_init:-init} --migrate 2>&1) || :
   ! grep -qE '^\[|failed' <<<"$mg" || printf "## Migration (answer an ask: ${O_init:-swarm init} --migrate --apply=ID or --decline=ID)\n%s\n\n" "$mg"
   coord_memo=$(coord_json 2>/dev/null) coord_memo_pwd=$PWD
-  # Bounded: every task row and actionable footer, but at most 5 lines of Leftovers (the watcher stops those) and of
-  # Other sessions; the plain status prints them whole. Leftovers' note (uncounted) keeps Start from clearing them.
-  note="  (the watcher stops the finished background sessions and removes the worktrees that lose nothing at a later poll, and says so under Stopped: run none of these commands. It leaves a line that says check before removing, and an interactive session's: those are the user's call)"
-  echo '## Status';"$SELF" ${o_sweep-status --} "$@" | tee "$TMP/rows" | awk -v cmd="$SELF$([ -n "$OLD_SELF" ] || echo ' status')${*:+ $*}" -v note="$note" '
-    function more() { if (k > 5) printf "  (and %d more: %s prints them all)\n", k - 5, cmd; k = 0; cap = 0 }
-    cap && /^  / { if (++k <= 5) print; next } { more() }
-    $0 == "Leftovers (task finished):" { print; print note; cap = 1; next }
-    $0 == "Other sessions:" { cap = 1 } { print } END { more() }'; rc=${PIPESTATUS[0]}
+  # Cheap local sections first (handover, inbox, handoff file, feature approvals, answers, purpose, replies, config),
+  # then the last saved status rows (full sweep), then the fresh sweep (which can take a minute on a cold scan cache)
+  # and the two sections that depend on its rows.
+  if [ -n "$h" ] && [ -f "$h" ] && [ -n "${SS_HANDOFF_IN_PROMPT:-}" ]; then   # start-inject.sh: the app's handoff text
+    printf '## Handover (%s, written %s)\n(not printed, %s bytes: the handoff in your first prompt replaces it. Open it only for a detail that handoff sends you there for)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')" "$(wc -c < "$h" | tr -d ' ')"
+  elif [ -n "$h" ] && [ -f "$h" ]; then printf '## Handover (%s, written %s)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')"; cat "$h"
+    # the text of the spots the note names, within what's left of BRIEF_MAX: no Read call for them
+    hx=$(handoff_excerpts $(( BRIEF_MAX - $(wc -m < "$h") )) "$ROOT" "plain:$rd" < "$h")
+    [ -z "$hx" ] || printf '\n## Handover lines (the spots it names, as they read now)\n%s\n' "$hx"
+  else printf '## Handover\n(none%s)\n' "${h:+: no $h}"; fi
+  u=$(inbox_unread)
+  [ -z "$u" ] || printf '\n## Coordinator inbox, unread (%s): act on each, then mark it read: %s N\n%s\n' "$(inbox_file)" "$SELF ${o_inbox__read:-inbox read}" "$u"
   pf=$(archive_file "$ROOT"); [ -f "$pf" ] || pf=
   printf '\n## Handoff file%s\n' "${pf:+ ($pf)}"
   [ -z "$pf" ] || bash "$(dirname "$SELF")/pending" tidy --net 2>/dev/null
@@ -1992,19 +1997,23 @@ if [ "${1:-}" = --start ]; then
   prc=0; pend=$("$SELF" ${o_pending:-pending show}) || prc=$?; [ -z "$pend" ] || SWARM_OLD=$OLD_SELF bash "$(dirname "$SELF")/pending" brief <<<"$pend"
   [ "$prc" = 0 ] || echo '(none: the adapter gives no pending text)'
   # Entries past one short line (memory-rules.md): one marked done (the word, any case, before `.`, `:`, `!` or the
-  # end: "merged, Done." but not "not done yet"), over 300 bytes, or run onto an indented line. Entries and LABEL as
+  # end: "merged, Done." but not "not done yet"), over 300 characters, or run onto an indented line. Entries and LABEL as
   # pending's entries() and drop_lines read them: a plain or blank line ends an entry, a heading the entries (before the
   # first one only a log's: ends, a copy of pending's).
   ends='^##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$'
   fix='delete a finished one; cut the rest to one short line: what waits, on whom'
   [ -z "$pf" ] || fix="archive a finished one: ${O_pending_done:-swarm pending done} LABEL -- REASON; cut the rest to one short line: what waits, on whom"
   [ -z "$pend" ] || LC_ALL=C awk -v fix="$fix" -v ends="$ends" '
-    function flush(  why) { if (t == "") return
+    function ulen(s,  t) { t = s; gsub(/[\200-\277]/, "", t); return length(t) }
+    function uclip(s, n,  i, c, L) { if (ulen(s) <= n) return s
+      L = length(s); c = 0
+      for (i = 1; i <= L; i++) if (substr(s, i, 1) !~ /^[\200-\277]/) if (++c > n) break
+      return substr(s, 1, i - 1) "..." }
+    function flush(  why, ul) { if (t == "") return
       if (tolower(t) ~ /(^|[^a-z])done([.:!]|$)/) why = "says done"
-      if (length(t) > 300) why = why (why ? ", " : "") length(t) " bytes"
+      ul = ulen(t); if (ul > 300) why = why (why ? ", " : "") ul " characters"
       if (n > 1) why = why (why ? ", " : "") n " lines"
-      # A long LABEL cut at 60 bytes, back to a character start (no UTF-8 continuation byte after the cut).
-      if (length(l) > 60) { c = 60; while (c > 0 && substr(l, c + 1, 1) ~ /^[\200-\277]/) c--; l = substr(l, 1, c) "..." }
+      l = uclip(l, 60)
       if (why && ++nf <= 10) out = out "  * \"" l "\": " why "\n"; t = "" }
     h { next } { gsub(/\t/, " ") }
     /^- / { flush(); e = 1; n = 1; t = $0; l = substr($0, 3); sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] /, "", l)
@@ -2012,80 +2021,8 @@ if [ "${1:-}" = --start ]; then
     /^[[:space:]]+[^[:space:]]/ { if (t != "") { t = t "\n" $0; n++ }; next }
     { flush() } /^#/ && (e || $0 ~ ends) { h = 1 }
     END { flush(); if (nf > 10) out = out "  (and " nf - 10 " more)\n"; if (out != "") printf "Handoff entries past one short line (%s):\n%s", fix, out }' <<<"$pend"
-  # Sessions of this project that ended while the background service was off, or crashed (`claude agents` shows both
-  # as state failed, no process), and still have an open task: a status row whose session column is that closed
-  # session, or its key (first prompt, else name) or short id in the handoff file; ended_free. Shown only when there
-  # are any, or the listing failed; --resume-ended resumes them.
-  KEYRE=$(key_re "$(adapter_path "$ROOT")")
-  all=$(list_sessions --all)
-  ended=$(awk -F'\t' -v r="$ROOT" '$3 == "failed" && $9 == "" && ($6 == r || index($6, r "/") == 1) { print $1 "\t" $2 }' <<<"$all" |
-    while IFS=$'\t' read -r id name; do
-      why=$(grep -F "| sess:${id:0:8} closed " "$TMP/rows" | awk '{ print $1 }' | paste -sd, -); why=${why:+status row $why}
-      f=$(ended_transcript "$id") k=; [ -z "$f" ] || k=$(first_key "$(first_prompt "$f" 50)")
-      [ -n "$k" ] || grep -qxE -- "$CNRE" <<<"$name" || k=$(grep -oE -m1 "$KEYRE" <<<"$name" | head -1)
-      if [ -z "$why" ] && { { [ -n "$k" ] && grep -qE "(^|[^A-Za-z0-9])$k([^0-9]|$)" <<<"$pend"; } || grep -qF "${id:0:8}" <<<"$pend"; }; then
-        why="handoff file${k:+ ($k)}"
-      fi
-      [ -n "$why" ] && ended_free "$all" "$id" "$name" || continue
-      printf '  "%s" (%s) · %s\n' "$name" "${id:0:8}" "$why"; printf '%s ' "${id:0:8}" >> "$TMP/ids"
-    done)
-  [ ! -e "$TMP/ask.failed" ] || ended="  (couldn't list an account's sessions: ended ones there are unknown; run ${o_start:-swarm coord start} again)${ended:+$'\n'$ended}"
-  [ -z "$ended" ] || printf '\n## Ended while the background service was off (or failed), task still open\n%s\n' "$ended"
-  [ ! -s "$TMP/ids" ] || echo "One ask for them all, key resume-after-restart (resuming.md, After a restart); on its yes: ${O_resume_ended:-swarm session resume-ended} $(sed 's/ $//' "$TMP/ids")"
-  if [ -n "$h" ] && [ -f "$h" ] && [ -n "${SS_HANDOFF_IN_PROMPT:-}" ]; then   # start-inject.sh: the app's handoff text
-    printf '\n## Handover (%s, written %s)\n(not printed, %s bytes: the handoff in your first prompt replaces it. Open it only for a detail that handoff sends you there for)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')" "$(wc -c < "$h" | tr -d ' ')"
-  elif [ -n "$h" ] && [ -f "$h" ]; then printf '\n## Handover (%s, written %s)\n' "$h" "$(epochfmt "$(mtime "$h")" '%m-%d %H:%M')"; cat "$h"
-    # the text of the spots the note names, within what's left of BRIEF_MAX: no Read call for them
-    hx=$(handoff_excerpts $(( BRIEF_MAX - $(wc -m < "$h") )) "$ROOT" "plain:$rd" < "$h")
-    [ -z "$hx" ] || printf '\n## Handover lines (the spots it names, as they read now)\n%s\n' "$hx"
-  else printf '\n## Handover\n(none%s)\n' "${h:+: no $h}"; fi
-  # Only the live answers that still need an action (--approvals lists them all), each rule on data at hand: not
-  # relayed; the newest on its key (a later answer supersedes it), or a Yes, the newest to its ask's Action with only Yeses to
-  # asks with other Actions since (what --relay KEY ACTION still relays, issue 622); not a No nor a request to explain ("What's this?",
-  # "Explain"); its task not gone (it speaks of the task's worktree, branch, start or landing, a session of this
-  # project is named KEY, none of them live, and no status row has its worktree; not judged under a filtered --start,
-  # whose rows leave other tasks out); not a start done since (it speaks of starting, and a session named KEY started
-  # after it); and, clicked before both the handover note and this session's start (a predecessor's), named in that
-  # note or the handoff file as a word (the last coordinator saw it, handover.md). At most 5.
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && age_s=$(( ${MAX_AGE_H:-24} * 3600 )) && ans=$(approval_answers "$age_s" 2>/dev/null) && [ -n "$ans" ]; then
-    hm=0 named=$pend; if [ -n "$h" ] && [ -f "$h" ]; then hm=$(mtime "$h"); named+=$'\n'$(cat "$h"); fi
-    # this session's start: its transcript's first timestamp (a tab or Desktop coordinator may not be listed)
-    me=$(jq -rn 'first(inputs | .timestamp? | strings) | sub("\\.[0-9]+Z$"; "Z") | fromdate' "$(ended_transcript "$CLAUDE_CODE_SESSION_ID")" 2>/dev/null)
-    # NAME, live (a process, or a live state as list_sessions keeps one without --all), started; this project's only
-    sess=$(awk -F'\t' -v r="$ROOT" '$6 == r || index($6, r "/") == 1 {
-      print $2 "\t" ($9 != "" || ($3 !~ /^(done|failed|stopped)$/ && !($7 == "background" && $3 == "blocked"))) "\t" $5 }' <<<"$all")
-    ap=$(jq -rn --argjson now "$(date +%s)" --argjson age "$age_s" --argjson ho "$hm" --argjson me "${me:-0}" --arg named "$named" \
-        --arg sess "$sess" --arg wts "$(awk '/ wt /{ print $1 }' "$TMP/rows")" --argjson filtered "$#" '
-      def body: .quote | sub("^Approval pane answer for [^:]+: "; "");
-      def answer: body | sub(" Asked: [\\s\\S]*$"; "");
-      def act: .quote | if test(" Action: ") then sub("^.* Action: "; "") | gsub("\\s+"; " ") | sub("[ .]+$"; "") else null end;
-      def yesact: act != null and (body | test("^yes\\b"; "i"));
-      ($sess | split("\n") | map(split("\t") | select(length == 3) | {n: .[0], live: (.[1] == "1"), at: (.[2] | tonumber? // 0)})) as $s
-      | ($wts | split("\n")) as $w
-      | [inputs | select(.ts > $now - $age)] as $live
-      | [$live | group_by(.key)[] | sort_by(-.ts) | . as $g | range(length) as $i | $g[$i]
-         | select($i == 0 or (yesact and (act as $a | all($g[:$i][]; yesact and act != $a))))
-         | select(.relays == [])
-         | select(.quote | test(" Asked: .* Feature: .* until [0-9TZ:-]+$") | not)   # a feature answer: its grant, listed below, is the approval
-         | select(answer | test("^(no|explain|what|why|how)([^a-z]|$)|\\?\\W*$"; "i") | not)
-         | .key as $k | .ts as $t | [$s[] | select(.n == $k)] as $m
-         | select($filtered == 0 and (body | test("worktree|branch|(^|[^a-z])(start|resume|merg|land)"; "i"))
-             and $m != [] and ($m | any(.live) | not) and ($w | index([$k]) | not) | not)
-         | select((body | test("(^|[^a-z])start"; "i")) and ($m | any(.at > $t)) | not)
-         | select(.ts > $ho or .ts > $me or ($named | test("(^|[^A-Za-z0-9])" + ($k | gsub("(?<c>[.+*?()\\[\\]{}|^$\\\\])"; "\\\(.c)")) + "([^0-9]|$)")))]
-      | sort_by(-.ts) as $keep
-      | select($keep != [])
-      | ($keep[:5][] | "\(.quote | sub("^Approval pane answer for "; "") | gsub("\\s+"; " ") | if length > 200 then .[:200] + "…" else . end) · \((.ts + $age - $now) / 3600 | floor)h left"),
-        ([($keep | length) - 5, ($live | length) - ($keep | length)] as [$more, $hid]
-         | select($more > 0 or $hid > 0)
-         | "(" + ([if $more > 0 then "and \($more) more" else empty end, if $hid > 0 then "\($hid) done or stale" else empty end] | join(", "))
-           + ": '"${O_approvals:-swarm approval list}"' lists them all)")' <<<"$ans")
-    [ -z "$ap" ] || printf "\n## Approvals still to act on (relay one: ${O_relay:-swarm approval relay} KEY ACTION)\n%s\n" "$ap"
-  fi
   fa=$(feature_listing "$(date +%s)")
   [ -z "$fa" ] || printf "\n## Feature approvals (start, land or release a listed slice once ${O_feature:-swarm approval feature} KEY --covers ACTION NAME exits 0; no relay)\n%s\n" "$fa"
-  u=$(inbox_unread)
-  [ -z "$u" ] || printf '\n## Coordinator inbox, unread (%s): act on each, then mark it read: %s N\n%s\n' "$(inbox_file)" "$SELF ${o_inbox__read:-inbox read}" "$u"
   # The count only: an answer's text is the user's to read on the pane, not the next coordinator's context.
   if [ "$(config features.answers 2>/dev/null)" = true ]; then
     ad=$(proj_dir)/answers n=$(find "$ad" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
@@ -2116,6 +2053,83 @@ if [ "${1:-}" = --start ]; then
     printf '\n## Issues (feedback issues)\n'; u=$(bash "$(dirname "$SELF")/feedback" issues 2>/dev/null) || u="(failed, exit $?: run feedback issues yourself)"; echo "${u:-(none)}"
   fi
   printf '\n## Coordination config\n'; c=$("$SELF" ${o_init:-init} --check 2>&1) && sed 1d <<<"$c" || echo "$c"
+  # Last saved status rows (full sweep only), so a slow fresh sweep still shows recent session state at once.
+  saved=~/.cache/session-status/$ENC.rows
+  if [ $# = 0 ] && [ -s "$saved" ] && sm=$(mtime "$saved" 2>/dev/null) && [ -n "$sm" ]; then
+    [ "$(epochfmt "$sm" '%F')" = "$(date +%F)" ] && st=$(epochfmt "$sm" '%H:%M') || st=$(epochfmt "$sm" '%m-%d %H:%M')
+    printf '\n## Saved status (as of %s)\n' "$st"; cat "$saved"
+  fi
+  # Bounded: every task row and actionable footer, but at most 5 lines of Leftovers (the watcher stops those) and of
+  # Other sessions; the plain status prints them whole. Leftovers' note (uncounted) keeps Start from clearing them.
+  note="  (the watcher stops the finished background sessions and removes the worktrees that lose nothing at a later poll, and says so under Stopped: run none of these commands. It leaves a line that says check before removing, and an interactive session's: those are the user's call)"
+  printf '\n## Status\n'; SESSION_STATUS_PROGRESS=${SESSION_STATUS_PROGRESS:-1} "$SELF" ${o_sweep-status --} "$@" | tee "$TMP/rows" | awk -v cmd="$SELF$([ -n "$OLD_SELF" ] || echo ' status')${*:+ $*}" -v note="$note" '
+    function more() { if (k > 5) printf "  (and %d more: %s prints them all)\n", k - 5, cmd; k = 0; cap = 0 }
+    cap && /^  / { if (++k <= 5) print; next } { more() }
+    $0 == "Leftovers (task finished):" { print; print note; cap = 1; next }
+    $0 == "Other sessions:" { cap = 1 } { print } END { more() }'; rc=${PIPESTATUS[0]}
+  # Sessions of this project that ended while the background service was off, or crashed (`claude agents` shows both
+  # as state failed, no process), and still have an open task: a status row whose session column is that closed
+  # session, or its key (first prompt, else name) or short id in the handoff file; ended_free. Shown only when there
+  # are any, or the listing failed; --resume-ended resumes them.
+  KEYRE=$(key_re "$(adapter_path "$ROOT")")
+  all=$(list_sessions --all)
+  ended=$(awk -F'\t' -v r="$ROOT" '$3 == "failed" && $9 == "" && ($6 == r || index($6, r "/") == 1) { print $1 "\t" $2 }' <<<"$all" |
+    while IFS=$'\t' read -r id name; do
+      why=$(grep -F "| sess:${id:0:8} closed " "$TMP/rows" | awk '{ print $1 }' | paste -sd, -); why=${why:+status row $why}
+      f=$(ended_transcript "$id") k=; [ -z "$f" ] || k=$(first_key "$(first_prompt "$f" 50)")
+      [ -n "$k" ] || grep -qxE -- "$CNRE" <<<"$name" || k=$(grep -oE -m1 "$KEYRE" <<<"$name" | head -1)
+      if [ -z "$why" ] && { { [ -n "$k" ] && grep -qE "(^|[^A-Za-z0-9])$k([^0-9]|$)" <<<"$pend"; } || grep -qF "${id:0:8}" <<<"$pend"; }; then
+        why="handoff file${k:+ ($k)}"
+      fi
+      [ -n "$why" ] && ended_free "$all" "$id" "$name" || continue
+      printf '  "%s" (%s) · %s\n' "$name" "${id:0:8}" "$why"; printf '%s ' "${id:0:8}" >> "$TMP/ids"
+    done)
+  [ ! -e "$TMP/ask.failed" ] || ended="  (couldn't list an account's sessions: ended ones there are unknown; run ${o_start:-swarm coord start} again)${ended:+$'\n'$ended}"
+  [ -z "$ended" ] || printf '\n## Ended while the background service was off (or failed), task still open\n%s\n' "$ended"
+  [ ! -s "$TMP/ids" ] || echo "One ask for them all, key resume-after-restart (resuming.md, After a restart); on its yes: ${O_resume_ended:-swarm session resume-ended} $(sed 's/ $//' "$TMP/ids")"
+  # Only the live answers that still need an action (--approvals lists them all), each rule on data at hand: not
+  # relayed; the newest on its key (a later answer supersedes it), or a Yes, the newest to its ask's Action with only Yeses to
+  # asks with other Actions since (what --relay KEY ACTION still relays, issue 622); not a No nor a request to explain ("What's this?",
+  # "Explain"); its task not gone (it speaks of the task's worktree, branch, start or landing, a session of this
+  # project is named KEY, none of them live, and no status row has its worktree; not judged under a filtered --start,
+  # whose rows leave other tasks out); not a start done since (it speaks of starting, and a session named KEY started
+  # after it); and, clicked before both the handover note and this session's start (a predecessor's), named in that
+  # note or the handoff file as a word (the last coordinator saw it, handover.md). At most 5.
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && age_s=$(( ${MAX_AGE_H:-24} * 3600 )) && ans=$(approval_answers "$age_s" 2>/dev/null) && [ -n "$ans" ]; then
+    hm=0 named=$pend; if [ -n "$h" ] && [ -f "$h" ]; then hm=$(mtime "$h"); named+=$'\n'$(cat "$h"); fi
+    # this session's start: its transcript's first timestamp (a tab or Desktop coordinator may not be listed)
+    me=$(jq -rn 'first(inputs | .timestamp? | strings) | sub("\\.[0-9]+Z$"; "Z") | fromdate' "$(ended_transcript "$CLAUDE_CODE_SESSION_ID")" 2>/dev/null)
+    # NAME, live (a process, or a live state as list_sessions keeps one without --all), started; this project's only
+    sess=$(awk -F'\t' -v r="$ROOT" '$6 == r || index($6, r "/") == 1 {
+      print $2 "\t" ($9 != "" || ($3 !~ /^(done|failed|stopped)$/ && !($7 == "background" && $3 == "blocked"))) "\t" $5 }' <<<"$all")
+    ap=$(jq -rn --argjson now "$(date +%s)" --argjson age "$age_s" --argjson ho "$hm" --argjson me "${me:-0}" --arg named "$named" \
+        --arg sess "$sess" --arg wts "$(awk '/ wt /{ print $1 }' "$TMP/rows")" --argjson filtered "$#" '
+      def body: .quote | sub("^Approval pane answer for [^:]+: "; "");
+      def answer: body | sub(" Asked: [\\s\\S]*$"; "");
+      def act: .quote | if test(" Action: ") then sub("^.* Action: "; "") | gsub("\\s+"; " ") | sub("[ .]+$"; "") else null end;
+      def yesact: act != null and (body | test("^yes\\b"; "i"));
+      ($sess | split("\n") | map(split("\t") | select(length == 3) | {n: .[0], live: (.[1] == "1"), at: (.[2] | tonumber? // 0)})) as $s
+      | ($wts | split("\n")) as $w
+      | [inputs | select(.ts > $now - $age)] as $live
+      | [$live | group_by(.key)[] | sort_by(-.ts) | . as $g | range(length) as $i | $g[$i]
+         | select($i == 0 or (yesact and (act as $a | all($g[:$i][]; yesact and act != $a))))
+         | select(.relays == [])
+         | select(.quote | test(" Asked: .* Feature: .* until [0-9TZ:-]+$") | not)   # a feature answer: its grant, listed above, is the approval
+         | select(answer | test("^(no|explain|what|why|how)([^a-z]|$)|\\?\\W*$"; "i") | not)
+         | .key as $k | .ts as $t | [$s[] | select(.n == $k)] as $m
+         | select($filtered == 0 and (body | test("worktree|branch|(^|[^a-z])(start|resume|merg|land)"; "i"))
+             and $m != [] and ($m | any(.live) | not) and ($w | index([$k]) | not) | not)
+         | select((body | test("(^|[^a-z])start"; "i")) and ($m | any(.at > $t)) | not)
+         | select(.ts > $ho or .ts > $me or ($named | test("(^|[^A-Za-z0-9])" + ($k | gsub("(?<c>[.+*?()\\[\\]{}|^$\\\\])"; "\\\(.c)")) + "([^0-9]|$)")))]
+      | sort_by(-.ts) as $keep
+      | select($keep != [])
+      | ($keep[:5][] | "\(.quote | sub("^Approval pane answer for "; "") | gsub("\\s+"; " ") | if length > 200 then .[:200] + "…" else . end) · \((.ts + $age - $now) / 3600 | floor)h left"),
+        ([($keep | length) - 5, ($live | length) - ($keep | length)] as [$more, $hid]
+         | select($more > 0 or $hid > 0)
+         | "(" + ([if $more > 0 then "and \($more) more" else empty end, if $hid > 0 then "\($hid) done or stale" else empty end] | join(", "))
+           + ": '"${O_approvals:-swarm approval list}"' lists them all)")' <<<"$ans")
+    [ -z "$ap" ] || printf "\n## Approvals still to act on (relay one: ${O_relay:-swarm approval relay} KEY ACTION)\n%s\n" "$ap"
+  fi
   exit "$rc"
 fi
 
@@ -3611,8 +3625,8 @@ messages_job() {
   load_module messages "$MSG" messages_notices 2>/dev/null || { echo "messages: no $MSG module"; return 1; }
   NOTICE_DIR=~/.cache/session-status/$ENC.messages NOTICE_KEYRE=$KEYRE NOTICE_ROWS=~/.cache/session-status/$ENC.rows
   NOTICE_MINE=$NOTICE_DIR/mine; mkdir -p "$NOTICE_DIR"
-  adapter mine > "$NOTICE_MINE.new" 2>/dev/null && mv "$NOTICE_MINE.new" "$NOTICE_MINE" ||
-    grep -oE "^$KEYRE" "$NOTICE_ROWS" > "$NOTICE_MINE" 2>/dev/null
+  { adapter mine > "$NOTICE_MINE.$$" 2>/dev/null || { grep -oE "^$KEYRE" "$NOTICE_ROWS" > "$NOTICE_MINE.$$" 2>/dev/null || :; }; } &&
+    mv "$NOTICE_MINE.$$" "$NOTICE_MINE" || rm -f "$NOTICE_MINE.$$"
   messages_notices
 }
 if [ -n "$COORD$OWNER$ACT$SEND$COMPACT$HANDOVER$PEEK$WHERE$YDAY$SET" ]; then :
@@ -4608,16 +4622,31 @@ find "${SCAN%/*}" -mindepth 1 -maxdepth 1 -type d ! -name "$salt" -mtime +1 -exe
 # another sweep may be reading it).
 # ponytail: batches of 8 wait on their biggest transcript, and a live transcript is rescanned whole; a rolling pool
 # (xargs -P) or scanning only the bytes appended since the cached size, if a warm sweep gets slow again.
-n=0
 find "$SCAN" -type f ! -name '*.*' -exec awk 'FNR == 1' {} + > "$TMP/heads" 2>/dev/null
 awk -v h="$TMP/heads" 'FILENAME == h { ok[$0]; next } { split($0, s, " "); f = substr($0, length(s[1] s[2] s[3]) + 4)
     id = f; sub(/.*\//, "", id); sub(/\.jsonl$/, "", id)
-    sig = "sig " s[1] " " s[2] " " s[3] " " id; if (!(sig in ok)) print s[1] "\t" sig "\t" f }' "$TMP/heads" "$TMP/sigs" |
-  { while IFS=$'\t' read -r mt sig f; do
-      id=${sig##* }
-      { echo "$sig"; scan_one "$mt" "$f"; } > "$SCAN/$id.$$" && mv "$SCAN/$id.$$" "$SCAN/$id" &
-      n=$((n + 1)); [ $((n % 8)) != 0 ] || wait
-    done; wait; }
+    sig = "sig " s[1] " " s[2] " " s[3] " " id; if (!(sig in ok)) print s[1] "\t" sig "\t" f }' "$TMP/heads" "$TMP/sigs" > "$TMP/stale_scan"
+(
+  total=$(wc -l < "$TMP/stale_scan" | tr -d ' ')
+  prog=; if [ "${SESSION_STATUS_PROGRESS:-}" = 1 ] || { [ -z "${SESSION_STATUS_PROGRESS:-}" ] && [ -t 2 ]; }; then
+    prog=${SESSION_STATUS_PROGRESS_S:-5}; case $prog in ''|*[!0-9]*) prog=5 ;; esac
+  fi
+  next_p=$((SECONDS + ${prog:-0}))
+  n=0
+  while IFS=$'\t' read -r mt sig f; do
+    id=${sig##* }
+    { echo "$sig"; scan_one "$mt" "$f"; } > "$SCAN/$id.$$" && mv "$SCAN/$id.$$" "$SCAN/$id" &
+    n=$((n + 1))
+    if [ $((n % 8)) = 0 ]; then
+      wait
+      if [ -n "$prog" ] && [ "$n" -lt "$total" ] && [ "$SECONDS" -ge "$next_p" ]; then
+        printf 'scanning %d/%d\n' "$n" "$total" >&2
+        next_p=$((SECONDS + prog))
+      fi
+    fi
+  done < "$TMP/stale_scan"
+  wait
+)
 # An entry unwritten for 31 days is a transcript past the 30-day window (or gone); a temp file an hour old, a killed
 # sweep's. By age, not by this sweep's file list: that would drop entries a newer sweep just wrote.
 find "$SCAN" -type f \( -mtime +31 -o -name '*.*' -mmin +60 \) -delete 2>/dev/null || :
@@ -4977,13 +5006,14 @@ tr '\t' '\037' < "$TMP/tasks" | while IFS=$'\037' read -r k st title extra; do
 done | tee "$TMP/rows"
 [ -z "${SESSION_STATUS_PRS_OUT:-}" ] || cp "$TMP/prs" "$SESSION_STATUS_PRS_OUT"
 # The full sweep's rows, for the next sweep's messages module (it runs alongside this one, so it reads the last).
-[ $# != 0 ] || { mkdir -p ~/.cache/session-status && cp "$TMP/rows" ~/.cache/session-status/$ENC.rows.tmp &&
-  mv ~/.cache/session-status/$ENC.rows.tmp ~/.cache/session-status/$ENC.rows
-  cp "$TMP/owners.exact" ~/.cache/session-status/$ENC.owners.tmp && mv ~/.cache/session-status/$ENC.owners.tmp ~/.cache/session-status/$ENC.owners; }   # --pr-poll's
+[ $# != 0 ] || { mkdir -p ~/.cache/session-status && {
+  { cp "$TMP/rows" ~/.cache/session-status/"$ENC.rows.$$" && mv ~/.cache/session-status/"$ENC.rows.$$" ~/.cache/session-status/"$ENC.rows" || rm -f ~/.cache/session-status/"$ENC.rows.$$"; }
+  { cp "$TMP/owners.exact" ~/.cache/session-status/"$ENC.owners.$$" && mv ~/.cache/session-status/"$ENC.owners.$$" ~/.cache/session-status/"$ENC.owners" || rm -f ~/.cache/session-status/"$ENC.owners.$$"; }
+}; }   # --pr-poll's
 printf '%s\n' "${tasks:-}" "${looked:-}" | grep '^fix:' | awk '!seen[$0]++'
 
-mkdir -p ~/.cache/session-status && cp "$TMP/agents.all" ~/.cache/session-status/$ENC.agents.tmp &&
-  mv ~/.cache/session-status/$ENC.agents.tmp ~/.cache/session-status/$ENC.agents   # for --changes (a key run too: its Under lines)
+mkdir -p ~/.cache/session-status &&
+  { cp "$TMP/agents.all" ~/.cache/session-status/"$ENC.agents.$$" && mv ~/.cache/session-status/"$ENC.agents.$$" ~/.cache/session-status/"$ENC.agents" || rm -f ~/.cache/session-status/"$ENC.agents.$$"; }   # for --changes (a key run too: its Under lines)
 # A key lookup answers about those tasks only: the footer surveys every session, so it's the sweep's job. A key with a
 # live sub-coordinator lists the sessions folded into its row (the sub's own view), each line shaped as Waiting on you's,
 # so --changes KEY wakes on a prompt (`— blocked:`) only.
@@ -5244,7 +5274,7 @@ if [ -n "$NPID" ]; then
     rc=$(cat "$TMP/notices.$src.rc" 2>/dev/null) || { rc=1; echo "notices timed out after 60s" > "$TMP/notices.$src"; }
     good=~/.cache/session-status/$ENC.notices; [ "$src" = adapter ] || good=$good.$src
     case $rc in
-      0) cp "$TMP/notices.$src" "$good" ;;
+      0) cp "$TMP/notices.$src" "$good.$$" && mv "$good.$$" "$good" || rm -f "$good.$$" ;;
       1) { cat "$good" 2>/dev/null; sed 's/^/(failed) /' "$TMP/notices.$src" | head -1; } > "$TMP/shown"; mv "$TMP/shown" "$TMP/notices.$src" ;;
       *) : > "$TMP/notices.$src" ;;
     esac
