@@ -136,7 +136,7 @@ if [ -n "${CW_DETACHED:-}" ]; then trap 'rm -f "$s.classifying"' EXIT
   i=0; while ! prompted && (( i < 40 )); do sleep 0.5; i=$((i + 1)); done
   [ -f "$tp" ] || exit 0
 elif [ "$ev" = SessionStart ]; then
-  rm -f "$s.soft" "$s.hard" "$s.noted" "$s.ctx"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
+  rm -f "$s.soft" "$s.hard" "$s.noted" "$s.ctx" "$s.start"; [ "$src" = compact ] || { rm -f "$s.kind" "$s.compact" "$s.cmdfirst"; detach; exit 0; }
   # (the docs doc-inject.sh and approved-action.sh send once per context go again: .postdoc, .relaydoc, .panedoc, .relayingdoc)
   rm -f "$s.card" "$s.postdoc" "$s.relaydoc" "$s.panedoc" "$s.relayingdoc"; [ -e "$s.compact" ] && exit 0
 elif [ ! -f "$s.kind" ]; then
@@ -147,7 +147,7 @@ elif [ ! -f "$s.kind" ]; then
     p=$(jq -r '.prompt // ""' <<<"$input" 2>/dev/null)
     # (a slash command isn't one: first_prompt skips it)
     if [[ $p != /* ]] && ! prompted && grep -qE '^Session task: [A-Za-z0-9]' <<<"$p" &&
-      ! grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
+      ! grep -qE '^(([Pp]lease,?[[:space:]]+)?[Aa]ct as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)|Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+)' <<<"$p" && claim "$s.card"; then
       card=$(cat "$here/reply-card.txt") && emit "${card//'{dir}'/"${here%/hooks}/skills/orchestrating-sessions"}"
     fi; exit 0; }
 fi
@@ -267,9 +267,19 @@ rekey() {
   key=$k n=-; rm -f "$s.cmdfirst"
   declare -F coord_pane_re >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }; re=$(coord_pane_re)   # keyed now
 }
+coord_hit() {
+  [ -n "$re" ] && [[ $input =~ $re ]] || return 1
+  local t cmd a names=
+  { IFS= read -r t; cmd=$(cat); } < <(jq -r '(.tool_name // ""), (.tool_input.command // "")' <<<"$input" 2>/dev/null)
+  [ "$t" != mcp__session-orchestration__open_pane ] || return 0
+  [ "$t" = Bash ] && [ -n "$cmd" ] || return 1
+  declare -F coord_cmd >/dev/null || { cd "${cwd:-.}" 2>/dev/null; . "$here/../lib.sh"; }
+  a=$(adapter_path . 2>/dev/null); [ -z "$a" ] || names=$("$a" status-names 2>/dev/null)
+  coord_cmd "$cmd" "$names"
+}
 if (( at <= 0 )); then
   case $kind in task|review) ;; *) exit 0 ;; esac
-  if [ -n "$re" ] && [[ $input =~ $re ]]; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"
+  if coord_hit; then kind=coordinator key=- n= re= card=; rm -f "$s.soft" "$s.cmdfirst"
   elif { [ "$kind $key" = 'task -' ] || [ "$kind $n" = 'task named' ]; } && rekey; then :
   else exit 0
   fi

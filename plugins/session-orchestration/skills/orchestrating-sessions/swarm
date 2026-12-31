@@ -4555,11 +4555,11 @@ if [ -n "$COORD" ]; then
   { IFS=$'\n' read -d '' -ra w < "$TMP/watchers"; [ ${#w[@]} = 0 ] || mtime_named "${w[@]}"; } | sort -rn | sed -E 's#.*/##; s#\.jsonl$##' |
     while read -r id; do
       [ "$id" != "$me" ] && l=$(awk -F'\t' -v id="$id" '$1==id && $2 !~ /-prev-[0-9]+$/ {print $4 "\t" $2 "\t" $9 "\t" $1}' "$TMP/agents") &&
-        [ -n "$l" ] && wf=$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50) && ! sub_key "$wf" >/dev/null &&
+        [ -n "$l" ] && transcript_is_coord "$TRANSCRIPTS/$id.jsonl" "$names" && wf=$(first_prompt "$TRANSCRIPTS/$id.jsonl" 50) && ! sub_key "$wf" >/dev/null &&
         wn=$(cut -f2 <<<"$l") && wl=$(grep -m1 . <<<"$wf" || :) && wl=${wl#"${wl%%[![:space:]]*}"} &&
         { { [ -z "$(first_key "$wf")" ] && ! chunk_of "$wf" >/dev/null && ! grep -q '^Session task: ' <<<"$wf" &&
             [[ $wl != [Ww]"ork on $wn" && $wl != [Ww]"ork on $wn"[!A-Za-z0-9_-]* && $wl != "Task $wn ("* && $wl != "Task $wn:"* ]]; } ||
-          grep -qE "$(coord_pane_re)" "$TRANSCRIPTS/$id.jsonl"; } && echo "$l"
+          transcript_has_open_pane "$TRANSCRIPTS/$id.jsonl"; } && echo "$l"
     done > "$TMP/coords"
   # A ready successor goes before an old one still holding NAME: that one is retiring, and a message to it costs a
   # forward and a turn of it. The successor is the id in handover/NAME.next (a Desktop one, under whatever name it is
@@ -4593,7 +4593,7 @@ scan_one() {  # MTIME FILE
   local f=$2 id first fk marks rev k sk o
   id=$(basename "$f" .jsonl)
   first=$(first_prompt "$f"); sk=$(sub_key "$first")
-  [ -n "$sk" ] || ! grep -qE "$CRE" "$f" || echo w   # a sub-coordinator owns its KEY: never a watcher here
+  [ -n "$sk" ] || ! grep -qE "$CRE" "$f" || ! transcript_is_coord "$f" "$names" || echo w   # a sub-coordinator owns its KEY: never a watcher here
   fk=$(first_key "$first")
   [ -z "$fk" ] || echo "fk $id $fk"
   marks=$(marks_of "$first" "$f")
@@ -4617,7 +4617,7 @@ scan_one() {  # MTIME FILE
 }
 # One cache per salt (this format, the code and patterns that make the tags, the transcripts folder), so sweeps of two
 # plugin versions or accounts never empty each other's. Others idle a day are dropped.
-salt=$(printf '%s\n' "$SCANV" "$KEYRE" "$CRE" "$SUPRE" "$TRANSCRIPTS" "$(declare -f scan_one first_prompt first_key sub_key marks_of copy_of)" |
+salt=$(printf '%s\n' "$SCANV" "$KEYRE" "$CRE" "$SUPRE" "$TRANSCRIPTS" "$(declare -f scan_one first_prompt first_key sub_key marks_of copy_of coord_cmd transcript_is_coord transcript_has_open_pane _coord_cmd_py)" |
   cksum | cut -d' ' -f1)
 SCAN=~/.cache/session-status/$ENC.scan/$salt; mkdir -p "$SCAN"
 find "${SCAN%/*}" -mindepth 1 -maxdepth 1 -type d ! -name "$salt" -mtime +1 -exec rm -rf {} + 2>/dev/null || :

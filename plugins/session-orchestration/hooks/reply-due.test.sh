@@ -97,4 +97,55 @@ export SO_APP_NOTE=1
 ctx a2 120000; check "$(t a2 "$co" "$work")" none 'in the app, which writes the note'
 check "$(t a3 'task K-20 - 1000 2000' "$work")" block 'a worker in that app with no reply call'
 host=(env); ctx a4 120000; check "$(t a4 "$co" "$work")" block 'a terminal with SO_APP_NOTE set'
+
+# Fresh coordinator Start turn (issue #777): skipped on Turn 1 even at 100K+ context or 90%+ weekly limit, and
+# measures >= 25K context growth since Start before reminding.
+rm -f "$c/usage/claude" "$note"
+u1='{"type":"user","message":{"content":"Act as a coordinator"}}'
+tr1='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"},{"type":"text","text":"<system-reminder>hook note</system-reminder>"}]}}'
+u2='{"type":"user","message":{"content":"Check PR #12"}}'
+bgstart_call='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_start_wait","name":"Bash","input":{"description":"Wait for the coordinator start output","run_in_background":true,"command":"while [ ! -e /tmp/start-f3.123.out.rc ] && [ $SECONDS -lt 300 ]; do sleep 2; done; cat /tmp/start-f3.123.out; ls /tmp/start-f3.123.out.rc"}}]}}'
+bgstart='{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_start_wait</tool-use-id>\n<status>completed</status>\n<summary>Background command \"Wait for the coordinator start output\" completed</summary>\n<result>ok</result>\n</task-notification>"}}'
+bgwatch_call='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_watch_bg","name":"Bash","input":{"description":"Watch board","run_in_background":true,"command":"bash /p/swarm status watch"}}]}}'
+bgwatch='{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\n<task-id>b2</task-id>\n<tool-use-id>toolu_watch_bg</tool-use-id>\n<status>completed</status>\n<summary>Background command \"Watch board\" completed</summary>\n<result>worker mentioned swarm coord start</result>\n</task-notification>"}}'
+bnd='{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}'
+csum='{"type":"user","message":{"content":"This session is being continued from a previous conversation."}}'
+# Turn 1 (including tool_result with <system-reminder> text block) ends at 105K: skipped, records 105000 baseline
+ctx f1 105000; check "$(t f1 "$co" "$u1"$'\n'"$work"$'\n'"$tr1")" none 'fresh Start turn at 105K with tool_result reminder'
+[ "$(cat "$c/handoff-f1.start")" = '105000 start' ] || { echo "FAIL .start baseline: $(cat "$c/handoff-f1.start" 2>&1)"; exit 1; }
+# Turn 2 grows only +10K (115K): still skipped, locks baseline
+ctx f1 115000; check "$(t f1 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" none 'Turn 2 with only 10K growth since Start'
+[ "$(cat "$c/handoff-f1.start")" = '105000 done' ] || { echo "FAIL .start done lock: $(cat "$c/handoff-f1.start" 2>&1)"; exit 1; }
+# Turn 3 grows +25K (130K): now reminds
+ctx f1 130000; check "$(t f1 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" block 'Turn 3 with 25K growth since Start'
+# Start at 73K -> Turn 2 at 95K (under 100K: none) -> Turn 3 at 100K (+27K >= 25K and >= 100K: block)
+ctx f2 73000; check "$(t f2 "$co" "$u1"$'\n'"$work")" none 'fresh Start turn at 73K'
+ctx f2 95000; check "$(t f2 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" none 'Turn 2 at 95K (under 100K)'
+ctx f2 100000; check "$(t f2 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" block 'Turn 3 at 100K (+27K since 73K Start)'
+# Slow Start (real notification shape: description in summary, matched via <tool-use-id> -> Bash command):
+# Stop 1 at 40K, then slow-Start notification finishes at 105K -> still Turn 1, skipped and baseline refreshed to 105K
+ctx f3 40000; check "$(t f3 "$co" "$u1"$'\n'"$bgstart_call")" none 'slow Start Turn 1 at 40K'
+ctx f3 105000; check "$(t f3 "$co" "$u1"$'\n'"$bgstart_call"$'\n'"$bgstart"$'\n'"$bgwatch_call")" none 'slow Start notification at 105K matched via tool-use-id'
+[ "$(cat "$c/handoff-f3.start")" = '105000 start' ] || { echo "FAIL slow Start .start refresh: $(cat "$c/handoff-f3.start" 2>&1)"; exit 1; }
+# Turn 2 after slow Start (watcher wake whose command is swarm status watch, 117K = +12K): skipped; Turn 3 at 130K (+25K): blocks
+ctx f3 117000; check "$(t f3 "$co" "$u1"$'\n'"$bgstart_call"$'\n'"$bgstart"$'\n'"$bgwatch_call"$'\n'"$bgwatch"$'\n'"$work")" none 'Turn 2 at 117K (+12K since 105K slow Start)'
+ctx f3 130000; check "$(t f3 "$co" "$u1"$'\n'"$bgstart_call"$'\n'"$bgstart"$'\n'"$bgwatch_call"$'\n'"$bgwatch"$'\n'"$work")" block 'Turn 3 at 130K (+25K) after watcher wake mentioning swarm coord start in result'
+# Slow Start ending under 100K (40K -> 90K) still refreshes baseline so Turn 2 at 102K (+12K) is skipped
+ctx f6 40000; check "$(t f6 "$co" "$u1"$'\n'"$bgstart_call")" none 'slow Start under 100K Turn 1 at 40K'
+bgstart_f6='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_start_f6","name":"Bash","input":{"description":"Run coordinator start","run_in_background":true,"command":"bash /p/swarm coord start"}}]}}'
+bgstart_f6n='{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\n<task-id>b3</task-id>\n<tool-use-id>toolu_start_f6</tool-use-id>\n<status>completed</status>\n<summary>Background command \"Run coordinator start\" completed</summary>\n<result>ok</result>\n</task-notification>"}}'
+ctx f6 90000; check "$(t f6 "$co" "$u1"$'\n'"$bgstart_f6"$'\n'"$bgstart_f6n"$'\n'"$work")" none 'slow Start coord start notification at 90K'
+[ "$(cat "$c/handoff-f6.start")" = '90000 start' ] || { echo "FAIL slow Start under 100K .start refresh: $(cat "$c/handoff-f6.start" 2>&1)"; exit 1; }
+ctx f6 102000; check "$(t f6 "$co" "$u1"$'\n'"$bgstart_f6"$'\n'"$bgstart_f6n"$'\n'"$u2"$'\n'"$work")" none 'Turn 2 at 102K (+12K since 90K slow Start)'
+# Weekly limit >= 90% still skips Turn 1, then reminds on Turn 2 (even if ctx dips slightly below baseline)
+printf '95\t%s\n' "$(( $(date +%s) + 86400 ))" > "$c/usage/claude"
+ctx f4 50000; check "$(t f4 "$co" "$u1"$'\n'"$work")" none 'fresh Start turn at 95% weekly limit'
+ctx f4 48000; check "$(t f4 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" block 'Turn 2 at 95% weekly limit even with slight ctx dip'
+rm -f "$c/usage/claude"
+# Compaction: context-watch.sh clears .start; recovery turn after compact_boundary records new baseline, next turn checks growth against it
+ctx f5 100000; check "$(t f5 "$co" "$u1"$'\n'"$work")" none 'Start at 100K before compaction'
+rm -f "$c/handoff-f5.start"
+ctx f5 40000; check "$(t f5 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$bnd"$'\n'"$csum"$'\n'"$work")" none 'post-compaction recovery turn at 40K records new baseline'
+[ "$(cat "$c/handoff-f5.start")" = '40000 start' ] || { echo "FAIL post-compaction .start: $(cat "$c/handoff-f5.start" 2>&1)"; exit 1; }
+ctx f5 100000; check "$(t f5 "$co" "$u1"$'\n'"$work"$'\n'"$u2"$'\n'"$bnd"$'\n'"$csum"$'\n'"$work"$'\n'"$u2"$'\n'"$work")" block 'grew 60K on user turn after compaction'
 echo ok

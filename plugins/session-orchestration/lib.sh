@@ -530,6 +530,9 @@ detect_host() {
 #                       context mark) starts its successor as a card the user starts, or at once (person only)   default propose
 #   start.pin           true | false: a Claude Code Desktop coordinator pins its own session in the sidebar when it takes
 #                       the coordinator's name (person only)            default true
+#   start.phrases       JSON list of opening phrases (matched case-insensitively at the start of a session's first
+#                       prompt) that start a coordinator in addition to the English default (and Ukrainian defaults
+#                       under ui.language=uk), printed one per line (person only)        default empty
 #   handover.archive_idle  true | false: a Claude Code Desktop successor archives the old coordinator even when idle
 #                       sessions it started are still linked (they go with it); only running ones keep it (person
 #                       only)                                           default false
@@ -990,7 +993,7 @@ DOCS_WATCH_PLUGIN_DOC=plugins/session-orchestration/writing-instructions.md
 config() {
   local key=${1:-} v ok=
   case $key in
-    tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|start.pin|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
+    tracker|host|key_pattern|tasks.example|tasks.branch|worktrees.command|default_branch|approvals.delegate|approvals.pr_create|approvals.from_ancestor|features.accounts|features.accounts_weekly_switch|features.review_inbox|features.phone_inbox|features.notify|start.mode|start.kinds.feedback_apply|start.sidebar|start.handover|start.pin|start.phrases|handover.archive_idle|terminal|ui.language|messages|feedback.mode|feedback.send|feedback.repo_dir|feedback.project_dir|telemetry|pending.file|history.dirs|fable.accounts|keep_awake) ;;
     features.retro|features.remote|features.mail|features.answers|retro.scope|retro.schedule|retro.account|retro.sections|retro.groups|retro.bug_hunt.schedule|retro.bug_hunt.cap|retro.bug_hunt.repos|retro.waste.cap|retro.waste.projects) ;;
     features.docs_watch|docs_watch.files|docs_watch.pattern|features.review_watch|features.pr_triage) ;;
     plan.enabled|plan.max_parallel|plan.split.sessions|plan.split.start|plan.models.design|plan.models.build|plan.models.mechanical|plan.models.review|plan.models.release|plan.models.scan|plan.models.coordinator|plan.models.retro|plan.models.research) ;;
@@ -1006,7 +1009,7 @@ config() {
     coordinator.purpose) coord_purpose; return 0 ;;
     coordinator.parent) coord_parent; return 0 ;;
     features.report_artifacts|report_artifacts.account) report_artifacts_cfg "$key"; return 0 ;;
-    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover start.pin handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,closed,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
+    *) echo "unknown config key: ${key:-(none)} (one of tracker host key_pattern tasks.example tasks.branch worktrees.command default_branch approvals.delegate approvals.pr_create approvals.from_ancestor features.accounts features.accounts_weekly_switch features.review_inbox features.phone_inbox features.notify start.mode start.kinds.feedback_apply start.sidebar start.handover start.pin start.phrases handover.archive_idle features.retro features.remote features.mail features.answers retro.scope retro.schedule retro.account retro.sections retro.groups retro.bug_hunt.{schedule,cap,repos} retro.waste.{cap,projects} features.docs_watch docs_watch.files docs_watch.pattern features.review_watch features.pr_triage terminal ui.language messages feedback.mode feedback.send feedback.repo_dir feedback.project_dir telemetry pending.file history.dirs fable.accounts keep_awake coordinator.purpose coordinator.parent policy.models policy.max_effort policy.modes plan.enabled plan.providers plan.metered plan.max_parallel plan.split.{sessions,start} plan.models.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.advisor.{design,build,mechanical,review,release,scan,coordinator,retro,research} plan.pick.{design,build,mechanical,review,scan,research} handoff.at.{chunk,task,coordinator} handoff.models.MODEL.{task,chunk,coordinator,hard_after,window} handoff.hard_after handoff.stop_room compact.window events.{ci_failed,conflict,changes_requested,comment,merged,closed,blocked,idle,stalled,report,batch_s} pane.sections features.report_artifacts report_artifacts.account)" >&2; return 2 ;;
   esac
   v=$(coord_json | jq -r --arg k "$key" 'getpath($k | split(".")) | if . == null then empty else tostring end')
   [ -n "$v" ] && case $key in
@@ -1040,6 +1043,7 @@ config() {
     ui.language) case $v in en|uk) ok=1 ;; esac ;;
     messages) [ "$v" = none ] && ok=1 || { [[ $v =~ ^[A-Za-z0-9_-]+$ ]] && find_module messages "$v" >/dev/null && ok=1; } ;;
     start.handover) case $v in propose|at_once) ok=1 ;; esac ;;
+    start.phrases) local l; l=$(jq -r 'if type == "array" and all(.[]; type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0) and (test("[\r\n]") | not)) then .[] else error end' <<<"$v" 2>/dev/null) && v=$l && ok=1 ;;
     start.*) case $v in read_only|propose|at_once) ok=1 ;; esac ;;
     feedback.mode) case $v in auto|pr|fork-pr|issue|local) ok=1 ;; esac ;;
     feedback.send) case $v in ask|auto) ok=1 ;; esac ;;
@@ -1072,7 +1076,7 @@ config() {
     events.batch_s) [[ $v =~ ^[1-9][0-9]{0,5}$ ]] && ok=1 ;;
     events.*) case $v in wake|batch|off) ok=1 ;; esac ;;
   esac
-  [ -n "$ok" ] && { echo "$v"; return 0; }
+  [ -n "$ok" ] && { [ -z "$v" ] || echo "$v"; return 0; }
   local kind=; [ "$key" = terminal ] && kind=terminals; [ "$key" = messages ] && kind=messages
   local why=; [[ $key != plan.models.* || $v != *gemini-* && $v != *agy-* ]] || why=$(google_cant)
   [ -z "$v" ] || echo "warning: config $key=$v is not valid${kind:+ (no $kind/$v.sh found)}${why:+ ($why)}: using the default" >&2
@@ -1087,7 +1091,7 @@ config() {
     docs_watch.pattern) echo "$DOCS_WATCH_PATTERN" ;;
     approvals.delegate) [ -n "$v" ] && echo false || echo true ;;   # a mistyped value fails closed
     features.pr_triage|start.pin) echo true ;; features.*|start.sidebar|approvals.from_ancestor|handover.archive_idle) echo false ;; terminal) echo plain ;; ui.language) echo en ;; messages) echo none ;;
-    start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;;
+    start.mode) echo read_only ;; start.kinds.feedback_apply) config start.mode ;; start.handover) echo propose ;; start.phrases) ;;
     feedback.mode) echo auto ;; feedback.send) echo ask ;; feedback.repo_dir|feedback.project_dir|pending.file|history.dirs|fable.accounts|retro.schedule|retro.sections|retro.groups|retro.bug_hunt.*|retro.waste.*|plan.advisor.*) ;;
     retro.scope) echo project ;; retro.account) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; telemetry) [ -n "$v" ] && echo off || echo full ;;   # a mistyped value opts out
     policy.models) ;; policy.max_effort) echo max ;; policy.modes) printf '%s\n' default manual ;;
@@ -1252,15 +1256,251 @@ usage() {
   return 0
 }
 
-# coord_re [NAMES]: an ERE matching a coordinator's transcript line: a run of swarm or session-status (or NAMES, the adapter's
-# status-names alternation) with --start, --changes, --watch, --owner or --successor, or of swarm (or NAMES) with `coord start|successor` or `status changes|watch|owner` (a Desktop successor whose first
-# prompt didn't classify it runs `--successor --started` first: issue #320), or an open_pane tool use. A plain run (a worker
-# checking its own task) doesn't match, nor a command that only mentions it (`grep 'swarm status watch' f`): it
-# must be a command word, at the start or after ;, &, |, ( or a newline, with optional VAR=value prefixes, `bash `
-# and a path. swarm and hooks/context-watch.sh both read it; context-watch tests a keyed task or a review
-# against coord_pane_re alone (the open_pane branch): one runs swarm coord start only to test or measure it.
+# coord_re [NAMES]: a fast ERE pre-filter matching a coordinator's transcript line: a run of swarm or session-status
+# (or NAMES, the adapter's status-names alternation) with --start, --changes, --watch, --owner or --successor, or of
+# swarm (or NAMES) with `coord start|successor` or `status changes|watch|owner` (a Desktop successor whose first prompt
+# didn't classify it runs `--successor --started` first: issue #320), or an open_pane tool use. Because a raw regex
+# cannot tell quoted text or a heredoc body from a real command separator, callers confirm Bash matches with coord_cmd
+# or transcript_is_coord; context-watch tests a keyed task or a review against coord_pane_re alone (the open_pane
+# branch): one runs swarm coord start only to test or measure it.
 coord_pane_re() { echo '"(tool_)?name":"mcp__session-orchestration__open_pane"'; }
-coord_re() { echo "\"command\":\"([^\"]*([;&|(]|\\\\n))? *([A-Za-z_][A-Za-z0-9_]*=[^\" ]* +)*(bash +)?([^\" ;&|]*/)?((session-status${1:+|$1}) +--(start|changes|watch|owner|successor)|(swarm${1:+|$1}) +(coord +(start|successor)|status +(changes|watch|owner)))|$(coord_pane_re)"; }
+coord_re() { echo "\"command\":\"(([^\"\\\\]|\\\\.)*([;&|(]|\\\\n))? *(([A-Za-z_][A-Za-z0-9_]*=[^\" ]* +|([^\" ;&|']*/)?(env|command|exec|nohup|bash|sh|zsh|eval) +((-[uCS] +[^\" ;&|]+|[-+]o +[^\" ;&|]+|[-+][^\" ;&|]*|[A-Za-z_][A-Za-z0-9_]*=[^\" ]*) +)*)(\\\\\"|')*)*(\\\\\"|')*([^\" ;&|']*/)?((session-status${1:+|$1})(\\\\\"|')? +--(start|changes|watch|owner|successor)|(swarm${1:+|$1})(\\\\\"|')? +(coord +(start|successor)|status +(changes|watch|owner)))|$(coord_pane_re)"; }
+# _coord_cmd_py MODE NAMES [CMD]: checks whether a Bash command (--cmd), or matching transcript lines on stdin
+# (--lines / --pane-only), runs a coordinator command as an actual command word (ignoring quoted text, heredoc bodies
+# and comments; issue #772) or calls open_pane. Always drains stdin so callers under pipefail never hit SIGPIPE.
+_coord_cmd_py() {
+  python3 -I -c '
+import json, re, sys
+mode, names_arg = sys.argv[1], sys.argv[2]
+names_re = re.compile(r"^(?:" + names_arg + r")$") if names_arg else None
+KW = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "time"}
+WR = {"env", "command", "exec", "nohup"}
+SS_F = {"--start", "--changes", "--watch", "--owner", "--successor"}
+SW_S = {("coord", "start"), ("coord", "successor"), ("status", "changes"), ("status", "watch"), ("status", "owner")}
+ASG = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+def is_name(b, base):
+    return b == base or (names_re is not None and names_re.match(b) is not None)
+def is_coord_words(w, depth=0):
+    i = 0
+    while i < len(w):
+        t = w[i]; b = t.rsplit("/", 1)[-1]
+        if ASG.match(t) or b in KW: i += 1
+        elif b in WR:
+            i += 1
+            while i < len(w):
+                if b == "env" and w[i] in ("-u", "-C", "-S"): i += 2
+                elif w[i].startswith("-") or (b == "env" and ASG.match(w[i])): i += 1
+                else: break
+        else: break
+    w = w[i:]
+    if not w: return False
+    b = w[0].rsplit("/", 1)[-1]
+    if b == "eval":
+        j = 1
+        if j < len(w) and w[j] == "--": j += 1
+        return matches(" ".join(w[j:]), depth + 1) if j < len(w) else False
+    if b in ("bash", "sh", "zsh"):
+        j, has_c = 1, False
+        while j < len(w) and (w[j].startswith("-") or w[j].startswith("+")):
+            if w[j] in ("--", "-"): j += 1; break
+            if w[j] in ("-o", "+o"): j += 2; continue
+            if w[j].startswith("-") and re.match(r"^-[a-zA-Z]*c[a-zA-Z]*$", w[j]): has_c = True
+            j += 1
+        if has_c:
+            return matches(w[j], depth + 1) if j < len(w) else False
+        w = w[j:]
+        if not w: return False
+        b = w[0].rsplit("/", 1)[-1]
+    if is_name(b, "session-status") and len(w) >= 2 and w[1] in SS_F: return True
+    if is_name(b, "swarm") and len(w) >= 3 and (w[1], w[2]) in SW_S: return True
+    return False
+def matches(src, depth=0):
+    if depth > 4: return False
+    i, n = 0, len(src)
+    words, tok, in_tok, skip_next = [], [], False, False
+    quote, pe_depth, arith, qstack, hd, bt_stack = None, 0, None, [], [], []
+    def flush_tok():
+        nonlocal in_tok, skip_next
+        if in_tok:
+            w = "".join(tok); tok.clear(); in_tok = False
+            if skip_next: skip_next = False
+            else: words.append(w)
+    def flush_cmd():
+        nonlocal skip_next
+        flush_tok(); skip_next = False
+        if words:
+            hit = is_coord_words(words, depth); words.clear()
+            return hit
+        return False
+    while i < n:
+        c = src[i]
+        if quote == "\"":
+            if c == "\\" and i + 1 < n:
+                if src[i + 1] != "\n": tok.append(src[i + 1])
+                i += 2
+            elif c == "\"": quote = None; i += 1
+            elif c == "$" and i + 2 < n and src[i + 1] == "(" and src[i + 2] == "(":
+                qstack.append(("\"", pe_depth, arith)); quote = None; pe_depth = 0; arith = 0; i += 3
+            elif c == "$" and i + 1 < n and src[i + 1] == "(":
+                if flush_cmd(): return True
+                qstack.append(("\"", pe_depth, arith)); quote = None; pe_depth = 0; arith = None; i += 2
+            elif c == "`":
+                if flush_cmd(): return True
+                bt_stack.append(("\"", pe_depth, arith)); quote = None; pe_depth = 0; arith = None; i += 1
+            else: tok.append(c); i += 1
+            continue
+        if arith is not None:
+            if c == "\\" and i + 1 < n: i += 2
+            elif c == "$" and i + 2 < n and src[i + 1] == "(" and src[i + 2] == "(":
+                qstack.append((None, pe_depth, arith)); pe_depth = 0; arith = 0; i += 3
+            elif c == "$" and i + 1 < n and src[i + 1] == "(":
+                if flush_cmd(): return True
+                qstack.append((None, pe_depth, arith)); pe_depth = 0; arith = None; i += 2
+            elif c == "`":
+                if flush_cmd(): return True
+                bt_stack.append((None, pe_depth, arith)); pe_depth = 0; arith = None; i += 1
+            elif c == "\x27":
+                j = src.find("\x27", i + 1); i = n if j < 0 else j + 1
+            elif c == "\"": quote = "\""; i += 1
+            elif c == "(": arith += 1; i += 1
+            elif c == ")":
+                if arith > 0: arith -= 1; i += 1
+                elif i + 1 < n and src[i + 1] == ")":
+                    quote, pe_depth, arith = qstack.pop() if qstack else (None, 0, None)
+                    in_tok = True; i += 2
+                else: i += 1
+            else: i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            if src[i + 1] != "\n": tok.append(src[i + 1]); in_tok = True
+            i += 2
+        elif c == "$" and i + 1 < n and src[i + 1] == "\x27":
+            in_tok = True; i += 2
+            while i < n and src[i] != "\x27":
+                if src[i] == "\\" and i + 1 < n: tok.append(src[i + 1]); i += 2
+                else: tok.append(src[i]); i += 1
+            if i < n: i += 1
+        elif c == "\x27":
+            in_tok = True; i += 1
+            j = src.find("\x27", i)
+            if j < 0: tok.append(src[i:]); i = n
+            else: tok.append(src[i:j]); i = j + 1
+        elif c == "\"": in_tok = True; quote = "\""; i += 1
+        elif c == "$" and i + 1 < n and src[i + 1] == "{":
+            in_tok = True; tok.append("${"); pe_depth += 1; i += 2
+        elif c == "}" and pe_depth > 0:
+            pe_depth -= 1; tok.append("}"); in_tok = True; i += 1
+        elif c == "#" and not in_tok:
+            j = src.find("\n", i); i = n if j < 0 else j
+        elif c == "\n":
+            if flush_cmd(): return True
+            i += 1
+            if hd:
+                for delim, strip_t in hd:
+                    while i < n:
+                        j = src.find("\n", i)
+                        line = (src[i:] if j < 0 else src[i:j]).rstrip("\r")
+                        i = n if j < 0 else j + 1
+                        if (line.lstrip("\t") if strip_t else line) == delim: break
+                hd.clear()
+        elif c == "$" and i + 2 < n and src[i + 1] == "(" and src[i + 2] == "(":
+            in_tok = True; qstack.append((None, pe_depth, None)); pe_depth = 0; arith = 0; i += 3
+        elif c == "$" and i + 1 < n and src[i + 1] == "(":
+            if flush_cmd(): return True
+            qstack.append((None, pe_depth, None)); pe_depth = 0; i += 2
+        elif c == "(" and i + 1 < n and src[i + 1] == "(" and not in_tok and not words:
+            qstack.append((None, pe_depth, None)); pe_depth = 0; arith = 0; i += 2
+        elif c == "(":
+            if flush_cmd(): return True
+            qstack.append((None, pe_depth, None)); pe_depth = 0; i += 1
+        elif c == ")":
+            if flush_cmd(): return True
+            quote, pe_depth, arith = qstack.pop() if qstack else (None, 0, None)
+            i += 1
+        elif c == "`":
+            if flush_cmd(): return True
+            if bt_stack: quote, pe_depth, arith = bt_stack.pop()
+            else: bt_stack.append((None, pe_depth, None)); pe_depth = 0
+            i += 1
+        elif c in ";&|{}":
+            if flush_cmd(): return True
+            i += 1
+        elif c in " \t\r": flush_tok(); i += 1
+        elif c == "<" and src[i:i+3] == "<<<": flush_tok(); skip_next = True; i += 3
+        elif c == "<" and src[i:i+2] == "<<":
+            flush_tok(); i += 2; strip_t = False
+            if i < n and src[i] == "-": strip_t = True; i += 1
+            while i < n and src[i] in " \t": i += 1
+            dl = []
+            while i < n and src[i] not in " \t\r\n;&|()<>":
+                ch = src[i]
+                if ch == "\\" and i + 1 < n: dl.append(src[i + 1]); i += 2
+                elif ch in ("\x27", "\""):
+                    q = ch; i += 1
+                    while i < n and src[i] != q:
+                        if q == "\"" and src[i] == "\\" and i + 1 < n: dl.append(src[i + 1]); i += 2
+                        else: dl.append(src[i]); i += 1
+                    if i < n: i += 1
+                else: dl.append(ch); i += 1
+            if dl: hd.append(("".join(dl), strip_t))
+        elif c in "<>":
+            if in_tok and "".join(tok).isdigit(): tok.clear(); in_tok = False
+            else: flush_tok()
+            i += 1
+            if i < n and src[i] in "<>&|!":
+                amp = src[i] == "&"; i += 1
+                if amp:
+                    while i < n and src[i] in " \t": i += 1
+                    j = i
+                    while j < n and src[j] not in " \t\r\n;&|()<>": j += 1
+                    tok_fd = src[i:j]
+                    if tok_fd == "-" or tok_fd.isdigit() or (tok_fd.endswith("-") and tok_fd[:-1].isdigit()):
+                        i = j; continue
+            skip_next = True
+        else: tok.append(c); in_tok = True; i += 1
+    return flush_cmd()
+if mode == "--cmd":
+    sys.exit(0 if matches(sys.argv[3]) else 1)
+dec = json.JSONDecoder()
+hit = False
+for line in sys.stdin:
+    if hit: continue
+    s = line.lstrip()
+    if not s: continue
+    try: obj, _ = dec.raw_decode(s)
+    except Exception: continue
+    if not isinstance(obj, dict) or obj.get("type") != "assistant": continue
+    content = (obj.get("message") or {}).get("content") if isinstance(obj.get("message"), dict) else None
+    if isinstance(content, list):
+        for b in content:
+            if not isinstance(b, dict) or b.get("type") != "tool_use": continue
+            nm = b.get("name")
+            if nm == "mcp__session-orchestration__open_pane": hit = True; break
+            if mode != "--pane-only" and nm == "Bash":
+                cmd = (b.get("input") or {}).get("command") if isinstance(b.get("input"), dict) else None
+                if isinstance(cmd, str) and matches(cmd): hit = True; break
+    if not hit and mode != "--pane-only" and isinstance(obj.get("input"), dict):
+        cmd = obj["input"].get("command")
+        if isinstance(cmd, str) and matches(cmd): hit = True
+sys.exit(0 if hit else 1)
+' "$@"
+}
+# coord_cmd CMD [NAMES]: whether CMD runs a coordinator command as an actual command word (not inside quotes, heredocs
+# or comments).
+coord_cmd() { _coord_cmd_py --cmd "${2:-}" "$1"; }
+# transcript_has_open_pane FILE: whether FILE has an assistant open_pane tool_use block.
+transcript_has_open_pane() {
+  grep -qE "$(coord_pane_re)" "$1" 2>/dev/null || return 1
+  { grep -E "$(coord_pane_re)" "$1" 2>/dev/null || :; } | _coord_cmd_py --pane-only ""
+}
+# transcript_is_coord FILE [NAMES]: whether FILE has an assistant open_pane tool_use or a Bash tool_use whose command
+# runs a coordinator command (coord_cmd). Callers pre-filter with grep -E "$(coord_re "$NAMES")".
+transcript_is_coord() {
+  local f=$1 names=${2:-} re
+  re=$(coord_re "$names")
+  grep -qE "$re" "$f" 2>/dev/null || return 1
+  { grep -E "$re" "$f" 2>/dev/null || :; } | _coord_cmd_py --lines "$names"
+}
 
 # key_re [ADAPTER]: the task-key ERE, in parentheses: config key_pattern, else ADAPTER's key-pattern, else the default.
 key_re() {
@@ -1353,6 +1593,62 @@ name_kind() {
   elif [[ $1 == *-coordinator ]] && grep -qxE "$(key_re "$(adapter_path "$r" 2>/dev/null)")" <<<"${1%-coordinator}"; then echo "subcoordinator ${1%-coordinator}"
   else echo "task $1"; fi
 }
+# coord_prompt FIRST: whether FIRST's first non-empty line starts a coordinator (case-insensitively): the English
+# opening ("act as a coordinator", optionally prefixed with "please"), Ukrainian openings when config ui.language is
+# uk, or any phrase in config start.phrases. Shared by hooks/start-inject.sh and classify.
+coord_prompt() {
+  local l ps u p d raw= uk=
+  while IFS= read -r l; do
+    l=${l#"${l%%[![:space:]]*}"}
+    [ -z "$l" ] || break
+  done <<<"${1:-}"
+  [ -n "$l" ] || return 1
+  # Zero-fork English fast path
+  [[ $l =~ ^([Pp][Ll][Ee][Aa][Ss][Ee],?[[:space:]]+)?[Aa][Cc][Tt][[:space:]]+[Aa][Ss][[:space:]]+[Aa][[:space:]]+[Cc][Oo][Oo][Rr][Dd][Ii][Nn][Aa][Tt][Oo][Rr]($|[^A-Za-z0-9]) ]] && return 0
+  # Zero-fork config pre-check: skip coord_json/python3 when no person file mentions phrases or language.
+  if [ -z "${coord_memo:-}" ]; then
+    u=${XDG_CONFIG_HOME:-$HOME/.config}/session-orchestration/config.json
+    p=; d=$(pwd -P)
+    while [ "$d" != / ]; do
+      if [ -e "$d/.claude/coordination.local.json" ]; then p=$d/.claude/coordination.local.json; break; fi
+      [ -x "$d/.claude/session-status-adapter" ] && break
+      d=${d%/*}; d=${d:-/}
+    done
+    [ ! -f "$u" ] || raw+=$(<"$u")
+    [ -z "$p" ] || [ ! -f "$p" ] || raw+=$(<"$p")
+    [[ $raw == *'"phrases"'* || $raw == *'"language"'* ]] || return 1
+    coord_memo=$(coord_json 2>/dev/null) coord_memo_pwd=$PWD
+  fi
+  ps=$(config start.phrases 2>/dev/null)
+  [ "$(config ui.language 2>/dev/null)" != uk ] || uk=1
+  # With only Ukrainian defaults active (no custom start.phrases), pure-ASCII prompts can't match: skip python3.
+  if [ -z "$ps" ]; then
+    [ -n "$uk" ] || return 1
+    [[ $(LC_ALL=C printf '%s' "$l" | tr -d '\040-\176\011\015') != '' ]] || return 1
+  fi
+  # Full Unicode case-folding + NFC normalization (BSD grep -i does not fold non-ASCII characters on macOS).
+  python3 -I -c '
+import re, sys, unicodedata
+def norm(s): return " ".join(unicodedata.normalize("NFC", s).split()).casefold()
+line = norm(sys.argv[1])
+phrases = [norm(x) for x in sys.argv[2].splitlines() if x.strip()]
+uk_phrases = [
+    "стань координатором", "будь координатором", "дій як координатор",
+    "працюй як координатор", "виконуй роль координатора",
+] if sys.argv[3] == "1" else []
+def hits(text, ps):
+    for p in ps:
+        if text.startswith(p) and (len(text) == len(p) or not text[len(p)].isalnum()):
+            return True
+    return False
+if hits(line, phrases): sys.exit(0)
+if uk_phrases:
+    if hits(line, uk_phrases): sys.exit(0)
+    stripped = re.sub(r"^будь ласка,?\s+", "", line)
+    if stripped != line and hits(stripped, uk_phrases): sys.exit(0)
+sys.exit(1)
+' "$l" "$ps" "${uk:-0}"
+}
 # classify FIRST TRANSCRIPT ADAPTER: sets kind (chunk, subcoordinator, coordinator, review, section or task), key (- for
 # none) and n (a chunk's; `named` for a task keyed only by its given name) from a session's first prompt, or from its given name when that names nothing; the rules are
 # context-watch.sh's header. Sets KEYRE when it needs one. context-watch.sh (the .kind cache), section.sh (its
@@ -1365,7 +1661,7 @@ classify() {
   # the adapter's key pattern only for a `Coordinate` first line: it costs a process, and classifying races the 5s kill
   elif grep -m 1 . <<<"$1" | grep -qE '^[[:space:]]*Coordinate ' && KEYRE=$(key_re "$3") && sk=$(sub_key "$1"); then
     kind=subcoordinator key=$sk
-  elif grep -qE '^(Act as a coordinator|You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\))' <<<"$1"; then kind=coordinator
+  elif grep -qE '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$1" || coord_prompt "$1"; then kind=coordinator
   elif grep -qE '^Session task: [^ ]+ review([.,;:!)]|$)' <<<"$1"; then kind=review
   # a retro section (retro-run's split run): keyed by scope and group, its own mark text, no handover
   elif c=$(grep -m1 -E '^Session task: retro run, scope [a-z]+, section group [a-z0-9_-]+' <<<"$1"); then

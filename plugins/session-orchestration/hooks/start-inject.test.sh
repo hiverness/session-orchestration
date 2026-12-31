@@ -3,7 +3,8 @@
 set -euo pipefail; unset SO_HOST SO_APP_PID
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-export CLAUDE_CONFIG_DIR=$tmp/claude; mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+export HOME=$tmp/home XDG_CONFIG_HOME=$tmp/config XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/claude
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$CLAUDE_CONFIG_DIR/sessions"
 root=$(mkdir -p "$tmp/proj/.claude" "$tmp/proj/mem/memory" &&cd "$tmp/proj" && pwd -P)
 echo '{}' > "$root/.claude/coordination.local.json"
 printf -- '- Project memory: `mem/memory.md`.\n' > "$root/CLAUDE.md"
@@ -42,8 +43,53 @@ grep -qx 'in-prompt=' "$tmp/out.1" && grep -qx 'progress=0' "$tmp/out.1" && grep
 ! grep -q -e 'successor.md' -e 'name_session' -e 'Go on as the same role' "$tmp/out.1" || fail 'a plain coordinator gets no successor or app-handover text'
 run s9 missing.jsonl 'Act as a coordinator.'
 grep -q 'sid=s9' "$tmp/out.1" || fail 'a new session: no transcript file yet at its first prompt'
+# Case-insensitive English openings, optional Please, ui.language=uk, and config start.phrases (issue #773)
+i=0
+for p in 'act as a coordinator' 'Please act as a coordinator.' '  PLEASE, ACT AS A COORDINATOR'; do
+  i=$((i + 1)); run "s19_$i" new.jsonl "$p"
+  grep -q "sid=s19_$i" "$tmp/out.1" || fail "case-insensitive English opening: $p"
+done
+echo '{"ui":{"language":"uk"}}' > "$root/.claude/coordination.local.json"
+i=0
+for p in 'стань координатором' 'Стань координатором.' 'Будь ласка, дій як координатор'; do
+  i=$((i + 1)); run "s20_$i" new.jsonl "$p"
+  grep -q "sid=s20_$i" "$tmp/out.1" || fail "ui.language=uk opening: $p"
+done
+run s21 new.jsonl 'Fix the bug. стань координатором'
+[ ! -s "$tmp/out.1" ] || fail 'non-opening uk phrase should not inject'
+# Custom start.phrases works in any language (even with ui.language=en) and is person-only
+mkdir -p "$root/.claude/coordination"
+echo '{"start":{"phrases":["koordiniere"]}}' > "$root/.claude/coordination/coordination.json"
+echo '{}' > "$root/.claude/coordination.local.json"
+run s22 new.jsonl 'Koordiniere bitte'
+[ ! -s "$tmp/out.1" ] || fail 'repo coordination.json must not set start.phrases'
+echo '{"start":{"phrases":["стань координатором","koordiniere","Coordinate this project"]}}' > "$root/.claude/coordination.local.json"
+i=0
+for p in 'Стань координатором' 'KOORDINIERE bitte' 'Coordinate this project'; do
+  i=$((i + 1)); run "s23_$i" new.jsonl "$p"
+  grep -q "sid=s23_$i" "$tmp/out.1" || fail "start.phrases opening: $p"
+done
+run s24 new.jsonl 'Fix the bug. Koordiniere'
+[ ! -s "$tmp/out.1" ] || fail 'start.phrases must match only at start of prompt'
+# Prose mentioning `You succeed "foo"` in a coordinator's body must not trigger successor injection
+run s25 new.jsonl $'Act as a coordinator.\nNote: when you succeed "foo" in tests, report it.'
+grep -q 'sid=s25' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail 'body prose falsely triggered successor'
+rm -rf "$root/.claude/coordination"; echo '{}' > "$root/.claude/coordination.local.json"
 run s2 new.jsonl 'Fix the bug. Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a task prompt'
+# Ordinary first prompt leaves via the cheap gate without spawning jq/lib.sh (<= 1 external program per part)
+mkdir -p "$tmp/countbin"; : > "$tmp/countbin.log"
+real_bash=$(command -v bash)
+for bin in cat jq grep dirname pwd basename sed awk tr find date python3 env bash sh uname; do
+  real=$(command -v "$bin" 2>/dev/null) || continue
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$bin" "$tmp/countbin.log" "$real" > "$tmp/countbin/$bin"
+  chmod +x "$tmp/countbin/$bin"
+done
+jq -nc --arg t "$tmp/new.jsonl" --arg c "$root" '{session_id: "s26", transcript_path: $t, prompt: "Fix the bug.", cwd: $c, hook_event_name: "UserPromptSubmit"}' |
+  XDG_CACHE_HOME=$tmp/.cache PATH="$tmp/countbin:$PATH" "$real_bash" "$here/start-inject.sh" 1 > "$tmp/raw.fast"
+n_prog=$(wc -l < "$tmp/countbin.log" | tr -d ' ')
+[ ! -s "$tmp/raw.fast" ] && [ "$n_prog" -le 1 ] ||
+  fail "ordinary first prompt started $n_prog programs (want <= 1): $(tr '\n' ' ' < "$tmp/countbin.log")"
 run s3 old.jsonl 'Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a resumed session'
 LINES_N=150 run s4 new.jsonl 'You succeed "c" (12345678).'
