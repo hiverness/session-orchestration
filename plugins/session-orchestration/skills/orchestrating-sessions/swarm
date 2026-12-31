@@ -119,7 +119,7 @@ sw_find() {
   [[ $1 != *[[:space:]]* ]] || return 0
   [[ $2 != *[[:space:]]* ]] || set -- "$1" "" ""   # a quoted 'successor done' is one word, not two
   [[ $3 != *[[:space:]]* ]] || set -- "$1" "$2" ""
-  while IFS=$'\t' read -r w o; do
+  while IFS=$'\t\r' read -r w o; do   # \r: a CRLF checkout (Git for Windows)
     case $w in
       "$1 $2 $3") sw_n=3 sw_at=$w sw_old=$o ;;
       "$1 $2") [ "$sw_n" -ge 2 ] || sw_n=2 sw_at=$w sw_old=$o ;;
@@ -128,7 +128,7 @@ sw_find() {
   done < "$sw_tsv"
 }
 # sw_not_old OLD: refuses an old flag typed after its swarm words (`session launch --list`), naming the form it has now
-sw_not_old() { local w; [[ -n ${2:-} && $2 != *[[:space:]]* ]] || return 0; w=$(awk -F'\t' -v o="$1" '$2 == o { print $1 }' "$sw_tsv"); [ -z "$w" ] || sw_die "$2 is not an option here: swarm $w"; }
+sw_not_old() { local w; [[ -n ${2:-} && $2 != *[[:space:]]* ]] || return 0; w=$(awk -F'[\t\r]' -v o="$1" '$2 == o { print $1 }' "$sw_tsv"); [ -z "$w" ] || sw_die "$2 is not an option here: swarm $w"; }
 # sw_help [WORD…]: status-reference.md's Commands rows with those words in the command; none: the areas.
 # From the wrapper, [--FLAG]: the rows with that flag in the command (none: every row) in the old words, internal ones left out
 sw_help() {
@@ -153,7 +153,7 @@ sw_help() {
       }
       return out s
     }
-    BEGIN { while ((getline l < tsv) > 0) { i = index(l, "\t"); was[substr(l, 1, i - 1)] = substr(l, i + 1) }
+    BEGIN { while ((getline l < tsv) > 0) { sub(/\r$/, "", l); i = index(l, "\t"); was[substr(l, 1, i - 1)] = substr(l, i + 1) }
       name = (old ? "`session-status " : "`swarm ") want }
     index($0, "| `swarm ") != 1 || (old && / \| Internal: /) { next }
     { row = old ? back($0) : $0; cell = match(row, /[^\\] \| /) ? substr(row, 1, RSTART) : row; hit = want == ""
