@@ -3040,6 +3040,14 @@ out=$(as "$o" --successor) && rc=0 || rc=$?
 echo '{"type":"assistant","effort":"high","advisorModel":"claude-fable-5-2","message":{"model":"claude-opus-5-5"}}' >> "$proj/$o.jsonl"
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -qF "claude --model claude-opus-5-5 --effort high --advisor fable -n p-coordinator-next" <<<"$out" || { echo "--successor lost its advisor: $rc $out"; exit 1; }
+# plan.models.coordinator set for the model it runs on: config's effort, not the one it ran at (unset: the check above).
+rm -f "$cf.bak"; [ ! -f "$cf" ] || mv "$cf" "$cf.bak"
+for c in 'opus/low low' 'claude-opus-5-5[1m]/low low' 'sonnet/low high' 'claude-opus-5/low high' 'opus/lots high'; do
+  echo "{\"plan\": {\"models\": {\"coordinator\": \"${c% *}\"}}}" > "$cf"
+  out=$(as "$o" --successor) && rc=0 || rc=$?
+  [ "$rc" = 2 ] && grep -qF "claude --model claude-opus-5-5 --effort ${c#* } --advisor fable -n p-coordinator-next" <<<"$out" || { echo "--successor's effort, config $c: $rc $out"; exit 1; }
+done
+rm "$cf"; [ ! -f "$cf.bak" ] || mv "$cf.bak" "$cf"
 echo '{"type":"assistant","effort":"high","advisorModel":"claude-fable-5-2","message":{"model":"claude-fable-5-2"}}' >> "$proj/$o.jsonl"
 out=$(as "$o" --successor) && rc=0 || rc=$?
 [ "$rc" = 2 ] && grep -qF "claude --model claude-fable-5-2 --effort high -n p-coordinator-next" <<<"$out" || { echo "--successor kept an advisor on fable: $rc $out"; exit 1; }
