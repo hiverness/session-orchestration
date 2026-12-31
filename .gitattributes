@@ -1,0 +1,2 @@
+# LF in every checkout: with Git for Windows' core.autocrlf=true, a CR ends up in the data the scripts read
+* text=auto eol=lf

@@ -94,6 +94,34 @@ got=$(cd "$tmp" && CDPATH=. bash cut/session-status --kind x 2>&1); [ "$got" = '
 ln -s "$here" "$tmp/dl"; got=$(bash "$tmp/dl/session-status" --nope 2>&1)
 [ "$got" = 'session-status: unknown option --nope (session-status --help)' ] || fail "wrapper through a symlink: $got"
 
+# --- a CRLF swarm.tsv (a Windows clone with core.autocrlf, issue 784) reads as the LF one, by every reader
+mkdir -p "$tmp/crlf" "$tmp/pl/skills/orchestrating-sessions"; cp "$tmp/cut/swarm" "$here/session-status" "$ref" "$tmp/crlf/"
+awk '{ printf "%s\r\n", $0 }' "$tsv" | tee "$tmp/crlf/swarm.tsv" > "$tmp/pl/skills/orchestrating-sessions/swarm.tsv"
+while IFS='|' read -r f a; do
+  want=$(bash "$tmp/cut/$f" $a 2>&1; echo "exit $?") got=$(bash "$tmp/crlf/$f" $a 2>&1; echo "exit $?")
+  [ "$got" = "$want" ] || fail "CRLF swarm.tsv, $f $a: $(printf %q "${got:0:300}"), not ${want:0:300}"
+done <<'E'
+swarm|coord successor
+swarm|coord successor started x
+swarm|coord start
+swarm|config root
+swarm|plan check x.md
+swarm|session launch --list
+swarm|session
+swarm|help
+session-status|--successor
+session-status|--successor done
+session-status|--plan x.md --check
+session-status|--help --launch
+E
+cp "$here/../../lib.sh" "$tmp/pl/"
+got=$(SWARM_OLD=x bash -c '. "$1"; printf %s "$O_successor|$o_successor"' _ "$tmp/pl/lib.sh" 2>&1)
+[ "$got" = 'session-status --successor|--successor' ] || fail "CRLF swarm.tsv, lib.sh: $(printf %q "$got")"
+# in the repo, a checkout is LF whatever the user's git config
+if git -C "$here" ls-files --error-unmatch swarm.tsv > /dev/null 2>&1; then
+  got=$(git -C "$here" check-attr eol -- swarm.tsv); [ "$got" = 'swarm.tsv: eol: lf' ] || fail "no eol=lf in .gitattributes: $got"
+fi
+
 # --- the grammar: refusals exit 2, say why on stderr, and run nothing
 no() { # no WANT ARGS…: swarm ARGS is refused with a line holding WANT
   local want=$1 got rc; shift; got=$(bash "$tmp/cut/swarm" "$@" 2>&1 >/dev/null); rc=$?

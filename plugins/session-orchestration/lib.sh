@@ -28,7 +28,7 @@ LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # under the wrapper each O_KEY and o_KEY is set to the old form. SWARM_OLD goes away so no session started here inherits it.
 OLD_SELF=
 if [ -n "${SWARM_OLD:-}" ]; then
-  while IFS=$'\t' read -r _w _o; do
+  while IFS=$'\t\r' read -r _w _o; do   # \r: a CRLF checkout (Git for Windows)
     [[ $_o == --* ]] || continue
     _w=${_o/ FILE/}; _w=${_w#--}; _w=${_w/ --/__}; _w=${_w/ /__}; _w=${_w//-/_}
     printf -v "O_$_w" 'session-status %s' "$_o"; printf -v "o_$_w" %s "$_o"

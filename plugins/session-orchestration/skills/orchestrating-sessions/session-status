@@ -8,7 +8,7 @@ words= n=0
 find() {
   local w o; words= n=0
   [[ ${1:-} == --?* && $1 != *[[:space:]]* ]] || return 0
-  while IFS=$'\t' read -r w o; do
+  while IFS=$'\t\r' read -r w o; do   # \r: a CRLF checkout (Git for Windows)
     case $o in "$1"|"$1 FILE") words=$w n=1 ;; "$1 ${2:-}") words=$w n=2; return ;; esac
   done < "$d/swarm.tsv"
 }
