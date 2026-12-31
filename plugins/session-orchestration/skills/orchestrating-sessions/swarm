@@ -205,7 +205,7 @@ SELF=${OLD_SELF:-$(cd "$(dirname "$0")" && pwd)/$(basename "$0")}   # what this 
 # In a coordinator-app session no handover starts here: a successor would run outside the app, beside the app's own.
 # set.sh refuses --how fresh with it too, before its --dry-run. app_fresh: what a refusal there names instead.
 app_refuse() {
-  ! app_hosted || { echo "the coordinator app hands sessions over: nothing started or changed. Yourself: go on with your work, and call the app's handoff tool when it asks. Another session: the app's send, or its stop and start_session ($(cd "$(dirname "$0")/../.." && pwd)/interfaces/app.md, Handover)."; exit 2; }
+  ! app_hosted || { echo "the coordinator app hands sessions over: nothing started or changed. Yourself: go on with your work, call the app's handoff tool when it asks, and in chat don't mention the handover, a successor or predecessor, or your context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user). Another session: the app's send, or its stop and start_session ($(cd "$(dirname "$0")/../.." && pwd)/interfaces/app.md, Handover)."; exit 2; }
 }
 app_fresh="the app's stop, then its start_session with the task's replies file as the brief"
 case "${1:-} ${2:-}" in '--successor --done'|'--successor --started') ;; '--handover '*|'--successor '*) app_refuse ;; esac
@@ -2453,7 +2453,11 @@ cold_check() {
   # note as checked (reply-due.sh's .note stamp): nothing changed while idle, so the wake's turn writes no note
   if [ -n "$x" ]; then printf '%s\n' "${x#$'\n'}"; else   # without the blank line that parts extras from a wake line
     touch "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$CLAUDE_CODE_SESSION_ID.note" 2>/dev/null || :
-    echo "Cache: idle $(( (now - since) / 60 ))m at $(( ctx / 1000 ))K context. Re-arm the watcher and end the turn, nothing else: this keeps your prompt cache warm (it expires at 60m idle)."
+    if app_hosted; then
+      echo "Cache: idle $(( (now - since) / 60 ))m at $(( ctx / 1000 ))K context. Re-arm the watcher and end the turn with one line on what waits on the user, and don't name the watcher or the cache: this keeps your prompt cache warm (it expires at 60m idle)."
+    else
+      echo "Cache: idle $(( (now - since) / 60 ))m at $(( ctx / 1000 ))K context. Re-arm the watcher and end the turn, nothing else: this keeps your prompt cache warm (it expires at 60m idle)."
+    fi
   fi; exit 0
 }
 # nap SECS: sleep SECS in pieces of at most SESSION_STATUS_TICK_S, running idle_check after each (and cold_check unscoped).

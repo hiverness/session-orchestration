@@ -17,7 +17,8 @@
 # - Chunk and task texts end with the self-handover (swarm session handover --self), coordinator or not; they message
 #   the coordinator only when it fails or makes no progress. In a coordinator-app session (grants.sh app_hosted) every
 #   text names no handover command and none says to stop: the app hands over (interfaces/app.md, Handover), and until
-#   it asks the session goes on, with its handoff written and nothing about it in chat. A
+#   it asks the session goes on, with its handoff written and nothing about handovers, successors/predecessors or its
+#   context limit in chat (unless a handover failed or needs the user). A
 #   coordinator whose app writes its handover note (SO_APP_NOTE=1) gets no text at all.
 # - Window: lib.sh compact_window (env, the project's settings, the user's, else the expected one:
 #   handoff.models.MODEL.window, else compact.window), each settings file's modelSettings.MODEL.autoCompactWindow
@@ -244,9 +245,10 @@ if [ "$ev" = SessionStart ] && [[ $kind == coordinator || $kind == subcoordinato
     begun="You had run \`swarm coord successor\`: unless that handover was called off, run no Start and start no second successor, only Read $hd and finish what is left of its steps. If it was called off: "
     [ "$kind" = subcoordinator ] || st="run \`swarm coord start\` as a background Bash command and Read the memory files, as the skill's Start step 1 says (it also ends that handover)"
   fi
+  . "$here/grants.sh"; app=; ! app_hosted || app=" In chat, don't mention the compaction, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
   emit "${card:+$card
 
-}${begun}You were compacted: your Start context and the docs you read are gone, and the skill may be cut. Before anything else, in one batch: invoke the session-orchestration:orchestrating-sessions skill again; $st${docs:+; and Read the plugin docs you had read: $docs}."
+}${begun}You were compacted: your Start context and the docs you read are gone, and the skill may be cut. Before anything else, in one batch: invoke the session-orchestration:orchestrating-sessions skill again; $st${docs:+; and Read the plugin docs you had read: $docs}.$app"
   card=; exit 0
 fi
 [ ! -e "$s.hard" ] || exit 0   # past the hard stop: told to stop, nothing more (but a card still due)
@@ -304,16 +306,16 @@ texts() {   # where the handoff goes, the -prev-K rename, whom to tell, and (chu
     coordinator|subcoordinator) tell+=" Until it asks, go on coordinating as messages wake you." ;;
     *) tell+=" Until it asks, go on with the task. Only when this handoff makes no progress on the one your first prompt gave you$([ "$kind" != chunk ] || echo " or you are past 2× your brief's est"), end your turn instead, its last line \"handoff ready: $key$([ "$kind" != chunk ] || echo " c$n")\" with why (the coordinator decides whether to escalate)." ;;
   esac
-  tell+=" Say nothing in chat about writing the handoff."
+  tell+=" In chat, don't mention this mark, writing the handoff, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
 }
 if [ "$ev" = SessionStart ]; then
   [ "$kind" = chunk ] || { [ "$kind" = task ] && [ "$key" != - ] && (( at > 0 )); } || exit 0
   texts
   # a task in the app works on past its mark, so a long turn may compact: back to what it wrote there, each time
-  [ "$kind" = chunk ] || { [ -z "$app" ] || say "You were compacted. Read \`## Handoff\` in your replies file, if it has one (you wrote it at your context mark), then go on with the task. Say nothing about it in chat."; exit 0; }
+  [ "$kind" = chunk ] || { [ -z "$app" ] || say "You were compacted. Read \`## Handoff\` in your replies file, if it has one (you wrote it at your context mark), then go on with the task. In chat, don't mention the compaction, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."; exit 0; }
   claim "$s.compact" || exit 0
   # the app won't ask now: the compacted context is far under its mark
-  [ -z "$app" ] || { say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk, then go on with the chunk: the coordinator app hands you over when it asks; start no successor."; exit 0; }
+  [ -z "$app" ] || { say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk, then go on with the chunk: the coordinator app hands you over when it asks; start no successor. In chat, don't mention the compaction, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."; exit 0; }
   say "You were compacted mid-chunk. Write the handoff ($where) from what's on disk and stop.$tell"
   exit 0
 fi
@@ -350,6 +352,7 @@ texts
 k=$(( ctx / 1000 ))K
 if [ "$kind" = section ]; then   # no handover: the section's file says what it got, the writer goes on from there
   cut="your retro section ends here, without a handover: write its sections/GROUP.md from what you have, what's left as one candidate proposal (a research task), its status file \`done: cut at mark\`, then \`retro-run --join\` on the run folder (the retro skill's Section session). Then end your turn."
+  [ -z "$app" ] || cut+=" In chat, don't mention this mark, a handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
   if (( ctx > hard )); then claim "$s.hard" || exit 0; touch "$s.soft"; say "Context is at $k, past the hard stop. Stop now: $cut"
   elif (( ctx > at )) && claim "$s.soft"; then say "Context is at $k: $cut"; fi
   exit 0

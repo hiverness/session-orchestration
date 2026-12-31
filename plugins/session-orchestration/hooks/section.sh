@@ -17,6 +17,8 @@
 # - Nothing for a subagent (agent_id set) or a folder that isn't set up.
 # - The project is CLAUDE_PROJECT_DIR, else .cwd: a resume's or compaction's .cwd follows the shell's cd.
 # - No swarm and no git scan: it runs inside a compaction's wait.
+# - In a coordinator-app session (grants.sh app_hosted), adds one always-on Handovers line keeping handovers and
+#   context limits out of chat (interfaces/app.md, Handover).
 # Stamps: ${XDG_CACHE_HOME:-~/.cache}/session-status/handoff-<sid>.section (context-watch.sh's folder).
 # Self-test: bash section.test.sh
 input=$(cat)
@@ -70,5 +72,8 @@ m=$(section_text) && [ -n "$m" ] || exit 0
 at=; [ ! -f "$s.kind" ] || read -r _ _ _ at _ < "$s.kind"
 [ -n "$at" ] || [ -z "${kind:-}" ] || { k=${kind#sub}; [ "$k" != section ] || k=task; at=$(config "handoff.at.$k" 2>/dev/null); }
 l=$(limits_line "$at"); [ -z "$l" ] || m+=$'\n'$l
+if . "$here/grants.sh" && app_hosted; then
+  m+=$'\n'"- Handovers: invisible in the app — in chat don't mention a handover, taking over, a successor or predecessor, or your context limit; say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user). Details: ${here%/hooks}/interfaces/app.md (Handover)."
+fi
 stamp sent
 jq -nc --arg e "$ev" --arg m "$m" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $m}}'

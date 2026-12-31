@@ -117,7 +117,8 @@ for k in chunk task coord sc; do
   p=${!k} own='session handover --self'; [ "$k" != coord ] || own='coord successor`'
   for at in 146000:'hand off' 171000:'Stop now'; do
     out=$(HOST=app fire "app-$k" "$p" "${at%%:*}")
-    grep -qF 'bring your handoff up to date' <<<"$out" && grep -qF 'Say nothing in chat about writing the handoff.' <<<"$out" &&
+    grep -qF 'bring your handoff up to date' <<<"$out" &&
+      grep -qF "In chat, don't mention this mark, writing the handoff, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)." <<<"$out" &&
       ! grep -qE "waiting for the app|Stop now|stop point|no new step|Then end your turn" <<<"$out" && grep -qF "The coordinator app hands you over: start no successor, and don't call its handoff tool before it asks" <<<"$out" &&
       ! grep -qE -- '--(handover|successor)|session-status|swarm (session|coord)' <<<"$out" || fail "$k in the app at $at: $out"
     case $k in   # each works on until the app asks; a worker with no progress ends its turn, its last line saying so
@@ -126,7 +127,8 @@ for k in chunk task coord sc; do
       *) grep -qE 'Until it asks, go on with the task\. Only when this handoff makes no progress .*, end your turn instead, its last line "handoff ready: [A-Z]+-[0-9]+' <<<"$out" ;;
     esac || fail "$k in the app at $at: $out"
     out=$(HOST=nested fire "nested-$k" "$p" "${at%%:*}")
-    grep -qF -- "$own" <<<"$out" && grep -qF "${at#*:}" <<<"$out" && ! grep -qF 'coordinator app' <<<"$out" || fail "$k nested in an app session at $at: $out"
+    grep -qF -- "$own" <<<"$out" && grep -qF "${at#*:}" <<<"$out" && ! grep -qF 'coordinator app' <<<"$out" &&
+      ! grep -qF "In chat, don't mention" <<<"$out" || fail "$k nested in an app session at $at: $out"
   done
 done
 # SO_APP_NOTE=1, an app that writes the coordinator's handover note: no text for it, soft or hard; a sub-coordinator and
@@ -142,10 +144,22 @@ for at in 146000 171000; do
   done
 done
 unset SO_APP_NOTE
-for i in 1 2; do HOST=app expect app-tc "$task" 1000 '^You were compacted\. Read `## Handoff` in your replies file.*go on with the task' SessionStart; done   # at each compaction
+cq="In chat, don't mention the compaction, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
+for i in 1 2; do
+  out=$(HOST=app fire app-tc "$task" 1000 SessionStart)
+  grep -qE '^You were compacted\. Read `## Handoff` in your replies file.*go on with the task\.' <<<"$out" &&
+    grep -qF "$cq" <<<"$out" || fail "a compacted task in the app ($i): $out"
+done   # at each compaction
 HOST=nested expect nested-tc "$task" 1000 '' SessionStart
 out=$(HOST=app fire app-cc "$chunk" 1000 SessionStart)
-grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" || fail "a compacted chunk in the app: $out"
+grep -q 'compacted mid-chunk.*c2: handoff.*then go on with the chunk' <<<"$out" && grep -qF "$cq" <<<"$out" &&
+  ! grep -q -- 'session handover' <<<"$out" || fail "a compacted chunk in the app: $out"
+for k in coord sc; do
+  out=$(HOST=app fire "app-c-$k" "${!k}" 1000 SessionStart)
+  grep -q '^You were compacted: .*skill again' <<<"$out" && grep -qF "$cq" <<<"$out" || fail "a compacted $k in the app: $out"
+done
+out=$(HOST=nested fire nested-c-coord "$coord" 1000 SessionStart)
+grep -q '^You were compacted: .*skill again' <<<"$out" && ! grep -qF "In chat, don't mention" <<<"$out" || fail "a compacted coord nested in app: $out"
 # Window 200000 from env: the mismatch line once, and a lower hard (ceiling 167K - 15K = 152K; at 142K).
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000
 expect cw "$coord" 143000 "at 143K: hand off.*window is 200000 from env; expected 220000"
@@ -507,9 +521,12 @@ read -r _ k _ < "$t/cache/session-status/handoff-rp.kind"; read -r _ k2 _ < "$t/
 # A retro section: keyed by scope and group, a task's mark, its own text: cut the section short, no handover.
 sec='Session task: retro run, scope project, section group units, run /r/retro/project-7. Use the retro skill.'
 out=$(fire rs "$sec" 146000); read -r kd k _ < "$t/cache/session-status/handoff-rs.kind"
-[ "$kd $k" = 'section retro-project-units' ] && grep -q 'at 146K: your retro section ends here.*done: cut at mark' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" && ! grep -q 'cross-session-message' <<<"$out" ||
+[ "$kd $k" = 'section retro-project-units' ] && grep -q 'at 146K: your retro section ends here.*done: cut at mark' <<<"$out" && ! grep -q -- 'session handover' <<<"$out" && ! grep -q 'cross-session-message' <<<"$out" && ! grep -qF "In chat, don't mention" <<<"$out" ||
   fail "retro section: $kd $k $out"
 expect rs2 "$sec" 999000 'past the hard stop. Stop now: your retro section ends here'
+out=$(HOST=app fire rs3 "$sec" 146000)
+grep -qF "In chat, don't mention this mark, a handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)." <<<"$out" ||
+  fail "retro section in the app: $out"
 # A coordinator's .kind: no key (`-`), a `Coordinate …` that names none isn't a sub.
 fire ck "$coord" 1000 >/dev/null; fire ck2 'Coordinate the release.' 1000 >/dev/null
 read -r kd k _ < "$t/cache/session-status/handoff-ck.kind"; [ "$kd $k" = 'coordinator -' ] || fail "coordinator .kind: $kd $k"

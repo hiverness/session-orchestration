@@ -9,8 +9,9 @@
 #   alone, no --start), or the coordinator app's `Handoff from your predecessor (session ID):` where the session's given
 #   name is a (sub)coordinator's (lib.sh name_kind: the name alone, since a worker's handoff may quote the other forms;
 #   no successor step, the app keeps the name; --start then only names the handover note, which that handoff replaces:
-#   SS_HANDOFF_IN_PROMPT). In a project with its own status command (adapter status-names) its Start runs that, as
-#   before: a successor there gets only its role and step.
+#   SS_HANDOFF_IN_PROMPT; any app handover — coordinator, sub-coordinator, or an app_hosted worker — also gets the
+#   silent-handover rule for its first summary). In a project with its own status command (adapter status-names) its
+#   Start runs that, as before: a successor there gets only its role and step (or the app silent-handover line).
 # - Part 1 runs `swarm coord start` (env START_INJECT_BUDGET seconds by the clock, 90, at most 110; past it the
 #   run goes on, never killed mid-migration, and the text says how to wait for it) and writes the whole text to
 #   start-<sid>.md in the cache folder (files there over 3 days old are deleted); parts 2 to 4 wait for that file, up
@@ -40,15 +41,22 @@ cd "${cwd:-.}" 2>/dev/null || exit 0
 # a successor: a line that starts with the line (a Desktop app's own text may come first; briefs defuse it)
 succ=; sl=$(grep -m1 -E '^You succeed "[A-Za-z0-9._-]+" \([0-9a-f]{8}\)' <<<"$prompt") || [[ $first != 'Act as a coordinator'* ]] || sl=$prompt
 key= named=
+app_ho="Go on as the same role: in your summary and chat, don't mention taking over, the handover, your predecessor or successor, or a context limit — say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user)."
 if [[ $first =~ ^[[:space:]]*Coordinate\  ]]; then
   . "$here/../lib.sh"; KEYRE=$(key_re "$(adapter_path . 2>/dev/null)"); key=$(sub_key "$prompt") || exit 0
 elif [ -z "$sl" ] && [[ $first == 'Handoff from your predecessor (session '* ]]; then
   . "$here/../lib.sh"; read -r named key < <(name_kind "$(given_name "$tp")")
-  case $named in coordinator) key= ;; subcoordinator) ;; *) exit 0 ;; esac
+  case $named in
+    coordinator) key= ;;
+    subcoordinator) ;;
+    *) [ "$part" = 1 ] && . "$here/grants.sh" && app_hosted || exit 0
+       jq -nc --arg m "$app_ho" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
+       exit 0 ;;
+  esac
 fi
 if [ -n "$key" ]; then
   [ "$part" = 1 ] || exit 0
-  jq -nc --arg m "Start context (session-orchestration hook): you are $key's sub-coordinator. In your first batch, load the orchestrating-sessions skill and Read $skill/subcoordinator.md whole (and the KEY-coordinator.md your prompt names, if any). SKILL.md's Start isn't yours: no --start, no open_pane." \
+  jq -nc --arg m "Start context (session-orchestration hook): you are $key's sub-coordinator. In your first batch, load the orchestrating-sessions skill and Read $skill/subcoordinator.md whole (and the KEY-coordinator.md your prompt names, if any). SKILL.md's Start isn't yours: no --start, no open_pane.${named:+ $app_ho}" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
   exit 0
 fi
@@ -58,9 +66,9 @@ role="You are a coordinator, succeeding \"$succ\": act as one, and end your Star
 # a project with its own status command (adapter status-names) runs Start as before: the hook can't call it
 . "$here/../lib.sh"; a=$(adapter_path . 2>/dev/null)
 if [ -n "$a" ] && [ -n "$("$a" status-names 2>/dev/null)" ]; then
-  [ -n "$succ" ] && [ "$part" = 1 ] || exit 0
-  jq -nc --arg m "Start context (session-orchestration hook): $role ($skill/successor.md). In your first batch, load the orchestrating-sessions skill and run its Start." \
-    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
+  [ -n "$succ$named" ] && [ "$part" = 1 ] || exit 0
+  m="Start context (session-orchestration hook): ${succ:+$role ($skill/successor.md). }In your first batch, load the orchestrating-sessions skill and run its Start.${named:+ $app_ho}"
+  jq -nc --arg m "$m" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'
   exit 0
 fi
 if [ "$part" = 1 ]; then
@@ -76,7 +84,7 @@ if [ "$part" = 1 ]; then
     echo "# Start context (session-orchestration hook)"
     if [ -z "$succ" ]; then ts='ToolSearch mcp__session-orchestration__open_pane'
     else ts='one ToolSearch select:mcp__session-orchestration__open_pane,mcp__session-orchestration__name_session (your name wake calls name_session)'; fi
-    echo "Injected at your first prompt so your Start needs no swarm coord start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below. It holds the handoff file and the handover note: Read neither.${succ:+ $role: successor.md is below, no Read of it.}"
+    echo "Injected at your first prompt so your Start needs no swarm coord start run and no memory reads (SKILL.md, Start). In your first batch: load the orchestrating-sessions skill, $ts, and Read the project's coordinator doc if its CLAUDE.md names one. Then go on from Start step 2 with the output below. It holds the handoff file and the handover note: Read neither.${succ:+ $role: successor.md is below, no Read of it.}${named:+ $app_ho}"
     [ -z "$succ" ] || printf '\n## %s\n%s\n' "$skill/successor.md" "$(cat "$skill/successor.md")"
     if [ -e "$out.rc" ]; then rc=$(cat "$out.rc")
       printf '\n## swarm coord start (run by the hook%s)\n' "$([ "$rc" = 0 ] || echo ", exit $rc")"; cat "$out"; rm -f "$out" "$out.rc"
@@ -92,7 +100,7 @@ else
   # only a text written since this prompt (a second's grace: part 1 may beat this part's start), not an earlier try's
   t0=$(( $(date +%s) - SECONDS - 1 )); fresh() { local m; [ -s "$f" ] && m=$(mtime "$f" 2>/dev/null) && (( m >= t0 )); }
   while ! fresh && (( SECONDS < budget + 30 )); do sleep 0.5; done
-  fresh || { jq -nc --arg m "Start context, part $part: not ready after $SECONDS s. If part 1 came and counts $part parts or more, Read $f for the rest; if part 1 is missing too, you have no Start context: do what the orchestrating-sessions skill's Start says for that${succ:+. $role ($skill/successor.md)}." \
+  fresh || { jq -nc --arg m "Start context, part $part: not ready after $SECONDS s. If part 1 came and counts $part parts or more, Read $f for the rest; if part 1 is missing too, you have no Start context: do what the orchestrating-sessions skill's Start says for that${succ:+. $role ($skill/successor.md)}${named:+. ${app_ho%.}}." \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}'; exit 0; }
 fi
 # piece N of the text, at most lim bytes, cut at line ends (a longer line cut at lim); stderr: the count and the line

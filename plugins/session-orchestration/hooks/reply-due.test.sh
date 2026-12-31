@@ -11,6 +11,9 @@ host=(env)   # what runs the hook: a terminal's CLI, or (app) the coordinator ap
 app=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
 const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
   python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
+nested=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
+  bash -c '"$@"; exit $?' _ python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
 # t SID KIND_LINE TRANSCRIPT_ROWS [STOP_HOOK_ACTIVE [ATTENDED]]: the decision at SID's turn end ("none": it printed nothing)
 t() { printf '%s\n' "$3" > "$tmp/$1.jsonl"; [ -z "$2" ] || printf '%s\nre\n' "$2" > "$c/handoff-$1.kind"
   jq -nc --arg s "$1" --arg p "$tmp/$1.jsonl" --argjson a "${4:-false}" --arg r "$root" '{session_id: $s, transcript_path: $p, hook_event_name: "Stop", stop_hook_active: $a, cwd: $r}' |
@@ -42,7 +45,12 @@ check "$(t s14 'task K-14 - 1000 2000' "$work" false 1)" none 'an attended sessi
 check "$(jq -nc --arg p "$tmp/s1.jsonl" '{session_id: "../s1", transcript_path: $p}' | XDG_CACHE_HOME=$tmp/.cache bash "$here/reply-due.sh" | grep . || echo none)" none 'a bad session id'
 r=$(printf '%s\n' "$work" > "$tmp/s16.jsonl"; printf 'task K-16 - 1 2\n' > "$c/handoff-s16.kind"
   jq -nc --arg p "$tmp/s16.jsonl" '{session_id: "s16", transcript_path: $p}' | XDG_CACHE_HOME=$tmp/.cache bash "$here/reply-due.sh" | jq -r .reason)
-[[ $r == *'mcp__session-orchestration__reply'*'worker.md'*'end the turn again with no report'* ]] || { echo "FAIL the reason: $r"; exit 1; }
+[[ $r == *'mcp__session-orchestration__reply'*'worker.md'*'end the turn again with no report.' ]] || { echo "FAIL the reason: $r"; exit 1; }
+app_worker_end='end the turn again with one short line on where the work stands. Don'\''t mention this reminder, a report, a handover or being woken; but a `handoff ready: KEY` line your context mark told you to end on stays your last line, with why.'
+r=$(jq -nc --arg p "$tmp/s16.jsonl" '{session_id: "s16", transcript_path: $p}' | XDG_CACHE_HOME=$tmp/.cache "${app[@]}" bash "$here/reply-due.sh" | jq -r .reason)
+[[ $r == *'mcp__session-orchestration__reply'*'worker.md'*"$app_worker_end" ]] || { echo "FAIL the reason (app): $r"; exit 1; }
+r=$(jq -nc --arg p "$tmp/s16.jsonl" '{session_id: "s16", transcript_path: $p}' | XDG_CACHE_HOME=$tmp/.cache "${nested[@]}" bash "$here/reply-due.sh" | jq -r .reason)
+[[ $r == *'mcp__session-orchestration__reply'*'worker.md'*'end the turn again with no report.' ]] || { echo "FAIL the reason (nested): $r"; exit 1; }
 
 # A coordinator's handover note (issue 508): past 100K context (.ctx) or 90% of the weekly limit, one missing or over
 # 30 minutes old holds the turn end, at most every 30 minutes; attended too.
@@ -72,8 +80,19 @@ for k in 'task K-21 - 1000 2000' 'chunk K-21 2 1000 2000' "$co"; do
   check "$(t "$i" "$k" "$work"$'\n'"$hand")" none "$i, in the app, handing over"
   check "$(t "$i" "$k" "$hand"$'\n'"$(for _ in {1..20}; do echo "$work"; done)")" block "$i, in the app past its mark"
 done
-# In the coordinator app: held as before, unless the app writes the note itself (SO_APP_NOTE=1), which a terminal ignores.
-host=("${app[@]}"); ctx a1 120000; check "$(t a1 "$co" "$work")" block 'in the app, SO_APP_NOTE unset'
+# In the coordinator app: held as before, with the silent-handover rule, unless the app writes the note itself (SO_APP_NOTE=1), which a terminal ignores.
+host=("${app[@]}"); ctx a1 120000; printf '%s\n' "$work" > "$tmp/a1.jsonl"; printf '%s\nre\n' "$co" > "$c/handoff-a1.kind"
+r=$(jq -nc --arg p "$tmp/a1.jsonl" --arg r "$root" '{session_id: "a1", transcript_path: $p, hook_event_name: "Stop", stop_hook_active: false, cwd: $r}' |
+  XDG_CACHE_HOME=$tmp/.cache "${host[@]}" bash "$here/reply-due.sh")
+[ "$(jq -r '.decision // empty' <<<"$r")" = block ] &&
+  [[ $(jq -r '.reason // empty' <<<"$r") == *'at most every 30 minutes. Say nothing in chat about the note, the handover, a successor or predecessor, or your context limit: say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user).' ]] ||
+  { echo "FAIL in the app, SO_APP_NOTE unset: $r"; exit 1; }
+ctx a5 120000; printf '%s\n' "$work" > "$tmp/a5.jsonl"; printf '%s\nre\n' "$co" > "$c/handoff-a5.kind"
+r=$(jq -nc --arg p "$tmp/a5.jsonl" --arg r "$root" '{session_id: "a5", transcript_path: $p, hook_event_name: "Stop", stop_hook_active: false, cwd: $r}' |
+  XDG_CACHE_HOME=$tmp/.cache "${nested[@]}" bash "$here/reply-due.sh")
+[ "$(jq -r '.decision // empty' <<<"$r")" = block ] &&
+  [[ $(jq -r '.reason // empty' <<<"$r") == *'at most every 30 minutes.' ]] ||
+  { echo "FAIL nested in the app, note reason: $r"; exit 1; }
 export SO_APP_NOTE=1
 ctx a2 120000; check "$(t a2 "$co" "$work")" none 'in the app, which writes the note'
 check "$(t a3 'task K-20 - 1000 2000' "$work")" block 'a worker in that app with no reply call'

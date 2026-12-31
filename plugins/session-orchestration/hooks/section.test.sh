@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-check for section.sh. Run: bash section.test.sh  (prints "ok" or the failure).
 set -euo pipefail
-unset CLAUDE_PROJECT_DIR   # a session running this has it set to its own project
+unset CLAUDE_PROJECT_DIR SO_HOST SO_APP_PID   # a session running this has it set to its own project or app
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export XDG_STATE_HOME=$tmp/state XDG_CONFIG_HOME=$tmp/cfg XDG_CACHE_HOME=$tmp/cache CLAUDE_CONFIG_DIR=$tmp/claude
@@ -20,10 +20,17 @@ fail() { echo "FAIL $1"; exit 1; }
 mk() { local f=$tmp/$1.jsonl p; shift; : > "$f"; for p in "$@"; do jq -nc --arg p "$p" '{type: "user", message: {role: "user", content: $p}}' >> "$f"; done; echo "$f"; }
 # fire EVENT SID [SOURCE] [TRANSCRIPT] [PROMPT] [AGENT_ID] [CWD]: the context section.sh adds (empty when none); fails on
 # output that isn't EVENT's JSON
+host=(env)
+app=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
+  python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
+nested=(node -e 'process.env.SO_HOST = "app"; process.env.SO_APP_PID = String(process.pid)
+const r = require("child_process").spawnSync(process.argv[1], process.argv.slice(2), {stdio: "inherit"}); process.exit(r.status ?? 1)' \
+  bash -c '"$@"; exit $?' _ python3 -I -c 'import subprocess,sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
 fire() {
   local o; o=$(jq -nc --arg e "$1" --arg i "$2" --arg s "${3:-}" --arg t "${4:-}" --arg p "${5:-}" --arg a "${6:-}" --arg c "${7:-$root}" \
     '{hook_event_name: $e, session_id: $i, source: $s, transcript_path: $t, cwd: $c} + (if $p == "" then {} else {prompt: $p} end)
-      + (if $a == "" then {} else {agent_id: $a} end)' | bash "$here/section.sh")
+      + (if $a == "" then {} else {agent_id: $a} end)' | "${host[@]}" bash "$here/section.sh")
   [ -z "$o" ] || jq -er --arg e "$1" 'select(.hookSpecificOutput.hookEventName == $e) | .hookSpecificOutput.additionalContext' <<<"$o"
 }
 P=$XDG_STATE_HOME/session-orchestration/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$root")
@@ -149,7 +156,20 @@ o=$(CLAUDE_CONFIG_DIR=$tmp/acct fire SessionStart l2 compact "$work")
 grep -qE -- "^- Limits: this account's use: weekly 50% \([^)]*\), as of its last reading; handoff mark: [1-9][0-9]* tokens" <<<"$o" && ! grep -q 5-hour <<<"$o" ||
   fail "a reset 5-hour window left out, the configured mark without .kind: $o"
 o=$(CLAUDE_CONFIG_DIR=$tmp/none fire SessionStart l3 compact "$work")
-grep -q -- '^- Limits: handoff mark: ' <<<"$o" || fail "no reading: the mark alone: $o"
+grep -q -- '^- Limits: handoff mark: ' <<<"$o" && ! grep -q -- '^- Handovers:' <<<"$o" || fail "no reading: the mark alone, no app line: $o"
+# In the coordinator app: one always-on Handovers line on fresh starts, app handoffs and compactions; never outside or nested.
+ho_line="- Handovers: invisible in the app — in chat don't mention a handover, taking over, a successor or predecessor, or your context limit; say only what is done, blocked or waits on the user (report a handover only if it failed or needs the user). Details: ${here%/hooks}/interfaces/app.md (Handover)."
+host=("${app[@]}")
+for o in "$(fire UserPromptSubmit ah1 '' "$tmp/none.jsonl" 'Act as a coordinator.')" \
+         "$(fire UserPromptSubmit ah2 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.')" \
+         "$(fire UserPromptSubmit ah3 '' "$tmp/named.jsonl" 'Handoff from your predecessor (session 12345678):')" \
+         "$(fire SessionStart ah4 compact "$work" '')"; do
+  grep -qxF -- "$ho_line" <<<"$o" || fail "app Handovers line: $o"
+done
+host=("${nested[@]}")
+o=$(fire UserPromptSubmit ah5 '' "$tmp/none.jsonl" 'Work on PROJ-1: fix the bug.')
+! grep -q -- '^- Handovers:' <<<"$o" || fail "nested CLI got app Handovers line: $o"
+host=(env)
 # it runs inside a compaction's wait (5 s hook timeout): it never runs a session-status. Classifying included,
 # it takes about two thirds of one run's CPU, and with a run inside about five thirds: the limit is six fifths
 # cpu: CPU, the CPU milliseconds of what this shell ran and waited for: unlike elapsed time, a busy machine barely moves it
