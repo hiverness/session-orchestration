@@ -120,6 +120,7 @@ hit= apply= prc= postdoc=
 fault() { ( l=${here:-${0%/*}}/../lib.sh; cd "${cwd:-.}" 2>/dev/null; . "$l" && usage "$@" ) >/dev/null 2>&1; }
 rf=()   # --read: path, sha256, path, …
 mgq='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch'
+speaks_landing() { ( . "$here/../lib.sh" >/dev/null 2>&1 && speaks_landing "$@" ); }   # lib.sh's; no lib.sh: false, a deny
 decide() {
   if [ -n "$reading" ]; then
     [ "$1" = deny ] || ! shares || set -- deny "Blocked: one click covers this call alone, and anything beside it (a chain, a pipe, &, a redirection, a second line, a # comment) could change what it sends. Give the call by itself."
@@ -2080,7 +2081,7 @@ while IFS= read -r r; do
       fi
       [ "$nm" = "$me" ] || hint=" (its Action names the session $nm, but this session is ${me:-unnamed})"
       # Under another key, the yes itself must speak of the landing: a yes to start some task approves no merge.
-      if [ -n "$under" ] && { [ "$kind" = merge ] || [ -z "$ownk" ]; } && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
+      if [ -n "$under" ] && { [ "$kind" = merge ] || [ -z "$ownk" ]; } && ! speaks_landing "$(jq -r .quote <<<"$r")" "$under" "$nm" "${otk:-}"; then
         tried=${tried:-"the quote approved under $under doesn't speak of landing or merging"}; fault not-landing relay; continue; fi
       # (a yes asked under the name without its project prefix: verify-approval.sh takes the short key itself)
       [ "$nm" != "$me" ] || key=${under:-$me}
@@ -2121,7 +2122,7 @@ while IFS= read -r r; do
     # the landing: KEY's yes to start the sub-coordinator lands none of its chunks.
     skind= skey=; [ "$key" != "$me" ] || [ -n "$fb" ] || [[ $v == verified* ]] || ! [[ $sid =~ ^[A-Za-z0-9_-]+$ ]] ||
       read -r skind skey _ 2>/dev/null < "${XDG_CACHE_HOME:-$HOME/.cache}/session-status/handoff-$sid.kind"
-    if [ "$skind" = subcoordinator ] && [ "$kind" = merge ] && ! jq -r .quote <<<"$r" | sed 's/ Asked:.*//' | grep -qiE '(^|[^a-z])(land|merg)'; then
+    if [ "$skind" = subcoordinator ] && [ "$kind" = merge ] && ! speaks_landing "$(jq -r .quote <<<"$r")" "$skey" "$me"; then
       v="$v; with this sub-coordinator's key $skey: the quote doesn't speak of landing or merging"
     elif [ "$skind" = subcoordinator ] && [ -n "$skey" ] && [ "$skey" != - ] && [ "$skey" != "$key" ]; then
       v2=$(cd "$cwd" 2>/dev/null && jq -r .quote <<<"$r" |

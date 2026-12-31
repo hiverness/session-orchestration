@@ -115,8 +115,8 @@ Source: <your sessionId> <your cwd>
 ```
 
 For a pane answer, `swarm approval relay KEY [ACTION]` (none: the ask's `action`) writes the block (KEY's newest answer of the last 24h, with ACTION the newest to the ask with that Action, Source
-filled in) once it passes the check below, and never for a No (exit 1 says why): "No", "Nope" or "Nah" alone or before punctuation ("No, …"), "Not yet" or "Not now", or any
-"No …"/"Not …" to an ask with an Action or relayed as an action naming a verb the approval hook gates, anywhere in it (a merge, post, create, send), or a body file's sha256; a choice's option with no Action that only starts with the word ("No price; offer a call") is an answer. Send its output as is
+filled in) once it passes the check below, and never for a No (exit 1 says why): "No", "Nope" or "Nah" alone or before punctuation ("No, …"), "Never", "Not yet" or "Not now", "Don't land …" (or merge, approve, post, send, create, do, start), another "Don't …", "Wait …", "Hold …" or "Stop …" with no later clause that says to go on ("Don't wait, merge it" is a yes), any of these after a word like "Hmm" or "Let's", a later "don't merge it" of the action's own verb ("Yes, but don't merge it yet"), "but not yet", a closing "no" ("Thanks, but no"), or any
+other "No …"/"Not …", or "Cancel", "Skip it", "Later" and the like alone, to an ask with an Action or relayed as an action naming a verb the approval hook gates, anywhere in it (a merge, post, create, send), or a body file's sha256; a choice's option with no Action that only starts with the word ("No price; offer a call") is an answer, and so are "No problem, …" and "No need to wait, merge it". The worker's check and the approval hook refuse the same No in a block written by hand. Send its output as is
 once its Quote approves ACTION. Run it plain, this plugin's `swarm` (next to this file) by its full path with nothing chained, piped or
 substituted, and ACTION in quotes with no `$`, backtick or backslash: the coordinator guard hook allows that call
 before the auto-mode classifier sees it. Any other form may be refused by the classifier (it reads a merge or post

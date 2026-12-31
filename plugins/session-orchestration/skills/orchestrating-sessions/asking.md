@@ -104,6 +104,7 @@ projects' asks).
   decision is
   its own plain-text message, recommended answer first, and the answer one standalone message, less than 24h old: the worker only accepts a whole message. It must name
   the task key, or answer your last message, which names it (a landing under another key: which asks `KEY: …?` on one line). Ask about one action at a time: a bare "yes" only
-  counts when your question was about exactly that action. "yes, merge PROJ-4668" works either way. A numbered
+  counts when your question was about exactly that action, and after a message that asks about two keys only a plain yes
+  that names KEY (or says "both") is KEY's; a bare yes, with nothing but yes words, counts for both only when one question asks for both ("Merge A and B?"); "merge 62" is ABC-62's. "yes, merge PROJ-4668" works either way. A numbered
   reply ("do 1, 3, 4") to a summary of several items doesn't verify, even when the summary named the keys: queue
   each reserved action as its own `ask_approval`.

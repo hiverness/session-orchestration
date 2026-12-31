@@ -180,7 +180,7 @@ check ABC-17 'Approval pane answer for ABC-17: Yes, start it. Asked: Start ABC-1
 check ABC-17 'Approval pane answer for ABC-17: Yes, start it. Asked: Start ABC-17 to fix “no such file”?' verified  # quotes curled in the relay
 check ABC-17 'Approval pane answer for ABC-17: Yes, start it. Asked: Start ABC-17 to fix “no such dir”?' "$no ABC-17 in it or in the message it answers"  # other words still fail
 check ABC-19 "Approval pane answer for ABC-19: Yes. Asked: Merge ABC-19?" verified  # first line of held answers
-check ABC-20 "Approval pane answer for ABC-20: No. Asked: Merge ABC-20?" verified    # its second line, on its own
+ROW_ID=1 v ABC-20 "Approval pane answer for ABC-20: No. Asked: Merge ABC-20?" | grep -q "^verified" || { echo "FAIL a No, asked whether it was clicked (ROW_ID=1)"; exit 1; }   # its second line, on its own
 check ABC-19 $'Approval pane answer for ABC-19: Yes. Asked: Merge ABC-19?\nApproval pane answer for ABC-20: No. Asked: Merge ABC-20?' "$no ABC-19 in it or in the message it answers"  # the whole prompt is no one answer
 # The app's answer line never verifies, whoever wrote it, nor does its option alone.
 app_no="rejected: an answer clicked on a card in the app approves no action: run the action, and its own card asks the user"
@@ -221,6 +221,144 @@ check MY_ABC-44 "yes, push MY_ABC-44" verified
 check ABC-45 "yes, push ABC-45_hotfix" "$no ABC-45 in it or in the message it answers"
 check ABC-46 "yes, push x.ABC-46" "$no ABC-46 in it or in the message it answers"
 check ABC-47 "yes, push ABC-47." verified                                        # a sentence's full stop ends it
+# A No approves nothing, whoever wrote the relay, and words that answer another key of the same message aren't KEY's yes.
+# asked MESSAGE ANSWER: the coordinator's message and the user's answer to it; then yes KEY or not KEY [REASON].
+cp "$proj/$cid.jsonl" "$tmp/n.jsonl"
+asked() { M=$1 A=$2
+  { jq -nc --arg t "$1" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+    if [[ $2 == "Approval pane answer for "* ]]; then pane session-orchestration "$2"
+    else jq -nc --arg t "$2" --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: $t}}'; fi; } >> "$proj/$cid.jsonl"; }
+judge() { local a="merge acme/app#5 ($2)"; [[ $2 =~ ^ABC- ]] || a="merge acme/app#5 (x, approved under $2)"
+  got=$(ACT=$a v "$2" "$A"); [[ $got == $1 ]] || { echo "FAIL '$A' to '$M', for $2: got '$got', want '$1'"; exit 1; }; }
+yes() { judge 'verified*' "$1"; }
+not() { judge "rejected: ${2:-the user\'s answer is a No}*" "$1"; }
+two="the message the user answered asks about more than one key"
+for a in "No, don't land it yet" "Nope." "No wait for CI" "Not yet" "Don't land it" "Don’t merge it yet." "Do not merge" "Wait" "design-u: no" \
+  "Wait, don't merge it yet" "Stop, don't land it" "Don't land it until CI is green" "Don't merge the PR" "Hold off on landing it" "Never" "Please wait" \
+  "Wait and merge later" $'No, not yet.\ndesign-u: fix the tests first' "Approval pane answer for design-u: Don't land it. Asked: Land it?"; do
+  asked "design-u: land it?" "$a"; not design-u; done
+for a in "Hmm, don't land it" "Let's not land it" "Ok no" "Well, no, not yet" "I don't think so" "Absolutely not" "Cancel" "Yes, but don't land it yet" "Yes, but not yet" "Ok, don't merge it then" "Ok, hold off" "Maybe later" "👎" \
+  "No need, land parser-2 instead" "Never mind, start ABC-62" "No need. Post the comment instead" "No comments yet, do the review first" "Wait, start the review first" "No need to land it, ok?" "No problem but don't land it" $'Yes.\n\nBut don\'t land it yet.'; do
+  asked "design-u: land it?" "$a"; not design-u; done
+asked "Merge ABC-61?" "For ABC-61, no"; not ABC-61
+asked "Merge ABC-61?" $'<system-reminder>Linked sessions</system-reminder>\nNo, leave it'; not ABC-61
+asked "Merge ABC-61?" "ABC-61 no"; not ABC-61
+for a in "Don't wait, land it" "Wait for CI, then land it" "No problem, merge it" "Don't ask QA, just open a PR" "design-u: yes, land it" "Now land it" \
+  "No need to wait, land it" "No changes needed, land it" "Not a problem, land it" "Don't wait for CI, just merge" "Never mind the flake, land it" "Ok, no squash then" "Yes, but don't post anything" "I don't mind" "I don't see why not" "No rush, but yes" "Don't worry, do it" $'design-u: yes\nparser: don\'t land it'; do asked "design-u: land it?" "$a"; yes design-u; done
+q=$'design-u: land it (#12)?\nparser: land it (#13)?'
+asked "$q" "Yes, land design-u only"; yes design-u; not parser "$two"
+asked "$q" "Yes, land #12"; yes design-u; not parser "$two"
+asked "$q" $'design-u: yes\nparser: no'; yes design-u; not parser
+asked "$q" "All but parser"; not parser "$two"
+asked "$q" "Only the first"; not parser "$two"
+asked "$q" "OK"; not parser "$two"
+asked "$q" "Yes to both"; yes design-u; yes parser
+asked "Merge ABC-61 and ABC-62?" "Yes, ABC-61 only"; yes ABC-61; not ABC-62 "$two"
+asked "Merge ABC-61 and ABC-62?" "Merge ABC-61 but not ABC-62"; not ABC-62 "$two"
+asked "Merge ABC-61 and ABC-62?" "Go ahead"; yes ABC-61; yes ABC-62
+for a in "Yes, merge 62" "62 yes, 61 no"; do asked "Merge ABC-61 and ABC-62?" "$a"; yes ABC-62; not ABC-61 "$two"; done
+for a in "Just 62" "Yes, the docs PR" "Yes, not 61"; do asked "Merge ABC-61 and ABC-62?" "$a"; not ABC-61 "$two"; done
+asked "Merge ABC-61 and ABC-62?" "Yes to ABC-61, no to ABC-62"; yes ABC-61; not ABC-62 "$two"
+asked "Merge ABC-61 and ABC-62?" "Yes, please merge both of them now"; yes ABC-61
+for a in "Yes, looks good to me" "Great, merge them" "👍"; do asked "Merge ABC-61 and ABC-62?" "$a"; yes ABC-61; yes ABC-62; done
+asked "Merge ABC-62 (#812), which builds on ABC-61?" "Yes, merge it, the tests passed"; yes ABC-62
+asked "Ready to merge: ABC-61, ABC-62. OK?" "only 61"; yes ABC-61; not ABC-62 "$two"
+asked "ABC-61 is done. Merge ABC-62?" "Go ahead"; yes ABC-62; not ABC-61 "$two"
+for a in "Merge ABC-62, leave ABC-61" "Merge ABC-62 instead of ABC-61" "ABC-62 now, ABC-61 can wait until Friday" "Skip these: ABC-61"; do
+  asked "Merge ABC-61 and ABC-62?" "$a"; not ABC-61 "$two"; done
+asked "Merge ABC-61 and ABC-62?" "Merge ABC-61, leave ABC-62"; yes ABC-61; not ABC-62 "$two"
+asked "Merge ABC-61 and ABC-62?" "Merge ABC-61, not before ABC-62"; not ABC-61 "$two"
+asked "Merge ABC-61 or ABC-62?" "OK"; not ABC-61 "$two"; not ABC-62 "$two"
+asked "Ready to merge: ABC-61 and ABC-62. Tell me which." "Yes, only ABC-62"; yes ABC-62; not ABC-61 "$two"
+asked "Merge ABC-61? It replaces ABC-60, which is closed, right?" "Yes"; yes ABC-61; not ABC-60 "$two"
+asked $'design-u: land it?\nRecommended: yes, CI is green. OK?' "Yes"; yes design-u
+asked $'ABC-61: merge it?\nRisk: low, any concerns?' "Yes"; yes ABC-61
+# The newest answer decides, and a pane answer under one tracker key isn't a yes to another its question mentions.
+asked "Start ABC-61?" "Yes"; asked $'Merge ABC-61?\nMerge ABC-62?' "Yes"; not ABC-61 "$two"
+asked "" "Approval pane answer for ABC-61: Yes. Asked: Merge ABC-61, which unblocks ABC-62?"; yes ABC-61; not ABC-62 "$two"
+# Keys that are no tracker's: names in a sentence, PRs of two repos.
+as() { got=$(ACT="$3" v "$2" "$A"); [[ $got == $1 ]] || { echo "FAIL '$A' to '$M', for $2: got '$got', want '$1'"; exit 1; }; }
+asked "Land design-u and parser?" "Yes, parser only"; as "rejected: $two*" design-u "merge acme/app#5 (design-u)"
+asked "Land design-u? Land parser?" "Yes"; as "rejected: $two*" design-u "merge acme/app#5 (design-u)"
+asked $'1. design-u: CI is green, land it?\nPR: acme/app#5' "Yes, land the first"; as 'verified*' design-u "merge acme/app#5 (design-u)"
+asked "Land design-u and tell me?" "Yes"; as 'verified*' design-u "merge acme/app#5 (design-u)"
+asked "Merge app#5 and lib#5?" "Yes, lib#5 only"; as "rejected: $two*" app#5 "merge acme/app#5"
+asked "Merge app#5 and lib#5?" "Yes, app#5 only"; as 'verified*' app#5 "merge acme/app#5"
+# The names an answer gives, as a coordinator writes them: in backticks or bold, in a list, with the PR beside them.
+only() { as 'verified*' "$1" "merge acme/app#5 ($1)"; as "rejected: $two*" "$2" "merge acme/app#5 ($2)"; }   # a yes to $1, not to $2
+asked 'Merge `app-x` and `app-y`?' "Yes, app-y"; only app-y app-x
+asked "app-x and app-y are both green. OK to merge?" "app-y yes, app-x no"; only app-y app-x
+asked "app-x and app-y are both green. OK to merge?" "Yes, the docs PR"; as "rejected: $two*" app-y "merge acme/app#5 (app-y)"
+asked "Merge ABC-81 (#191) and ABC-82 (#192)?" "Yes, #192"; only ABC-82 ABC-81
+for a in "Yes, #796" "Yes, 796" "Yes, approval-gaps"; do asked "Land #792 (gate-holes) and #796 (approval-gaps)?" "$a"; only approval-gaps gate-holes; done
+asked "Merge gate-holes, approval-gaps and docs-fix?" "Yes, docs-fix"; only docs-fix gate-holes
+asked "Merge ABC-61 and post the ABC-62 comment?" "Yes, post it"
+as "rejected: $two*" ABC-61 "merge acme/app#5 (ABC-61)"; as 'verified*' ABC-62 "post comment /x/b.txt on acme/app#6 (sha256 x) (ABC-62)"
+asked "Merge ABC-61 and post the ABC-62 comment?" "Yes, merge it"
+as 'verified*' ABC-61 "merge acme/app#5 (ABC-61)"; as "rejected: $two*" ABC-62 "post comment /x/b.txt on acme/app#6 (sha256 x) (ABC-62)"
+asked "Merge gate-holes/docs-fix?" "Yes, docs-fix"; only docs-fix gate-holes
+asked $'Ready:\n- **gate-holes**\n- **docs-fix**\n\nMerge them?' "Yes, docs-fix"; only docs-fix gate-holes
+asked $'Ready:\n- **gate-holes**\n- **docs-fix**\n\nMerge them?' "Yes"; as 'verified*' gate-holes "merge acme/app#5 (gate-holes)"
+asked $'1. Merge `gate-holes`?\n2. Merge `docs-fix`?' "yes"; as "rejected: $two*" gate-holes "merge acme/app#5 (gate-holes)"
+asked "Merge gate-holes, then start docs-fix?" "Yes, start docs-fix"; as "rejected: $two*" gate-holes "merge acme/app#5 (gate-holes)"
+asked "gate-holes waits for review. docs-fix is green, land it?" "Yes"; only docs-fix gate-holes
+asked "Merge app-x-holes and app-docs-fix?" "Yes, docs-fix"; only app-docs-fix app-x-holes
+asked "Merge acme/app#5 (ABC-61) and acme/lib#5 (ABC-62)?" "Yes, lib#5"; only ABC-62 ABC-61
+asked "Merge ABC-62 (#812), which builds on ABC-61?" "Yes, #812"; only ABC-62 ABC-61
+asked "Merge gate-holes?" "Yes, gate-holes no"; as "rejected: *" gate-holes "merge acme/app#5 (gate-holes)"
+for a in "Merge it? No." "Thanks, but no" "Hey, no" "Yes, actually no" "nooo" "Hang on" "nvm"; do asked "design-u: land it?" "$a"; not design-u; done
+for a in "No notes. Ship it" "No questions, merge it" "Yes, no objections"; do asked "design-u: land it?" "$a"; yes design-u; done
+for a in "All three" "Yes"; do asked "Merge gate-holes, approval-gaps and docs-fix?" "$a"; as 'verified*' gate-holes "merge acme/app#5 (gate-holes)"; done
+asked "Merge gate-holes with auto-merge? It touches verify-approval.sh" "Yes, auto-merge it, verify-approval.sh looks fine"; as 'verified*' gate-holes "merge acme/app#5 (gate-holes)"
+# What a question asks about, whatever the layout: a bare yes is for that, and for nothing when the question leaves it open.
+no2() { as "rejected: $two*" "$1" "merge acme/app#5 ($1)"; }
+ok2() { as 'verified*' "$1" "merge acme/app#5 ($1)"; }
+for q in $'(1) Merge fix-a?\n(2) Merge export-b?' $'1) Merge fix-a?\n2) Merge export-b?' "OK to merge fix-a? OK to merge export-b?" $'**Merge:** fix-a?\n**Merge:** export-b?' "Merge fix-a, or start export-b first?" \
+  $'- fix-a: red\n- export-b: green\n\nMerge it?'; do asked "$q" "yes"; no2 fix-a; no2 export-b; done
+for q in $'fix-a waits for your review.\n\nexport-b (#42) is green. Merge it?' "I started fix-a. Merge the export-b PR?" "I started fix-a. Can export-b be merged?" $'**export-b** is done, #42 is green. Merge it?\n\nFYI **fix-a** still runs its tests.' \
+  "export-b is ready (follow-up to fix-a). Merge it?" "Merge export-b (fix-a rebases after it)?" "Now that fix-a is in, merge export-b?" "Should export-b land before fix-a?"; do asked "$q" "Yes, merge it"; only export-b fix-a; done
+for a in "the second" "2" "yes, export"; do asked $'Ready:\n- fix-a (#41)\n- export-b (#42)\n\nMerge them?' "$a"; no2 fix-a; done
+asked $'| Task | PR |\n|---|---|\n| fix-a | #41 |\n| export-b | #42 |\n\nMerge them?' "yes, #42"; only export-b fix-a
+asked $'| Task | PR |\n|---|---|\n| fix-a | #41 |\n| export-b | #42 |\n\nMerge them?' "yes"; ok2 fix-a; ok2 export-b
+asked $'design-u (#12): land it?\nparser (#13): land it?' "Yes, #13"; no2 design-u
+asked "Merge design-u and parser?" "Yes, parser"; no2 design-u
+asked "Merge ABC-61 and start ABC-62?" "Yes"; only ABC-61 ABC-62
+asked "" "Approval pane answer for export-b: Yes, merge it. Asked: Merge #42 before fix-a?"; no2 fix-a
+# The PR is the one named thing's own, and a next step takes nothing from the yes.
+asked $'### ABC-61\n\n**What:** login fix\n**Risk:** low\n**Depends on:** ABC-60 (merged)\n\nMerge acme/app#88?' "yes"; only ABC-61 ABC-60
+asked "ABC-61 is ready. It fixes what ABC-60 broke. Merge acme/app#88?" "Yes, go ahead please"; only ABC-61 ABC-60
+asked "ABC-61 is green. ABC-60 is merged already. Merge it?" "yes"; only ABC-61 ABC-60
+asked "ABC-62 is next. Merge ABC-61?" "Yes, then start ABC-62"; only ABC-61 ABC-62
+asked "Merge ABC-61 and ABC-62?" "Yes, and merge ABC-62"; no2 ABC-61
+asked "Merge ABC-61 and ABC-62?" "ABC-61 - yes. ABC-62 - no."; ok2 ABC-61; as "rejected: *" ABC-62 "merge acme/app#5 (ABC-62)"
+for a in "I approve both" "Yes, please proceed" "Merge both (Recommended)"; do asked "Merge ABC-61 and ABC-62?" "$a"; ok2 ABC-61; ok2 ABC-62; done
+asked $'fix-a: merge?\nexport-b: merge?' $'fix-a: no\nexport-b: yes'; ok2 export-b; as "rejected: *" fix-a "merge acme/app#5 (fix-a)"
+for a in "The answer is no" "yeah no" "Pls dont" "Under no circumstances" $'> design-u: land it?\n\nNot yet' "Looks good, but don't merge design-u yet" "Yes, but don't merge it before Monday"; do asked "design-u: land it?" "$a"; not design-u; done
+asked "design-u: land it?" "Yes, CI is green, no?"; yes design-u
+asked "Stop old-run?" "Stop"; as 'verified*' old-run "stop session old-run"
+# A question that names a key without asking to do the action to it gives that key no yes.
+for q in "Merge export-b and fix-a can wait?" "Merge export-b; fix-a stays open?" "Merge export-b so I can merge fix-a?" "Land export-b today and fix-a tomorrow?" "Merge export-b and comment on fix-a?" \
+  "Should fix-a wait until export-b is merged?" "Should I rebase fix-a on export-b?" "Is fix-a merged? Then I start export-b." "Did you look at fix-a? export-b is ready to merge." \
+  "Of fix-a and export-b, only export-b is green. Merge it?"; do asked "$q" "yes"; no2 fix-a; done
+for q in "Can I merge fix-a and export-b now?" "fix-a and export-b are green. OK to merge?" "Should I land fix-a (#41) and export-b (#42), in that order?"; do asked "$q" "yes"; ok2 fix-a; ok2 export-b; done
+asked "[fix-a](https://github.com/acme/app/pull/12) and [export-b](https://github.com/acme/app/pull/13) are green. Merge #12?" "yes"; only fix-a export-b
+asked "" "yes, merge fix-a (app#306) and export-b (app#307)"; ok2 fix-a; ok2 export-b
+asked "Merge fix-a (app#306) and export-b (app#307)?" "yes, merge fix-a (app#306)"; only fix-a export-b
+asked $'Two are ready.\n- fix-a: landed yesterday\n- export-b: land it?' "Yes, land that one"; only export-b fix-a
+asked "Merge fix-a and export-b?" "yes, that one"; no2 fix-a; no2 export-b
+# "it" after sentences about two keys is open; one named in the question's own paragraph is it.
+for q in "export-b is ready to land. fix-a is still running. Land it?" $'export-b (#42) is done: CI green.\nfix-a is at step 3 of 5.\n\nOK to merge?' $'export-b is ready.\n\nIt adds the retry; fix-a covers the UI later.\n\nOK to merge?' \
+  "fix-a needs a rebase, export-b is done. OK to merge?" "Should fix-a be closed, and export-b merged?" "Approve fix-a's plan and merge export-b?"; do asked "$q" "yes"; no2 fix-a; done
+asked "" "Approval pane answer for parser: Yes. Asked: parser is green. fix-a is still running. Land it?"; no2 fix-a
+asked $'fix-a: start it?\nexport-b: merge it?' "yes to both"; only export-b fix-a
+asked "Merge all but fix-a?" "yes"; no2 fix-a
+asked $'### ABC-61\n\n**What:** login fix\n**Risk:** low, ABC-60 had the same change\n\nMerge acme/app#88?' "yes"; only ABC-61 ABC-60
+for q in "Two PRs are ready: fix-a and export-b. Merge both?" $'Merge these two?\n\n- fix-a (#41)\n- export-b (#42)' $'Should I merge the following PRs?\n\n- fix-a\n- export-b'; do asked "$q" "yes"; ok2 fix-a; ok2 export-b; done
+asked "ABC-60, ABC-61 and ABC-62 are green. Merge all three?" "yes"; ok2 ABC-60; ok2 ABC-62
+# An ordinary hyphenated word is no second key.
+asked "Force-push ABC-61?" "yes"; as 'verified*' ABC-61 "force-push abc-61 (ABC-61)"
+asked "ABC-61 is done. End-to-end tests pass, a read-only, low-risk change. Merge it?" "yes"; yes ABC-61
+cp "$tmp/n.jsonl" "$proj/$cid.jsonl"
 # A session's first prompt before any reply: the command line's (claude "…") as likely as typed.
 cp "$proj/$cid.jsonl" "$tmp/main.jsonl"
 jq -nc --arg ts "$now" '{type: "user", origin: {kind: "human"}, timestamp: $ts, message: {content: "yes, merge ABC-39"}}' > "$proj/$cid.jsonl"
