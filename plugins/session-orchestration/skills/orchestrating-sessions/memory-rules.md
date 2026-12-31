@@ -12,10 +12,9 @@ or act on a retro's approved proposals.
   or block: the successor runs `swarm approval relay` itself. Write "on you", "the user" or "your call" in an
   entry that waits on the user: that puts it at the top of the pane.
 - **`swarm coord start` prints the file, so don't Read it**: what waits on the user first, then the newest, each cut at 300
-  bytes; `swarm pending show --brief N` prints the next ones, a grep of the label one whole.
+  characters; `swarm pending show --brief N` prints the next ones, a grep of the label one whole.
 - Add an entry with `swarm pending add 'LABEL: what waits, on whom'`: it dates the line, puts it where the
-  pane reads it (above any heading after the entries) and refuses one over 298 bytes (about 140 Cyrillic
-  letters: the rest goes in its detail file, below) or a LABEL in use, whose entry it shows. The same matter in new words: `swarm pending add --replace`. An Edit costs a Read of the whole file first.
+  pane reads it (above any heading after the entries) and refuses one over 298 characters (the rest goes in its detail file, below) or a LABEL in use, whose entry it shows. The same matter in new words: `swarm pending add --replace`. An Edit costs a Read of the whole file first.
 - Say in the entry when it ends, as its last sentence (after a word and a full stop: `LABEL: ask ops. Drop after …`), and a script takes it out (an entry of one line only):
   - `Drop after 2026-12-31`: the first look after that day.
   - `Drop once OWNER/REPO#12 merged` (`#12` alone: this project's repo): the first Start after the merge.
@@ -37,7 +36,7 @@ or act on a retro's approved proposals.
   (`PROJ-12 (abc): …` → `PROJ-12`); where two entries share one, `swarm pending done` takes the start of the text. A
   reworded entry keeps its LABEL: a new LABEL is a new entry, and the old one is archived with reason `unknown`.
 - Detail that doesn't fit the line goes in `NAME/SLUG.md` beside the file. SLUG is LABEL with each run of characters
-  other than `A-Za-z0-9._-` turned into `-` (`deploy window` → `deploy-window`). Keep it under 4 KB, with only
+  other than `A-Za-z0-9._-` turned into `-` (`deploy window` → `deploy-window`), or `entry-<hash>` when no `A-Za-z0-9` is left. Keep it under 4 KB, with only
   what's current (Notices says when it grows past). An entry on the user whose line doesn't hold the whole choice
   gets this file, with the options and a recommendation: the pane shows it when the user presses the entry
   (`swarm pending detail LABEL`).

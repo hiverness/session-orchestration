@@ -246,12 +246,57 @@ cat > "$P" <<'EOF'
   with more of it
 - 2026-10-01 back\nslash: a \t path
 - 2026-10-01 рахунок: чекає
+- 2026-10-01 задача: інша
 EOF
-hook; [ -f "$S/pending/same.history.md" ] && [ -f "$S/pending/entry.history.md" ] || fail "the default archive isn't on"
+hook; s_rah=$(run entries | awk -F'\t' '$1 == "рахунок" { print $2 }') s_zad=$(run entries | awk -F'\t' '$1 == "задача" { print $2 }')
+[ -f "$S/pending/same.history.md" ] && [[ $s_rah == entry-* && $s_zad == entry-* && $s_rah != "$s_zad" ]] &&
+  [ -f "$S/pending/$s_rah.history.md" ] && [ -f "$S/pending/$s_zad.history.md" ] || fail "the default archive / non-Latin slugs: $s_rah $s_zad $(ls "$S/pending")"
+run history 'рахунок' | grep -q 'рахунок: чекає' && ! run history 'рахунок' | grep -q 'задача' &&
+  run history 'задача' | grep -q 'задача: інша' || fail "history for non-Latin labels"
+# pending-diff.jq computes the exact same hashed slug as pending's entries/history (2-, 3-, 4-byte UTF-8 and punctuation-only)
+printf '# Pending\n\n- 2026-10-01 рахунок: 2b\n- 2026-10-01 日本語: 3b\n- 2026-10-01 🚀🔥: 4b\n- 2026-10-01 ...: dots\n' > "$tmp/utf"
+cp "$P" "$tmp/P.bak"; cp "$tmp/utf" "$P"; awk_sl=$(run entries | cut -f1,2 | sort); mv "$tmp/P.bak" "$P"
+jq_sl=$(jq -nc --rawfile v "$tmp/utf" '{k: "v", v: $v, t: "2026-10-05T10:00:00Z", i: 0, s: "11112222", turn: ""}' | jq -rs -f "$here/pending-diff.jq" | cut -f3,4 | sort)
+[ "$awk_sl" = "$jq_sl" ] || fail "pending-diff.jq slug mismatch: awk=($awk_sl) jq=($jq_sl)"
 # any way out is archived whole: an entry whose label another one keeps, one with a second line, with no ASCII letter
 cp "$P" "$tmp/all"; grep -v 'first of two' "$tmp/all" > "$P"; hook; gone_ok 'same: first of two' || fail "one of two entries with a label left unarchived"
 grep -v -e ' of two' -e 'more of it' -e 'рахунок' "$tmp/all" > "$P"; hook
 gone_ok 'same: second of two with more of it' && gone_ok 'рахунок: чекає' || fail "a two-line entry, another script: $(cat "$AR.md")"
+run history 'рахунок' | grep -q 'resolved: unknown' || fail "archived history for non-Latin label"
+rc=0; out=$(run done 'рахунок' -- why) || rc=$?; [ $rc = 2 ] && grep -q 'archived already' <<<"$out" || fail "done on archived non-Latin label: $rc $out"
+run done 'задача' -- готово >/dev/null; gone_ok 'задача: інша' || fail "done on non-Latin label"
+# pre-upgrade legacy entry.md / entry.history.md: sole open non-Latin entry reads them, and done/update adopts and archives both
+r_leg=$(mkroot leg1); mkdir -p "$r_leg/notes/pending"
+printf '# Pending\n\n- 2026-10-01 рахунок: чекає\n' > "$r_leg/notes/pending.md"
+printf 'Old detail.\nHistory: pending/entry.history.md (2 changes, 1 KB)\n' > "$r_leg/notes/pending/entry.md"
+printf '# рахунок: history\n\n- 2026-10-01 09:00 (aaaa1111) 2026-10-01 рахунок: перша\n- 2026-10-01 10:00 (aaaa1111) 2026-10-01 рахунок: чекає\n' > "$r_leg/notes/pending/entry.history.md"
+leg1() { (cd "$r_leg" && bash "$here/pending" "$@"); }
+out=$(leg1 detail 'рахунок') || fail "legacy single detail: exit $?"
+grep -qx 'Old detail\.' <<<"$out" && grep -A1 -x 'Earlier wordings:' <<<"$out" | grep -q 'перша' || fail "legacy single detail: $out"
+leg1 history 'рахунок' | grep -q 'перша' && [ "$(leg1 entries | cut -f4)" = '2026-10-01 10:00' ] || fail "legacy single history/entries"
+leg1 done 'рахунок' -- готово >/dev/null
+[ ! -f "$r_leg/notes/pending/entry.md" ] && [ ! -f "$r_leg/notes/pending/entry.history.md" ] &&
+  grep -qx 'Old detail\.' "$r_leg/notes/pending-archive/$s_rah.md" &&
+  [ "$(tail -1 "$r_leg/notes/pending-archive/$s_rah.md")" = "History: pending-archive/$s_rah.history.md" ] &&
+  grep -q 'перша' "$r_leg/notes/pending-archive/$s_rah.history.md" &&
+  grep -q 'resolved: готово' "$r_leg/notes/pending-archive/$s_rah.history.md" || fail "legacy single done/archive"
+# several open non-Latin entries sharing legacy entry.*: leave files untouched and report their paths
+r_leg2=$(mkroot leg2); mkdir -p "$r_leg2/notes/pending"
+printf '# Pending\n\n- 2026-10-01 рахунок: чекає\n- 2026-10-01 задача: інша\n' > "$r_leg2/notes/pending.md"
+printf 'Shared detail.\n' > "$r_leg2/notes/pending/entry.md"
+printf '# рахунок: history\n\n- 2026-10-01 09:00 (aaaa1111) 2026-10-01 рахунок: чекає\n- 2026-10-01 09:01 (aaaa1111) 2026-10-01 задача: інша\n' > "$r_leg2/notes/pending/entry.history.md"
+leg2() { (cd "$r_leg2" && bash "$here/pending" "$@"); }
+leg2 detail 'рахунок' | grep -q 'pending/entry\.md.*pending/entry\.history\.md' || fail "legacy shared detail"
+leg2 history 'рахунок' | grep -q 'pending/entry\.history\.md' || fail "legacy shared history"
+leg2 done 'рахунок' -- готово | grep -q 'pending/entry\.md' &&
+  [ -f "$r_leg2/notes/pending/entry.md" ] && [ -f "$r_leg2/notes/pending/entry.history.md" ] || fail "legacy shared done left files"
+# a literal "entry" label keeps entry.md / entry.history.md exclusively
+r_leg3=$(mkroot leg3); mkdir -p "$r_leg3/notes/pending"
+printf '# Pending\n\n- 2026-10-01 entry: latin\n- 2026-10-01 рахунок: чекає\n' > "$r_leg3/notes/pending.md"
+printf 'Latin detail.\n' > "$r_leg3/notes/pending/entry.md"
+printf '# entry: history\n\n- 2026-10-01 09:00 (aaaa1111) 2026-10-01 entry: latin\n' > "$r_leg3/notes/pending/entry.history.md"
+rc=0; (cd "$r_leg3" && bash "$here/pending" detail 'рахунок') >/dev/null || rc=$?
+[ "$rc" = 1 ] && [ -f "$r_leg3/notes/pending/entry.md" ] || fail "literal entry label leaked to hashed slug: rc=$rc"
 run done 'back' -- gone >/dev/null; gone_ok 'back\nslash: a \t path' || fail "done left an entry with a backslash: $(cat "$P")"
 # done names one entry of two under a label by the start of its text, and takes neither by the label
 printf -- '- 2026-10-01 two: one\n- 2026-10-01 two: other\n' > "$P"
@@ -418,10 +463,20 @@ for a in 'b: another matter' 'no label here' "c: $(printf 'x%.0s' $(seq 300))" $
 [[ $(run add 'b: another matter' || :) == *'b: ask ops'* ]] || fail "a refused add doesn't show the entry it found"
 run add --replace 'a: two' >/dev/null
 gone_ok 'a: one more' && grep -q 'reason: replaced' "$AR.md" && [ "$(sed -n 3p "$P")" = "- $(date +%Y-%m-%d) a: two" ] || fail "add --replace: $(cat "$P")"
+# 200 Cyrillic letters fit under the 298-character limit; 300 Cyrillic letters are refused with a character count
+c200=$(printf 'а%.0s' $(seq 200)); c300=$(printf 'а%.0s' $(seq 300))
+run add "укр: $c200" >/dev/null && grep -q "укр: $c200" "$P" || fail "add refused 200 Cyrillic letters"
+rc=0; out=$(run add "укр2: $c300") || rc=$?; [ $rc = 2 ] && grep -q 'characters, over 298' <<<"$out" || fail "add on 300 Cyrillic letters: $rc $out"
 printf '# Pending\n\n## Handoff log\n' > "$P"; run add 'c: first' >/dev/null; [ "$(tail -1 "$P" | cut -c14-)" = 'c: first' ] || fail "add to an empty file: $(cat "$P")"
 [ "$(cd "$root" && bash "$here/session-status" --pending-add 'd: via the status command' | cut -d' ' -f1)" = added: ] || fail "session-status --pending-add"
 
-# brief: what waits on the user first, then the newest; cut at 300 bytes; every entry printed once over its pages
+# brief: what waits on the user first, then the newest; cut at 300 characters (not bytes); every entry printed once over its pages
+c350=$(printf 'щ%.0s' $(seq 350))
+b200=$(printf -- '- 2026-10-01 укр: %s\n' "$c200" | run brief)
+[ "$b200" = "- 2026-10-01 укр: $c200" ] || fail "brief cut 200 Cyrillic letters: $b200"
+b350=$(printf -- '- 2026-10-01 укр: %s\n' "$c350" | run brief)
+iconv -f UTF-8 -t UTF-8 <<<"$b350" >/dev/null && grep -q 'cut at 300 characters' <<<"$b350" &&
+  [ "$(head -1 <<<"$b350" | LC_ALL=C awk '{ gsub(/[\200-\277]/, ""); print length($0) }')" = 301 ] || fail "brief cut 350 Cyrillic letters wrongly: $b350"
 { printf '# Pending\n\nRules: here.\n- 2026-10-01 old: on you\n'
   for i in $(seq 1 60); do printf -- '- 2026-10-%02d e%s: %s\n' "$(( i % 28 + 2 ))" "$i" "$(printf 'щ%.0s' $(seq 200))"; done; printf '\n## Log\n- x\n'; } > "$tmp/big"
 run brief < "$tmp/big" > "$tmp/b1"; n=$(sed -n 's/.*--brief \([0-9]*\) prints.*/\1/p' "$tmp/b1")

@@ -14,8 +14,17 @@ def entries: reduce (untab | split("\n")[1:][]) as $x ({started: false, stop: fa
     elif .on and ($x | test("^\\s+\\S")) then .e[-1].t += "\n" + ($x | sub("^\\s+"; ""))
     elif ($x | test("^#")) and (.started or ($x | test("^##+ *([Ll]og|[Aa]rchived?|[Dd]one|[Rr]esolved|[Hh]istory) *([(0-9].*|:? *)$"))) then .stop = true
     else .on = false end) | .e;   # a plain line between entries ends one, not the entries
-def lab: sub("^[0-9]{4}-[0-9]{2}-[0-9]{2} "; "") | if test(" \\(|:") then capture("^(?<l>.*?)(?: \\(|:)").l else . end;
-def slug: gsub("[^A-Za-z0-9._-]+"; "-") | gsub("^-+|-+$"; "") | .[:60] | if . == "" then "entry" else . end;
+def utf8: [explode[] |
+  if . < 128 then .
+  elif . < 2048 then (192 + (. / 64 | floor)), (128 + (. % 64))
+  elif . < 65536 then (224 + (. / 4096 | floor)), (128 + ((. / 64 | floor) % 64)), (128 + (. % 64))
+  else (240 + (. / 262144 | floor)), (128 + ((. / 4096 | floor) % 64)), (128 + ((. / 64 | floor) % 64)), (128 + (. % 64))
+  end];
+def hex8: "0123456789abcdef" as $h | . as $n |
+  [268435456, 16777216, 1048576, 65536, 4096, 256, 16, 1] | map((($n / . | floor) % 16) as $d | $h[$d:$d+1]) | join("");
+def lab: sub("^[0-9]{4}-[0-9]{2}-[0-9]{2} "; "") | if test(" \\(|:") then capture("^(?<l>.*?)(?: \\(|:)").l else . end | if . == "" then "entry" else . end;
+def slug: . as $l | gsub("[^A-Za-z0-9._-]+"; "-") | gsub("^-+|-+$"; "") | .[:60] |
+  if test("[A-Za-z0-9]") then . else "entry-\($l | utf8 | reduce .[] as $b (5381; (. * 33 + $b) % 4294967296) | hex8)" end;
 def bylabel: reduce (entries[]) as $e ({}; ($e.l | lab) as $l | ($l | slug) as $s
   | .[$s] = {label: $l, lines: ((.[$s].lines // []) + [$e.t])});
 def when: sub("\\.[0-9]+Z$"; "Z") | fromdate | strflocaltime("%Y-%m-%d %H:%M");
