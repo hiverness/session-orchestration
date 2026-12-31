@@ -3,14 +3,17 @@
 # transcript, and a stubbed `claude agents`. Also --coordinator, --watch, an adapter's notices in --changes, and
 # --changes skipping a session that only started working. Run: bash session-status.test.sh [SECTION…]  (prints "ok: SECTIONS" or
 # each failed section's output). Each `if section NAME; then … fi` below runs alone, in its own process on a fresh
-# fixture (its own $tmp): all of them with no argument, the named ones otherwise; TEST_JOBS at a time (default the CPU
-# count, 1 = one after another).
+# fixture (its own $tmp): the named ones; with no argument, all of them under CI or TEST_ALL=1, else it refuses.
+# TEST_JOBS at a time (default the CPU count, 1 = one after another).
 set -Eeuo pipefail; unset XDG_CONFIG_HOME XDG_CACHE_HOME   # the person-wide config.json and stamps: never the real ones
 unset CLAUDECODE SO_HOST SO_APP_PID   # the same results inside Claude Code or the coordinator app and out (settings_caller, app_hosted)
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../../hooks/grants.sh"
 if [ -z "${TEST_SECTION:-}" ]; then
-  all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0"); [ $# -gt 0 ] || set -- $all
+  all=$(sed -n 's/^if section \([^ ;]*\); then$/\1/p' "$0")
+  # The whole suite is CI's: locally, name the section your change touches, or TEST_ALL=1.
+  [ $# -gt 0 ] || [ -n "${CI:-}${TEST_ALL:-}" ] || { echo "name the section your change touches (.claude/rules/shell-tests.md): bash $0 SECTION, or TEST_ALL=1 for all; sections:" $all; exit 2; }
+  [ $# -gt 0 ] || set -- $all
   for s; do grep -qx -- "$s" <<<"$all" || { echo "no section $s; sections:" $all; exit 2; }; done
   . "$here/../../test-slot.sh"
   out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
@@ -7742,6 +7745,10 @@ gscript pr-merge '0 ok' pr-view '0 OPEN DIRTY - true false'
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == conflict:* ]] || { echo "--land PR, a conflict: $rc $out"; exit 1; }
 gscript pr-merge '0 ok' pr-view '0 OPEN BLOCKED - true true'
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'a check failed'* ]] || { echo "--land PR, a red check: $rc $out"; exit 1; }
+for a in true false; do   # a draft: says so at once, auto-merge taken or not
+  gscript pr-merge '0 ok' pr-view "0 OPEN BLOCKED - $a false true"
+  out=$(lmax=0 landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == 'acme/app#5 is a draft'*'gh pr ready 5 -R acme/app'* ]] || { echo "--land PR, a draft ($a): $rc $out"; exit 1; }
+done
 gscript pr-merge '0 ok' pr-view '0 OPEN BLOCKED - false false'
 out=$(landpr) && rc=0 || rc=$?; [ $rc = 1 ] && [[ $out == *'no auto-merge queued'* ]] || { echo "--land PR, auto-merge turned off: $rc $out"; exit 1; }
 gscript pr-merge '0 ok' pr-view '0 OPEN BLOCKED - true false'

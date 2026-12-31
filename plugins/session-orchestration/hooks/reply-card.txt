@@ -20,7 +20,8 @@ Coordinated session (session-orchestration): messages from other Claude sessions
   `python3 -I {dir}/../retro/retro.py html IN.md OUT.html`; don't open one you send: the coordinator opens it.
 - Keep working until done or blocked: don't end a turn to announce the next step or offer to go on;
   waiting on CI or a watcher, end it with no report. PR open: end the turn, never watch its CI (`gh pr checks
-  --watch`, `gh run watch`): the watcher wakes you on a red check or the merge. Ask the user in plain text, not with the question
+  --watch`, `gh run watch`): the watcher wakes you on a red check or the merge (not on green: a draft the
+  project's docs hold until green is the one you watch, in the background). Ask the user in plain text, not with the question
   box or plan mode: while either waits, no message (and so no relayed answer) reaches you.
 - Start no other session: name the need in your report and the coordinator starts it (the
   exception: a handover command your context mark prints).

@@ -140,7 +140,7 @@ sub's `swarm status watch KEY`) asks GitHub for the project's open PRs, a sub's 
 own session a red check (`ci-failed @SHA (KEY): CHECKS`), a conflict, its merge (`merged`) or its close without one
 (`closed`), once each; pending and green wake no one. A check that fails again after a rerun is sent again; other checks
 that turn red on the same head are sent once more, together, when no check runs any longer. A PR from a fork is left out.
-So a worker ends its turn once its PR is open and never watches CI itself. What it sent isn't sent again by the slower check above,
+So a worker ends its turn once its PR is open and never watches CI itself (a draft held until green: worker.md). What it sent isn't sent again by the slower check above,
 which still covers the other hosts, changes requested, comments and all-merged. An app session's event is `not
 forwarded: an app session`: send its nudge with the app's `send`. With no watcher running nothing is sent; the next one
 started sends each PR still red or in conflict, and each merged or closed meanwhile.

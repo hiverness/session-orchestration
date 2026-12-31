@@ -17,27 +17,42 @@ Read this before your first commit on a plugin change, and before you install or
    live, or to what is kept out of git, says in its doc and migration what is shared and what stays personal: other
    people may work in the project, with or without this plugin, and committing the shared files is a per-project
    choice.
-2. Before committing: `claude plugin test plugins/<plugin>` (if it fails, compare with main before blaming your
-   change), `tsc -p plugins/<plugin>` on a change to a `.ts` file (`.claude/rules/typescript.md`: copy the generated types into
-   a new worktree first),
-   `claude plugin validate plugins/<plugin>` and `./scrub-check.sh` (no personal or company names: examples use
-   `PROJ-123`, paths `/home/u/…`), `./docs-lint.py` on a docs change (a rule in one doc only, flags the scripts have,
-   links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`). Before the PR, only the shell suites
-   in the folder of each file you changed, every `*.test.sh` there (`session-status.test.sh` and `approved-action.test.sh`: only the
-   sections your change touches, `.claude/rules/shell-tests.md`; `agy-run.test.sh` only when `agy-run` or the agy gate
-   changed: it starts real workers on the AI Pro quota). The full suite is CI's, not a local step: `test.yml` splits every tracked `*.test.sh` over
-   parallel jobs (`.github/suites.sh`), on Ubuntu for a PR and on Ubuntu and macOS for each push to `main`: no merge waits for a Mac, the install does (step 4).
-   A release commit gets no `test` run: the landing it numbers had its own.
-   Once the change is complete and in one commit, start those suites in the background, then run the `/code-review`
-   you owe the PR while they run: the suites take most of a small task's time. Start none a second time for this, and
-   add no parallel runs: the slow suites wait for the 3 test slots, the others run one after another in a single
-   command. The review itself runs no suite: say so in its arguments. Edit nothing until the suites end, since they
-   read the files live; then fix what they and the review found, and run again the checks and suites each fix touches.
-   Push and open the PR only once the review is done and the suites pass on the final code. A suite you expect to fail
-   (an unfinished fix, a new check you haven't seen pass) comes first: get it passing, then start the review. Handing
-   off before the suites end: name each one not yet passed, for the successor to run again.
+2. Before committing, on your machine: `claude plugin validate plugins/<plugin>` and `./scrub-check.sh` (no personal or
+   company names: examples use `PROJ-123`, paths `/home/u/…`), `./docs-lint.py` on a docs change (a rule in one doc only,
+   flags the scripts have, links that resolve; its header says how to list a known hit in `docs-lint-allow.txt`). On a
+   change to a `.ts` file also `tsc -p plugins/<plugin>` (`.claude/rules/typescript.md`: copy the generated types into a
+   new worktree first) and one `claude plugin test plugins/<plugin>` (if it fails, compare with main before blaming your
+   change).
+   The shell suites are CI's, not a local step: about ten sessions share the machine, and suites run side by side fail
+   on time limits. `test.yml` splits every tracked `*.test.sh` over parallel jobs (`.github/suites.sh`), on Ubuntu for a
+   PR (about 6 minutes) and on Ubuntu and macOS for each push to `main`: no merge waits for a Mac, the install does
+   (step 4). A release commit gets no `test` run: the landing it numbers had its own.
+   Run locally only one section at a time (or one suite that has no sections), and only to:
+   - show that a check you added or changed fails without your fix and passes with it;
+   - reproduce a red CI job;
+   - try code that macOS runs differently (bash 3.2, BSD tools: `.claude/rules/shell-tests.md`), since no PR runs there.
 
-3. Land it through a PR: push the branch, open the PR and, once the task is approved, `gh pr merge <N> -R OWNER/REPO --auto --rebase`
+   Never locally: every suite of a folder, a whole `session-status.test.sh` or `approved-action.test.sh`,
+   `session-status.test.sh`'s `move`, `init` and `config` sections (about 10 minutes), or `agy-run.test.sh` unless
+   `agy-run` or the agy gate changed (it starts real workers on the AI Pro quota). A local run that fails only on a time
+   limit proves nothing: let CI decide.
+   Once the change is complete and in one commit, open the PR as a draft, so CI runs during the review (this repo's
+   exception to a general "review before opening the PR" rule):
+   1. push the branch, then `gh pr create --draft` (a draft gets the full PR run);
+   2. the `/code-review high` you owe the PR (it runs no suite: say so in its arguments);
+   3. fix what it found, run the checks above again, and push the fixes as the same one commit (step 3's force-push);
+   4. wait for CI to be green on that last head: `gh pr checks <N> -R OWNER/REPO --watch --interval 60`, alone, as a
+      background run. Only here does a session watch its own CI: the project's watcher wakes it on red, never on green.
+      It can end early: `no checks reported` (the push is seconds old) means run it again a minute later. Go on only
+      once a last `gh pr checks <N> -R OWNER/REPO` lists `shell (ubuntu-latest)` and `plugin` as passed;
+   5. `gh pr ready <N> -R OWNER/REPO` (it starts no second run), then report.
+
+   A draft is never reported as ready to merge, and nobody asks for its merge.
+   A red PR run: `.claude/skills/diagnosing-a-red-ci-run`, fix, push again. The same check red a second time after your
+   fix: stop pushing, reproduce it locally in its one section, and if that doesn't settle it report `blocked` with the
+   run's link.
+
+3. Land it through step 2's PR, out of draft: once the task is approved, `gh pr merge <N> -R OWNER/REPO --auto --rebase`
    (`mergeStateStatus` already `CLEAN`: `gh pr merge <N> -R OWNER/REPO --rebase`, no `--auto`, which gh refuses there;
    a refused merge leaves the relay usable while the PR stays open with no auto-merge).
    The steps below are one command on the same relay:

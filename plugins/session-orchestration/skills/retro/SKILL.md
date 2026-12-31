@@ -276,5 +276,5 @@ else in `${XDG_STATE_HOME:-~/.local/state}` (`RETRO_LOG` overrides). It reads th
 - **The old cron line** (`retro-weekly`) still works: both call `retro-run ROOT` and log the install
   command. `--install` prints the command that removes that root's line.
 
-Self-tests: `bash retro.test.sh`, `bash retro-run.test.sh`, `bash waste-batch.test.sh` and `bash waste-monthly.test.sh`
+Self-tests, run by CI: `retro.test.sh`, `retro-run.test.sh`, `waste-batch.test.sh` and `waste-monthly.test.sh`
 (each prints `ok`).

@@ -150,7 +150,7 @@ current page contradicts it or the current models no longer show the behavior.
   the skill or linked doc that owns it (the table above), never in a brief or an always-on line.
 - **An instruction to test or review says how much**: which checks, how often, and which work gets more (Opus 5.6
   checks its work more than 5.5 did and waits for each check, so some tasks take longer: Getting the most out of Opus
-  5.6). "Run the suites for what you changed, once" does this, "test it thoroughly" doesn't. Leave a bug that is hard
+  5.6). "Run the one section that covers your change, once" does this, "test it thoroughly" doesn't. Leave a bug that is hard
   to reproduce or a risky change, such as a migration, as many checks as it needs, and give a review loop a number of
   rounds. The limit goes in the project's CLAUDE.md; a brief names only what differs.
 - **Write only what a session can't see or infer**: no folder tours, no restating default behavior; the

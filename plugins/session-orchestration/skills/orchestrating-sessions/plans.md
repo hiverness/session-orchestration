@@ -67,11 +67,11 @@ read of the code: it sends you the `split: yes` line and part 2's brief and keep
 `KEY-c2` line of `--next`.
 
 **Join.** Part 1 leads: it owns the task's branch and its only PR. Say so in both briefs.
-- Part 2 commits to its own branch, runs the suites it touched, opens no PR, and reports its branch and commit. Pass
+- Part 2 commits to its own branch, runs the project's local checks, opens no PR, and reports its branch and commit. Pass
   those to part 1.
 - Each part appends its `## cN: done` to `KEY-build.md`, part 2 when it reports and part 1 once the PR is open: without
   it `--next` offers a finished part again.
-- Part 1 takes the commits, runs the suites both parts touch, then the one `/code-review` over the whole diff. Its done
+- Part 1 takes the commits, runs the project's local checks again, then the one `/code-review` over the whole diff. Its done
   report has a line `Seam findings: N`: the review's findings that come from where the two parts meet, 0 included.
 
 **Read-only work** (a retro, a survey, research) splits on 2, 3, 5, 6 and 7 when one session would pass its context
