@@ -1,1 +1,1 @@
---model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup
+--model opus --effort high --disallowedTools=AskUserQuestion,ScheduleWakeup --settings=\{\"env\":\{\"PLAYWRIGHT_MCP_HEADLESS\":\"true\"\}\}

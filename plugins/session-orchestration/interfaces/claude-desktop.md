@@ -128,7 +128,7 @@ questions in the app rather than through the coordinator. There:
 - Start the prompt with `Work on KEY:`, or give it one line `Task key: KEY`, nothing else on it and above any pasted or fenced text (a plain word or a bare number isn't read as a key): under a readable title that line is how the
   session's hook knows the key a relayed approval names.
 - `start_session` takes only the model and effort, so the session keeps every tool `swarm model pick`'s `--disallowedTools`
-  would drop.
+  would drop, and its Playwright browser opens a window (no headless setting).
 - It can't run above your own model: it takes the same family or a cheaper one, so a higher `plan.models` kind (opus
   under a sonnet coordinator) silently starts at yours. `claude --bg` (`swarm session launch`) has no such cap: start a task
   that needs the bigger model that way.
