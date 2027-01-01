@@ -22,6 +22,7 @@
 #     <task-key> without the project prefix of a "<project>-coordinator" sender (a Desktop sender: the newest name
 #     its transcript gives) counts as naming it. An <action> ending "approved under KEY)" takes only KEY, and only
 #     its own pane answer, words that label it ("KEY: …") or name it as a tracker key, or a yes to a line "KEY: …?".
+#     A No never counts (lib.sh says_no), nor do words that answer another key asked in the same message (other_yes).
 #     An answer the user gave in the coordinator's question box (AskUserQuestion: the option label they
 #     clicked, or their "Other" text) counts the same way, with the question as the message answered.
 #     So does a click in the coordinator pane (hooks/register.tsx): the prompt it submits, a user row whose
@@ -31,7 +32,7 @@
 #     A pane answer a nested project's pane took from an ancestor's (register.tsx takeAnswered) is followed by a line
 #     `Coordinator pane: the answer above was clicked at <ISO time> …`: it ages from that click, not from its row.
 #     ROW_ID=1: a matched pane click also prints `row: <row uuid>#<line>` on a line of its own (that pane takes each
-#     click once).
+#     click once), and a No counts: that pane asks whether the click happened.
 #     NOT_BEFORE (epoch s): only a message at or after it counts (that pane passes the ask's answer time, so a click
 #     before it, under the same key, never answers it).
 #     A successor coordinator's predecessors (its first prompt's `You succeed "NAME" (ID8)`, the prompt of that
@@ -43,6 +44,13 @@ reject() { echo "rejected: $1"; exit 1; }
 [[ $not_before =~ ^[0-9]{1,12}$ ]] || reject "NOT_BEFORE isn't an epoch time"
 # A relay may carry the double quotes of the quote escaped (\") or curled: both sides compare with them straight.
 quotes_def='def quotes: gsub("\\\\\""; "\"") | gsub("[“”„]"; "\"") | gsub("[‘’]"; "'"'"'"); '
+# trim, typed (what the user typed, without the reminders the Desktop app adds), and KEY as a regex: anywhere, or as a label.
+words_def='def trim: gsub("^\\s+|\\s+$"; "");
+  def typed: gsub("\\s*<system-reminder>[\\s\\S]*?</system-reminder>\\s*"; "\n") | trim;
+  def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
+  def unquoted: gsub("(?<n>^|\n)[ \\t]*>[^\n]*"; .n) | trim | if . == "" then null else . end;   # without the lines a reply quotes ("> …")
+  def key_re: $key | esc;
+  def tagged: "(^|\n)(?:[\\s>*_`#+-]|[0-9]+[.)]\\s)*" + . + "[*_`]*:(?=$|[\\s*_`])"; '
 
 . "$(dirname "$0")/../../lib.sh" || reject "lib.sh not found"
 uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -107,6 +115,14 @@ under=false   # ANY_KEY=1: the approval hook's checks of any other action, whose
 if [ -z "${ANY_KEY:-}" ] && [[ $action =~ ,[[:space:]]*approved[[:space:]]+under[[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*)\)[[:space:]]*\.?[[:space:]]*$ ]]; then
   under=true; [ "${BASH_REMATCH[1]}" = "$fullkey" ] || reject "its Action says approved under ${BASH_REMATCH[1]}, not $fullkey"
 fi
+# A No approves nothing, whoever wrote the relay: the words after KEY's own label, or after KEY itself at their start,
+# and (before: the first line here) those ahead of the label.
+if [ "${ROW_ID:-}" != 1 ]; then
+  words=$(jq -rn --arg q "$q" --arg key "$key" "$quotes_def$words_def"'$q | quotes | typed | unquoted // .
+    | (capture("^(?<b>[\\s\\S]*?)" + (key_re | tagged) + "[\\s*_`]*(?<w>[\\s\\S]*)") // {b: "", w: sub("^\\W*(?:(?:on|for)\\s+)?" + key_re + "(?=$|[\\s,;:—–])[\\s,;:—–-]*"; ""; "i")})
+    | (.b | gsub("(?<n>^|\n)[\\s>*_`#+-]*[A-Za-z0-9][A-Za-z0-9._/#-]*[*_`]*:\\s[^\n]*"; .n) | gsub("\n"; "; ")), .w') || reject "the quote can't be read"
+  { ! says_no "${words%%$'\n'*}" "$action" && ! says_no "${words#*$'\n'}" "$action"; } || reject "the user's answer is a No, which approves nothing"
+fi
 ref=$(date +%s)
 # The relay's proof in the source's own transcript: an interactive session (no bg turn) that went by the sender's name
 # and sent this whole relay (SendMessage). It holds, running or stopped, so it goes first: the session listing it
@@ -141,23 +157,143 @@ else
     esac
   fi
 fi
-matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" --argjson nb "$not_before" --argjson under "$under" --argjson rowid "$([ "${ROW_ID:-}" = 1 ] && echo true || echo false)" "$quotes_def"'
-  def trim: gsub("^\\s+|\\s+$"; "");
+matches() { jq -r -n --arg q "$q" --arg key "$key" --arg act "$action" --argjson ref "$ref" --argjson maxage "$((max_age_h * 3600))" --argjson nb "$not_before" --argjson under "$under" --argjson rowid "$([ "${ROW_ID:-}" = 1 ] && echo true || echo false)" "$quotes_def$words_def"'
   # grants.sh pane_def'"'"'s: the click time a taken nested answer'"'"'s next line names.
   def clicked_at: (capture("^Coordinator pane: the answer above was clicked at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ").t | try fromdate catch null) // null;
   # The Desktop app adds <system-reminder> blocks (e.g. "Linked sessions now") to the message the user typed; a
-  # relay may quote the message with them, as the coordinator saw it.
-  def typed: gsub("\\s*<system-reminder>[\\s\\S]*?</system-reminder>\\s*"; "\n") | trim;
+  # relay may quote the message with them, as the coordinator saw it (typed).
   ($q | quotes | typed) as $qn |
-  def key_re: $key | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
   def names_key: test("(^|[^A-Za-z0-9._-])" + key_re + "($|[^A-Za-z0-9_-])");
   # An "approved under KEY": the yes is a pane answer of KEY, or words that label it ("KEY: …") or name it as a tracker
   # key (given); or it answers a message with a line "KEY: …?", the question on that same line (asked).
   # shortcut: any label that asks counts (Note: ok?), a list of the asked keys would tell; upgrade if one is misused.
-  def tagged: "(^|\n)(?:[\\s>*_`#+-]|[0-9]+[.)]\\s)*" + . + "[*_`]*:(?=$|[\\s*_`])";
   def given: if startswith("Approval pane answer for ") then startswith("Approval pane answer for \($key): ")
     else test(key_re | tagged) or (($key | test("^[A-Z][A-Z0-9_]+-[0-9]+$")) and names_key) end;
   def asked: test((key_re | tagged) + "[^\n]*(?:\\?(?!\\w)|？)");   # ?x=1 in a link asks nothing
+  # other_yes(words; message): the message names KEY and another key, and the words (a yes) are no clear yes to KEY.
+  # Words that name KEY are one when its clause holds nothing but yes words and ids; "both" is one when every question
+  # together asks about KEY. Words that name nothing answer what each question asks about (asks): KEY must be in all of
+  # them. Anything else, and a question that leaves open what it asks about, is no yes: asking about KEY alone settles it.
+  # A name is a PR, a tracker key, a hyphenated name, or a plain word that a question joins to one or asks to land or
+  # start. A PR and the name beside it are one ("KEY (#12)"); a PR beside no name says nothing about a named key.
+  # A pane answer under KEY itself never comes here.
+  # shortcut: words outside the list ("ABC-1 once CI is green") only refuse; asking about KEY alone settles it.
+  def tracker: "(?<![A-Za-z0-9._-])(?!(?:UTF|SHA|ISO|RFC)-)[A-Z][A-Z0-9_]+-[0-9]+(?![A-Za-z0-9_-])";
+  def pr: test("#[0-9]+$");
+  def rx: "(?<![A-Za-z0-9._-])" + esc + (if pr then "(?![0-9])" else "(?![A-Za-z0-9_-])" end);
+  def prs: "[A-Za-z0-9._/-]*#[0-9]+";
+  def hyphened: "(?<![A-Za-z0-9._#-])(?!(?i:auto|re|follow|pre|non|up|well|UTF|SHA|ISO|RFC)-)(?!(?i:force-push(?:e[sd]|ing)?|end-to-end|code-review(?:s|ed)?|cross-check(?:s|ed)?|(?:front|back)-end|(?:low|high)-risk|[a-z]+-only|(?:macos|ubuntu|windows)-latest|one-(?:line|liner|off)|built-in|opt-(?:in|out)|in-progress|third-party|long-running)(?![A-Za-z0-9_-]))(?=[0-9_-]*[A-Za-z])[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+(?![A-Za-z0-9_#-]|\\.[A-Za-z0-9])";
+  def name: if $key | pr then tracker + "|" + hyphened else ($key | rx) + "|" + tracker + "|" + hyphened end;
+  def token: prs + "|" + name;
+  def is_key: sub("^.*/"; "") as $t | ($key | sub("^.*/"; "")) as $k | $t == $k or ($k[:1] == "#" and ($t | endswith($k)));
+  def verb: "\\b(?i:land|merge|start|post|approve|ship|close|release|send|create|publish|deploy|stop|resume):? ";
+  def filler: "(?i:(?:(?:the|an?|my|this|that|both|all|prs?|pull requests?|of|for|just|new|draft|(?:comment|reply|review|note|post|text)s?(?: (?:on|to|for))?|task|session|branch) )*)";
+  def joint: "(?:,? (?:and|or|&) |, ?| ?/ ?)";
+  def after: "(?=[?,.;:!/]|\\s*$| (?:and|or|now|prs?|first|then|are|both|have|look|can|need|wait|with|today|to)\\b)";   # a joined name ends its phrase
+  def word: "(?!(?i:it|this|that|them|these|those|now|the|both|all|an?|with|to|into|as|anyway|please|wait|not|hold|leave|skip|keep|close|later|no|then|so|two|three|four|five|six|everything|rest|others)\\b)[A-Za-z0-9][A-Za-z0-9_-]*" + after;
+  def chain($first): "(?:" + $first + ")(?:" + joint + filler + "(?:(?:" + token + ")" + after + "|" + word + "))*";
+  def in_chain: [scan(token + "|[A-Za-z0-9][A-Za-z0-9_-]*") | select(test("^(and|or|the|an?|my|this|that|both|all|prs?|pull|requests?|of|for|just|new|draft|comments?|reply|review|note|post|texts?|task|session|branch|on|to)$"; "i") | not)];
+  # other_verb: the words name what to do, and it is not the action ("Yes, post it" for a merge).
+  def other_verb: ["merge|land|release", "post|send", "start", "create|open", "close|stop"] as $v | (first($v[] | select(. as $c | $act | test("^(" + $c + ")\\b"; "i"))) // null) as $mine
+    | $mine != null and (test("\\b(" + ($v | join("|")) + ")\\b"; "i")) and (test("\\b(" + $mine + ")\\b"; "i") | not);
+  # told: the names after the verb of "merge KEY and X"; "" for KEY when that verb is another action than the one relayed.
+  def told: capture("^.*?(?<v>" + verb + ")(?<r>.*)$") as $c | $c.r | in_chain | if $c.v | other_verb then map(if . == $key then "" else . end) else . end;
+  # units: each line "NAME: …", else each sentence, with what it says to land or start, or else the names it opens with.
+  def units: [splits("\n") | capture("^(?<b>(?:[\\s>_+|-]|#+\\s)*(?:(?:[0-9]+|[A-Za-z])[.)]\\s+|\\([0-9A-Za-z]\\)\\s*)?)(?<l>.*)$") | (.b | test("[^\\s>_#]")) as $item
+    | ((.l | capture("^(?<k>[A-Za-z0-9#][A-Za-z0-9._/#-]*):(?=$|\\s)").k) // "") as $k
+    | if $k != "it" and ($k == $key or ($k | test("^[a-z#]|[0-9-]"))) then {t: .l, told: [$k], opens: [$k]}
+      else .l | splits("(?<=[.!;?])\\s+") | gsub(" ?\\([^()]*\\)"; "") as $f
+        | {t: ., told: [$f | (scan(verb + filler + chain(token)), scan("^(?i:(?:and|also|then|should i|shall i|can i|ok to|do you want me to),? )*" + verb + filler + chain(token + "|" + word))) | told[]] | unique,
+           opens: ([$f | scan("^(?i:(?:fyi|the|prs?|pull requests?|branch|session|task|both|and|for|of|now|also|ready|done|green|next|first|then|meanwhile)[:,]? )*" + chain(token)) | sub("^(?i:(?:fyi|ready|done|green|next|first|then|meanwhile|now|also)[:,]? )*"; "") | in_chain[]] as $o | if $o != [] then $o else [$f | scan(": (" + chain(token) + ")\\W*$") | .[0] | in_chain[]] end),
+           first: [first($f | scan(chain(token))) // "" | in_chain[]]} end
+    | . + {item: $item, q: (.t | test("\\?(?!\\w)|？"))}];
+  # sound: the question (a unit that names KEY) plainly asks to do the action to KEY: "merge KEY", "can KEY be merged",
+  # "KEY is green, merge it?" with no other name, or a list of names with nothing else said ("Merge A and KEY today?").
+  # shortcut: any other wording that names KEY beside another name ("Merge A and KEY can wait?") only refuses.
+  def doing: if $act | test("^(land|merge)\\b"; "i") then "(?:land|merge|ship|release|approve)" elif $act | test("^(post|send)\\b"; "i") then "(?:post|send|publish|approve)"
+    else "(?:land|merge|start|post|approve|ship|close|release|send|create|publish|deploy|stop|resume)" end;
+  def later: test("^\u0027") or test("^\\W*(later|tomorrow|next|afterwards?|another|some other)\\b"; "i") or (test("^\\W*(after|once|when|if|until|till|only|not)\\b"; "i") and test(token));
+  def sound: . as $x | ($x.t | gsub(" ?\\([^()]*\\)"; "")) as $t | ($key | rx) as $me
+    | ($t | test("^\\W*(did|have|has|had|was|were|why|who|what|how|where|when)\\b|^\\W*(is|are)\\b[^,;]*\\b(merged|landed|started|closed|released|posted|sent)\\b"; "i")) as $status
+    | ([$t | scan(token)] + $x.told | map(select(. != $key and . != "")) | unique) as $more
+    | ($status | not) and (
+        any($t | match("\\b(?i:" + doing + "):? " + filler + $me; "g"); ($t[:.offset] | sub("^.*[,;:]"; "") | test("\\b(not|never|without|instead|rather|wait|hold|skip|delay|postpone|before|so|until|till|unless|if|when|once|after|while|which|because|since|as|than)\\b|n.t\\b"; "i") | not)
+          and ($t[.offset + .length:] | later | not))
+        or any($t | match("^\\W*(?i:(?:should|can|may|shall|could) " + filler + $me + " (?:(?:be|get|now|go|also|then) )*" + doing + "(?:d|ed)?\\b|is " + filler + $me + " (?:(?:ok|okay|good|ready|safe|fine|clear|now) )+to (?:be )?" + doing + "(?:d|ed)?\\b)"); $t[.offset + .length:] | later | not)
+        or ($more == [] and ($t | test("\\b" + doing + "\\b|\\b(go|proceed|ok|okay|ready)\\b"; "i")) and ($t | test("\\b(not|never|wait|hold|skip|delay|postpone)\\b|n.t\\b"; "i") | not))
+        or (reduce ($more[] | rx) as $r ($t; gsub($r; " ")) | gsub($me; " ")
+          | gsub("\\b(in)?to main\\b|\\bwith (squash|rebase|auto-merge)\\b|\\b(when|once|if) (the )?(ci|checks|tests) (is|are|goes|turns?|pass|passes)( green)?\\b|\\bin (this|that) order\\b"; " "; "i")
+          | [scan("[A-Za-z0-9\u0027]+")] | map(ascii_downcase)
+          | all(.[]; test("^(" + doing + "|merging|landing|and|or|the|an?|my|this|that|both|all|of|for|just|new|draft|prs?|pull|requests?|task|session|branch|should|shall|can|may|could|i|we|you|do|want|would|like|me|to|ok|okay|is|it|also|then|now|too|please|today|go|ahead|are|green|ready|reviewed|approved|[0-9]|two|three|four|five)$")
+            or (test("^(comments?|reply|replies|review|note|texts?|on)$") and ($act | test("^(post|send)\\b"; "i"))))));
+  # plural: "A and KEY are green": the names it opens with are all that the next question is about.
+  def plural: .t | gsub(" ?\\([^()]*\\)"; "") | sub("^.*?(?:" + chain(token) + ")"; "") | test("^\\W*$|^\\W*(are|both|have|look|passed|pass|all|now)\\b"; "i") and (test(token) | not);
+  # heard: the names spoken of before question $i, in its own paragraph if that names any, as {at, name}. Two of them from two
+  # sentences leave "Merge it?" open ("A is ready. B still runs. Merge it?").
+  def heard($u; $i): def named($r): [$r[] as $j | $u[$j] | select(.t | test("\\b(merged|landed|closed|released)\\b|^\\W*(it|this|that|they|these)\\b"; "i") | not)
+        | (.t | gsub(" ?\\([^()]*\\)"; "")) as $f
+        | ((if .opens | length > 0 then .opens elif $f | test("^\\W*[A-Z][a-z]+(?: [a-z]+)?: ") then [] else [$f | scan(token)] end) + [$f | scan(", (?:(?:and|but|while) )?(" + token + ")(?= (?:is|are|has|needs|still|runs|waits|was|will|can|goes)\\b)") | .[0]])[] | {at: $j, name: .}];
+    named([range(([range($i) | select($u[.].t | test("\\S") | not)][-1] // -1) + 1; $i)]) as $own | if $own != [] then $own else named([range($i)]) end;
+  # asks: per question, the names a bare yes to it is for; [] when that is open.
+  def asks($names): units as $u | (if any($u[]; .q) then . else null end) as $has
+    | [range($u | length) | select($has == null or $u[.].q)] as $q
+    | (if $has == null then $q[-1:] else [$q[] | select($u[.].t | test(",\\s*(right|correct|ok|okay|yes|no)\\s*\\?"; "i") | not)] | if . == [] then $q else . end end) as $q
+    | reduce $q[] as $i ([]; . as $done | $u[$i] as $x | ($x.t | test("\\b(them|these|those|both|all|each|everything|following)\\b"; "i")) as $many
+      | . + [{i: $i, or: ($x.t | test("\\bor\\b"; "i")), to: ((
+          if $x.told != [] then $x.told elif $x.opens | length > 0 then $x.opens
+          elif $x.first | length > 0 and ($x.t | test(verb + "(?i:it|this|that|them|these|those|both|all)\\b") | not) then $x.first
+          else [range($i) | select(($u[.].opens | length > 0) and ($u[.].t | test("\\b(merged|landed|closed|released)\\b"; "i") | not))] as $s
+            | if $done != [] and $done[-1].i >= ($s[-1] // -1) then $done[-1].to
+              elif $s == [] and $many and ($u[$i + 1:] | any(.[]; .item and (.opens | length > 0))) then [$u[$i + 1:][] | select(.item) | .opens[]] | unique
+              elif $s == [] then ([range($i) | select($u[.].told != [])][-1] as $p | if $p != null then $u[$p].told elif $names == [$key] then $names else [] end)
+              elif ($many or $u[$s[-1]].item | not) and (heard($u; $i) | (map(.name) | unique | length) > 1 and (((map(.at) | unique | length) > 1) or (map(.name) - $u[.[0].at].opens != []))) then []
+              elif $u[$s[-1]].item then ([foreach ($s | reverse[]) as $j (true; . and $u[$j].item; if . then $u[$j].opens[] else empty end)] | unique | if length == 1 or $many then . else [] end)
+              elif $many and ($u[$s[-1]].opens | length) == 1 then (if ($s | length) == 2 then $u[$s[]].opens else [] end | [$s[] as $j | $u[$j].opens[]] as $all | if ($s | length) == 2 then $all else [] end)
+              elif ($u[$s[-1]].opens | unique | length) > 1 and (($u[$s[-1]] | plural | not) or ($many or ($x.t | test("\\b(it|this|that)\\b"; "i") | not) | not)) then []
+              else $u[$s[-1]].opens end
+          end) | if index($key) and ($x.t | test($key | rx)) and ($x | sound | not) then . - [$key] else . end)}]);
+  # plain($others): nothing but yes words and names. clear($at): each clause that matches $at is a plain yes.
+  def plain($others): [splits("[\\s:()*_`\"&/+]+") | select(. != "")]
+      | all(.[]; . as $x | test("^(yes+|yep|yeah|yup|ya|y|sure|ok|okay|go|ahead|please|proceed|do|it|them|these|those|both|all|each|everything|two|three|four|five|six|of|only|just|and|also|too|now|first|then|as|well|i|let.s|merge|land|ship|start|approved?|post|send|create|run|push|(squash|rebase)(-merge)?|this|that|the|prs?|task|one|on|to|with|for|is|are|fine|good|lgtm|thanks?|thank|you|can|may|looks?|sounds?|great|perfect|absolutely|definitely|course|me|work|in|order|delete|branch|👍)$"; "i")
+          or test("^(?:" + tracker + "|" + prs + ")$") or any(($others + [$key])[]; ascii_downcase == ($x | ascii_downcase)));
+  def clauses: [gsub("\\b(?<a>all|everything|both) but\\b"; "\(.a) except"; "i") | splits("[,;.!?](?:\\s+|$)|\\s+[—–-]+\\s+|\\s+but\\s+")];
+  def clear($at; $others):
+    def go: test("\\b(yes+|yep|yeah|yup|sure|ok|okay|go|do|proceed|merge|land|ship|start|approved?|post|send|create|run|push|lgtm|fine|good)\\b"; "i");
+    all(splits("\n"); clauses as $c
+      | all(range($c | length); . as $i | ($c[$i] | test($at; "i") | not) or (($c[$i] | plain($others)) and (($c[$i] | go) or all($c[:$i][]; plain($others)))
+          and (($c[$i + 1] // "") as $n | ($n | test("^\\W*(no|not|nope|nah|never|later|don.?t|isn.?t|can.?t|wait|hold|stop|skip|leave)\\b"; "i") | not)
+            or any($others[]; rx as $r | $n | test("^\\W*(no|not|hold|skip|leave)\\s+(?:to\\s+)?(?:" + $r + ")(\\s+(yet|out|alone|for now))?\\W*$"; "i"))))));   # ("…, leave ABC-2")
+  # A short form in an answer stands for the one name of the message it fits: "62" for ABC-62 or #62, "docs-fix" for app-docs-fix.
+  def same($x): ascii_downcase as $t | ($x | ascii_downcase) | . == $t or endswith("-" + $t) or endswith("/" + $t) or (($t | test("^#?[0-9]{2,}$|^#[0-9]$")) and endswith("#" + ($t | ltrimstr("#"))));
+  def parts: [ascii_downcase | splits("[^a-z0-9]+") | select(length > 2)];
+  def other_yes($said; $asked): ($asked | gsub("(?<n>^|\n)\\s*\\* "; "\(.n)- ") | gsub("[*`]"; "") | gsub("https?://[^\\s)]*/pull/(?<n>[0-9]+)[^\\s).,?]*"; "#\(.n)") | gsub("https?://\\S+"; "") | gsub("\\[(?<a>[^\\]\n]+)\\]\\(#"; "\(.a) (#")) as $m
+    | ($said | unquoted | gsub("[*`]|\\(recommended\\)"; ""; "i")) as $s
+    | ("(?:" + token + ")") as $tk | ("(?:" + name + ")") as $nm
+    | ([$m | scan("(" + $tk + "):? \\((?:PR )?(" + $tk + ")\\)"), scan("(" + $nm + "):?(?: PR)?[ \\t|(]+(?:PR )?(" + prs + ")"), (scan("(" + prs + ")(?::? | ?\\| ?)(?:(?:for|of|is) )?(" + $nm + ")") | [.[1], .[0]])]
+        + [$m | splits("\n|(?<=[.!;?])\\s+") | select(test("^\\W*(?:" + $nm + ")")) | [scan($tk)] | unique | select(length == 2 and (map(pr) | sort) == [false, true]) | if .[0] | pr then [.[1], .[0]] else . end]) as $pairs
+    | def canon: . as $t | if is_key or any($pairs[]; (.[0] == $t and (.[1] | is_key)) or (.[1] == $t and (.[0] | is_key))) then $key
+        elif pr then first($pairs[] | select(.[1] == $t) | .[0]) // $t else . end;
+      def on_topic: . == $key or pr == ($key | pr) or (. as $t | any($pairs[]; .[0] == $t));
+    ([$m | scan($tk)] | unique) as $known
+    | ($m | gsub("(?<t>" + $tk + ")"; .t | canon | if on_topic then . else "it" end) | gsub(" \\(it\\)"; "") | gsub("(?<a>" + $tk + ")(?<c>:?)[ \\t|(]+(?:PR )?\\k<a>(?![A-Za-z0-9_-])\\)?"; .a + .c)) as $mc
+    | [$known[] | canon | select(on_topic)] as $names
+    | ($s | if $key | pr then . else gsub("(?<a>" + $nm + ") ?\\((?:PR )?" + prs + "\\)"; .a) end | gsub("(?<t>" + $tk + "|(?<![A-Za-z0-9#._/-])[0-9]{2,}(?![A-Za-z0-9_%-]|\\.[0-9]))"; .t as $t
+        | [$known[], $key | select(. as $x | $t | same($x)) | canon] | unique | if length == 1 then .[0] else $t end)) as $w
+    | ($names | unique) as $names | ($mc | asks($names)) as $asks
+    | ($w | capture("^(?<y>.*\\w)\\W*\\s(?i:and then|and|then|also) " + verb + filler + "(?<n>" + $tk + ")\\W*$") // null) as $next
+    | (if $next != null and ($next.n != $key) and (any($asks[].to[]; . == $next.n) | not) then $next.y else $w end) as $w
+    | [$w | scan($tk) | select(. as $t | ($names | index($t)) or test("^(?:" + tracker + ")$") or pr) | select(. != $key)] as $named
+    | (($names + [$asks[].to[]] + [$named[] | select(on_topic)] + [$mc | capture("^(?<k>[a-z][A-Za-z0-9_-]*):\n").k] | unique) - [$key, ""]) as $others
+    | ($key | rx) as $me
+    | if $w | test($me + "\\W*(no|nope|nah|not|not (yet|now))\\W*?($|[\\n,.;!])"; "i") then true
+      elif $mc | test("\\b(?i:(?:all|everything|anything|the (?:rest|others)) (?:but|except(?: for)?|apart from|besides)|skip) " + filler + $me) then ($w | test($me; "i") | not)
+      elif $others == [] then false
+      elif $w | test($me; "i") then $w | (clear($me; $others) and all(splits("\n") | clauses[] | select(test($me; "i")); other_verb | not)) | not
+      elif $named != [] or any($others[]; rx as $r | $w | test($r; "i")) or ($w | test("\\b(only|first|second|third|last|former|latter|(?<!that )(?<!this )one)\\b|(?<![A-Za-z0-9_#.-])([0-9]+|[b-h])(?![A-Za-z0-9_#.-])"; "i")) or (($w | test("\\b(that|this) one\\b"; "i")) and (all($asks[]; .to == [$key]) | not)) then true
+      elif $w | test("\\b(both|all|each|everything|them)\\b"; "i") then (any($asks[]; .to | index($key)) and ($w | clear("\\b(both|all|each|everything|them)\\b"; $others))) | not
+      else (all($asks[]; (.to | index($key)) and (.or and (.to | length) > 1 | not)) | not) or ($w | other_verb)
+        or (if all($asks[]; .to == [$key]) then ([$others[] | parts[]] - ($key | parts)) as $p | any($w | parts[]; . as $x | $p | index($x))
+            else $w | all(splits("\n") | clauses[]; plain($others)) | not end) end;
   # A click in the coordinator pane: the prompt this plugin submits, and nothing else it might submit.
   def pane($o): $o.kind == "plugin" and $o.name == "session-orchestration";
   # A run (the transcript'"'"'s start, or a SessionStart startup or resume row) has no reply yet: its prompt so far may
@@ -219,8 +355,12 @@ matches() { jq -r -n --arg q "$q" --arg key "$key" --argjson ref "$ref" --argjso
      | select((.text | quotes | trim) == $qn)
      | (if (.note // "") != "" then ", with the user'"'"'s note: \(.note | gsub("\\s+"; " "))" else "" end
         + if $rowid and .row != null then "\nrow: \(.row)" else "" end) as $note
-     | if .text | if $under then given else names_key end then "verified\($note)"
-       elif if $under then .question // .answered | asked else .answered | names_key end then "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)"
+     | . as $c | (.text | quotes | capture("^Approval pane answer for (?<k>.+?): (?<w>.*?)(?: Asked: (?<m>.*))?$")
+          // {k: null, w: ., m: ($c | if $under then .question // .answered else .answered end)}) as $p
+     | (if $p.k == null then other_yes($p.w; $p.m // "") elif $p.k == $key then false
+        else other_yes($p.w; $p.k + ":\n" + ($p.m // "")) or (([$p.k, $key] | all(test("^" + tracker + "$"))) and ($p.w | names_key | not)) end) as $not
+     | if .text | if $under then given else names_key end then if $not then "refused" else "verified\($note)" end
+       elif if $under then .question // .answered | asked else .answered | names_key end then if $not then "refused" else "verified, answering: \(.answered | gsub("\\s+"; " ") | .[-300:])\($note)" end
        else empty end)] | last // empty' "$1"; }
 # A successor coordinator (its first prompt `You succeed "NAME" (ID8)`, from its predecessor's own swarm
 # --successor or start_session call) relays what the user told the coordinator it took over from: that one's
@@ -237,6 +377,7 @@ while IFS= read -r t; do
   r=$(matches "$t"); [ -z "$r" ] || break
 done < <(chain_transcripts "$f" $(( ($(date +%s) - ref + max_age_h * 3600) / 60 + 1 )) "$names" 2>/dev/null)
 [ "$key" = "$fullkey" ] || short=" (short for $fullkey)"
+[ "$r" != refused ] || reject "the message the user answered asks about more than one key, and the answer isn't a yes to $key${short:-}: ask about $key alone$stop"
 [ -n "$r" ] || [ "$under" = false ] || reject "no recent yes given under $key${short:-}: that is its own pane answer, or a typed or question-box yes to a line \"$key: …?\" (its label, then the question)$stop"
 [ -n "$r" ] || reject "no recent message typed by the user, question-box answer or pane click matches the whole quote and names $key${short:-} in it or in the message it answers$stop"
 echo "$r"

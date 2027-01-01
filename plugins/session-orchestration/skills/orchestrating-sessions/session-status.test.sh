@@ -6240,6 +6240,10 @@ out=$(ap --relay ABC-11 'merge acme/app#5 (Fix the relay hook)' 2>/dev/null) && 
   { echo "--relay, approved under, a title: $out"; exit 1; }
 rc=0; out=$(ap --relay ABC-12 'merge acme/app#6 (abc-fix)' 2>&1) || rc=$?
 [ $rc = 1 ] && [[ $out == "ABC-12's answer doesn't speak of landing or merging"* ]] || { echo "--relay, a yes not to landing: $rc $out"; exit 1; }
+# ... whatever the key it names holds
+cp "$proj/$cid.jsonl" "$tmp/k.jsonl"; pane 0.05 'land-grant: Yes, start land-grant. Asked: Start land-grant and land it?' >> "$proj/$cid.jsonl"
+rc=0; out=$(ap --relay land-grant 'merge acme/app#6 (abc-fix)' 2>&1) || rc=$?; mv "$tmp/k.jsonl" "$proj/$cid.jsonl"
+[ $rc = 1 ] && [[ $out == "land-grant's answer doesn't speak of landing or merging"* ]] || { echo "--relay, a start yes whose key holds land: $rc $out"; exit 1; }
 # Asked under the session's name without the coordinator's project prefix: relayed as given, the hook verifies the short key.
 stub p-coordinator
 out=$(ap --relay ABC-12 'merge acme/app#6 (p-ABC-12)' 2>&1) && [[ $out == *$'\nAction: merge acme/app#6 (p-ABC-12)\n'* ]] ||
@@ -6403,6 +6407,10 @@ for a in 'then merge acme/app#9 for ABC-18' ' merge acme/app#9 (ABC-18)' 'auto-m
 # "Not yet", "Nope" and "Nah" are a No too, with no Action and no gated verb
 n=4; for w in 'Not yet' 'Nope' 'Nah.' 'not now, after the demo'; do
   pane "0.0$n" "ABC-16: $w. Asked: Price band for ABC-16 drafts?" >> "$proj/$cid.jsonl"
+  rc=0; out=$(ap --relay ABC-16 'draft ABC-16 replies' 2>&1) || rc=$?
+  [ $rc = 1 ] && [[ $out == "ABC-16's newest pane answer is a No"* ]] || { echo "--relay, '$w' read as a yes: $rc $out"; exit 1; }; n=$((n - 1)); done
+n=2; for w in "Don't do it yet" 'Wait.'; do
+  pane "0.00$n" "ABC-16: $w Asked: Price band for ABC-16 drafts?" >> "$proj/$cid.jsonl"
   rc=0; out=$(ap --relay ABC-16 'draft ABC-16 replies' 2>&1) || rc=$?
   [ $rc = 1 ] && [[ $out == "ABC-16's newest pane answer is a No"* ]] || { echo "--relay, '$w' read as a yes: $rc $out"; exit 1; }; n=$((n - 1)); done
 grep -vE 'ABC-1[678]' "$proj/$cid.jsonl" > "$tmp/t.jsonl"; mv "$tmp/t.jsonl" "$proj/$cid.jsonl"

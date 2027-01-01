@@ -1813,6 +1813,68 @@ with_host() {
     { print $0, ($9 == "" ? "" : $7 == "background" ? "background" : ($9 in app) ? "app" : "terminal") }' <<<"$rows"
 }
 
+# says_no QUOTE ACTION: the user's answer is a No, so it approves nothing (swarm approval relay, verify-approval.sh).
+# "No", "Nope" or "Nah" alone or before punctuation ("No, …"), "Never", and "Not yet" or "Not now", are one; so is any
+# "No …" or "Not …" to an ask with an Action (its yes/no), or relayed as an action naming a verb the hook gates, anywhere
+# in it as the hook matches it (any non-letter beside it), or a body file's sha256 (a post's relay needs no verb). An
+# option of a choice with no Action that only starts with the word ("No price; offer a call instead") is an answer.
+# "Don't land …" (or merge, post …) is one too, and so is what starts with another Don't, Wait, Hold or Stop, unless a
+# later clause says to go on ("Don't wait, merge it", "Wait for CI, then merge") or the action is that verb ("stop X").
+# A word ahead doesn't hide one ("Hmm, no", "Let's not"), nor does a yes ahead hide a later "don't merge it" of the
+# action's own verb; "No need to wait, merge it" is a yes, "No need, merge ABC-2 instead" isn't.
+# shortcut: the hook's gated verbs as a list, as swarm's grant check; add one when approved-action.sh gates a new kind.
+says_no() {
+  local a act v='land|merge|approve|post|send|create|do|start' e='([^[:alnum:][:space:]]|$)' b='([^[:alnum:]]|$)' s='[[:space:]]'
+  a=$(tr '[:upper:]' '[:lower:]' <<<"$1") act=$(tr '[:upper:]' '[:lower:]' <<<"$2")
+  [[ $a != 'approval pane answer for '* ]] || { a=${a#approval pane answer for }; a=${a#*: }; }
+  a=${a%% asked: *}; [[ $a != *👎* ]] || return 0
+  a=${a#"${a%%[[:alnum:]]*}"}; [[ ! $a =~ ^(please|pls|plz)$s+ ]] || a=${a#"${BASH_REMATCH[0]}"}
+  local ap="(’|'|´)?" nl=$'\n' w=${act%%[^a-z]*} go
+  case $w in land|merge) w='land|merge' ;; post|send) w='post|send' ;; create|open) w='create|open' ;; esac
+  go=$w; [[ $w == *'|'* || "|$v|" == *"|$w|"* ]] || go=$v   # the verbs that say to go on: the action's own, if it is a known one
+  local ahead="^((hmm+|sorry|well|actually|oh|uh|um|absolutely|definitely|rather|maybe|i|we|let${ap}s|i${ap}d)[^[:alnum:]]+)[[:alnum:]]"
+  while [[ $a =~ $ahead ]]; do a=${a#"${BASH_REMATCH[1]}"}; done
+  [[ ! $a =~ ^((ok|okay)[^[:alnum:]]+)((no|nope|nah)$e|(wait|hold|stop)$b|not$s+(yet|now)$b) ]] || a=${a#"${BASH_REMATCH[1]}"}
+  # the lines under another label ("parser: …", "2. …") answer something else
+  local own=$a label="([0-9]+[.)]$s*)?[*_\`]*[a-z0-9][a-z0-9._/#-]*[*_\`]*:"
+  [[ ! $own =~ $nl[^[:alnum:]]*($label|[0-9]+[.\)]) ]] || own=${own%%"${BASH_REMATCH[0]}"*}
+  local later="(^|[^[:alnum:]])(((do|ca|should|wo)n${ap}t|(do|can|should)$s*not|never)$s+(${w:-land|merge|approve|post|send})($s+(it|this|that|them|[^[:space:]]*[-#0-9][^[:space:]]*))?|but$s+not)($s+(just$s+)?(yet|now|today|then|please|for$s+now))*($s*([,;.!]|$nl|\$)|$s+(before|until|till)$s)"
+  [[ $own =~ ^$label || ! $own =~ $later ]] || return 0
+  # a closing No: "Merge it? No.", "thanks, but no" (not "green, no?", nor "ABC-1 yes, ABC-2 no", which the verifier reads key by key)
+  [[ ! $own =~ (^|[^[:alnum:]])(no|nope|nah)[^[:alnum:]?]*$ ]] || [[ $own =~ [-#0-9][[:alnum:]]*(:|$s+(-|—|–))?$s+(no|nope|nah)[^[:alnum:]]*$ ]] || return 0
+  [[ ! $a =~ ^(no$s(problem|worries|objections?)|not$s+a$s+problem|(don${ap}t|do$s+not)$s+(hesitate|(see|have)$s+(why$s+not|((any|a)$s+)?(problems?|issues?|objections?|concerns?))))$b && ! $a =~ ^(don${ap}t|do$s+not)$s+mind$e ]] || return 1
+  local on="([,;.!:]|—|–|$s-|$s(then|and|but))$s+((then|and|but)$s+)?((please|just)$s+)?((yes|ok|okay)$b|(make|open|create)$s+(an?|the)$s+(pr|issue|ticket)$b|($go|ship|go)($e|$s+(it|this|that|them|both|all|now|ahead|the|[^[:space:]]*[-#0-9][^[:space:]]*)$b)|(do|approve)$s+(it|this)($s*[,;.!]|$nl|\$))"
+  local plain="([,;.!:]|—|–|$s-|$s(then|and|but))$s+((then|and|but)$s+)?((please|just)$s+)?(yes[^[:alnum:]]*\$|((ship|do|approve)$s+it|go$s+ahead|($go)($s+(it|this|that|them|both|all|now))*)($s*[,;.!]|$nl|\$))"
+  [[ $a =~ ^(no$s+(need($s+(to|for)$b|$e)|(rush|issues?|concerns?|blockers?|doubt|((further|more|other)$s+)?(changes?|edits?|comments?|notes?|questions?|complaints?|nits?))$b)|never$s+mind$b) && ! $a =~ ^no$s+need$s+to$s+($go)$b && $own =~ $plain ]] && return 1
+  [[ ! $a =~ ^(no+|nope|nah|not|nvm|nevermind|hang$s+on)$e && ! $a =~ ^(never|under$s+no)$b && ! $a =~ ^not$s+(yet|now)$b ]] || return 0
+  [[ ! $a =~ ^(don${ap}t|do$s+not)$s+($v)$b ]] || return 0
+  if [[ $a =~ ^(don${ap}t|do$s+not|wait|hold|stop)$b ]]; then
+    [[ $a =~ ^(wait|hold|stop) && $act =~ ^${BASH_REMATCH[1]}$b ]] && return 1
+    [[ ! $a =~ $on ]]; return
+  fi
+  local whole="^(n|nein|neither|none|later|cancel|skip|leave|reject|rejected|denied|negative)($s+(of$s+them|it|this|that|them|both|today|(for$s+)?(now|tomorrow)|please))*[^[:alnum:]]*\$"
+  { [[ $a =~ ^(no|nope|nah|not)$s ]] || [[ $a =~ $whole && ! $act =~ ^${BASH_REMATCH[1]}$b ]]; } && { [[ $1 == *" Asked: "*" Action: "?* ]] ||
+    grep -qiE '(^|[^a-z])(merge|approve|renew link|force-push|post|create (pr|issue)|(send|update) teams|send (mail|link)|reply to mail|forward mail)([^a-z]|$)|sha256 [0-9a-f]{64}' <<<"$2"; }
+}
+# speaks_landing QUOTE KEY…: the user's answer itself (not the question after " Asked:") speaks of landing or merging. The
+# names in it don't count: the key it was asked under and each KEY ("Yes, start landing-page" lands nothing), in any
+# case, also without a project prefix (landing-page for app-landing-page) or with spaces ("the landing page", either way); nor does
+# another task's name (merge-queue), or a landing it rules out ("but don't land it").
+speaks_landing() {
+  local q k w p ks=; q=$(tr '[:upper:]' '[:lower:]' <<<"$1"); q=${q%% asked:*}; shift
+  [[ $q != 'approval pane answer for '* ]] || { q=${q#approval pane answer for }; set -- "$@" "${q%%: *}"; q=${q#*: }; }
+  for k in "$@"; do
+    k=$(tr '[:upper:]' '[:lower:]' <<<"$k")
+    if [[ $k == *' '* ]]; then q=${q//"$k"/ }; else ks+=" $k" w=$k; while [[ $w == *-* ]]; do p=${w//-/ }; q=${q//"$p"/ } w=${w#*-}; done; fi   # a title, or a key
+  done
+  q=$(sed -E "s/(^|[^a-z])(don(’|'|´)?t|not|never|without|no|i(’|'|´)?ll)( to| yet)? (land|merg)[a-z]*/ /g" <<<"$q")
+  grep -oE '[a-z0-9]([a-z0-9._-]*[a-z0-9])?' <<<"$q" |
+    awk -v ks="$ks" 'BEGIN { n = split(ks, k, " ") }
+      { for (i = 1; i <= n; i++) if ($0 == k[i] || index($0, "-") && substr(k[i], length(k[i]) - length($0)) == "-" $0) next
+        if ($0 ~ /^(land|merg)[a-z]*-/) next
+        if ($0 ~ /(^|[^a-z])(land|merg)/) f = 1 } END { exit !f }'
+}
+
 # desk_id ID: the CLI session id behind a Claude Code Desktop sidebar id (local_<uuid>), from the app's record of it.
 # shortcut: macOS's app folder only (the app's Windows folder isn't reachable from WSL); add another when one is.
 desk_id() { local i; i=$(desk_ids "$1") && echo "${i%%$'\n'*}"; }

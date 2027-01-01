@@ -1142,6 +1142,27 @@ check "gh pr merge 70 -R acme/app --auto --rebase" deny "approved under a key re
 check "gh pr merge 71 -R acme/app --auto --rebase" allow "approved under a key asked in a numbered list, a labelled line after it"
 check "gh pr review 72 -R acme/app --approve" allow "an approval's Action approved under another key, the yes naming its PR"
 check "gh pr create -R acme/app --base main --title 'Fix u' -F $tmp/body.txt" allow "a create approved under a tracker key"
+# A hand-written relay quoting the user's No, a yes to another key of the same message, and a yes to start a task whose
+# key holds "land" or "merg" approve nothing.
+nland="Approval pane answer for landing-page: Yes, start landing-page. Asked: Start landing-page and land it?"
+ymerg="Approval pane answer for merge-queue: Yes, start merge-queue and land it. Asked: Start merge-queue?"
+nbut="Approval pane answer for design-v: Yes, start it, but no landing yet. Asked: Start design-v?"
+nname="Approval pane answer for design-w: Yes, start merge-queue first. Asked: Start design-w?"
+{ says "design-t: land it?"; typed "No, don't land it yet" "$now"; says "Post the comment for ABC-71?"; typed "No, leave that thread" "$now"
+  says $'design-r: land it?\ndesign-s: land it?'; typed "Yes, land design-r only" "$now"; typed "$nland" "$now"; typed "$ymerg" "$now"; typed "$nbut" "$now"; typed "$nname" "$now"
+} >> "$proj/$cid.jsonl"
+{ under "No, don't land it yet" 80 design-t; relay "No, leave that thread" "post comment $tmp/body.txt on acme/app#81 (sha256 $sha) (ABC-71)"
+  under "Yes, land design-r only" 82 design-s; under "Yes, land design-r only" 83 design-r
+  under "$nland" 84 landing-page; under "$ymerg" 85 merge-queue; under "$nbut" 86 design-v; under "$nname" 87 design-w
+} >> "$w"
+check "gh pr merge 80 -R acme/app --auto --rebase" deny "a merge on the user's No"
+check "gh pr comment 81 -R acme/app -F $tmp/body.txt" deny "a post on the user's No"
+check "gh pr merge 82 -R acme/app --auto --rebase" deny "a yes to another key of the same message"
+check "gh pr merge 83 -R acme/app --auto --rebase" allow "a yes to one key of two"
+check "gh pr merge 84 -R acme/app --auto --rebase" deny "a yes to start a task whose key holds land"
+check "gh pr merge 85 -R acme/app --auto --rebase" allow "a yes to land a task whose key holds merg"
+check "gh pr merge 86 -R acme/app --auto --rebase" deny "a yes to start that rules the landing out"
+check "gh pr merge 87 -R acme/app --auto --rebase" deny "a yes that only names another task holding merg"
 got=$(run_reason "gh pr merge 60 -R acme/app --auto --rebase")
 grep -qF "no recent yes given under parser" <<<"$got" || { echo "FAIL: the deny doesn't say the word is no key: $got"; exit 1; }
 # A hand-written Action: a closing . after the bracket claims nothing and verifies; a merge instruction after it

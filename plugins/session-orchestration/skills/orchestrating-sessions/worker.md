@@ -169,6 +169,7 @@ pane answer asked under that name without its project prefix verifies for the fu
   was answering; for the question box, the question and its header). If the key is only in that message, the script
   prints its end after `answering:`. An Action `approved under KEY` takes less: KEY's own pane answer, words that
   label it (`KEY: yes, …`) or name it as a tracker key, or a yes to one line or question-box question `KEY: …?`. A
+  No is rejected, and so are words that answer another key the same message asked about. A
   note the user added to a question-box answer follows `with the user's note:`;
   it can make the approval conditional.
   Now judge the words yourself. Act only if they clearly approve *this* action ("yes, merge PROJ-4668" does; "don't
