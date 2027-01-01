@@ -57,16 +57,22 @@ mcp__remote-devices__Claude_Browser__navigate {"url":"http://localhost:4477"}
 mcp__claude-device__chrome_navigate {"url":"http://localhost:4477"}
 CALLS
 # app_login's one-time URL: whole, on Playwright only, and no other live address beside it
-code=$(printf 'a1b2c3d4%.0s' 1 2 3 4 5 6); login="http://127.0.0.1:4477/?a=$code"
+code=$(printf 'a1b2c3d4%.0s' 1 2 3 4 5 6)
 goto() { jq -nc --arg c "async (page) => { await page.goto('$1'); $2 }" '{code: $c}'; }
-r=$(fire 4477 $pw "$(url "$login")"); [ -z "$r" ] || fail "the login URL passes: $r"
-r=$(fire 4477 mcp__playwright__browser_run_code_unsafe "$(goto "$login" '')"); [ -z "$r" ] || fail "the login URL in a script passes: $r"
-[ -n "$(fire 4477 mcp__playwright__browser_run_code_unsafe "$(goto "$login" "await page.goto('http://127.0.0.1:4477/')")")" ] || fail 'another live address after the login URL is refused'
-for u in "${login%?}" "${login}0" "$login&t=1" "http://127.0.0.1:4477/?t=$code" "http://127.0.0.1:4477/x?a=$code" "http://localhost:4477/?a=$code" 'http://127.0.0.1:4477/?a='; do
-  [ -n "$(fire 4477 $pw "$(url "$u")")" ] || fail "$u is no login URL: refused"
+for o in http://127.0.0.1:4477 http://hivemind.localhost:4477; do
+  login="$o/?a=$code"
+  r=$(fire 4477 $pw "$(url "$login")"); [ -z "$r" ] || fail "the login URL $login passes: $r"
+  r=$(fire 4477 mcp__playwright__browser_run_code_unsafe "$(goto "$login" '')"); [ -z "$r" ] || fail "the login URL $login in a script passes: $r"
+  [ -n "$(fire 4477 mcp__playwright__browser_run_code_unsafe "$(goto "$login" "await page.goto('$o/')")")" ] || fail "$o/ after the login URL is refused"
+  for u in "$o" "$o/" "$o/?a=" "${login%?}" "${login}0" "$login&t=1" "$login'&t=1" "$login\"&t=1" "$login\`&t=1" "$login)&t=1" "$login &t=1" "$login"$'\n&t=1' "$login#x" "$login/x" "$o/?t=$code" "$o/x?a=$code" "$o/?a=${code//a/A}"; do
+    [ -n "$(fire 4477 $pw "$(url "$u")")" ] || fail "$u is no login URL: refused"
+  done
+  for t in mcp__claude-in-chrome__navigate mcp__Claude_Browser__navigate; do
+    [ -n "$(fire 4477 $t "$(url "$login")")" ] || fail "$t: the login URL $login is refused in the user's browser"
+  done
 done
-for t in mcp__claude-in-chrome__navigate mcp__Claude_Browser__navigate; do
-  [ -n "$(fire 4477 $t "$(url "$login")")" ] || fail "$t: the login URL is refused in the user's browser"
+for h in localhost evil-hivemind.localhost evil.hivemind.localhost hivemind.localhost. x@hivemind.localhost; do
+  [ -n "$(fire 4477 $pw "$(url "http://$h:4477/?a=$code")")" ] || fail "a login URL on $h is refused"
 done
 for t in Bash Read SendMessage mcp__session-orchestration__reply; do ! matches $t || fail "$t is no browser tool"; done
 echo ok
