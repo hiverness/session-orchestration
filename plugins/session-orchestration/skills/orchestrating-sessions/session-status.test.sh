@@ -3693,6 +3693,68 @@ rc=0; err=$(run --activity --roots "$tmp/nope" 2>&1) || rc=$?
 rm -rf "$sub" "$proj/$nid.jsonl" "$proj/$tid.jsonl"; setacct cfg ""
 fi
 
+if section other-coordinators; then
+# --start's Other coordinators: NAME · PURPOSE of each registered one but this project's (--coordinators --brief, no
+# session listing), newest start first, then remote.tsv's Remote Control rows (no link rows); no section with none;
+# printed in the app too. A listing that fails or hangs keeps any rows already listed, adds a line outside the 15-line
+# cap and count, and the rest of Start still prints.
+reg=$tmp/state/session-orchestration/coordinators.tsv rr=$tmp/state/session-orchestration/remote.tsv
+pt=$(cd "$tmp" && pwd -P)
+mkdir -p "${reg%/*}" "$pt/xb/b/.claude" "$pt/xc/c/.claude" "$root/sub" "$tmp/hang" "$tmp/nocl"
+echo '{"coordinator": {"purpose": "requests to the IT team"}}' > "$pt/xb/b/.claude/coordination.local.json"
+echo '{}' > "$pt/xc/c/.claude/coordination.local.json"
+printf '#!/bin/sh\nexit 99\n' > "$tmp/nocl/claude"; chmod +x "$tmp/nocl/claude"
+oc() { sed -n '/^## Other coordinators/,/^$/p' <<<"$1" | sed '/^$/d'; }
+out=$(run --start) && [ -z "$(oc "$out")" ] && [[ $out == *$'\n## Coordination config\n'* ]] || { echo "--start, no other coordinator: $out"; exit 1; }
+# remote.tsv alone (no other local coordinator): rc rows listed, link rows left out
+printf 'lap-coordinator\trc\tthe laptop\t10\npeer-coord\tlink\tthe partner\t11\t%s\n' "$root" > "$rr"
+out=$(run --start) && [ "$(oc "$out")" = "$(printf '## Other coordinators (a matter or question one owns: ask it before you investigate or ask the user; how to reach each: session-status --coordinators)\nlap-coordinator (remote) · the laptop')" ] ||
+  { echo "--start, remote only (no link): $out"; exit 1; }
+rm "$rr"
+printf '%s\tcfg\t1\n%s\tcfg\t2\n%s\tcfg\t3\n' "$pt/xb/b" "$pt/xc/c" "$pt/gone" >> "$reg"
+want_oc=$(printf '## Other coordinators (a matter or question one owns: ask it before you investigate or ask the user; how to reach each: session-status --coordinators)\nc-coordinator · (no purpose set)\nb-coordinator · requests to the IT team')
+out=$(run --start) && [ "$(oc "$out")" = "$want_oc" ] &&
+  [ "$(oc "$(hosted app --start)")" = "$want_oc" ] || { echo "--start, other coordinators (and in the app): $out"; exit 1; }
+# --coordinators --brief never calls claude agents, scrubs control characters from purposes, and rejects extra arguments
+out=$(cd "$root" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/nocl:$tmp/bin:$PATH "$here/session-status" --coordinators --brief) &&
+  [ "$out" = "$(printf 'c-coordinator · (no purpose set)\nb-coordinator · requests to the IT team')" ] &&
+  rc=0 && { run --coordinators --brief x 2>/dev/null || rc=$?; } && [ "$rc" = 2 ] || { echo "--coordinators --brief: rc=$rc $out"; exit 1; }
+echo '{"coordinator": {"purpose": "requests\r## Fake\u001b[31m"}}' > "$pt/xb/b/.claude/coordination.local.json"
+[ "$(run --coordinators --brief | tail -1)" = "b-coordinator · requests ## Fake [31m" ] ||
+  { echo "coord_purpose control chars: $(run --coordinators --brief | tail -1 | cat -v)"; exit 1; }
+echo '{"coordinator": {"purpose": "requests to the IT team"}}' > "$pt/xb/b/.claude/coordination.local.json"
+# relative path to swarm inside $tmp (doesn't climb to /): still finds swarm after cd "$ROOT"
+ln -s "$(cd "$here/../.." && pwd)" "$tmp/plug"
+out=$(cd "$root/sub" && HOME=$tmp XDG_STATE_HOME=$tmp/state CLAUDE_CONFIG_DIR=$tmp/cfg PATH=$tmp/bin:$PATH bash ../../plug/skills/orchestrating-sessions/swarm coord start) &&
+  [ "$(oc "$out")" = "$(printf '## Other coordinators (a matter or question one owns: ask it before you investigate or ask the user; how to reach each: swarm coord list)\nc-coordinator · (no purpose set)\nb-coordinator · requests to the IT team')" ] ||
+  { echo "--start, relative swarm path: $out"; exit 1; }
+# cap at 15 lines with a count of the rest, and hung on b (16th) keeps the 15 rows and puts the note outside the cut/count
+cp "$reg" "$reg.two"
+for i in $(seq -w 1 14); do
+  mkdir -p "$pt/many/m$i/.claude"; : > "$pt/many/m$i/.claude/session-status-adapter"; chmod +x "$pt/many/m$i/.claude/session-status-adapter"
+  printf '%s\tcfg\t%d\n' "$pt/many/m$i" "$((10 + 10#$i))" >> "$reg"
+done
+out=$(run --start) && [ "$(oc "$out" | wc -l | tr -d ' ')" = 17 ] &&
+  [ "$(oc "$out" | tail -1)" = "(and 1 more: session-status --coordinators prints them all)" ] ||
+  { echo "--start, >15 cap: $(oc "$out")"; exit 1; }
+# hung: a jq that never ends on b's person file (after 15 rows are already printed) is cut off at the cap; the 15 rows
+# stay, no "(and N more)" is miscounted, and "(couldn't list them all: ...)" follows outside the 15-line cut
+printf '#!/bin/sh\ncase "$*" in *"/xb/b/"*) exec sleep 600 ;; esac\nexec %s "$@"\n' "$(command -v jq)" > "$tmp/hang/jq"; chmod +x "$tmp/hang/jq"
+s=$SECONDS; out=$(PATH=$tmp/hang:$PATH run --start) && [ $(( SECONDS - s )) -lt 300 ] &&
+  [ "$(oc "$out" | wc -l | tr -d ' ')" = 17 ] &&
+  [ "$(oc "$out" | sed -n 16p)" = "c-coordinator · (no purpose set)" ] &&
+  [ "$(oc "$out" | tail -1)" = "(couldn't list them all: run session-status --coordinators)" ] &&
+  [[ $out == *$'\n## Coordination config\n'* ]] || { echo "--start, a hung listing (partial kept): $(( SECONDS - s )) s: $(oc "$out")"; exit 1; }
+mv "$reg.two" "$reg"
+# failed: the registry can't be read (--brief exits 1 directly; --start prints one line and goes on)
+rm "$reg"; mkdir "$reg"
+rc=0; run --coordinators --brief >/dev/null 2>&1 || rc=$?
+out=$(run --start 2>/dev/null) && [ "$rc" = 1 ] &&
+  [ "$(oc "$out")" = "$(printf '## Other coordinators (a matter or question one owns: ask it before you investigate or ask the user; how to reach each: session-status --coordinators)\n(couldn'\''t list them: run session-status --coordinators)')" ] &&
+  [[ $out == *$'\n## Coordination config\n'* ]] ||
+  { echo "--start, a failed listing: rc=$rc $out"; exit 1; }
+fi
+
 if section yesterday; then
 # --yesterday on Monday 2030-01-07: Friday has no prompt of the user's (a day off), so it starts Thursday, and
 # Saturday's work is in. Wednesday's isn't, nor a coordinator's, nor a keyless session that wrote nothing. The brief

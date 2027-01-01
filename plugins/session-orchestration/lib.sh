@@ -349,7 +349,7 @@ coord_live() {
 coord_purpose() {
   ( [ -z "${1:-}" ] || cd "$1" 2>/dev/null || exit 0
     local f; f=$(person_file 2>/dev/null) && [ -f "$f" ] || exit 0
-    jq -r '.coordinator.purpose | strings | split("\n")[0] // empty | .[0:200] | select(length > 0)' "$f" 2>/dev/null )
+    jq -r '.coordinator.purpose | strings | split("\n")[0] // empty | gsub("[[:cntrl:]]"; " ") | gsub("^ +| +$"; "") | .[0:200] | gsub(" +$"; "") | select(length > 0)' "$f" 2>/dev/null )
 }
 # report_artifacts_cfg KEY: config features.report_artifacts (the kinds, one per line) or report_artifacts.account (an
 # absolute config dir, ~ expanded), from this project's person file only (features/report-artifacts.md): what may

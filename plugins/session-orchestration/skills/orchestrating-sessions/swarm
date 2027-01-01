@@ -200,7 +200,8 @@ esac
 [ "${1:-}" = --init ] && { shift; exec bash "$(dirname "$0")/../setting-up-coordination/session-init" "$@"; }
 [ "${1:-}" = --moved ] && { exec bash "$(dirname "$0")/../setting-up-coordination/session-init" "--moved=${2:-}" "${@:3}"; }
 . "$(dirname "$0")/../../lib.sh" || exit 1
-SELF=${OLD_SELF:-$(cd "$(dirname "$0")" && pwd)/$(basename "$0")}   # what this script calls and prints as itself: the wrapper when it was started by it
+SWARM_DIR=$(cd "$(dirname "$0")" && pwd)
+SELF=${OLD_SELF:-$SWARM_DIR/$(basename "$0")}   # what this script calls and prints as itself: the wrapper when it was started by it
 . "$(dirname "$0")/../../hooks/grants.sh" || exit 1   # upstream's pane grants, which --set and --handover take
 # In a coordinator-app session no handover starts here: a successor would run outside the app, beside the app's own.
 # set.sh refuses --how fresh with it too, before its --dry-run. app_fresh: what a refusal there names instead.
@@ -764,8 +765,26 @@ sent_marks() {
 # Under any account sharing this transcript store, whatever this project's features.accounts says (as coord_live).
 # Then a Remote block, whatever the registry holds: remote.tsv's rows (--remote add).
 if [ "${1:-}" = --coordinators ]; then
+  # --brief (--start's Other coordinators): NAME · PURPOSE per registered coordinator but this project's (newest start
+  # first), then remote.tsv's Remote Control rows (no link rows: a link may be another person's or held by one project).
+  # No session listing: cheap. Nothing when there's none; exit 1 when a registry can't be read.
+  if [ "${2:-}" = --brief ]; then
+    [ $# = 2 ] || { echo "usage: ${O_coordinators:-swarm coord list} [--tsv [--header] | --brief]" >&2; exit 2; }
+    reg=$(coord_registry)
+    if [ -e "$reg" ]; then
+      rows=$(sort -t$'\t' -k3,3nr "$reg") || exit 1
+      while IFS=$'\t' read -r r _; do
+        [ -n "$r" ] && [ "$r" != "$ROOT" ] && is_root "$r" || continue
+        p=; [ ! -f "$r/.claude/coordination.local.json" ] || p=$(coord_purpose "$r")
+        printf '%s · %s\n' "$(coord_name "$r")" "${p:-(no purpose set)}"
+      done <<<"$rows"
+    fi
+    rr=$(remote_registry)
+    [ ! -e "$rr" ] || awk -F'\t' '$2 == "rc" { print $1 " (remote) · " ($3 != "" ? $3 : "(no purpose set)") }' "$rr" || exit 1
+    exit 0
+  fi
   tsv= hdr=; [ "${2:-}" != --tsv ] || { tsv=1; [ "${3:-}" != --header ] || { hdr=1; set -- "$1" "$2" "${@:4}"; }; set -- "$1" "${@:3}"; }
-  [ $# = 1 ] || { echo "usage: ${O_coordinators:-swarm coord list} [--tsv [--header]]" >&2; exit 2; }
+  [ $# = 1 ] || { echo "usage: ${O_coordinators:-swarm coord list} [--tsv [--header] | --brief]" >&2; exit 2; }
   # the names of the printf fields below: status-reference.md, fixtures/
   [ -z "$hdr" ] || echo $'name\troot\taccount\tstate\thost\taddress\tthis\tinbox\tparent\tpurpose\tlive_name'
   # Remote Control rows are SendMessage names; link rows (features/remote.md, Links) go through --link send.
@@ -1693,9 +1712,9 @@ fi
 
 # --start [args]: what a coordinator reads at Start, in one run, so it needn't pick files: cheap sections first (the
 # last handover note — named only when the first prompt is the app's handoff: SS_HANDOFF_IN_PROMPT — unread inbox, the
-# handoff file tidied and bounded with entries past one short line flagged, feature approvals, answers, purpose, the
-# replies written since that note else in the last day, feedback/issues when plugin coordinator, and the coordination
-# config), then on an unfiltered run the last saved status rows, then the fresh status sweep (args as for a sweep),
+# handoff file tidied and bounded with entries past one short line flagged, feature approvals, answers, purpose, other
+# coordinators, the replies written since that note else in the last day, feedback/issues when plugin coordinator, and
+# the coordination config), then on an unfiltered run the last saved status rows, then the fresh status sweep (args as for a sweep),
 # ended sessions and approvals still to act on. Exits with the status's code.
 # --start and --resume-ended (before the sweep's helpers): a session that ended while the background service was off.
 # ended_transcript ID: its transcript, in any project folder (one started in a worktree has its own).
@@ -2031,6 +2050,20 @@ if [ "${1:-}" = --start ]; then
   # Other coordinators find this one by its purpose (--coordinators); the registry holds this root from now on.
   coord_register "$ROOT" "$(! app_hosted || echo app)" || echo "couldn't write $(coord_registry): other coordinators won't list this one" >&2
   [ -n "$(coord_purpose)" ] || printf "\n## Purpose\n(none: other coordinators route matters by it (${o_coordinators:-swarm coord list}). Ask the user for one line on what this coordinator is for, then: %s 'LINE')\n" "$SELF ${o_purpose:-config purpose}"
+  # The other coordinators and what each owns (sessions.md, Another project's matter).
+  # Capped: a stuck project folder costs Start 10 s and a line, never the rest.
+  oc_err=
+  oc=$(capped 10 env -u SWARM_OLD bash "$SWARM_DIR/swarm" coord list --brief 2>/dev/null) ||
+    oc_err="(couldn't list them${oc:+ all}: run ${O_coordinators:-swarm coord list})"
+  if [ -n "$oc" ] || [ -n "$oc_err" ]; then
+    printf "\n## Other coordinators (a matter or question one owns: ask it before you investigate or ask the user; how to reach each: ${O_coordinators:-swarm coord list})\n"
+    if [ -n "$oc" ]; then
+      ocn=$(grep -c . <<<"$oc")
+      head -15 <<<"$oc"
+      [ "$ocn" -le 15 ] || echo "(and $((ocn - 15)) more: ${O_coordinators:-swarm coord list} prints them all)"
+    fi
+    [ -z "$oc_err" ] || echo "$oc_err"
+  fi
   if [ -z "$rd" ]; then printf '\n## Replies\n(none: not set up for coordination, no replies folder)\n'
   else
     # The last coordinator saw what came before its handover, however old the note.
