@@ -146,6 +146,9 @@ and `swarm status changes`. A leftover it leaves stays the user's call: one ask 
   ([plans.md](plans.md)) or changes what waits on the user. **Nor is a session's progress**: tell the user what
   finished, what's blocked and what waits on them.
 - **Check a session's wording against the project docs before repeating it** to the user.
+- **A question or matter another project owns: ask its coordinator first**, before you investigate it, brief a
+  session on it or ask the user (Start's `## Other coordinators`, or `swarm coord list`; how: [sessions.md](sessions.md),
+  Another project's matter).
 - **Run `gh` alone, or piped only into jq, grep, head, tail, wc, cut, tr, uniq or cat**: the approval hook refuses a
   pipe into sed, awk or xargs, which could run gh's output ([README](../../README.md), Approval gate), and asks for
   `$(…)` in gh's own words. A read of several PRs is one plain `gh` call per PR.
@@ -163,7 +166,7 @@ The files next to this one, each read whole when its event comes up, never at St
 | Read | When |
 |---|---|
 | [starting.md](starting.md) | Before you start a session (`swarm session launch`, by hand, a scheduled start); the user names a start mode |
-| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a `PR events` section; the same failure twice; a settings change; after a plugin update |
+| [sessions.md](sessions.md) | Listing sessions (which to coordinate) or reading a `state: blocked`; before you give one task work, name or confirm a task's owner, or act on work in a folder below the root; a message `From the coordinator "NAME"`; a question or matter another project owns; a `PR events` section; the same failure twice; a settings change; after a plugin update |
 | [asking.md](asking.md) | Before you put any decision to the user, or queue or cancel an `ask_approval`; a worker's `needs your approval:` line |
 | [relaying.md](relaying.md) | An `Approval pane answer for …` prompt (a hook sends its Answers, The relay block and Relaying with the first in a context), or the user's yes in chat or the question box; before you relay an approval (`swarm approval relay`, a relay block or go note) |
 | [resuming.md](resuming.md) | Before you resume, wake or stop a session, or queue a message for later (`swarm session send`); a send that says "not reachable"; a session over 200K (exit 4), stuck on a permission prompt, or one a stop can't confirm; a start refused for an untrusted folder; a send with no reply |

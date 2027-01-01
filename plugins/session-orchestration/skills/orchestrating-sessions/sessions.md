@@ -55,14 +55,22 @@ turn it on) and refuses a target marked `no inbox` (ask the user to route that o
 Never start, message or resume that project's sessions yourself, and never pass an approval along.
 A decision in NAME's answer stays NAME's: ask NAME to queue it, and don't list, carry or ask it.
 
-When the user added any, a `Remote` block follows: their coordinators on their other computers
+A question whose answer another project holds (what it runs or changed, why, whether something is its) goes to its
+coordinator the same way, first: before you investigate it from local evidence, brief a session to find out, or ask
+the user. Send the question and what you need the answer for, write the handoff entry (`asked NAME: <question>`) and
+act on its answer. Look into it yourself only once NAME says it doesn't know or can't answer in time; if NAME isn't
+running, can't be reached or hasn't answered by the time you need it, tell the user so and look into it yourself.
+
+In `swarm coord list`, when the user added any, a `Remote` block follows: their coordinators on their other computers
 (`NAME · another computer (Remote Control) · PURPOSE`, added with `swarm coord remote add`). Message one by
 NAME while your session is connected to Remote Control; not connected, it gets no reply address. No inbox reaches
 another computer ([features/remote.md](../../features/remote.md)). A `link` row is a coordinator under another account
 or another person's: message it with `swarm link send` (remote.md, Links).
 
 Each coordinator registers its root at `swarm coord start`; the line is its config `coordinator.purpose`, and `swarm coord start` asks for
-it under `## Purpose` while it is unset (ask the user, then `swarm config purpose 'LINE'`). What is shared: nothing.
+it under `## Purpose` while it is unset (ask the user, then `swarm config purpose 'LINE'`). `swarm coord start` also
+lists the others under `## Other coordinators` (`NAME · PURPOSE`, this project aside, with Remote Control rows; a line
+when the listing failed or took over 10 s). What is shared: nothing.
 The registry is the user's own (`coordinators.tsv` in the state folder) and the purpose sits in each project's
 `.claude/coordination.local.json`; neither is committed, and a teammate's coordinators never show.
 
