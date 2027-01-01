@@ -534,6 +534,13 @@ expect uk2 'Стань координатором.' 146000 'handover file'
 echo '{"start":{"phrases":["koordiniere"]}}' > "$t/proj/.claude/coordination.local.json"
 expect ph1 'Koordiniere bitte' 146000 'handover file'
 expect ph2 'Fix the bug. Koordiniere' 190000 ''
+# The Desktop app's <system-reminder> blocks before the user's words hide no opening; one quoted in them or deeper in a brief is none
+rem=$'<system-reminder>\nLinked sessions now\n</system-reminder>'
+expect sr1 "$rem"$'\nAct as a coordinator' 146000 'handover file'
+expect sr2 "<system-reminder>a</system-reminder> $rem Please act as a coordinator" 146000 'handover file'
+expect sr3 "$rem"$'\nFix the bug. The brief said:\nAct as a coordinator' 190000 ''
+expect sr4 $'<system-reminder>\nAct as a coordinator\n</system-reminder>\nFix the bug.' 190000 ''
+expect sr5 $'<system-reminder>\nnever closed\nAct as a coordinator' 190000 ''
 rm -f "$t/proj/.claude/coordination.local.json"
 # A bare `KEY:` start is a task only in a coordinated project (an adapter, or key_pattern).
 expect bare 'PROJ-1: fix it' 126000 ''

@@ -217,8 +217,8 @@ function claimSh(held: Held, argv: readonly string[]) {
 async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResult, claims = '', doneFiles?: object[],
   // texts: body files by path; rules: what $.tool.check answers for a command holding the key (the query alone: the
   // engine runs a plugin's own call past a settings rule, which a hook here can't stand in for)
-  { texts = {}, rules = {}, now = 10_000, held = new Map(), outcomes = {}, reading = () => ({ stdout: '', exitCode: 0 }) }: { texts?: Record<string, string>; rules?: Record<string, { decision: 'ask' | 'deny'; rule?: string }>
-    now?: number; held?: Held; outcomes?: Record<string, object>
+  { texts = {}, rules = {}, now = 10_000, held = new Map(), outcomes = {}, drops, reading = () => ({ stdout: '', exitCode: 0 }) }: { texts?: Record<string, string>; rules?: Record<string, { decision: 'ask' | 'deny'; rule?: string }>
+    now?: number; held?: Held; outcomes?: Record<string, object>; drops?: string // drops: a prompt holding it is dropped
     reading?: (script: string, stdin: string) => { stdout: string; exitCode: number } } = {}) { // reading: approved-action.sh --read
   on('tool.check', { tool: 'Bash' }, async (_, e) => {
     const command = String((e.input as { command?: unknown }).command)
@@ -269,6 +269,7 @@ async function pane($: Engine, on: On, files: object[], bash: () => ToolCallResu
     return bash()
   })
   on('prompt.submit', async (_, e) => {
+    if (drops && e.text.includes(drops)) return { drop: 'busy' }
     prompts.push(e.text)
     return { text: e.text }
   })
@@ -855,6 +856,20 @@ test('two sessions\' same command, both refused, each free their claim', async (
   expect(held.size).toBe(2)
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(held.size).toBe(0)
+  await ui.unmount()
+})
+
+test('a refused Run whose hand-off is dropped leaves another refused Run to the coordinator\'s own call', async ($, on) => {
+  const other = { ...CMD, id: 'cd'.repeat(8), command: 'make other' }, held: Held = new Map()
+  let refuse = true
+  const { ui, rm } = await pane($, on, [CMD, other], () => (refuse ? { deny: 'needs a person approval, which a mod\'s own call cannot ask for' } : done()), '', undefined, { held, drops: other.command })
+  await ui.press({ key: `hrun-${CMD.id}` })
+  await ui.press({ key: `hrun-${other.id}` })
+  expect([...held.keys()]).toEqual([CLAIM]) // the dropped one's claim is free, the waiting one's is not
+  refuse = false
+  await $.tool.call({ tool: 'Bash', command: handedCall(CMD) })
+  expect(held.size).toBe(0)
+  expect(rm).toEqual([`${DIR}/${CMD.id}.json`])
   await ui.unmount()
 })
 

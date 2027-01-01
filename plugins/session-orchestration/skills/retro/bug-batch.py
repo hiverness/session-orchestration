@@ -145,10 +145,10 @@ def defines(code):
 
 def diffs(root, base, head, spec, ctx):
     """({path: its diff rows (mark, line number or 0, code)}, {path: its old path}) from BASE to HEAD; mark "~" is a gap
-    between hunks. A deleted file is its own old path."""
+    between hunks. A deleted file is its own old path; a copy is a new file (-C gives an unedited one no rows)."""
     out, was, rows, old, n = {}, {}, None, "", 0
     name = lambda x: json.loads(x) if x.startswith('"') else x.rstrip("\t")   # git quotes a name with a quote or tab
-    raw = git(root, "diff", "--no-color", "--no-ext-diff", "--ignore-submodules", "-B", "-C", f"-U{ctx}", "--src-prefix=a/", "--dst-prefix=b/", base, head, "--", *spec)
+    raw = git(root, "diff", "--no-color", "--no-ext-diff", "--ignore-submodules", "-B", "-M", f"-U{ctx}", "--src-prefix=a/", "--dst-prefix=b/", base, head, "--", *spec)
     for l in raw.split("\n"):
         if l.startswith("diff --git "):
             rows = None
@@ -315,7 +315,8 @@ class Hunt:
         lastf = os.path.join(self.state, "last")
         base = open(lastf).read().strip() if days is None and os.path.isfile(lastf) else ""
         tree = git(r, "hash-object", "-t", "tree", "/dev/null").strip()   # the base of a repo younger than the days read
-        if base and base != tree and not ancestor(r, base, head):
+        lost = bool(base) and base != tree and not ancestor(r, base, head)
+        if lost:
             print(f"the last hunt's commit {base[:8]} isn't on {HEAD} any more: reading 7 days")
             base = ""
         base = base or git(r, "rev-list", "-1", "--first-parent", f"--before={days or 7} days ago", head).strip() or tree
@@ -366,7 +367,7 @@ class Hunt:
         chars = write(self.run_dir, reqs)
         hunt = usd(chars, OUT_HUNT * len(reqs), self.model)
         check = usd(CHECK_CHARS, OUT_CHECK, self.model) * PER_AREA * len(reqs)
-        self.meta = dict(base=base, head=head, changes=len(log), files=len(files), areas=areas, model=self.model,
+        self.meta = dict(base=base, head=head, lost=lost, changes=len(log), files=len(files), areas=areas, model=self.model,
                          est_in=round(chars / wb.CHARS_PER_TOKEN), est=round(hunt + check, 2))
         save(os.path.join(self.run_dir, "run.json"), self.meta)
         print(f"{self.root}: {base[:8]}..{head[:8]} · {len(log)} changes, {len(files)} files, {len(reqs)} requests")
@@ -570,8 +571,8 @@ class Hunt:
             k.writelines(json.dumps({x: f[x] for x in ("id", "file", "line", "title", "verdict")}) + "\n"
                          for f in fs if f not in dup and f["verdict"] != "unchecked" and f["id"] not in old)
         lastf = os.path.join(self.state, "last")
-        # Kept back when nothing was read, or when a short --days left a gap after the last hunt.
-        if got and (not os.path.isfile(lastf) or open(lastf).read().strip() == m["base"] or ancestor(self.root, m["base"], open(lastf).read().strip())):
+        # Kept back when nothing was read, or when a short --days left a gap after the last hunt. One off main (lost) goes.
+        if got and (m.get("lost") or not os.path.isfile(lastf) or open(lastf).read().strip() == m["base"] or ancestor(self.root, m["base"], open(lastf).read().strip())):
             save(lastf, m["head"] + "\n")
         save(os.path.join(self.run_dir, "done"), "")
         print(f"{len(keep)} findings, ${spent + checks:.2f} spent: {path}")

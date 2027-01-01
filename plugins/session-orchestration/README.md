@@ -111,7 +111,7 @@ Installing the plugin adds these to every session, in every project:
 - **Docs at their event** (`hooks/doc-inject.sh`): sends the rules a prompt calls for with it, once per context:
   worker.md's Approvals with a relayed approval, pane.md with a pane prompt, relaying.md's Answers with an approval
   pane answer. The approval gate does the same on a denied post, merge or create: worker.md's Posting and merging.
-- **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (first line with text starting `Act as a coordinator` case-insensitively with optional `Please`, Ukrainian openings under `ui.language` `uk`, or config `start.phrases`; or a successor's `You succeed "NAME" (ID8).`), runs
+- **Start context** (`hooks/start-inject.sh`): at a coordinator's first prompt (first line with text, past leading `<system-reminder>` blocks, starting `Act as a coordinator` case-insensitively with optional `Please`, Ukrainian openings under `ui.language` `uk`, or config `start.phrases`; or a successor's `You succeed "NAME" (ID8).`), runs
   `swarm coord start` and puts its output and the project memory in the session's context, so its Start doesn't
   run and wait for them itself; a successor's carries its coordinator role, the successor step and successor.md too. It is injected in four parts. The first prompt waits for it (up to about 90 seconds; a slower run goes on, and
   the coordinator waits for it). A sub-coordinator's first prompt (`Coordinate KEY: …`) gets a one-line pointer.
