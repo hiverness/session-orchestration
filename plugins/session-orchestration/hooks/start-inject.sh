@@ -5,8 +5,9 @@
 # swarm coord successor puts in its prompt) gets its coordinator role and the successor step from here, carries
 # successor.md too, and its first ToolSearch loads name_session beside open_pane (its name wake calls it).
 # - Fires only on a session's first prompt (no transcript file yet, or no assistant line in it) whose first line is a
-#   coordinator opening (lib.sh coord_prompt: `Act as a coordinator` case-insensitively with optional `Please`, Ukrainian
-#   openings under ui.language=uk, or config start.phrases), `You succeed "NAME" (ID8)` (a successor),
+#   coordinator opening (lib.sh coord_prompt, which reads past leading <system-reminder> blocks:
+#   `Act as a coordinator` case-insensitively with optional `Please`, Ukrainian openings under ui.language=uk, or
+#   config start.phrases), `You succeed "NAME" (ID8)` (a successor),
 #   `Coordinate KEY: …` (a sub-coordinator: the header
 #   alone, no --start), or the coordinator app's `Handoff from your predecessor (session ID):` where the session's given
 #   name is a (sub)coordinator's (lib.sh name_kind: the name alone, since a worker's handoff may quote the other forms;
@@ -26,8 +27,9 @@ SECONDS=${START_INJECT_ELAPSED:-0}   # the tests' clock offset
 part=${1:-1}
 IFS= read -r -d '' input || :
 # cheap gate first (zero external programs on an ordinary prompt): this runs on every prompt of every session, 4x in
-# parallel. Proceed to jq/lib.sh only when the prompt could be an opening, or when person config sets start.phrases or
-# ui.language=uk (and for uk alone, only when the input has non-ASCII or \u escapes).
+# parallel. Proceed to jq/lib.sh only when the prompt could be an opening or starts with the Desktop app's
+# <system-reminder>, or when person config sets start.phrases or ui.language=uk (and for uk alone, only when the input
+# has non-ASCII or \u escapes).
 _has_non_ascii() { local LC_ALL=C; [[ $1 == *[![:print:][:space:]]* ]]; }
 _open_re='"prompt":[[:space:]]*"([[:space:]]|\\[ntr])*(([Pp][Ll][Ee][Aa][Ss][Ee],?([[:space:]]|\\t)+)?[Aa][Cc][Tt]([[:space:]]|\\t)+[Aa][Ss]([[:space:]]|\\t)+[Aa]([[:space:]]|\\t)+[Cc][Oo][Oo][Rr][Dd][Ii][Nn][Aa][Tt][Oo][Rr]|You[[:space:]]+succeed[[:space:]]|Handoff[[:space:]]+from[[:space:]]+your[[:space:]]+predecessor[[:space:]]+\(session[[:space:]]|Coordinate[[:space:]])'
 if ! [[ $input =~ $_open_re ]] && [[ $input != *'\nYou succeed \"'* ]]; then
@@ -45,6 +47,9 @@ if ! [[ $input =~ $_open_re ]] && [[ $input != *'\nYou succeed \"'* ]]; then
       if [ -n "$_p" ] && [ -f "$_p" ]; then IFS= read -r -d '' _c < "$_p" || :; _raw+=$_c; fi
     fi
   fi
+  # the Desktop app's text before the user's words: lib.sh coord_prompt reads past it
+  _rem_re='"prompt":[[:space:]]*"([[:space:]]|\\[ntr])*<system-reminder>'
+  [[ ! $input =~ $_rem_re ]] || _raw='"phrases"'
   if [[ $_raw != *'"phrases"'* ]]; then
     [[ $_raw == *'"language"'* && $_raw == *'"uk"'* ]] || exit 0
     [[ $input == *'\u'* ]] || _has_non_ascii "$input" || exit 0
@@ -82,7 +87,7 @@ elif [ -z "$sl" ] && [[ $first == 'Handoff from your predecessor (session '* ]];
        exit 0 ;;
   esac
 elif coord_prompt "$prompt"; then
-  cp=1; [ -n "$sl" ] || sl=$first
+  cp=1; [ -n "$sl" ] || sl=$coord_line
 fi
 if [ -n "$key" ]; then
   [ "$part" = 1 ] || exit 0

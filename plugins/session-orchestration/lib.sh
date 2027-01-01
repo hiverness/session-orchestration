@@ -1593,15 +1593,22 @@ name_kind() {
   elif [[ $1 == *-coordinator ]] && grep -qxE "$(key_re "$(adapter_path "$r" 2>/dev/null)")" <<<"${1%-coordinator}"; then echo "subcoordinator ${1%-coordinator}"
   else echo "task $1"; fi
 }
-# coord_prompt FIRST: whether FIRST's first non-empty line starts a coordinator (case-insensitively): the English
+# coord_prompt FIRST: whether FIRST's first non-empty line, past the <system-reminder> blocks the Desktop app puts
+# before the user's words, starts a coordinator (case-insensitively): the English
 # opening ("act as a coordinator", optionally prefixed with "please"), Ukrainian openings when config ui.language is
-# uk, or any phrase in config start.phrases. Shared by hooks/start-inject.sh and classify.
+# uk, or any phrase in config start.phrases. Sets coord_line to that line. Shared by hooks/start-inject.sh and classify.
 coord_prompt() {
-  local l ps u p d raw= uk=
+  local l t ps u p d raw= uk= r=
   while IFS= read -r l; do
-    l=${l#"${l%%[![:space:]]*}"}
+    while :; do   # r: inside a block; cut by length: ${l#*…} takes seconds on a long line in bash 3.2
+      [ -z "$r" ] || { [[ $l == *'</system-reminder>'* ]] || continue 2; t=${l%%'</system-reminder>'*}; l=${l:${#t}+18} r=; }
+      l=${l#"${l%%[![:space:]]*}"}
+      [[ $l == '<system-reminder>'* ]] || break
+      r=1
+    done
     [ -z "$l" ] || break
   done <<<"${1:-}"
+  coord_line=$l
   [ -n "$l" ] || return 1
   # Zero-fork English fast path
   [[ $l =~ ^([Pp][Ll][Ee][Aa][Ss][Ee],?[[:space:]]+)?[Aa][Cc][Tt][[:space:]]+[Aa][Ss][[:space:]]+[Aa][[:space:]]+[Cc][Oo][Oo][Rr][Dd][Ii][Nn][Aa][Tt][Oo][Rr]($|[^A-Za-z0-9]) ]] && return 0

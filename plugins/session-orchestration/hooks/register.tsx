@@ -2700,7 +2700,7 @@ async function runHanded($: EngineInterface, h: Handed) {
   // Resolves when the turn that reads it starts; dropped or failed, no call will come.
   const sent = await $.prompt.submit({ text: retryText(h, end.line) }).then(x => x.drop === undefined, () => false)
   wait.asked = true
-  if (!sent) await endRetries($)
+  if (!sent) await endRetries($, wait)
 }
 const dropRetry = (command: string, w: Wait) => {
   const rest = (retries.get(command) ?? []).filter(x => x !== w)
@@ -2715,10 +2715,11 @@ async function retryHanded($: EngineInterface, command: string, end: ReturnType<
   if (end.task) inBackground.set(end.task, w)
   else await endHanded($, w.h, w.run, end, false)
 }
-// The turn a refused Run was handed to ended with no such call: not run.
-async function endRetries($: EngineInterface) {
+// The turn a refused Run was handed to ended with no such call: not run. `only`: that wait alone, whose prompt was
+// dropped; the others' turn still runs.
+async function endRetries($: EngineInterface, only?: Wait) {
   for (const [command, l] of [...retries]) {
-    for (const w of l.filter(x => x.asked)) {
+    for (const w of l.filter(x => (only ? x === only : x.asked))) {
       dropRetry(command, w)
       await endHanded($, w.h, w.run, { ok: false, line: w.line, retry: false, block: '', refused: true }, false)
     }

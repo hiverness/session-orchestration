@@ -139,11 +139,12 @@ grep -q '3 not checked' "$tmp/r2.md" || { out=$(cat "$tmp/r2.md"); fail "the cap
 # a move without edits, a deleted file, a big file changed far below its function's name, a key header with no END
 g mv src/oldname.ts src/newname.ts; g rm -q src/gone.ts; big 2 > "$r/src/big.ts"
 printf 'if (s.startsWith("-----BEGIN %s KEY-----")) keep(s)\nconst afterKey = 1\n' PRIVATE > "$r/src/key.ts"
+cp "$r/src/boot.ts" "$r/src/copied.ts"; echo '// edited' >> "$r/src/boot.ts"   # an unedited copy of a file this window edits
 g add -A; at "$(ago 0)" "move, delete, grow"
 out=$(bb dry "$r") || fail "dry of a move"
 q=$(cat "$P/dry/requests.jsonl")
 for x in '=== src/newname.ts\n~~~ moved here from src/oldname.ts' '=== src/gone.ts\n~~~ deleted' '1|import \"./gone\"; import \"./oldname\"' \
-         '  return n + 2' '1|show(bigOne(5))' '|const afterKey = 1'; do
+         '=== src/copied.ts' '  return n + 2' '1|show(bigOne(5))' '|const afterKey = 1'; do
   grep -qF -- "$x" <<<"$q" || fail "missing: $x"
 done
 ! grep -qF '1000|  // padding' <<<"$q" || fail "the big file is sent whole"
@@ -164,4 +165,14 @@ cmp -s "$P/last" "$tmp/last" || fail "a short --days moved \`last\`"
 out=$(cat "$tmp/r3.md")
 grep -q '^## .*strict throws again' <<<"$out" || fail "lost with the refuted finding it is the same as"
 ! grep -q '^## .*strict throws$' <<<"$out" || fail "the refuted one is reported"
+# main's history rewritten: a dry run leaves \`last\`, a hunt falls back to 7 days once, and the next one goes on from it
+echo '// later' >> "$r/src/boot.ts"; at "$(ago 0)" "later"
+git -C "$r" -c user.name=t -c user.email=t@example.invalid commit-tree -m lost "HEAD^{tree}" > "$P/last"; cp "$P/last" "$tmp/last"
+out=$(bb dry "$r") && grep -q "isn't on origin/main any more" <<<"$out" || fail "a lost last commit"
+cmp -s "$P/last" "$tmp/last" || fail "a dry run moved \`last\`"
+out=$(fake go "$r" --out "$tmp/r4.md" --cap 0.01 2>&1) && fail "over the cap after a rewrite"
+cmp -s "$P/last" "$tmp/last" || fail "a refused run after a rewrite moved \`last\`"
+out=$(fake go "$r" --out "$tmp/r4.md" --cap 9 2>&1) || fail "a run after a rewrite"
+[ "$(cat "$P/last")" = "$(git -C "$r" rev-parse HEAD)" ] || fail "\`last\` stays on the lost commit"
+out=$(bb dry "$r") && grep -q 'nothing to read' <<<"$out" || fail "the same days are read again after a rewrite"
 echo ok

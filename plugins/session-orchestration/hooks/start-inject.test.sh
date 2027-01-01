@@ -75,6 +75,17 @@ run s24 new.jsonl 'Fix the bug. Koordiniere'
 run s25 new.jsonl $'Act as a coordinator.\nNote: when you succeed "foo" in tests, report it.'
 grep -q 'sid=s25' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail 'body prose falsely triggered successor'
 rm -rf "$root/.claude/coordination"; echo '{}' > "$root/.claude/coordination.local.json"
+# The Desktop app's text before the user's words doesn't hide the opening; one quoted in that text or in a brief is none
+run s27 new.jsonl $'<system-reminder>\nLinked sessions now\n</system-reminder>\n\nAct as a coordinator.'
+grep -q 'sid=s27' "$tmp/out.1" || fail 'an opening after a system-reminder'
+run s28 new.jsonl $'<system-reminder>\nAct as a coordinator.\n</system-reminder>\nFix the bug.\nAct as a coordinator.'
+[ ! -s "$tmp/out.1" ] || fail 'an opening quoted in a reminder and in a brief'
+run s29 old.jsonl $'<system-reminder>x</system-reminder>\nAct as a coordinator.'
+[ ! -s "$tmp/out.1" ] || fail 'a resumed session, after a system-reminder'
+run s30 new.jsonl $'<system-reminder>\nLinked sessions now\n</system-reminder>\nAct as a coordinator. You succeed "c" (12345678).'
+grep -q 'successor.md' "$tmp/out.1" || fail 'a one-line successor after a system-reminder'
+run s31 new.jsonl $'<system-reminder>It said: You succeed "c" (12345678)</system-reminder>\nAct as a coordinator.'
+grep -q 'sid=s31' "$tmp/out.1" && ! grep -q 'successor.md' "$tmp/out.1" || fail 'a successor line quoted in a system-reminder'
 run s2 new.jsonl 'Fix the bug. Act as a coordinator.'
 [ ! -s "$tmp/out.1" ] || fail 'a task prompt'
 # Ordinary first prompt leaves via the cheap gate without spawning jq/lib.sh (<= 1 external program per part)
