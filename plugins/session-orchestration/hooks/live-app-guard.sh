@@ -16,7 +16,8 @@ input=$(cat)   # first: an exit before it breaks the writer's pipe
 [[ ${SO_APP_PORT:-} =~ ^[0-9]+$ ]] || exit 0
 [[ $input == *"$SO_APP_PORT"* ]] || exit 0
 re='((^|[^a-z0-9-])localhost\.?|(^|[^a-z0-9.-])(127(\.[0-9]+){1,3}|0\.0\.0\.0)|\[::1?\]):0*'$SO_APP_PORT'(?![0-9])'
-login='http://127\.0\.0\.1:'$SO_APP_PORT'/\?a=[0-9a-f]{48}(?=$|[\s"'\''`)])'
+login='http://(?:127\.0\.0\.1|hivemind\.localhost):'$SO_APP_PORT'/\?a=[0-9a-f]{48}'
+login='\A'$login'\z|(["'\''`])'$login'\1'   # the whole string, or a whole quoted string in a script: a URL may hold a quote or a newline
 jq -e --arg re "$re" --arg login "$login" '(.tool_name | test("playwright"; "i")) as $pw
   | [.tool_input | .. | strings | if $pw then gsub($login; "") else . end | test($re; "i")] | any' <<<"$input" >/dev/null 2>&1 || exit 0
 jq -nc --arg p "$SO_APP_PORT" --arg f "${HIVEMIND_FAKE_PORT:-4478}" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
